@@ -15,7 +15,12 @@ A unit of functionality the core loads, built against the velox plugin SDK; can 
 _Avoid_: extension, package, addon
 
 **First-party plugin**:
-A plugin maintained alongside velox and offered by the setup wizard.
+A plugin maintained alongside velox, bundled with it, and offered by the setup wizard.
+_Avoid_: built-in, core plugin
+
+**Third-party plugin**:
+A plugin that isn't bundled with velox: installed separately and trusted by the user who installs it.
+_Avoid_: external plugin, user plugin
 
 **Provider**:
 A plugin that connects velox to an LLM service: its models, streaming, and auth.
