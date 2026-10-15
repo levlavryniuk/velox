@@ -62,6 +62,14 @@ _Avoid_: thread, chat, tree
 Editing an earlier user message in a session, discarding every turn after it, and re-running the agent from the edited message.
 _Avoid_: fork, branch, rewind
 
+**Run**:
+One activation of the agent, from accepted input until the model stops with nothing pending, or until it is aborted or fails. Only one run exists at a time.
+_Avoid_: session, conversation, task
+
+**Turn**:
+One model request plus the tool calls it triggers. A run is one or more turns.
+_Avoid_: step, iteration, message
+
 **Steering**:
 A message typed while the agent is working, injected into the run at the next boundary (after a tool call or a thinking chain).
 _Avoid_: interrupt, follow-up
