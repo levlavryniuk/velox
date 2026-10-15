@@ -4,12 +4,12 @@ velox is a pi-inspired coding agent in Rust. It is in the **planning phase**: th
 
 ## Working agreement
 
-- **Never commit or push to `main`.** Work on a branch and open a PR to `main`. Only Levi merges.
+- **Never commit or push code to `main`.** Work on a branch and open a PR to `main`. Only Levi merges.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages (e.g. `feat(core): add session store`, `fix: handle empty input`, `docs: update CONTEXT.md`).
 - Every PR body must include:
   - **Why, not just what**: the design reasoning, alternatives rejected, and trade-offs.
   - **A review guide**: where to start reading, what's risky, and what to question.
-- This applies to everything, including docs, `CONTEXT.md`, and ADRs.
+- **Exception:** changes with no code (docs, `CONTEXT.md`, ADRs, research write-ups) skip the PR and go straight to `main`, still as Conventional Commits.
 
 ## Domain docs
 
