@@ -30,6 +30,24 @@ _Avoid_: backend, model adapter
 The first-run flow where the user chooses a provider and first-party plugins.
 _Avoid_: installer, onboarding
 
+### Plugin contributions
+
+**Tool**:
+An action a plugin offers the model, which the model calls with arguments and which returns a result to it.
+_Avoid_: function, skill, action
+
+**Command**:
+A slash-prefixed action a plugin offers the user (e.g. `/todo`), run on request even while the agent is working.
+_Avoid_: slash command, action, shortcut
+
+**Hook**:
+A point where a plugin intercepts the agent's work and can change it or block it before it continues.
+_Avoid_: middleware, interceptor, listener
+
+**Plugin event**:
+A notification that something happened in a session, which a plugin observes but can't change.
+_Avoid_: hook, callback, signal
+
 ### Conversation
 
 **Session**:
