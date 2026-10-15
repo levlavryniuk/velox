@@ -1,0 +1,24 @@
+# The TUI is our own line renderer on the main screen, not ratatui
+
+The TUI renders with a renderer of our own, modelled on pi-tui and built on crossterm. Finished blocks are written once into the terminal's native scrollback. Only a live area at the bottom of the screen (streaming tail, running tools, widgets, the editor or a dialog, and the footer) is redrawn. Each redraw diffs that area line by line inside synchronized output (CSI 2026). There is no alternate-screen mode in v1. Ratatui is the obvious Rust choice and Codex proves it at agent scale, but we don't use its widgets or its `Terminal`.
+
+## Why
+
+- **Plugin UI is already lines.** Plugins hand the front-end styled lines as data (ADR 0001 forbids widget rendering across the plugin seam). A renderer whose internal model is the same styled lines needs no translation layer.
+- **The live area's height has to change.** Dialogs, autocomplete, widgets, queued steers and parallel tool cards keep changing its height. Ratatui's `Viewport::Inline` fixes the height at init (ratatui#984), and Codex forked `Terminal` to get around this.
+- **Control.** Owning the render path is velox's first motivation. We still use pulldown-cmark, syntect and unicode-width as libraries.
+- **Native scrollback.** Main-screen mode keeps the terminal's own scroll, search and selection, which alt-screen agents lose.
+
+## Considered options
+
+- **Stock ratatui inline viewport + `insert_before`.** Proven and supported, but the fixed inline height conflicts with a live area whose height changes.
+- **A Codex-style fork** (ratatui `Buffer` for the live area plus our own scrollback insertion). Proven, but we would maintain a fork of someone else's terminal abstraction and still translate plugin lines into widgets.
+- **Alt screen, or both screens.** Free re-rendering, but it loses native scrollback, and supporting both means two render paths.
+
+## Consequences
+
+- **Committed scrollback is immutable.** Long tool output is committed as a preview, and the full text opens in `$PAGER`. On resize only the live area is redrawn.
+- **Amend, `/new` and `/resume` clear the screen and scrollback** (`CSI 2J` + `CSI 3J`) and replay the session from memory. This also wipes the shell output from before velox started, and multiplexers (tmux, zellij) may keep their own history anyway. We accept both.
+- **We own diffing, wrapping, image protocols (Kitty/iTerm2, with a placeholder fallback) and per-terminal quirks.** The renderer needs its own tests.
+
+Research: [Rust TUI options](https://github.com/levlavryniuk/velox/blob/research/rust-tui/research/rust-tui.md). Decided in [Design the TUI and plugin UI contributions](https://github.com/levlavryniuk/velox/issues/11).
