@@ -7,8 +7,12 @@ A pi-inspired coding agent in Rust: a small core that runs the conversation, wit
 ### Runtime
 
 **Core**:
-The minimal velox runtime: agent loop, session, TUI shell, and plugin host. Ships no tools and no providers of its own.
+The minimal, headless velox runtime: agent loop, session, and plugin host. Owns what plugins coordinate through or what must have a single owner; anything that could plausibly have alternatives is a plugin. Ships no tools and no providers of its own, and knows nothing about the terminal.
 _Avoid_: kernel, engine, host app
+
+**Front-end**:
+What drives the core on the user's behalf and presents its events: the TUI or print mode. Front-ends are part of velox, not plugins.
+_Avoid_: client, UI, shell
 
 **Plugin**:
 A unit of functionality the core loads, built against the velox plugin SDK; can contribute tools, commands, lifecycle hooks, UI, and providers.
