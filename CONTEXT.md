@@ -94,8 +94,12 @@ _Avoid_: step, iteration, message
 A message typed while the agent is working, injected into the run at the next boundary (after a tool call or a thinking chain).
 _Avoid_: interrupt, follow-up
 
+**Context**:
+The messages sent to the model for the next request: the session's history after any compaction has been substituted in. History is never lost to compaction; only the context shrinks.
+_Avoid_: prompt, window, transcript
+
 **Compaction**:
-Shrinking a session's context as it nears the model's window; supplied by a plugin, not the core.
+Shrinking a session's context as it nears the model's window, by substituting part of the history; supplied by a plugin, not the core.
 _Avoid_: summarization, truncation
 
 ### Instructions
