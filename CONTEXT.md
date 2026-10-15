@@ -27,8 +27,20 @@ A plugin that isn't bundled with velox: installed separately and trusted by the 
 _Avoid_: external plugin, user plugin
 
 **Provider**:
-A plugin that connects velox to an LLM service: its models, streaming, and auth.
+A plugin contribution that connects velox to an LLM service: its models, streaming, and auth. A plugin can contribute several.
 _Avoid_: backend, model adapter
+
+**Model**:
+A selectable LLM offered by a provider, with its context window, cost rates, and supported thinking levels.
+_Avoid_: engine
+
+**Thinking level**:
+How much reasoning effort the user asks of a model, from a fixed scale (off to xhigh); each model supports a subset.
+_Avoid_: reasoning mode, effort
+
+**Credential**:
+The stored login for a provider (an API key or OAuth tokens), owned by the Core and handed to the provider per request.
+_Avoid_: token, secret, auth file
 
 **Setup wizard**:
 The first-run flow where the user chooses a provider and first-party plugins.
