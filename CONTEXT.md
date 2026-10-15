@@ -19,11 +19,19 @@ A unit of functionality the core loads, built against the velox plugin SDK; can 
 _Avoid_: extension, package, addon
 
 **First-party plugin**:
-A plugin maintained alongside velox, bundled with it, and offered by the setup wizard.
+A plugin maintained alongside velox, bundled with it, and offered by the setup wizard. Each is either a base plugin or an extra.
 _Avoid_: built-in, core plugin
 
+**Base plugin**:
+A first-party plugin that velox needs to be useful at all (e.g. the basic tools), always enabled by the setup wizard.
+_Avoid_: core plugin, essential, built-in
+
+**Extra**:
+A first-party plugin the setup wizard offers but doesn't require.
+_Avoid_: battery, optional plugin, add-on
+
 **Third-party plugin**:
-A plugin that isn't bundled with velox: installed separately and trusted by the user who installs it.
+A plugin that isn't bundled with velox: installed separately through velox's plugin commands and trusted by the user who installs it.
 _Avoid_: external plugin, user plugin
 
 **Provider**:
@@ -43,7 +51,7 @@ The stored login for a provider (an API key or OAuth tokens), owned by the Core 
 _Avoid_: token, secret, auth file
 
 **Setup wizard**:
-The first-run flow where the user chooses a provider and first-party plugins.
+The first-run flow, re-runnable on demand, where the user chooses first-party plugins, logs in to providers, and picks a default model.
 _Avoid_: installer, onboarding
 
 ### Plugin contributions
