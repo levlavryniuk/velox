@@ -340,7 +340,7 @@
         },
         {
           "const": "cancelled",
-          "description": "The call was cancelled through [`Cancel`].",
+          "description": "The call was cancelled by the Core.",
           "type": "string"
         },
         {
