@@ -1,0 +1,16 @@
+[package]
+name = "velox"
+description = "A pi-inspired coding agent: microkernel core, everything else is a plugin."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+
+[dev-dependencies]
+assert_cmd = "2"
+
+[lints]
+workspace = true

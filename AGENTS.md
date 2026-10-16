@@ -11,6 +11,14 @@ velox is a pi-inspired coding agent in Rust. It is in the **build phase**: the w
   - **A review guide**: where to start reading, what's risky, and what to question.
 - **Exception:** changes with no code (docs, `CONTEXT.md`, ADRs, research write-ups) skip the PR and go straight to `main`, still as Conventional Commits.
 
+## Code quality
+
+- **Once per clone:** `git config core.hooksPath .githooks`. The pre-commit hook runs `just ci` (fmt check, clippy, `cargo machete`, `cargo doc`).
+- **`--no-verify` is forbidden.** Fix what the hook reports.
+- Lints live in the root `[workspace.lints]`; every crate sets `lints.workspace = true`.
+- Suppress a lint only with `#[expect(lint, reason = "...")]` on the smallest item or statement. Never at module or crate level, and never `#[allow]`.
+- Dead code fails the build. `#[expect(dead_code)]` is only for compiler false positives (e.g. `cfg`-specific code).
+
 ## Domain docs
 
 - `CONTEXT.md` is the domain glossary. Use its terms exactly, and don't use the synonyms it lists under `_Avoid_`. Skills that say `GLOSSARY.md` mean this file.
