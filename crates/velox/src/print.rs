@@ -21,7 +21,7 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
             EXIT_USAGE,
         );
     }
-    let prompt = match read_prompt(cli.prompt) {
+    let prompt = match read_prompt(cli.prompt.as_deref()) {
         Ok(Some(prompt)) => prompt,
         Ok(None) => {
             return fail(
@@ -31,25 +31,10 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         }
         Err(error) => return fail(&format!("could not read stdin: {error}"), EXIT_USAGE),
     };
-
-    let Some(path) = resolve_config_path(
-        cli.config,
-        std::env::var_os("VELOX_CONFIG").map(Into::into),
-        std::env::home_dir(),
-    ) else {
-        return fail(
-            "no config file: set HOME, VELOX_CONFIG or --config",
-            EXIT_USAGE,
-        );
-    };
-    let mut config = match Config::load(&path) {
+    let config = match load_config(cli) {
         Ok(config) => config,
-        Err(error) => return fail(&error.to_string(), EXIT_USAGE),
+        Err(message) => return fail(&message, EXIT_USAGE),
     };
-    if cli.model.is_some() {
-        config.model = cli.model;
-    }
-
     let core = match Core::start(config, first_party()).await {
         Ok(core) => core,
         Err(error) => return fail(&error.to_string(), start_exit_code(&error)),
@@ -58,17 +43,38 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         warn(&format!("warning: {warning}"));
     }
 
-    let mut events = match core.submit(prompt) {
-        Ok(events) => events,
-        Err(error) => return fail(&error.to_string(), EXIT_FAILURE),
-    };
+    match answer(&core, prompt).await {
+        Ok(text) => match write_answer(&text) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => fail(&format!("could not write to stdout: {error}"), EXIT_FAILURE),
+        },
+        Err(message) => fail(&message, EXIT_FAILURE),
+    }
+}
+
+/// The config named by `--config`, `VELOX_CONFIG` or the home default, with `--model` applied.
+fn load_config(cli: Cli) -> Result<Config, String> {
+    let path = resolve_config_path(
+        cli.config,
+        std::env::var_os("VELOX_CONFIG").map(Into::into),
+        std::env::home_dir(),
+    )
+    .ok_or("no config file: set HOME, VELOX_CONFIG or --config")?;
+    let mut config = Config::load(&path).map_err(|error| error.to_string())?;
+    if cli.model.is_some() {
+        config.model = cli.model;
+    }
+    Ok(config)
+}
+
+/// Runs `prompt` to the end and returns the final assistant text, or the failure message.
+async fn answer(core: &Core, prompt: String) -> Result<String, String> {
+    let mut events = core.submit(prompt).map_err(|error| error.to_string())?;
     let mut answer = String::new();
     while let Some(event) = events.recv().await {
         match event {
             Event::MessageEnd(Message::Assistant(message)) => answer = message.text(),
-            Event::RunEnd(RunOutcome::Failed(error)) => {
-                return fail(&error.to_string(), EXIT_FAILURE);
-            }
+            Event::RunEnd(RunOutcome::Failed(error)) => return Err(error.to_string()),
             Event::RunStart
             | Event::TextDelta { .. }
             | Event::ThinkingDelta { .. }
@@ -76,14 +82,11 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
             | Event::RunEnd(RunOutcome::Completed) => {}
         }
     }
-    match write_answer(&answer) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => fail(&format!("could not write to stdout: {error}"), EXIT_FAILURE),
-    }
+    Ok(answer)
 }
 
 /// The prompt: piped stdin first, then the argument. Stdin is read only when it is not a TTY.
-fn read_prompt(argument: Option<String>) -> std::io::Result<Option<String>> {
+fn read_prompt(argument: Option<&str>) -> std::io::Result<Option<String>> {
     let mut stdin = String::new();
     if !std::io::stdin().is_terminal() {
         std::io::stdin().read_to_string(&mut stdin)?;
@@ -91,7 +94,7 @@ fn read_prompt(argument: Option<String>) -> std::io::Result<Option<String>> {
     let stdin = stdin.trim_end_matches('\n');
     Ok(match (stdin.is_empty(), argument) {
         (true, None) => None,
-        (true, Some(argument)) => Some(argument),
+        (true, Some(argument)) => Some(argument.to_owned()),
         (false, None) => Some(stdin.to_owned()),
         (false, Some(argument)) => Some(format!("{stdin}\n\n{argument}")),
     })

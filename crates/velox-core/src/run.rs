@@ -18,14 +18,15 @@ pub(crate) async fn run(
     events: UnboundedSender<Event>,
     busy: BusyGuard,
 ) {
-    let outcome = turn(&inner, text, &events).await;
+    let outcome = single_turn(&inner, text, &events).await;
     // Free the Core before announcing the end, so a Front-end that submits on `RunEnd` is not
     // told the Core is busy.
     drop(busy);
     send(&events, Event::RunEnd(outcome));
 }
 
-async fn turn(inner: &Inner, text: String, events: &UnboundedSender<Event>) -> RunOutcome {
+/// The one provider request a run makes until tools arrive.
+async fn single_turn(inner: &Inner, text: String, events: &UnboundedSender<Event>) -> RunOutcome {
     let active = &inner.active;
     send(events, Event::RunStart);
     let user = Message::user(text);
@@ -96,25 +97,26 @@ impl Assembler {
     fn handle(&mut self, event: ProviderEvent, events: &UnboundedSender<Event>) {
         match event {
             ProviderEvent::TextDelta { text } => {
-                if let Some(AssistantBlock::Text { text: last }) = self.content.last_mut() {
-                    last.push_str(&text);
-                } else {
-                    self.content
-                        .push(AssistantBlock::Text { text: text.clone() });
-                }
+                self.push_block(AssistantBlock::Text { text: text.clone() });
                 send(events, Event::TextDelta { text });
             }
             ProviderEvent::ThinkingDelta { text } => {
-                if let Some(AssistantBlock::Thinking { text: last }) = self.content.last_mut() {
-                    last.push_str(&text);
-                } else {
-                    self.content
-                        .push(AssistantBlock::Thinking { text: text.clone() });
-                }
+                self.push_block(AssistantBlock::Thinking { text: text.clone() });
                 send(events, Event::ThinkingDelta { text });
             }
             ProviderEvent::Usage(usage) => self.usage = Some(usage),
             ProviderEvent::Done { stop_reason } => self.stop_reason = Some(stop_reason),
+        }
+    }
+
+    /// Appends `block`, merging it into the last block when they are the same kind.
+    fn push_block(&mut self, block: AssistantBlock) {
+        match (self.content.last_mut(), block) {
+            (Some(AssistantBlock::Text { text: last }), AssistantBlock::Text { text })
+            | (Some(AssistantBlock::Thinking { text: last }), AssistantBlock::Thinking { text }) => {
+                last.push_str(&text);
+            }
+            (_, block) => self.content.push(block),
         }
     }
 

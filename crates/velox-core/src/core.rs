@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::mpsc;
 use velox_sdk::{InitializeParams, Model, PROTOCOL_VERSION, Plugin, ProviderCx, ProviderError};
 
-use crate::config::Config;
+use crate::config::{Config, ModelRef, PluginEntry};
 use crate::error::{StartError, SubmitError};
 use crate::event::Events;
 use crate::run;
@@ -70,78 +70,76 @@ struct LoadedProvider {
     models: Result<Vec<Model>, ProviderError>,
 }
 
-impl Core {
-    /// Loads the configured plugins in config order and selects the active model.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StartError`] when no model is configured, a plugin is unknown or fails its
-    /// handshake, or the selected model is not offered by any loaded provider.
-    pub async fn start(config: Config, mut registry: Registry) -> Result<Self, StartError> {
-        let selected = config.model.ok_or(StartError::NoModel)?;
-        let mut warnings = Vec::new();
-        let mut providers: HashMap<String, LoadedProvider> = HashMap::new();
+/// A repeated id is a config error, so it is reported before any plugin runs.
+fn reject_repeated_ids(entries: &[PluginEntry]) -> Result<(), StartError> {
+    let mut seen = HashSet::new();
+    match entries.iter().find(|entry| !seen.insert(entry.id.as_str())) {
+        Some(entry) => Err(StartError::DuplicatePlugin {
+            id: entry.id.clone(),
+        }),
+        None => Ok(()),
+    }
+}
 
-        // A config error, so it is reported before any plugin runs.
-        let mut seen = HashSet::new();
-        for entry in config.plugins.iter().filter(|entry| entry.enabled) {
-            if !seen.insert(entry.id.as_str()) {
-                return Err(StartError::DuplicatePlugin {
-                    id: entry.id.clone(),
-                });
-            }
+/// The providers contributed by the plugins loaded so far, first in config order winning.
+#[derive(Default)]
+struct Providers {
+    by_id: HashMap<String, LoadedProvider>,
+    warnings: Vec<String>,
+}
+
+impl Providers {
+    /// Runs the handshake for `entry` and registers the providers it contributes.
+    async fn load(
+        &mut self,
+        entry: PluginEntry,
+        plugin: Arc<dyn Plugin>,
+    ) -> Result<(), StartError> {
+        let manifest = plugin
+            .initialize(InitializeParams {
+                protocol: PROTOCOL_VERSION.to_owned(),
+                config: entry.config,
+            })
+            .await
+            .map_err(|source| StartError::PluginLoad {
+                id: entry.id.clone(),
+                source,
+            })?;
+        if manifest.id != entry.id {
+            return Err(StartError::PluginIdMismatch {
+                entry: entry.id,
+                reported: manifest.id,
+            });
         }
-
-        for entry in config.plugins.into_iter().filter(|entry| entry.enabled) {
-            let plugin =
-                registry
-                    .plugins
-                    .remove(&entry.id)
-                    .ok_or_else(|| StartError::UnknownPlugin {
-                        id: entry.id.clone(),
-                    })?;
-            let manifest = plugin
-                .initialize(InitializeParams {
-                    protocol: PROTOCOL_VERSION.to_owned(),
-                    config: entry.config,
-                })
-                .await
-                .map_err(|source| StartError::PluginLoad {
-                    id: entry.id.clone(),
-                    source,
-                })?;
-            if manifest.id != entry.id {
-                return Err(StartError::PluginIdMismatch {
-                    entry: entry.id,
-                    reported: manifest.id,
-                });
+        for provider_id in manifest.providers {
+            if let Some(first) = self.by_id.get(&provider_id) {
+                self.warnings.push(format!(
+                    "plugin `{}`: provider `{provider_id}` dropped, plugin `{}` already contributes it",
+                    entry.id, first.owner
+                ));
+                continue;
             }
-            for provider_id in manifest.providers {
-                if let Some(first) = providers.get(&provider_id) {
-                    warnings.push(format!(
-                        "plugin `{}`: provider `{provider_id}` dropped, plugin `{}` already contributes it",
-                        entry.id, first.owner
-                    ));
-                    continue;
-                }
-                let models = plugin.models(&provider_id, &ProviderCx::default()).await;
-                if let Err(error) = &models {
-                    warnings.push(format!(
-                        "provider `{provider_id}`: could not list models: {error}"
-                    ));
-                }
-                providers.insert(
-                    provider_id,
-                    LoadedProvider {
-                        owner: entry.id.clone(),
-                        plugin: Arc::clone(&plugin),
-                        models,
-                    },
-                );
+            let models = plugin.models(&provider_id, &ProviderCx::default()).await;
+            if let Err(error) = &models {
+                self.warnings.push(format!(
+                    "provider `{provider_id}`: could not list models: {error}"
+                ));
             }
+            self.by_id.insert(
+                provider_id,
+                LoadedProvider {
+                    owner: entry.id.clone(),
+                    plugin: Arc::clone(&plugin),
+                    models,
+                },
+            );
         }
+        Ok(())
+    }
 
-        let Some(loaded) = providers.remove(&selected.provider) else {
+    /// The active model's provider and model, plus the warnings gathered while loading.
+    fn select(mut self, selected: ModelRef) -> Result<(Active, Vec<String>), StartError> {
+        let Some(loaded) = self.by_id.remove(&selected.provider) else {
             return Err(StartError::UnknownModel { model: selected });
         };
         let models = loaded.models.map_err(|source| StartError::ModelList {
@@ -156,6 +154,34 @@ impl Core {
             provider: selected.provider,
             model,
         };
+        Ok((active, self.warnings))
+    }
+}
+
+impl Core {
+    /// Loads the configured plugins in config order and selects the active model.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StartError`] when no model is configured, a plugin is unknown or fails its
+    /// handshake, or the selected model is not offered by any loaded provider.
+    pub async fn start(config: Config, mut registry: Registry) -> Result<Self, StartError> {
+        let selected = config.model.ok_or(StartError::NoModel)?;
+        let entries: Vec<PluginEntry> = config.plugins.into_iter().filter(|e| e.enabled).collect();
+        reject_repeated_ids(&entries)?;
+
+        let mut providers = Providers::default();
+        for entry in entries {
+            let plugin =
+                registry
+                    .plugins
+                    .remove(&entry.id)
+                    .ok_or_else(|| StartError::UnknownPlugin {
+                        id: entry.id.clone(),
+                    })?;
+            providers.load(entry, plugin).await?;
+        }
+        let (active, warnings) = providers.select(selected)?;
 
         Ok(Self {
             inner: Arc::new(Inner {
