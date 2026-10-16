@@ -1,6 +1,6 @@
 # AGENTS.md
 
-velox is a pi-inspired coding agent in Rust. It is in the **planning phase**: the plan lives in the GitHub issue labelled `wayfinder:map` (levlavryniuk/velox#1). Read the map before starting work.
+velox is a pi-inspired coding agent in Rust. It is in the **build phase**: the work is the ordered slices on the `build:map` issue (levlavryniuk/velox#27). Read it before starting work. Each slice links the decisions it builds on; the full decision record is the closed planning map (levlavryniuk/velox#1).
 
 ## Working agreement
 
