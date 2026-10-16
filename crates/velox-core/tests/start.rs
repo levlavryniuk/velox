@@ -34,7 +34,7 @@ async fn starts_with_the_configured_model() {
     )
     .await
     .unwrap();
-    assert_eq!(core.warnings(), [] as [String; 0]);
+    assert_eq!(core.warnings(), Vec::<String>::new());
 }
 
 #[tokio::test]

@@ -214,7 +214,7 @@ async fn no_prompt_is_a_usage_error() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(stdout(&output), "");
     assert!(stderr(&output).contains("no prompt"), "{}", stderr(&output));
-    assert!(env.bodies().await.is_empty());
+    assert_eq!(env.bodies().await, Vec::<Value>::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]
