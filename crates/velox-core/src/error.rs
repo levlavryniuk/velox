@@ -1,0 +1,69 @@
+//! Error types of the Core's public surface.
+
+use velox_sdk::{PluginError, ProviderError};
+
+use crate::config::{ConfigError, ModelRef};
+
+/// Why the Core could not start.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    /// The config file could not be loaded.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    /// The config names no model and none was given on the command line.
+    #[error("no model configured: set `model = \"provider/model\"` in the config or pass --model")]
+    NoModel,
+    /// The selected model is not offered by any loaded provider.
+    #[error("unknown model `{model}`: no loaded provider offers it")]
+    UnknownModel {
+        /// The model that was asked for.
+        model: ModelRef,
+    },
+    /// A `[[plugin]]` entry names a plugin velox does not have.
+    #[error("unknown plugin `{id}`: it is not a first-party plugin")]
+    UnknownPlugin {
+        /// The entry's id.
+        id: String,
+    },
+    /// Two enabled `[[plugin]]` entries share an id.
+    #[error("plugin `{id}` is listed more than once")]
+    DuplicatePlugin {
+        /// The repeated id.
+        id: String,
+    },
+    /// A plugin failed its handshake.
+    #[error("plugin `{id}` failed to load: {source}")]
+    PluginLoad {
+        /// The entry's id.
+        id: String,
+        /// What went wrong.
+        source: PluginError,
+    },
+    /// A plugin reported a different id than its config entry.
+    #[error("plugin entry `{entry}` loaded a plugin that calls itself `{reported}`")]
+    PluginIdMismatch {
+        /// The entry's id.
+        entry: String,
+        /// The id the plugin reported.
+        reported: String,
+    },
+}
+
+/// Why input was not accepted.
+#[derive(Debug, thiserror::Error)]
+pub enum SubmitError {
+    /// A run is already in progress; only one run exists at a time.
+    #[error("a run is already in progress")]
+    Busy,
+}
+
+/// Why a run ended in failure.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RunError {
+    /// The provider failed.
+    #[error("provider error: {0}")]
+    Provider(#[from] ProviderError),
+    /// The provider's stream ended without a `done` event.
+    #[error("provider ended the stream without finishing the response")]
+    IncompleteStream,
+}

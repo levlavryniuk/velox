@@ -1,0 +1,180 @@
+//! The driven fake provider.
+//!
+//! The test awaits [`FakeProviderHandle::next_request`], inspects the request, then pushes
+//! events one at a time. Not pushing is pausing mid-stream, and a cancelled call ends with
+//! `Cancelled`, which is what makes steering and abort tests deterministic.
+
+use std::future::Future;
+use std::sync::Arc;
+
+use tokio::sync::{Mutex, mpsc};
+use velox_sdk::{
+    EventSink, Modality, Model, Plugin, PluginBuilder, Provider, ProviderCx, ProviderError,
+    ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel,
+};
+
+/// The id the fake provider, its plugin and its single model share.
+const ID: &str = "fake";
+
+enum Step {
+    Event(ProviderEvent),
+    Finish,
+    Fail(ProviderError),
+}
+
+/// A provider driven by a test through its [`FakeProviderHandle`].
+pub struct FakeProvider {
+    pending: mpsc::UnboundedSender<PendingRequest>,
+    recorded: Arc<Mutex<Vec<Request>>>,
+}
+
+/// The test's side of a [`FakeProvider`].
+pub struct FakeProviderHandle {
+    pending: mpsc::UnboundedReceiver<PendingRequest>,
+    recorded: Arc<Mutex<Vec<Request>>>,
+}
+
+/// A request the provider received and is waiting on the test to answer.
+pub struct PendingRequest {
+    request: Request,
+    steps: mpsc::UnboundedSender<Step>,
+}
+
+/// A fake provider and the handle that drives it.
+#[must_use]
+pub fn fake_provider() -> (FakeProvider, FakeProviderHandle) {
+    let (pending_sender, pending_receiver) = mpsc::unbounded_channel();
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    (
+        FakeProvider {
+            pending: pending_sender,
+            recorded: Arc::clone(&recorded),
+        },
+        FakeProviderHandle {
+            pending: pending_receiver,
+            recorded,
+        },
+    )
+}
+
+/// A plugin `fake` contributing one fake provider `fake` with one model `fake-1`.
+#[must_use]
+pub fn fake_plugin() -> (Arc<dyn Plugin>, FakeProviderHandle) {
+    let (provider, handle) = fake_provider();
+    (PluginBuilder::new(ID).provider(provider).build(), handle)
+}
+
+impl FakeProviderHandle {
+    /// Waits for the next request. `None` once the provider is gone.
+    pub async fn next_request(&mut self) -> Option<PendingRequest> {
+        self.pending.recv().await
+    }
+
+    /// Every request the provider has received so far, in order.
+    pub async fn recorded(&self) -> Vec<Request> {
+        self.recorded.lock().await.clone()
+    }
+}
+
+impl PendingRequest {
+    /// The request the provider received.
+    #[must_use]
+    pub fn request(&self) -> &Request {
+        &self.request
+    }
+
+    /// Streams one event to the Core.
+    pub fn push(&self, event: ProviderEvent) {
+        self.send(Step::Event(event));
+    }
+
+    /// Streams a text delta.
+    pub fn text(&self, text: &str) {
+        self.push(ProviderEvent::TextDelta {
+            text: text.to_owned(),
+        });
+    }
+
+    /// Pushes `Done { Stop }` and ends the call successfully.
+    pub fn finish(&self) {
+        self.push(ProviderEvent::Done {
+            stop_reason: StopReason::Stop,
+        });
+        self.send(Step::Finish);
+    }
+
+    /// Ends the call without a `Done` event, as a provider that lost its stream might.
+    pub fn end_without_done(&self) {
+        self.send(Step::Finish);
+    }
+
+    /// Fails the call.
+    pub fn fail(&self, error: ProviderError) {
+        self.send(Step::Fail(error));
+    }
+
+    fn send(&self, step: Step) {
+        // The provider call may already be gone (cancelled); a test has nothing to do then.
+        self.steps.send(step).ok();
+    }
+}
+
+impl Provider for FakeProvider {
+    fn id(&self) -> &str {
+        ID
+    }
+
+    fn models(
+        &self,
+        _cx: &ProviderCx,
+    ) -> impl Future<Output = Result<Vec<Model>, ProviderError>> + Send {
+        std::future::ready(Ok(vec![Model {
+            id: "fake-1".to_owned(),
+            name: "Fake 1".to_owned(),
+            context_window: 100_000,
+            max_output: 8_192,
+            input: vec![Modality::Text],
+            thinking_levels: vec![ThinkingLevel::Off],
+        }]))
+    }
+
+    async fn stream(
+        &self,
+        request: Request,
+        cx: &ProviderCx,
+        sink: EventSink,
+    ) -> Result<(), ProviderError> {
+        self.recorded.lock().await.push(request.clone());
+        let (steps, mut script) = mpsc::unbounded_channel();
+        if self
+            .pending
+            .send(PendingRequest { request, steps })
+            .is_err()
+        {
+            return Err(ProviderError::new(
+                ProviderErrorKind::Other,
+                "the test dropped its provider handle",
+            ));
+        }
+        loop {
+            tokio::select! {
+                () = cx.cancel().cancelled() => {
+                    return Err(ProviderError::new(ProviderErrorKind::Cancelled, "cancelled"));
+                }
+                step = script.recv() => match step {
+                    Some(Step::Event(event)) => {
+                        sink.push(event);
+                    }
+                    Some(Step::Finish) => return Ok(()),
+                    Some(Step::Fail(error)) => return Err(error),
+                    None => {
+                        return Err(ProviderError::new(
+                            ProviderErrorKind::Other,
+                            "the test dropped the request without answering",
+                        ));
+                    }
+                },
+            }
+        }
+    }
+}

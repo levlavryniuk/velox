@@ -1,0 +1,95 @@
+//! The plugin's `[plugin.config]` section.
+
+use serde::Deserialize;
+use velox_sdk::{Modality, Model, PluginError, ThinkingLevel};
+
+const DEFAULT_CONTEXT_WINDOW: u32 = 128_000;
+const DEFAULT_MAX_OUTPUT: u32 = 16_384;
+
+/// The plugin's config: one entry per endpoint.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Config {
+    /// The providers to contribute, each an OpenAI-compatible endpoint.
+    providers: Vec<ProviderConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProviderConfig {
+    pub(crate) id: String,
+    pub(crate) base_url: String,
+    models: Vec<ModelConfig>,
+}
+
+/// A model is either a bare id or a table with details.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum ModelConfig {
+    Id(String),
+    Detailed(DetailedModel),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DetailedModel {
+    id: String,
+    name: Option<String>,
+    context_window: Option<u32>,
+    max_output: Option<u32>,
+}
+
+impl Config {
+    /// Validates the section and returns the providers it describes.
+    pub(crate) fn validated_providers(&self) -> Result<Vec<&ProviderConfig>, PluginError> {
+        for provider in &self.providers {
+            if provider.id.is_empty() || provider.id.contains('/') {
+                return Err(PluginError::new(format!(
+                    "provider id `{}` must be non-empty and contain no `/`",
+                    provider.id
+                )));
+            }
+            if reqwest::Url::parse(&provider.base_url).is_err() {
+                return Err(PluginError::new(format!(
+                    "provider `{}`: invalid base_url `{}`",
+                    provider.id, provider.base_url
+                )));
+            }
+            if provider.models.is_empty() {
+                return Err(PluginError::new(format!(
+                    "provider `{}` lists no models",
+                    provider.id
+                )));
+            }
+        }
+        Ok(self.providers.iter().collect())
+    }
+}
+
+impl ProviderConfig {
+    pub(crate) fn models(&self) -> Vec<Model> {
+        self.models.iter().map(ModelConfig::to_model).collect()
+    }
+}
+
+impl ModelConfig {
+    fn to_model(&self) -> Model {
+        let (id, name, context_window, max_output) = match self {
+            Self::Id(id) => (id, None, None, None),
+            Self::Detailed(model) => (
+                &model.id,
+                model.name.as_ref(),
+                model.context_window,
+                model.max_output,
+            ),
+        };
+        Model {
+            id: id.clone(),
+            name: name.unwrap_or(id).clone(),
+            context_window: context_window.unwrap_or(DEFAULT_CONTEXT_WINDOW),
+            max_output: max_output.unwrap_or(DEFAULT_MAX_OUTPUT),
+            input: vec![Modality::Text],
+            thinking_levels: Vec::<ThinkingLevel>::new(),
+        }
+    }
+}
