@@ -1,9 +1,10 @@
 //! Models and thinking levels.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// A selectable LLM offered by a provider.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Model {
     /// The id the provider knows the model by; the Core addresses it as `provider_id/model_id`.
     pub id: String,
@@ -20,7 +21,7 @@ pub struct Model {
 }
 
 /// A kind of input a model accepts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Modality {
     /// Text.
@@ -30,7 +31,7 @@ pub enum Modality {
 }
 
 /// How much reasoning effort the user asks of a model.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingLevel {
     /// No reasoning.

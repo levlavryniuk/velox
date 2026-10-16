@@ -2,12 +2,10 @@
 
 #![cfg(test)]
 
-use std::future::Future;
-
-use serde::Deserialize;
 use velox_core::{Config, Core, Registry, StartError};
-use velox_sdk::PluginBuilder;
-use velox_test_fakes::{fake_plugin, fake_provider};
+use velox_test_fakes::{
+    fake_plugin, fake_plugin_named, plugin_requiring_config, plugin_with_unreachable_catalog,
+};
 
 const MODEL: &str = "model = \"fake/fake-1\"\n";
 
@@ -93,15 +91,7 @@ async fn a_plugin_reporting_another_id_is_an_error() {
 
 #[tokio::test]
 async fn an_invalid_plugin_config_fails_that_plugins_load() {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Strict {
-        #[serde(rename = "needed")]
-        _needed: String,
-    }
-    let plugin = PluginBuilder::<Strict>::with_config("strict")
-        .provider(fake_provider().0)
-        .build();
+    let plugin = plugin_requiring_config("strict");
     let source = format!("{MODEL}[[plugin]]\nid = \"strict\"\n[plugin.config]\nextra = 1\n");
     let error = start(&source, Registry::new().with("strict", plugin))
         .await
@@ -116,9 +106,7 @@ async fn an_invalid_plugin_config_fails_that_plugins_load() {
 
 #[tokio::test]
 async fn a_later_plugin_contributing_the_same_provider_is_dropped_with_a_warning() {
-    let rival = PluginBuilder::new("rival")
-        .provider(fake_provider().0)
-        .build();
+    let rival = fake_plugin_named("rival").0;
     let registry = fake_registry().with("rival", rival);
     let source = format!("{MODEL}[[plugin]]\nid = \"fake\"\n[[plugin]]\nid = \"rival\"\n");
     let core = start(&source, registry).await.unwrap();
@@ -130,31 +118,7 @@ async fn a_later_plugin_contributing_the_same_provider_is_dropped_with_a_warning
 
 #[tokio::test]
 async fn a_selected_provider_that_cannot_list_models_fails_the_start_with_that_error() {
-    struct Broken;
-    impl velox_sdk::Provider for Broken {
-        fn id(&self) -> &'static str {
-            "fake"
-        }
-        fn models(
-            &self,
-            _cx: &velox_sdk::ProviderCx,
-        ) -> impl Future<Output = Result<Vec<velox_sdk::Model>, velox_sdk::ProviderError>> + Send
-        {
-            std::future::ready(Err(velox_sdk::ProviderError::new(
-                velox_sdk::ProviderErrorKind::Network,
-                "catalog unreachable",
-            )))
-        }
-        fn stream(
-            &self,
-            _request: velox_sdk::Request,
-            _cx: &velox_sdk::ProviderCx,
-            _sink: velox_sdk::EventSink,
-        ) -> impl Future<Output = Result<(), velox_sdk::ProviderError>> + Send {
-            std::future::ready(Ok(()))
-        }
-    }
-    let plugin = PluginBuilder::new("broken").provider(Broken).build();
+    let plugin = plugin_with_unreachable_catalog("broken");
     let source = format!("{MODEL}[[plugin]]\nid = \"broken\"\n");
 
     let error = start(&source, Registry::new().with("broken", plugin))

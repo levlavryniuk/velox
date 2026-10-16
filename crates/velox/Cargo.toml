@@ -11,7 +11,7 @@ clap = { version = "4", features = ["derive"] }
 tokio = { version = "1.53.3", features = ["rt"] }
 velox-core = { version = "0.1.0", path = "../velox-core" }
 velox-plugin-openai-compat = { version = "0.1.0", path = "../../plugins/velox-plugin-openai-compat" }
-velox-sdk = { version = "0.1.0", path = "../velox-sdk" }
+velox-protocol = { version = "0.1.0", path = "../velox-protocol" }
 
 [dev-dependencies]
 assert_cmd = "2"

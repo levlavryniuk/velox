@@ -1,0 +1,46 @@
+//! The `initialize` handshake.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// The protocol version spoken across the seam. A major-version mismatch will refuse a plugin
+/// once the subprocess adapter exists; in-process plugins always match.
+pub const PROTOCOL_VERSION: &str = "1.0";
+
+/// What the Core sends in the handshake.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct InitializeParams {
+    /// The protocol version the Core speaks.
+    pub protocol: String,
+    /// The plugin's `[plugin.config]` section as JSON; an empty object when absent.
+    pub config: serde_json::Value,
+}
+
+/// What a plugin reports in the handshake.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Manifest {
+    /// The plugin id; must equal the id of its config entry.
+    pub id: String,
+    /// The protocol version the plugin speaks.
+    pub protocol: String,
+    /// Ids of the providers it contributes.
+    pub providers: Vec<String>,
+}
+
+/// The handshake failed; most often an invalid config section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, thiserror::Error)]
+#[error("{message}")]
+pub struct PluginError {
+    /// Human-readable detail.
+    pub message: String,
+}
+
+impl PluginError {
+    /// An error with the given message.
+    #[must_use]
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}

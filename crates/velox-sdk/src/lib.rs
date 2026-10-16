@@ -1,26 +1,21 @@
 //! The velox plugin SDK.
 //!
-//! Plugins are written against the typed traits here ([`Provider`]) and registered on a
+//! Plugins are written against the typed [`Provider`] trait and registered on a
 //! [`PluginBuilder`], which erases them into the object-safe wire [`Plugin`] trait. That trait
 //! is the plugin seam: the Core only ever talks to a `dyn Plugin`.
 //!
-//! Every data type that crosses the seam is owned and serializable, so a subprocess adapter can
-//! carry it over JSON-RPC without the plugin noticing. The call plumbing ([`ProviderCx`] for
-//! cancellation, [`EventSink`] for streamed events) is not data; an adapter turns it into
-//! messages. No tokio type appears in any signature.
+//! The data types that cross the seam are `velox-protocol`'s and the call plumbing is
+//! `velox-plugin`'s; both are re-exported here so a plugin depends on this crate alone.
 #![deny(missing_docs)]
 
 mod builder;
-mod message;
-mod model;
-mod plugin;
 mod provider;
 
 pub use builder::PluginBuilder;
-pub use message::{AssistantBlock, AssistantMessage, Message, Origin, StopReason, Usage};
-pub use model::{Modality, Model, ThinkingLevel};
-pub use plugin::{BoxFuture, InitializeParams, Manifest, PROTOCOL_VERSION, Plugin, PluginError};
-pub use provider::{
-    Cancel, EventSink, EventStream, Provider, ProviderCx, ProviderError, ProviderErrorKind,
-    ProviderEvent, Request,
+pub use provider::Provider;
+pub use velox_plugin::{BoxFuture, Cancel, EventSink, EventStream, Plugin, ProviderCx};
+pub use velox_protocol::{
+    AssistantBlock, AssistantMessage, InitializeParams, Manifest, Message, Modality, Model, Origin,
+    PROTOCOL_VERSION, PluginError, ProviderError, ProviderErrorKind, ProviderEvent, Request,
+    StopReason, ThinkingLevel, Usage,
 };

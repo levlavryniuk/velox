@@ -3,7 +3,11 @@
 #![deny(missing_docs)]
 
 mod harness;
+mod plugins;
 mod provider;
 
 pub use harness::{Harness, collect};
-pub use provider::{FakeProvider, FakeProviderHandle, PendingRequest, fake_plugin, fake_provider};
+pub use plugins::{plugin_requiring_config, plugin_with_unreachable_catalog};
+pub use provider::{
+    FakeProvider, FakeProviderHandle, PendingRequest, fake_plugin, fake_plugin_named, fake_provider,
+};

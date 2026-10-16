@@ -1,9 +1,10 @@
 //! Provider-neutral conversation messages.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// One message of the conversation, as sent to and received from providers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "role", rename_all = "snake_case")]
 pub enum Message {
     /// Text the user typed.
@@ -24,7 +25,7 @@ impl Message {
 }
 
 /// A complete assistant message, assembled by the Core from provider events.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AssistantMessage {
     /// The content blocks, in the order the model produced them.
     pub content: Vec<AssistantBlock>,
@@ -51,7 +52,7 @@ impl AssistantMessage {
 }
 
 /// One block of an assistant message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AssistantBlock {
     /// Answer text.
@@ -67,7 +68,7 @@ pub enum AssistantBlock {
 }
 
 /// The provider and model an assistant message came from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Origin {
     /// Provider id.
     pub provider: String,
@@ -76,7 +77,7 @@ pub struct Origin {
 }
 
 /// Why a model stopped producing output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
     /// The model finished its answer.
@@ -88,7 +89,7 @@ pub enum StopReason {
 }
 
 /// Raw token counts for one request.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Usage {
     /// Input tokens.
     pub input: u64,

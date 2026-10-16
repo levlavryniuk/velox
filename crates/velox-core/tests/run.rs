@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use velox_core::{Event, RunError, RunOutcome, SubmitError};
-use velox_sdk::{
+use velox_protocol::{
     AssistantBlock, Message, ProviderError, ProviderErrorKind, ProviderEvent, StopReason,
     ThinkingLevel, Usage,
 };

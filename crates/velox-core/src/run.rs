@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use tokio::sync::mpsc::UnboundedSender;
-use velox_sdk::{
-    AssistantBlock, AssistantMessage, EventSink, Message, Origin, ProviderCx, ProviderEvent,
-    Request, StopReason, ThinkingLevel, Usage,
+use velox_plugin::{EventSink, ProviderCx};
+use velox_protocol::{
+    AssistantBlock, AssistantMessage, Message, Origin, ProviderEvent, Request, StopReason,
+    ThinkingLevel, Usage,
 };
 
 use crate::core::{BusyGuard, Inner};

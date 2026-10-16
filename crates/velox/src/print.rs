@@ -4,7 +4,7 @@ use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
 
 use velox_core::{Config, Core, Event, RunOutcome, StartError, resolve_config_path};
-use velox_sdk::Message;
+use velox_protocol::Message;
 
 use crate::cli::Cli;
 use crate::plugins::first_party;

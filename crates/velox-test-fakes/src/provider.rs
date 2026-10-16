@@ -60,8 +60,17 @@ pub fn fake_provider() -> (FakeProvider, FakeProviderHandle) {
 /// A plugin `fake` contributing one fake provider `fake` with one model `fake-1`.
 #[must_use]
 pub fn fake_plugin() -> (Arc<dyn Plugin>, FakeProviderHandle) {
+    fake_plugin_named(ID)
+}
+
+/// Like [`fake_plugin`], but the plugin reports `plugin_id`; the provider is still `fake`.
+#[must_use]
+pub fn fake_plugin_named(plugin_id: &str) -> (Arc<dyn Plugin>, FakeProviderHandle) {
     let (provider, handle) = fake_provider();
-    (PluginBuilder::new(ID).provider(provider).build(), handle)
+    (
+        PluginBuilder::new(plugin_id).provider(provider).build(),
+        handle,
+    )
 }
 
 impl FakeProviderHandle {

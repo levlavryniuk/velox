@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::mpsc;
-use velox_sdk::{InitializeParams, Model, PROTOCOL_VERSION, Plugin, ProviderCx, ProviderError};
+use velox_plugin::{Plugin, ProviderCx};
+use velox_protocol::{InitializeParams, Model, PROTOCOL_VERSION, ProviderError};
 
 use crate::config::{Config, ModelRef, PluginEntry};
 use crate::error::{StartError, SubmitError};

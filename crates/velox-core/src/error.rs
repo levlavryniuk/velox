@@ -1,6 +1,6 @@
 //! Error types of the Core's public surface.
 
-use velox_sdk::{PluginError, ProviderError};
+use velox_protocol::{PluginError, ProviderError};
 
 use crate::config::{ConfigError, ModelRef};
 

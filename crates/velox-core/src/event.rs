@@ -1,7 +1,7 @@
 //! The events a Front-end receives from a run.
 
 use tokio::sync::mpsc;
-use velox_sdk::Message;
+use velox_protocol::Message;
 
 use crate::error::RunError;
 

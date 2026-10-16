@@ -5,9 +5,13 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use serde::de::DeserializeOwned;
 
-use crate::model::Model;
-use crate::plugin::{BoxFuture, InitializeParams, Manifest, PROTOCOL_VERSION, Plugin, PluginError};
-use crate::provider::{EventSink, Provider, ProviderCx, ProviderError, ProviderErrorKind, Request};
+use velox_plugin::{BoxFuture, EventSink, Plugin, ProviderCx};
+use velox_protocol::{
+    InitializeParams, Manifest, Model, PROTOCOL_VERSION, PluginError, ProviderError,
+    ProviderErrorKind, Request,
+};
+
+use crate::provider::Provider;
 
 type Providers = Vec<Arc<dyn DynProvider>>;
 type ProviderSource<C> = Box<dyn Fn(&C) -> Result<Providers, PluginError> + Send + Sync>;
