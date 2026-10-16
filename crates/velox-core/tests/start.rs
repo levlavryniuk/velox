@@ -2,6 +2,8 @@
 
 #![cfg(test)]
 
+use std::future::Future;
+
 use serde::Deserialize;
 use velox_core::{Config, Core, Registry, StartError};
 use velox_sdk::PluginBuilder;
@@ -94,8 +96,8 @@ async fn an_invalid_plugin_config_fails_that_plugins_load() {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Strict {
-        #[expect(dead_code, reason = "only parsed to prove the section is validated")]
-        needed: String,
+        #[serde(rename = "needed")]
+        _needed: String,
     }
     let plugin = PluginBuilder::<Strict>::with_config("strict")
         .provider(fake_provider().0)
@@ -123,5 +125,45 @@ async fn a_later_plugin_contributing_the_same_provider_is_dropped_with_a_warning
     assert_eq!(
         core.warnings(),
         ["plugin `rival`: provider `fake` dropped, plugin `fake` already contributes it"]
+    );
+}
+
+#[tokio::test]
+async fn a_selected_provider_that_cannot_list_models_fails_the_start_with_that_error() {
+    struct Broken;
+    impl velox_sdk::Provider for Broken {
+        fn id(&self) -> &'static str {
+            "fake"
+        }
+        fn models(
+            &self,
+            _cx: &velox_sdk::ProviderCx,
+        ) -> impl Future<Output = Result<Vec<velox_sdk::Model>, velox_sdk::ProviderError>> + Send
+        {
+            std::future::ready(Err(velox_sdk::ProviderError::new(
+                velox_sdk::ProviderErrorKind::Network,
+                "catalog unreachable",
+            )))
+        }
+        fn stream(
+            &self,
+            _request: velox_sdk::Request,
+            _cx: &velox_sdk::ProviderCx,
+            _sink: velox_sdk::EventSink,
+        ) -> impl Future<Output = Result<(), velox_sdk::ProviderError>> + Send {
+            std::future::ready(Ok(()))
+        }
+    }
+    let plugin = PluginBuilder::new("broken").provider(Broken).build();
+    let source = format!("{MODEL}[[plugin]]\nid = \"broken\"\n");
+
+    let error = start(&source, Registry::new().with("broken", plugin))
+        .await
+        .err()
+        .unwrap();
+
+    assert_eq!(
+        error.to_string(),
+        "provider `fake` could not list its models: catalog unreachable"
     );
 }

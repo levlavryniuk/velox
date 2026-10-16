@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::mpsc;
-use velox_sdk::{InitializeParams, Model, PROTOCOL_VERSION, Plugin, ProviderCx};
+use velox_sdk::{InitializeParams, Model, PROTOCOL_VERSION, Plugin, ProviderCx, ProviderError};
 
 use crate::config::Config;
 use crate::error::{StartError, SubmitError};
@@ -67,7 +67,7 @@ impl Drop for BusyGuard {
 struct LoadedProvider {
     owner: String,
     plugin: Arc<dyn Plugin>,
-    models: Vec<Model>,
+    models: Result<Vec<Model>, ProviderError>,
 }
 
 impl Core {
@@ -81,12 +81,18 @@ impl Core {
         let selected = config.model.ok_or(StartError::NoModel)?;
         let mut warnings = Vec::new();
         let mut providers: HashMap<String, LoadedProvider> = HashMap::new();
+
+        // A config error, so it is reported before any plugin runs.
         let mut seen = HashSet::new();
+        for entry in config.plugins.iter().filter(|entry| entry.enabled) {
+            if !seen.insert(entry.id.as_str()) {
+                return Err(StartError::DuplicatePlugin {
+                    id: entry.id.clone(),
+                });
+            }
+        }
 
         for entry in config.plugins.into_iter().filter(|entry| entry.enabled) {
-            if !seen.insert(entry.id.clone()) {
-                return Err(StartError::DuplicatePlugin { id: entry.id });
-            }
             let plugin =
                 registry
                     .plugins
@@ -118,15 +124,12 @@ impl Core {
                     ));
                     continue;
                 }
-                let models = match plugin.models(&provider_id, &ProviderCx::default()).await {
-                    Ok(models) => models,
-                    Err(error) => {
-                        warnings.push(format!(
-                            "provider `{provider_id}`: could not list models: {error}"
-                        ));
-                        Vec::new()
-                    }
-                };
+                let models = plugin.models(&provider_id, &ProviderCx::default()).await;
+                if let Err(error) = &models {
+                    warnings.push(format!(
+                        "provider `{provider_id}`: could not list models: {error}"
+                    ));
+                }
                 providers.insert(
                     provider_id,
                     LoadedProvider {
@@ -138,20 +141,21 @@ impl Core {
             }
         }
 
-        let active = providers
-            .remove(&selected.provider)
-            .and_then(|loaded| {
-                let model = loaded
-                    .models
-                    .into_iter()
-                    .find(|model| model.id == selected.model)?;
-                Some(Active {
-                    plugin: loaded.plugin,
-                    provider: selected.provider.clone(),
-                    model,
-                })
-            })
-            .ok_or(StartError::UnknownModel { model: selected })?;
+        let Some(loaded) = providers.remove(&selected.provider) else {
+            return Err(StartError::UnknownModel { model: selected });
+        };
+        let models = loaded.models.map_err(|source| StartError::ModelList {
+            provider: selected.provider.clone(),
+            source,
+        })?;
+        let Some(model) = models.into_iter().find(|model| model.id == selected.model) else {
+            return Err(StartError::UnknownModel { model: selected });
+        };
+        let active = Active {
+            plugin: loaded.plugin,
+            provider: selected.provider,
+            model,
+        };
 
         Ok(Self {
             inner: Arc::new(Inner {

@@ -7,8 +7,8 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use velox_sdk::{
-    AssistantBlock, EventSink, Message, Model, Provider, ProviderCx, ProviderError,
-    ProviderErrorKind, ProviderEvent, Request, StopReason, Usage,
+    EventSink, Message, Model, Provider, ProviderCx, ProviderError, ProviderErrorKind,
+    ProviderEvent, Request, StopReason, Usage,
 };
 
 use crate::config::ProviderConfig;
@@ -118,15 +118,7 @@ fn body(request: &Request) -> Value {
         messages.push(match message {
             Message::User { text } => json!({ "role": "user", "content": text }),
             Message::Assistant(assistant) => {
-                let text: String = assistant
-                    .content
-                    .iter()
-                    .filter_map(|block| match block {
-                        AssistantBlock::Text { text } => Some(text.as_str()),
-                        AssistantBlock::Thinking { .. } => None,
-                    })
-                    .collect();
-                json!({ "role": "assistant", "content": text })
+                json!({ "role": "assistant", "content": assistant.text() })
             }
         });
     }

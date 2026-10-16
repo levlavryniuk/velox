@@ -351,3 +351,24 @@ async fn a_plugin_velox_does_not_have_exits_one() {
         stderr(&output)
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_listed_twice_is_a_config_error() {
+    let env = Env::answering().await;
+    std::fs::write(
+        env.config_path(),
+        "model = \"local/llama3.2\"\n[[plugin]]\nid = \"openai-compat\"\n[[plugin]]\nid = \"openai-compat\"\n",
+    )
+    .unwrap();
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("listed more than once"),
+        "{}",
+        stderr(&output)
+    );
+}

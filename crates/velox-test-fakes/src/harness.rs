@@ -1,7 +1,5 @@
 //! The test Front-end: drives a real Core against the fake provider.
 
-use std::path::Path;
-
 use tempfile::TempDir;
 use velox_core::{Config, Core, Event, Events, Registry, SubmitError};
 
@@ -16,7 +14,8 @@ id = "fake"
 
 /// A Core wired to the fake provider, with its config in a tempdir.
 pub struct Harness {
-    dir: TempDir,
+    /// Keeps the tempdir holding the config alive.
+    _dir: TempDir,
     /// Drives the fake provider.
     pub provider: FakeProviderHandle,
     core: Core,
@@ -42,16 +41,10 @@ impl Harness {
             .await
             .expect("start core");
         Self {
-            dir,
+            _dir: dir,
             provider,
             core,
         }
-    }
-
-    /// The tempdir holding this harness's config.
-    #[must_use]
-    pub fn dir(&self) -> &Path {
-        self.dir.path()
     }
 
     /// Submits input to the Core.

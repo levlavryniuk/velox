@@ -25,6 +25,14 @@ pub enum StartError {
         /// The entry's id.
         id: String,
     },
+    /// The selected model's provider could not list its models.
+    #[error("provider `{provider}` could not list its models: {source}")]
+    ModelList {
+        /// The provider id.
+        provider: String,
+        /// What went wrong.
+        source: ProviderError,
+    },
     /// Two enabled `[[plugin]]` entries share an id.
     #[error("plugin `{id}` is listed more than once")]
     DuplicatePlugin {

@@ -4,8 +4,10 @@
 //! [`PluginBuilder`], which erases them into the object-safe wire [`Plugin`] trait. That trait
 //! is the plugin seam: the Core only ever talks to a `dyn Plugin`.
 //!
-//! Every type that crosses the seam is owned and serializable, so a subprocess adapter can carry
-//! it over JSON-RPC without the plugin noticing. No tokio type appears in any signature.
+//! Every data type that crosses the seam is owned and serializable, so a subprocess adapter can
+//! carry it over JSON-RPC without the plugin noticing. The call plumbing ([`ProviderCx`] for
+//! cancellation, [`EventSink`] for streamed events) is not data; an adapter turns it into
+//! messages. No tokio type appears in any signature.
 #![deny(missing_docs)]
 
 mod builder;

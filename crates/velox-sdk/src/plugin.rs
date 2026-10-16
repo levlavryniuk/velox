@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::model::Model;
 use crate::provider::{EventSink, ProviderCx, ProviderError, Request};
 
-/// The protocol version spoken across the seam. A major-version mismatch refuses the plugin.
+/// The protocol version spoken across the seam. A major-version mismatch will refuse a plugin
+/// once the subprocess adapter exists; in-process plugins always match.
 pub const PROTOCOL_VERSION: &str = "1.0";
 
 /// A boxed, sendable future: what the object-safe [`Plugin`] methods return.

@@ -1,5 +1,7 @@
 //! A run through the Front-end seam: submit, provider request, events, final message.
 
+#![cfg(test)]
+
 use velox_core::{Event, RunError, RunOutcome, SubmitError};
 use velox_sdk::{
     AssistantBlock, Message, ProviderError, ProviderErrorKind, ProviderEvent, StopReason,

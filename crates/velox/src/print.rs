@@ -99,8 +99,11 @@ fn read_prompt(argument: Option<String>) -> std::io::Result<Option<String>> {
 
 fn start_exit_code(error: &StartError) -> u8 {
     match error {
-        StartError::Config(_) | StartError::NoModel | StartError::UnknownModel { .. } => EXIT_USAGE,
-        StartError::DuplicatePlugin { .. }
+        StartError::Config(_)
+        | StartError::NoModel
+        | StartError::UnknownModel { .. }
+        | StartError::DuplicatePlugin { .. } => EXIT_USAGE,
+        StartError::ModelList { .. }
         | StartError::UnknownPlugin { .. }
         | StartError::PluginLoad { .. }
         | StartError::PluginIdMismatch { .. } => EXIT_FAILURE,
