@@ -19,6 +19,13 @@ velox is a pi-inspired coding agent in Rust. It is in the **build phase**: the w
 - Suppress a lint only with `#[expect(lint, reason = "...")]` on the smallest item or statement. Never at module or crate level, and never `#[allow]`.
 - Dead code fails the build. `#[expect(dead_code)]` is only for compiler false positives (e.g. `cfg`-specific code).
 
+### Craft
+
+- Write the best code you have ever written. Code is craft: name things so they explain themselves, keep functions small and single-purpose, and make the shape of the code match the shape of the problem.
+- Fix a code smell the moment you introduce it (duplication, mysterious names, long functions, speculative generality, data clumps, feature envy). Don't leave it for a follow-up and don't wait for review to point it out.
+- Leave the code base tidier than you found it. Fix small mess you pass on the way (a stale comment, an unclear name, a dead branch) in the same change, as long as it stays within the PR's reviewable size.
+- Before committing, reread your own diff as a reviewer would and ask what you would flag.
+
 ## Domain docs
 
 - `CONTEXT.md` is the domain glossary. Use its terms exactly, and don't use the synonyms it lists under `_Avoid_`. Skills that say `GLOSSARY.md` mean this file.
