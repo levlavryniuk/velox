@@ -34,6 +34,10 @@ _Avoid_: battery, optional plugin, add-on
 A plugin that isn't bundled with velox: installed separately through velox's plugin commands and trusted by the user who installs it.
 _Avoid_: external plugin, user plugin
 
+**Linked plugin**:
+A third-party plugin that velox runs from where its source lives rather than from an installed copy, so edits take effect on the next reload. Built from a local path or run as a command; how an agent extends velox.
+_Avoid_: dev plugin, local plugin
+
 **Provider**:
 A plugin contribution that connects velox to an LLM service: its models, streaming, and auth. A plugin can contribute several.
 _Avoid_: backend, model adapter
