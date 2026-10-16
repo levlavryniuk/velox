@@ -34,7 +34,7 @@ async fn starts_with_the_configured_model() {
     )
     .await
     .unwrap();
-    assert!(core.warnings().is_empty());
+    assert_eq!(core.warnings(), [] as [String; 0]);
 }
 
 #[tokio::test]
