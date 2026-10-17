@@ -72,7 +72,7 @@ fn apply(original: &str, edits: &[Replacement]) -> Result<String, String> {
         .iter()
         .zip(spans.iter().skip(1))
         .find(|((earlier, _), (later, _))| earlier.end > later.start);
-    if let Some(((_, _), (later, _))) = overlapping {
+    if let Some((_, (later, _))) = overlapping {
         return Err(format!(
             "edits overlap around byte {}; merge them into one",
             later.start

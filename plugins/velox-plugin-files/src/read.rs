@@ -40,20 +40,20 @@ impl Tool for Read {
             .map_err(|error| io_error("read", path, &error))?;
         let text = String::from_utf8(bytes)
             .map_err(|_| ToolError::new(format!("{} is not a UTF-8 text file", path.display())))?;
-        let window = Window::of(&text, args.offset, args.limit)?;
-        Ok(ToolOutput::text(window.render()).with_details(json!({
+        let slice = LineSlice::of(&text, args.offset, args.limit)?;
+        Ok(ToolOutput::text(slice.render()).with_details(json!({
             "path": args.path,
-            "start_line": window.start,
-            "end_line": window.end,
-            "total_lines": window.total,
-            "truncated": window.end < window.total,
+            "start_line": slice.start,
+            "end_line": slice.end,
+            "total_lines": slice.total,
+            "truncated": slice.end < slice.total,
         })))
     }
 }
 
 /// The part of a file one call returns.
 #[derive(Debug, PartialEq, Eq)]
-struct Window {
+struct LineSlice {
     text: String,
     /// First line returned, counting from 1.
     start: usize,
@@ -62,7 +62,7 @@ struct Window {
     total: usize,
 }
 
-impl Window {
+impl LineSlice {
     /// The lines of `text` from `offset` (1-based), at most `limit` of them and within the
     /// size caps. A line over the byte cap on its own is cut at a character boundary.
     fn of(text: &str, offset: Option<usize>, limit: Option<usize>) -> Result<Self, ToolError> {
@@ -73,7 +73,7 @@ impl Window {
                 "offset {start} is past the end of the file ({total} lines)"
             )));
         }
-        let wanted = limit.unwrap_or(MAX_LINES).min(MAX_LINES);
+        let wanted = limit.unwrap_or(MAX_LINES).clamp(1, MAX_LINES);
         let mut shown = String::new();
         let mut end = start - 1;
         for line in text.lines().skip(start - 1).take(wanted) {
@@ -118,7 +118,7 @@ impl Window {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_BYTES, MAX_LINES, Window};
+    use super::{LineSlice, MAX_BYTES, MAX_LINES};
 
     fn numbered(count: usize) -> String {
         (1..=count)
@@ -129,46 +129,52 @@ mod tests {
 
     #[test]
     fn a_small_file_is_returned_whole() {
-        let window = Window::of("a\nb\n", None, None).unwrap();
-        assert_eq!(window.text, "a\nb\n");
-        assert_eq!((window.start, window.end, window.total), (1, 2, 2));
-        assert_eq!(window.render(), "a\nb\n");
+        let slice = LineSlice::of("a\nb\n", None, None).unwrap();
+        assert_eq!(slice.text, "a\nb\n");
+        assert_eq!((slice.start, slice.end, slice.total), (1, 2, 2));
+        assert_eq!(slice.render(), "a\nb\n");
     }
 
     #[test]
     fn offset_and_limit_select_lines() {
-        let window = Window::of(&numbered(10), Some(3), Some(2)).unwrap();
-        assert_eq!(window.text, "line 3\nline 4\n");
-        assert_eq!((window.start, window.end), (3, 4));
-        assert!(window.render().ends_with("Use offset=5 to continue.]"));
+        let slice = LineSlice::of(&numbered(10), Some(3), Some(2)).unwrap();
+        assert_eq!(slice.text, "line 3\nline 4\n");
+        assert_eq!((slice.start, slice.end), (3, 4));
+        assert!(slice.render().ends_with("Use offset=5 to continue.]"));
     }
 
     #[test]
     fn output_is_capped_at_the_line_limit_and_says_how_to_continue() {
-        let window = Window::of(&numbered(MAX_LINES + 5), None, None).unwrap();
-        assert_eq!(window.end, MAX_LINES);
-        assert!(window.render().contains("Use offset=2001 to continue."));
+        let slice = LineSlice::of(&numbered(MAX_LINES + 5), None, None).unwrap();
+        assert_eq!(slice.end, MAX_LINES);
+        assert!(slice.render().contains("Use offset=2001 to continue."));
     }
 
     #[test]
     fn output_is_capped_at_the_byte_limit_on_a_line_boundary() {
         let text = "x".repeat(1000) + "\n";
-        let window = Window::of(&text.repeat(100), None, None).unwrap();
-        assert!(window.text.len() <= MAX_BYTES);
-        assert!(window.text.ends_with("x\n"));
-        assert!(window.end < 100);
+        let slice = LineSlice::of(&text.repeat(100), None, None).unwrap();
+        assert!(slice.text.len() <= MAX_BYTES);
+        assert!(slice.text.ends_with("x\n"));
+        assert!(slice.end < 100);
     }
 
     #[test]
     fn a_single_huge_line_is_cut_on_a_character_boundary() {
-        let window = Window::of(&"é".repeat(MAX_BYTES), None, None).unwrap();
-        assert!(window.text.len() <= MAX_BYTES + 1);
-        assert_eq!(window.end, 1);
+        let slice = LineSlice::of(&"é".repeat(MAX_BYTES), None, None).unwrap();
+        assert!(slice.text.len() <= MAX_BYTES + 1);
+        assert_eq!(slice.end, 1);
+    }
+
+    #[test]
+    fn a_limit_of_zero_still_returns_a_line() {
+        let slice = LineSlice::of("a\nb\n", None, Some(0)).unwrap();
+        assert_eq!(slice.text, "a\n");
     }
 
     #[test]
     fn an_offset_past_the_end_is_an_error() {
-        let error = Window::of("a\nb\n", Some(3), None).unwrap_err();
+        let error = LineSlice::of("a\nb\n", Some(3), None).unwrap_err();
         assert_eq!(
             error.message(),
             "offset 3 is past the end of the file (2 lines)"
@@ -177,8 +183,8 @@ mod tests {
 
     #[test]
     fn an_empty_file_reads_as_empty() {
-        let window = Window::of("", None, None).unwrap();
-        assert_eq!(window.text, "");
-        assert_eq!(window.render(), "");
+        let slice = LineSlice::of("", None, None).unwrap();
+        assert_eq!(slice.text, "");
+        assert_eq!(slice.render(), "");
     }
 }

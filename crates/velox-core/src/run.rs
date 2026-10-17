@@ -20,46 +20,45 @@ pub(crate) async fn run(
     events: UnboundedSender<Event>,
     busy: BusyGuard,
 ) {
-    let outcome = conversation(&inner, text, &events).await;
+    let outcome = run_turns(&inner, text, &events).await;
     // Free the Core before announcing the end, so a Front-end that submits on `RunEnd` is not
     // told the Core is busy.
     drop(busy);
     send(&events, Event::RunEnd(outcome));
 }
 
-/// The messages of the run so far; every message appended is announced as an event.
-struct Transcript<'a> {
+/// The messages the next request sends to the model.
+struct Context {
     messages: Vec<Message>,
-    events: &'a UnboundedSender<Event>,
 }
 
-impl Transcript<'_> {
-    fn push(&mut self, message: Message) {
-        send(self.events, Event::MessageEnd(message.clone()));
+impl Context {
+    /// Appends `message` and announces it to the Front-end.
+    fn push(&mut self, message: Message, events: &UnboundedSender<Event>) {
+        send(events, Event::MessageEnd(message.clone()));
         self.messages.push(message);
     }
 }
 
 /// Takes turns until the model answers without calling a tool.
-async fn conversation(inner: &Inner, text: String, events: &UnboundedSender<Event>) -> RunOutcome {
+async fn run_turns(inner: &Inner, text: String, events: &UnboundedSender<Event>) -> RunOutcome {
     send(events, Event::RunStart);
-    let mut transcript = Transcript {
+    let mut context = Context {
         messages: Vec::new(),
-        events,
     };
-    transcript.push(Message::user(text));
+    context.push(Message::user(text), events);
     loop {
-        let answer = match request_answer(inner, &transcript).await {
+        let answer = match request_answer(inner, &context, events).await {
             Ok(answer) => answer,
             Err(error) => return RunOutcome::Failed(error),
         };
         let calls: Vec<ToolCall> = answer.tool_calls().cloned().collect();
-        transcript.push(Message::Assistant(answer));
+        context.push(Message::Assistant(answer), events);
         if calls.is_empty() {
             return RunOutcome::Completed;
         }
         for result in tool_exec::execute(&inner.tools, calls, events).await {
-            transcript.push(result);
+            context.push(result, events);
         }
     }
 }
@@ -67,13 +66,14 @@ async fn conversation(inner: &Inner, text: String, events: &UnboundedSender<Even
 /// One provider request, streamed and assembled into an assistant message.
 async fn request_answer(
     inner: &Inner,
-    transcript: &Transcript<'_>,
+    context: &Context,
+    events: &UnboundedSender<Event>,
 ) -> Result<AssistantMessage, RunError> {
     let active = &inner.active;
     let request = Request {
         model: active.model.id.clone(),
         system: String::new(),
-        messages: transcript.messages.clone(),
+        messages: context.messages.clone(),
         tools: inner.tools.decls(),
         thinking: ThinkingLevel::Off,
         max_output: None,
@@ -90,12 +90,12 @@ async fn request_answer(
     let result = loop {
         tokio::select! {
             biased;
-            Some(event) = stream.recv() => assembler.handle(event, transcript.events),
+            Some(event) = stream.recv() => assembler.handle(event, events),
             result = &mut call => break result,
         }
     };
     while let Some(event) = stream.try_recv() {
-        assembler.handle(event, transcript.events);
+        assembler.handle(event, events);
     }
     result?;
     assembler.finish().ok_or(RunError::IncompleteStream)

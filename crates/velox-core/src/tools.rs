@@ -6,6 +6,8 @@ use jsonschema::Validator;
 use velox_plugin::Plugin;
 use velox_protocol::{ExecutionMode, PluginError, ToolDecl};
 
+use crate::core::collision_warning;
+
 /// A tool and what the Core needs to call it.
 pub(crate) struct RegisteredTool {
     pub(crate) plugin: Arc<dyn Plugin>,
@@ -69,10 +71,7 @@ impl ToolRegistry {
             .iter()
             .find(|(_, tool)| tool.decl.name == decl.name)
         {
-            return Ok(Some(format!(
-                "plugin `{owner}`: tool `{}` dropped, plugin `{first}` already contributes it",
-                decl.name
-            )));
+            return Ok(Some(collision_warning(owner, "tool", &decl.name, first)));
         }
         let arguments = jsonschema::validator_for(&decl.parameters).map_err(|error| {
             PluginError::new(format!(
