@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc};
 use velox_plugin::{Plugin, ProviderCx};
 use velox_protocol::{
     Hook, InitializeParams, Model, PROTOCOL_VERSION, ProviderError, ToolDeclaration,
@@ -15,6 +15,7 @@ use crate::error::{StartError, SubmitError};
 use crate::event::Events;
 use crate::prompt::{Environment, PromptHook, PromptPipeline};
 use crate::run;
+use crate::session::Session;
 use crate::tools::ToolRegistry;
 
 /// The first-party plugins a binary was built with, by id.
@@ -52,6 +53,7 @@ pub(crate) struct Inner {
     pub(crate) active: Active,
     pub(crate) tools: ToolRegistry,
     pub(crate) prompt: PromptPipeline,
+    pub(crate) session: Mutex<Session>,
     busy: AtomicBool,
 }
 
@@ -60,6 +62,15 @@ pub(crate) struct Active {
     pub(crate) plugin: Arc<dyn Plugin>,
     pub(crate) provider: String,
     pub(crate) model: Model,
+}
+
+impl Active {
+    pub(crate) fn model_ref(&self) -> ModelRef {
+        ModelRef {
+            provider: self.provider.clone(),
+            model: self.model.id.clone(),
+        }
+    }
 }
 
 /// Marks a run as in progress until dropped.
@@ -210,7 +221,8 @@ impl Contributions {
 }
 
 impl Core {
-    /// Loads the configured plugins in config order and selects the active model.
+    /// Loads the configured plugins in config order and selects the active model. The run's
+    /// messages are appended to `session`.
     ///
     /// # Errors
     ///
@@ -220,6 +232,7 @@ impl Core {
         config: Config,
         mut registry: Registry,
         environment: Environment,
+        session: Session,
     ) -> Result<Self, StartError> {
         let selected = config.model.ok_or(StartError::NoModel)?;
         let entries: Vec<PluginEntry> = config.plugins.into_iter().filter(|e| e.enabled).collect();
@@ -237,12 +250,16 @@ impl Core {
             contributions.load(entry, plugin).await?;
         }
         let active = contributions.select(selected)?;
+        contributions
+            .warnings
+            .extend(session.warnings().iter().cloned());
 
         Ok(Self {
             inner: Arc::new(Inner {
                 active,
                 tools: contributions.tools,
                 prompt: PromptPipeline::new(environment, contributions.prompt_hooks),
+                session: Mutex::new(session),
                 busy: AtomicBool::new(false),
             }),
             warnings: contributions.warnings,

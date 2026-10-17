@@ -11,6 +11,10 @@ use serde::Deserialize;
 pub struct Config {
     /// The default active model.
     pub model: Option<ModelRef>,
+    /// Where velox keeps its data, sessions included; see [`Config::sessions_dir`].
+    pub data_dir: Option<PathBuf>,
+    /// Where sessions are stored; overrides the `sessions` folder of the data directory.
+    pub sessions_dir: Option<PathBuf>,
     /// The plugin entries, in file order. File order is config order.
     pub plugins: Vec<PluginEntry>,
 }
@@ -109,6 +113,8 @@ pub enum ConfigError {
 #[serde(deny_unknown_fields)]
 struct RawConfig {
     model: Option<ModelRef>,
+    data_dir: Option<PathBuf>,
+    sessions_dir: Option<PathBuf>,
     #[serde(default)]
     plugin: Vec<RawPlugin>,
 }
@@ -181,8 +187,65 @@ impl Config {
             .collect::<Result<_, ConfigError>>()?;
         Ok(Self {
             model: raw.model,
+            data_dir: raw.data_dir,
+            sessions_dir: raw.sessions_dir,
             plugins,
         })
+    }
+
+    /// Where sessions live: `sessions_dir` from the file, else `sessions` inside the data
+    /// directory. The data directory is `VELOX_DATA_DIR`, then `data_dir` from the file, then
+    /// the platform default (`$XDG_DATA_HOME/velox`, `~/.local/share/velox`, or
+    /// `~/Library/Application Support/velox` on macOS).
+    ///
+    /// Returns `None` only when nothing is configured and there is no home directory.
+    #[must_use]
+    pub fn sessions_dir(&self, host: &HostDirs) -> Option<PathBuf> {
+        self.sessions_dir.clone().or_else(|| {
+            let data_dir = host
+                .velox_data_dir
+                .clone()
+                .or_else(|| self.data_dir.clone())
+                .or_else(|| host.default_data_dir())?;
+            Some(data_dir.join("sessions"))
+        })
+    }
+}
+
+/// The directories the host environment points at, which locate velox's data.
+#[derive(Debug, Clone, Default)]
+pub struct HostDirs {
+    /// `VELOX_DATA_DIR`.
+    pub velox_data_dir: Option<PathBuf>,
+    /// `XDG_DATA_HOME`.
+    pub xdg_data_home: Option<PathBuf>,
+    /// The user's home directory.
+    pub home: Option<PathBuf>,
+}
+
+impl HostDirs {
+    /// What the process's environment says.
+    #[must_use]
+    pub fn from_process() -> Self {
+        let path_var = |name| std::env::var_os(name).map(PathBuf::from);
+        Self {
+            velox_data_dir: path_var("VELOX_DATA_DIR"),
+            xdg_data_home: path_var("XDG_DATA_HOME"),
+            home: std::env::home_dir(),
+        }
+    }
+
+    fn default_data_dir(&self) -> Option<PathBuf> {
+        if cfg!(target_os = "macos") {
+            let home = self.home.as_ref()?;
+            return Some(home.join("Library/Application Support/velox"));
+        }
+        let data_home = match (&self.xdg_data_home, &self.home) {
+            (Some(xdg), _) if xdg.is_absolute() => xdg.clone(),
+            (_, Some(home)) => home.join(".local/share"),
+            (_, None) => return None,
+        };
+        Some(data_home.join("velox"))
     }
 }
 

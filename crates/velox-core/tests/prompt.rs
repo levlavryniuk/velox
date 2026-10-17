@@ -4,7 +4,7 @@
 
 use std::fmt::Write;
 
-use velox_core::{Config, Core, Event, Registry};
+use velox_core::{Config, Core, Event, Registry, Session};
 use velox_test_fakes::{
     FakeProviderHandle, collect, counting_prompt_plugin, describe, environment,
     failing_prompt_plugin, fake_plugin, prompt_plugin, tools_plugin,
@@ -26,7 +26,8 @@ async fn start(plugins: &[(&str, bool)], registry: Registry) -> (Core, FakeProvi
     let (fake, provider) = fake_plugin();
     let mut all = vec![("fake", true)];
     all.extend_from_slice(plugins);
-    let core = Core::start(config(&all), registry.with("fake", fake), environment())
+    let registry = registry.with("fake", fake);
+    let core = Core::start(config(&all), registry, environment(), Session::ephemeral())
         .await
         .unwrap();
     (core, provider)

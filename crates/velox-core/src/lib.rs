@@ -11,11 +11,13 @@ mod error;
 mod event;
 mod prompt;
 mod run;
+mod session;
 mod tool_exec;
 mod tools;
 
-pub use config::{Config, ConfigError, ModelRef, PluginEntry, resolve_config_path};
+pub use config::{Config, ConfigError, HostDirs, ModelRef, PluginEntry, resolve_config_path};
 pub use core::{Core, Registry};
 pub use error::{RunError, StartError, SubmitError};
 pub use event::{Event, Events, RunOutcome};
 pub use prompt::Environment;
+pub use session::{Session, SessionError, SessionInfo, SessionStore};

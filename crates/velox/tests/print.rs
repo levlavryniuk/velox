@@ -189,7 +189,8 @@ async fn the_config_path_comes_from_the_flag_then_the_env_then_home() {
     command
         .args(["-p", "hi"])
         .env_clear()
-        .env("VELOX_CONFIG", env.config_path());
+        .env("VELOX_CONFIG", env.config_path())
+        .env("VELOX_DATA_DIR", env.dir.path().join("data"));
     let output = tokio::task::spawn_blocking(move || command.output().unwrap())
         .await
         .unwrap();
@@ -201,7 +202,8 @@ async fn the_config_path_comes_from_the_flag_then_the_env_then_home() {
         .args(["-p", "hi", "--config"])
         .arg(env.config_path())
         .env_clear()
-        .env("VELOX_CONFIG", &broken);
+        .env("VELOX_CONFIG", &broken)
+        .env("VELOX_DATA_DIR", env.dir.path().join("data"));
     let output = tokio::task::spawn_blocking(move || command.output().unwrap())
         .await
         .unwrap();
@@ -512,5 +514,270 @@ async fn the_system_prompt_lists_the_enabled_plugins_and_bash_runs() {
             "tool_call_id": "call_1",
             "content": "from bash\n\nCommand exited with code 4",
         })
+    );
+}
+
+impl Env {
+    fn sessions_dir(&self) -> PathBuf {
+        self.dir.path().join("data/sessions")
+    }
+
+    /// Every session file written so far.
+    fn session_files(&self) -> Vec<PathBuf> {
+        let Ok(cwd_dirs) = std::fs::read_dir(self.sessions_dir()) else {
+            return Vec::new();
+        };
+        cwd_dirs
+            .flat_map(|dir| std::fs::read_dir(dir.unwrap().path()).unwrap())
+            .map(|file| file.unwrap().path())
+            .collect()
+    }
+
+    /// `role: content` for each non-system message of the `index`th request.
+    async fn conversation(&self, index: usize) -> Vec<String> {
+        self.bodies().await[index]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(|message| {
+                format!(
+                    "{}: {}",
+                    message["role"].as_str().unwrap(),
+                    message["content"].as_str().unwrap()
+                )
+            })
+            .collect()
+    }
+}
+
+/// The id in a session file's name, `<time>_<id>.jsonl`.
+fn session_id(file: &std::path::Path) -> String {
+    let name = file.file_stem().unwrap().to_str().unwrap();
+    name.split_once('_').unwrap().1.to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn continue_sends_the_earlier_run_along_with_the_new_prompt() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+
+    env.velox(&["-p", "first", "--config", &config], "").await;
+    let output = env
+        .velox(&["-p", "-c", "second", "--config", &config], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        env.conversation(1).await,
+        ["user: first", "assistant: Hello", "user: second"]
+    );
+    assert_eq!(env.session_files().len(), 1, "continuing reuses the file");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_continue_every_run_is_its_own_session() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+
+    env.velox(&["-p", "first", "--config", &config], "").await;
+    env.velox(&["-p", "second", "--config", &config], "").await;
+
+    assert_eq!(env.conversation(1).await, ["user: second"]);
+    assert_eq!(env.session_files().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn continue_in_a_directory_without_sessions_starts_one() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(&["-p", "-c", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(env.session_files().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_continues_the_one_with_that_id() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+    env.velox(&["-p", "first", "--config", &config], "").await;
+    let id = session_id(&env.session_files()[0]);
+    env.velox(&["-p", "unrelated", "--config", &config], "")
+        .await;
+
+    let output = env
+        .velox(&["-p", "--session", &id, "again", "--config", &config], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        env.conversation(2).await,
+        ["user: first", "assistant: Hello", "user: again"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_session_writes_nothing_and_continue_does_not_see_it() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+
+    let output = env
+        .velox(&["-p", "--no-session", "secret", "--config", &config], "")
+        .await;
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(!env.sessions_dir().exists());
+
+    env.velox(&["-p", "-c", "next", "--config", &config], "")
+        .await;
+    assert_eq!(env.conversation(1).await, ["user: next"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resumed_session_uses_its_model_unless_the_flag_says_otherwise() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+    env.velox(
+        &["-p", "a", "--model", "local/other", "--config", &config],
+        "",
+    )
+    .await;
+
+    env.velox(&["-p", "-c", "b", "--config", &config], "").await;
+    env.velox(
+        &[
+            "-p",
+            "-c",
+            "c",
+            "--model",
+            "local/llama3.2",
+            "--config",
+            &config,
+        ],
+        "",
+    )
+    .await;
+
+    let models: Vec<_> = env
+        .bodies()
+        .await
+        .iter()
+        .map(|body| body["model"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(models, ["other", "other", "llama3.2"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_another_process_has_open_is_refused_before_any_request() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+    env.velox(&["-p", "first", "--config", &config], "").await;
+    let file = std::fs::File::options()
+        .append(true)
+        .open(&env.session_files()[0])
+        .unwrap();
+    file.lock().unwrap();
+
+    let output = env
+        .velox(&["-p", "-c", "second", "--config", &config], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains("another velox process"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(env.bodies().await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unknown_session_id_is_a_usage_error() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(
+            &[
+                "-p",
+                "--session",
+                "nope",
+                "hi",
+                "--config",
+                &config_arg(&env),
+            ],
+            "",
+        )
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("no session `nope`"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_session_flags_exclude_each_other() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(
+            &[
+                "-p",
+                "-c",
+                "--no-session",
+                "hi",
+                "--config",
+                &config_arg(&env),
+            ],
+            "",
+        )
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("cannot be used with"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_half_written_last_line_is_dropped_with_a_warning_and_the_run_goes_on() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+    env.velox(&["-p", "first", "--config", &config], "").await;
+    let file = env.session_files().remove(0);
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.push_str("{\"type\":\"mess");
+    std::fs::write(&file, text).unwrap();
+
+    let output = env
+        .velox(&["-p", "-c", "second", "--config", &config], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("was cut short"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(
+        env.conversation(1).await,
+        ["user: first", "assistant: Hello", "user: second"]
     );
 }

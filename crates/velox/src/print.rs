@@ -1,13 +1,18 @@
 //! Print mode: one prompt in, the final answer on stdout, exit code for the outcome.
 
 use std::io::{IsTerminal, Read, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use velox_core::{Config, Core, Environment, Event, RunOutcome, StartError, resolve_config_path};
+use velox_core::{
+    Config, Core, Environment, Event, ModelRef, RunOutcome, Session, StartError,
+    resolve_config_path,
+};
 use velox_protocol::{Message, ToolCall};
 
 use crate::cli::Cli;
 use crate::plugins::first_party;
+use crate::session;
 
 /// The run or a plugin failed.
 pub(crate) const EXIT_FAILURE: u8 = 1;
@@ -34,22 +39,9 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         Err(error) => return fail(&format!("could not read stdin: {error}"), EXIT_USAGE),
     };
     let verbose = cli.verbose;
-    let config = match load_config(cli) {
-        Ok(config) => config,
-        Err(message) => return fail(&message, EXIT_USAGE),
-    };
-    let environment = match Environment::detect() {
-        Ok(environment) => environment,
-        Err(error) => {
-            return fail(
-                &format!("could not read the working directory: {error}"),
-                EXIT_FAILURE,
-            );
-        }
-    };
-    let core = match Core::start(config, first_party(), environment).await {
+    let core = match start_core(cli).await {
         Ok(core) => core,
-        Err(error) => return fail(&error.to_string(), start_exit_code(&error)),
+        Err((message, code)) => return fail(&message, code),
     };
     for warning in core.warnings() {
         warn(&format!("warning: {warning}"));
@@ -64,19 +56,44 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
     }
 }
 
-/// The config named by `--config`, `VELOX_CONFIG` or the home default, with `--model` applied.
-fn load_config(cli: Cli) -> Result<Config, String> {
+/// Starts a Core from the config, the chosen session and the flags; on failure, the message and
+/// exit code to report.
+async fn start_core(cli: Cli) -> Result<Core, (String, u8)> {
+    let choice = cli.session.choice();
+    let model_flag = cli.model;
+    let mut config = load_config(cli.config).map_err(|message| (message, EXIT_USAGE))?;
+    let environment = Environment::detect().map_err(|error| {
+        (
+            format!("could not read the working directory: {error}"),
+            EXIT_FAILURE,
+        )
+    })?;
+    let session = session::open(choice, &config, &environment.cwd)
+        .map_err(|message| (message, EXIT_USAGE))?;
+    config.model = chosen_model(model_flag, &session, config.model);
+    Core::start(config, first_party(), environment, session)
+        .await
+        .map_err(|error| (error.to_string(), start_exit_code(&error)))
+}
+
+/// The model for this run: `--model`, else the one the resumed session used, else the config's.
+fn chosen_model(
+    flag: Option<ModelRef>,
+    session: &Session,
+    configured: Option<ModelRef>,
+) -> Option<ModelRef> {
+    flag.or_else(|| session.model().cloned()).or(configured)
+}
+
+/// The config named by `--config`, `VELOX_CONFIG` or the home default.
+fn load_config(flag: Option<PathBuf>) -> Result<Config, String> {
     let path = resolve_config_path(
-        cli.config,
+        flag,
         std::env::var_os("VELOX_CONFIG").map(Into::into),
         std::env::home_dir(),
     )
     .ok_or("no config file: set HOME, VELOX_CONFIG or --config")?;
-    let mut config = Config::load(&path).map_err(|error| error.to_string())?;
-    if cli.model.is_some() {
-        config.model = cli.model;
-    }
-    Ok(config)
+    Config::load(&path).map_err(|error| error.to_string())
 }
 
 /// Runs `prompt` to the end and returns the final assistant text, or the failure message.
