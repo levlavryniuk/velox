@@ -90,11 +90,18 @@ async fn a_command_killed_by_a_signal_says_which() {
 }
 
 #[tokio::test]
-async fn the_command_runs_in_the_working_directory_with_stdin_closed() {
-    let result = bash("pwd; cat").await;
+async fn the_command_runs_in_the_working_directory() {
+    let result = bash("pwd").await;
 
     let cwd = std::env::current_dir().unwrap();
     assert_eq!(result.text(), cwd.to_str().unwrap());
+}
+
+#[tokio::test]
+async fn stdin_is_closed() {
+    let result = bash("[ /dev/stdin -ef /dev/null ] && echo null").await;
+
+    assert_eq!(result.text(), "null");
 }
 
 #[tokio::test]

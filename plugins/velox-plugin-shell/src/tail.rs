@@ -13,7 +13,8 @@ pub(crate) struct Tail {
     cut: bool,
 }
 
-/// What a [`Tail`] boils down to for the model.
+/// What a [`Tail`] boils down to for the model: the last [`MAX_LINES`] lines of the last
+/// [`MAX_BYTES`] bytes of output.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Shown {
     pub(crate) text: String,

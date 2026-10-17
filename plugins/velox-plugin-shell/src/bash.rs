@@ -15,6 +15,9 @@ use velox_sdk::{Cancel, ExecutionMode, Tool, ToolCx, ToolError, ToolOutput};
 
 use crate::tail::{Limit, MAX_BYTES, MAX_LINES, Shown, Tail};
 
+/// The most bytes read after the command exited: the capacity of a pipe on Linux.
+const DRAIN_LIMIT: usize = 64 * 1024;
+
 pub(crate) struct Bash;
 
 #[derive(Deserialize, JsonSchema)]
@@ -95,16 +98,28 @@ impl Running {
                 status = self.child.wait() => break End::Exited(status),
                 read = self.output.read_buf(&mut chunk), if open => {
                     open = matches!(read, Ok(n) if n > 0);
-                    tail.push(&chunk);
-                    chunk.clear();
+                    flush(&mut chunk, &mut tail);
                 }
             }
         };
-        while matches!(self.output.try_read_buf(&mut chunk), Ok(n) if n > 0) {
-            tail.push(&chunk);
-            chunk.clear();
-        }
+        self.drain_into(&mut tail);
         (tail, end)
+    }
+
+    /// Takes what the command wrote that has not been read yet.
+    ///
+    /// Bounded by [`DRAIN_LIMIT`]: a background process that keeps writing must not keep the
+    /// call from returning.
+    fn drain_into(&mut self, tail: &mut Tail) {
+        let mut chunk = Vec::with_capacity(8 * 1024);
+        let mut drained = 0;
+        while drained < DRAIN_LIMIT {
+            match self.output.try_read_buf(&mut chunk) {
+                Ok(read) if read > 0 => drained += read,
+                Ok(_) | Err(_) => break,
+            }
+            flush(&mut chunk, tail);
+        }
     }
 
     /// Kills the command's whole process group and reaps the command.
@@ -123,6 +138,12 @@ impl Running {
     }
 }
 
+/// Moves `chunk` into `tail`.
+fn flush(chunk: &mut Vec<u8>, tail: &mut Tail) {
+    tail.push(chunk);
+    chunk.clear();
+}
+
 fn describe_exit(status: ExitStatus) -> String {
     use std::os::unix::process::ExitStatusExt;
     match (status.code(), status.signal()) {
@@ -133,30 +154,28 @@ fn describe_exit(status: ExitStatus) -> String {
 }
 
 fn success(shown: &Shown) -> ToolOutput {
-    ToolOutput::text(with_notice(shown, "(no output)"))
+    let text = printed(shown).unwrap_or_else(|| "(no output)".to_owned());
+    ToolOutput::text(text)
         .with_details(json!({ "exit_code": 0, "truncated": shown.cut_by.is_some() }))
 }
 
-/// A failed call: what the command printed, then why it failed.
+/// A failed call: what the command printed, if anything, then why it failed.
 fn failure(shown: &Shown, reason: &str) -> ToolError {
-    let printed = with_notice(shown, "");
-    if printed.is_empty() {
-        ToolError::new(reason)
-    } else {
-        ToolError::new(format!("{printed}\n\n{reason}"))
+    match printed(shown) {
+        Some(printed) => ToolError::new(format!("{printed}\n\n{reason}")),
+        None => ToolError::new(reason),
     }
 }
 
-/// The shown text, led by a notice when a limit cut it; `when_empty` stands in for no output.
-fn with_notice(shown: &Shown, when_empty: &str) -> String {
+/// What the command printed, led by a notice when a limit cut it; `None` when it printed nothing.
+fn printed(shown: &Shown) -> Option<String> {
+    if shown.text.is_empty() {
+        return None;
+    }
     let notice = match shown.cut_by {
         Some(Limit::Lines) => format!("[Showing the last {MAX_LINES} lines of the output]\n"),
         Some(Limit::Bytes) => format!("[Showing the last {} KB of the output]\n", MAX_BYTES / 1024),
         None => String::new(),
     };
-    if shown.text.is_empty() {
-        when_empty.to_owned()
-    } else {
-        format!("{notice}{}", shown.text)
-    }
+    Some(format!("{notice}{}", shown.text))
 }
