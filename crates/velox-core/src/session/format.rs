@@ -53,6 +53,16 @@ pub(super) enum Entry {
     ModelChange { provider: String, model: String },
 }
 
+impl Entry {
+    /// The message this entry holds, if it is a message.
+    pub(super) fn message(&self) -> Option<&Message> {
+        match self {
+            Self::Message { message } => Some(message),
+            Self::ModelChange { .. } => None,
+        }
+    }
+}
+
 /// One line of a file, ready to be written.
 pub(super) fn encode(record: &impl Serialize) -> Result<Vec<u8>, serde_json::Error> {
     let mut line = serde_json::to_vec(record)?;
@@ -119,7 +129,7 @@ fn corrupt(path: &Path, line: usize, message: &impl ToString) -> SessionError {
 
 /// Reads the header, refusing files written by a newer velox before looking at anything else in
 /// them, because their shape is unknown.
-pub(super) fn parse_header(path: &Path, text: &[u8]) -> Result<Header, SessionError> {
+fn parse_header(path: &Path, text: &[u8]) -> Result<Header, SessionError> {
     let not_a_session = || SessionError::NotASession {
         path: path.to_owned(),
     };
@@ -139,10 +149,20 @@ pub(super) fn parse_header(path: &Path, text: &[u8]) -> Result<Header, SessionEr
     }
 }
 
+/// The working directory a session file's first line names, read leniently: unlike
+/// [`parse`], this also works on files from a newer velox, so they can still be found.
+pub(super) fn peek_cwd(first_line: &[u8]) -> Option<PathBuf> {
+    let value: serde_json::Value = serde_json::from_slice(first_line).ok()?;
+    if value.get("type")?.as_str()? != "session" {
+        return None;
+    }
+    value.get("cwd")?.as_str().map(PathBuf::from)
+}
+
 /// Parses a whole session file.
 pub(super) fn parse(path: &Path, bytes: &[u8]) -> Result<Loaded, SessionError> {
-    let mut lines = lines(bytes);
-    let first = lines.next().ok_or_else(|| SessionError::NotASession {
+    let mut raw_lines = lines(bytes);
+    let first = raw_lines.next().ok_or_else(|| SessionError::NotASession {
         path: path.to_owned(),
     })?;
     let mut loaded = Loaded {
@@ -151,9 +171,10 @@ pub(super) fn parse(path: &Path, bytes: &[u8]) -> Result<Loaded, SessionError> {
         tail: tail_of(&first),
         intact_len: first.end,
     };
-    for line in lines {
+    for line in raw_lines {
         match serde_json::from_slice::<serde_json::Value>(line.text) {
-            Err(_) if line.is_last => {
+            // A cut-short write never reaches its newline, so a terminated line is not torn.
+            Err(_) if line.is_last && !line.terminated => {
                 loaded.tail = Tail::Torn { line: line.number };
                 break;
             }

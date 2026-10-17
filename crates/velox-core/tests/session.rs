@@ -159,22 +159,30 @@ fn arb_turn() -> impl Strategy<Value = Vec<Message>> {
 proptest! {
     #[test]
     fn what_is_written_reloads_equal(
-        turns in prop::collection::vec(arb_turn(), 0..8),
-        models in prop::collection::vec("[a-z0-9-]{1,8}", 1..4),
+        turns in prop::collection::vec((arb_turn(), prop::option::of("[a-z0-9-]{1,8}")), 0..8),
     ) {
         let dir = TempDir::new().unwrap();
-        let written: Vec<Message> = turns.into_iter().flatten().collect();
         let mut session = store(&dir).create(&cwd());
-        for name in &models {
-            session.record_model(&model(name)).unwrap();
+        let mut written = Vec::new();
+        let mut last_model = None;
+        for (turn, switched_to) in turns {
+            if let Some(name) = switched_to {
+                session.record_model(&model(&name)).unwrap();
+                last_model = Some(model(&name));
+            }
+            append_all(&mut session, &turn);
+            written.extend(turn);
         }
-        append_all(&mut session, &written);
         drop(session);
 
-        let reloaded = store(&dir).open_latest(&cwd()).unwrap().unwrap();
+        let Some(reloaded) = store(&dir).open_latest(&cwd()).unwrap() else {
+            // Nothing was written, so there is no file.
+            prop_assert!(written.is_empty() && last_model.is_none());
+            return Ok(());
+        };
 
         prop_assert_eq!(reloaded.messages(), written.as_slice());
-        prop_assert_eq!(reloaded.model(), Some(&model(models.last().unwrap())));
+        prop_assert_eq!(reloaded.model(), last_model.as_ref());
         prop_assert!(reloaded.warnings().is_empty());
     }
 
@@ -231,6 +239,25 @@ fn a_complete_last_line_without_its_newline_is_kept() {
 }
 
 #[test]
+fn a_bad_last_line_that_reached_its_newline_is_corruption_not_a_torn_write() {
+    let dir = TempDir::new().unwrap();
+    let mut session = store(&dir).create(&cwd());
+    append_all(&mut session, &[Message::user("one")]);
+    drop(session);
+    let path = session_file(&dir);
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str("{not json\n");
+    std::fs::write(&path, text).unwrap();
+
+    let error = store(&dir).open_latest(&cwd()).err().unwrap();
+
+    assert!(
+        matches!(error, SessionError::Corrupt { line: 3, .. }),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_bad_line_before_the_last_is_corruption() {
     let dir = TempDir::new().unwrap();
     let mut session = store(&dir).create(&cwd());
@@ -280,6 +307,25 @@ fn a_session_from_a_newer_velox_is_refused_with_a_clear_message() {
         "{error}"
     );
     assert!(error.to_string().contains("update velox"), "{error}");
+}
+
+#[test]
+fn continuing_refuses_a_newer_session_instead_of_resuming_an_older_one() {
+    let dir = TempDir::new().unwrap();
+    session_with(&store(&dir), &cwd(), &["old"]);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write_header(
+        &dir,
+        r#"{"type":"session","version":99,"id":"abc","timestamp":"2026-10-17T00:00:00Z","cwd":"/work/project"}"#,
+    );
+
+    let error = store(&dir).open_latest(&cwd()).err().unwrap();
+
+    assert!(matches!(error, SessionError::TooNew { .. }), "{error}");
+    assert!(
+        store(&dir).list_sessions(&cwd()).unwrap().len() == 1,
+        "listing shows only what this velox can read"
+    );
 }
 
 #[test]

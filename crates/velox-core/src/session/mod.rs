@@ -88,40 +88,36 @@ impl SessionError {
 pub struct Session {
     messages: Vec<Message>,
     model: Option<ModelRef>,
-    backing: Backing,
+    /// Where the session is stored; `None` for an ephemeral session.
+    location: Option<Location>,
+    /// The locked file; `None` until the first write creates it.
+    file: Option<File>,
     warnings: Vec<String>,
 }
 
-enum Backing {
-    /// Nothing is written, ever.
-    Ephemeral,
-    /// A new session whose file is created when the first entry is written.
-    Unwritten(Header, PathBuf),
-    Open(OpenFile),
-}
-
-struct OpenFile {
-    file: File,
+struct Location {
+    header: Header,
     path: PathBuf,
-    id: String,
 }
 
 impl Session {
     /// A session that is never written to disk.
     #[must_use]
     pub fn ephemeral() -> Self {
-        Self::with(Backing::Ephemeral)
+        Self::new(None, None)
     }
 
+    /// A session stored at `location`, whose file is created when the first entry is written.
     fn unwritten(header: Header, path: PathBuf) -> Self {
-        Self::with(Backing::Unwritten(header, path))
+        Self::new(Some(Location { header, path }), None)
     }
 
-    fn with(backing: Backing) -> Self {
+    fn new(location: Option<Location>, file: Option<File>) -> Self {
         Self {
             messages: Vec::new(),
             model: None,
-            backing,
+            location,
+            file,
             warnings: Vec::new(),
         }
     }
@@ -134,69 +130,45 @@ impl Session {
             .append(true)
             .open(path)
             .map_err(SessionError::io(path))?;
-        match file.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => {
-                return Err(SessionError::Locked {
-                    path: path.to_owned(),
-                });
-            }
-            Err(TryLockError::Error(source)) => {
-                return Err(SessionError::Io {
-                    path: path.to_owned(),
-                    source,
-                });
-            }
-        }
+        lock(&file, path)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)
             .map_err(SessionError::io(path))?;
         let loaded = format::parse(path, &bytes)?;
         let warning = repair_tail(&file, &loaded).map_err(SessionError::io(path))?;
-        let id = loaded.header.id.clone();
-        let mut session = Self::from_entries(loaded.entries);
+
+        let location = Location {
+            header: loaded.header,
+            path: path.to_owned(),
+        };
+        let mut session = Self::new(Some(location), Some(file));
+        session.restore(loaded.entries);
         session
             .warnings
             .extend(warning.map(|text| format!("{}: {text}", path.display())));
-        session.backing = Backing::Open(OpenFile {
-            file,
-            path: path.to_owned(),
-            id,
-        });
         Ok(session)
     }
 
-    fn from_entries(entries: Vec<Entry>) -> Self {
+    /// Replays the entries read from a file.
+    fn restore(&mut self, entries: Vec<Entry>) {
         let mut messages = Vec::new();
-        let mut model = None;
         for entry in entries {
             match entry {
                 Entry::Message { message } => messages.push(message),
-                Entry::ModelChange {
-                    provider,
-                    model: id,
-                } => {
-                    model = Some(ModelRef {
-                        provider,
-                        model: id,
-                    });
+                Entry::ModelChange { provider, model } => {
+                    self.model = Some(ModelRef { provider, model });
                 }
             }
         }
-        let mut session = Self::with(Backing::Ephemeral);
-        session.messages = repair::answer_orphaned_calls(messages);
-        session.model = model;
-        session
+        self.messages = repair::answer_orphaned_calls(messages);
     }
 
     /// The session's id, or `None` for an ephemeral session.
     #[must_use]
     pub fn id(&self) -> Option<&str> {
-        match &self.backing {
-            Backing::Ephemeral => None,
-            Backing::Unwritten(header, _) => Some(&header.id),
-            Backing::Open(open) => Some(&open.id),
-        }
+        self.location
+            .as_ref()
+            .map(|location| location.header.id.as_str())
     }
 
     /// The conversation so far.
@@ -248,32 +220,39 @@ impl Session {
         Ok(())
     }
 
+    /// Appends `entry` to the file, creating it first if this is the first write. An ephemeral
+    /// session writes nothing.
     fn write(&mut self, entry: &Entry) -> Result<(), SessionError> {
         let line = format::encode(entry)?;
-        match self.open_file()? {
-            Some(open) => open
-                .file
+        let Some(location) = &self.location else {
+            return Ok(());
+        };
+        if self.file.is_none() {
+            self.file = Some(create_file(location)?);
+        }
+        match &mut self.file {
+            Some(file) => file
                 .write_all(&line)
-                .map_err(SessionError::io(&open.path)),
+                .map_err(SessionError::io(&location.path)),
             None => Ok(()),
         }
     }
+}
 
-    /// The file to write to, created and locked first if this is the first write.
-    fn open_file(&mut self) -> Result<Option<&mut OpenFile>, SessionError> {
-        if let Backing::Unwritten(header, path) = &self.backing {
-            let opened = create_file(header, path)?;
-            self.backing = Backing::Open(opened);
-        }
-        Ok(match &mut self.backing {
-            Backing::Open(open) => Some(open),
-            Backing::Ephemeral | Backing::Unwritten(..) => None,
-        })
+/// Takes the exclusive lock on `file`, failing instead of waiting when another process has it.
+fn lock(file: &File, path: &Path) -> Result<(), SessionError> {
+    match file.try_lock() {
+        Ok(()) => Ok(()),
+        Err(TryLockError::WouldBlock) => Err(SessionError::Locked {
+            path: path.to_owned(),
+        }),
+        Err(TryLockError::Error(source)) => Err(SessionError::io(path)(source)),
     }
 }
 
 /// Creates the session file, locks it, and writes the header.
-fn create_file(header: &Header, path: &Path) -> Result<OpenFile, SessionError> {
+fn create_file(location: &Location) -> Result<File, SessionError> {
+    let path = &location.path;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(SessionError::io(parent))?;
     }
@@ -282,14 +261,10 @@ fn create_file(header: &Header, path: &Path) -> Result<OpenFile, SessionError> {
         .append(true)
         .open(path)
         .map_err(SessionError::io(path))?;
-    file.lock().map_err(SessionError::io(path))?;
-    file.write_all(&format::encode(header)?)
+    lock(&file, path)?;
+    file.write_all(&format::encode(&location.header)?)
         .map_err(SessionError::io(path))?;
-    Ok(OpenFile {
-        file,
-        path: path.to_owned(),
-        id: header.id.clone(),
-    })
+    Ok(file)
 }
 
 /// Makes the end of the file safe to append to; returns a warning when something was dropped.

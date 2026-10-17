@@ -38,11 +38,11 @@ pub struct SessionInfo {
     pub preview: String,
 }
 
-/// A session file of one working directory, known by its header alone.
+/// A session file of one working directory, known by the first line alone.
 struct Candidate {
     path: PathBuf,
     modified: SystemTime,
-    header: Header,
+    cwd: PathBuf,
 }
 
 impl SessionStore {
@@ -80,7 +80,7 @@ impl SessionStore {
     /// another process has it open, and the other [`SessionError`]s when the file is unusable.
     pub fn open(&self, id: &str) -> Result<Session, SessionError> {
         let suffix = format!("_{id}.jsonl");
-        let named_so = |path: &PathBuf| {
+        let is_session_with_id = |path: &PathBuf| {
             path.file_name()
                 .is_some_and(|name| name.to_string_lossy().ends_with(&suffix))
         };
@@ -92,7 +92,7 @@ impl SessionStore {
         }
         let path = all_files
             .into_iter()
-            .find(named_so)
+            .find(is_session_with_id)
             .ok_or_else(|| SessionError::NotFound { id: id.to_owned() })?;
         Session::open(&path)
     }
@@ -118,14 +118,15 @@ impl SessionStore {
         self.root.join(slug)
     }
 
-    /// The files of `cwd` that have a session header for it, most recently written first.
+    /// The files of `cwd` whose first line says they are sessions for it, most recently written
+    /// first. This includes files this velox cannot read, so that opening one can say why.
     ///
-    /// Directory names only group sessions; the header says which working directory one is for.
+    /// Directory names only group sessions; the first line says which working directory one is for.
     fn candidates(&self, cwd: &Path) -> Result<Vec<Candidate>, SessionError> {
         let mut found: Vec<Candidate> = children(&self.cwd_dir(cwd))?
             .into_iter()
             .filter_map(read_candidate)
-            .filter(|candidate| candidate.header.cwd == cwd)
+            .filter(|candidate| candidate.cwd == cwd)
             .collect();
         found.sort_by(|a, b| (b.modified, &b.path).cmp(&(a.modified, &a.path)));
         Ok(found)
@@ -137,12 +138,7 @@ fn children(dir: &Path) -> Result<Vec<PathBuf>, SessionError> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => {
-            return Err(SessionError::Io {
-                path: dir.to_owned(),
-                source,
-            });
-        }
+        Err(error) => return Err(SessionError::io(dir)(error)),
     };
     Ok(entries
         .filter_map(Result::ok)
@@ -150,7 +146,7 @@ fn children(dir: &Path) -> Result<Vec<PathBuf>, SessionError> {
         .collect())
 }
 
-/// Reads the first line of `path`; `None` when it is not a session file this velox can read.
+/// Reads the first line of `path`; `None` when it is not a session file at all.
 fn read_candidate(path: PathBuf) -> Option<Candidate> {
     if path.extension()? != "jsonl" {
         return None;
@@ -159,13 +155,12 @@ fn read_candidate(path: PathBuf) -> Option<Candidate> {
     BufReader::new(fs::File::open(&path).ok()?)
         .read_until(b'\n', &mut first_line)
         .ok()?;
-    let header =
-        format::parse_header(&path, first_line.strip_suffix(b"\n").unwrap_or(&first_line)).ok()?;
+    let cwd = format::peek_cwd(&first_line)?;
     let modified = fs::metadata(&path).and_then(|meta| meta.modified()).ok()?;
     Some(Candidate {
         path,
         modified,
-        header,
+        cwd,
     })
 }
 
@@ -173,12 +168,7 @@ fn read_candidate(path: PathBuf) -> Option<Candidate> {
 fn describe(candidate: &Candidate) -> Option<SessionInfo> {
     let bytes = fs::read(&candidate.path).ok()?;
     let loaded = format::parse(&candidate.path, &bytes).ok()?;
-    let messages = || {
-        loaded.entries.iter().filter_map(|entry| match entry {
-            Entry::Message { message } => Some(message),
-            Entry::ModelChange { .. } => None,
-        })
-    };
+    let messages = || loaded.entries.iter().filter_map(Entry::message);
     Some(SessionInfo {
         id: loaded.header.id.clone(),
         started: loaded.header.timestamp,
