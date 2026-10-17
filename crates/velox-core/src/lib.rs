@@ -9,6 +9,7 @@ mod config;
 mod core;
 mod error;
 mod event;
+mod prompt;
 mod run;
 mod tool_exec;
 mod tools;
@@ -17,3 +18,4 @@ pub use config::{Config, ConfigError, ModelRef, PluginEntry, resolve_config_path
 pub use core::{Core, Registry};
 pub use error::{RunError, StartError, SubmitError};
 pub use event::{Event, Events, RunOutcome};
+pub use prompt::Environment;

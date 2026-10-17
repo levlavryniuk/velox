@@ -19,12 +19,19 @@ use crate::write::Write;
 /// The plugin id, as used in `[[plugin]] id = "files"`.
 pub const ID: &str = "files";
 
+const PROMPT: &str = "\
+Use `read` to look at a file, not shell commands such as cat or sed. Use `edit` for targeted \
+changes: each `old_text` must match exactly one place in the file, so include enough \
+surrounding text to be unambiguous. Use `write` only to create a file or replace one completely.";
+
+/// The `read`, `write` and `edit` tools and their system-prompt section.
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {
     PluginBuilder::new(ID)
         .tool(Read)
         .tool(Write)
         .tool(Edit)
+        .prompt_section(ID, PROMPT)
         .build()
 }
 

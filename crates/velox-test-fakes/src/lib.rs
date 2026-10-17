@@ -4,11 +4,13 @@
 
 mod harness;
 mod plugins;
+mod prompts;
 mod provider;
 mod tools;
 
-pub use harness::{Harness, collect, describe};
+pub use harness::{Harness, collect, describe, environment};
 pub use plugins::{plugin_requiring_config, plugin_with_unreachable_catalog};
+pub use prompts::{counting_prompt_plugin, failing_prompt_plugin, prompt_plugin};
 pub use provider::{
     FakeProvider, FakeProviderHandle, PendingRequest, fake_plugin, fake_plugin_named, fake_provider,
 };

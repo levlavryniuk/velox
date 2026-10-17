@@ -5,8 +5,8 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
 
 use crate::{
-    InitializeParams, Manifest, Message, Model, PluginError, ProviderError, ProviderEvent, Request,
-    ToolOutput, ToolResult,
+    InitializeParams, Manifest, Message, Model, PluginError, PromptSection, ProviderError,
+    ProviderEvent, Request, ToolOutput, ToolResult,
 };
 
 /// The JSON Schema (draft 2020-12) of the wire types, one `$defs` entry per type.
@@ -19,6 +19,7 @@ pub fn schema() -> Value {
     generator.subschema_for::<InitializeParams>();
     generator.subschema_for::<Manifest>();
     generator.subschema_for::<PluginError>();
+    generator.subschema_for::<PromptSection>();
     generator.subschema_for::<Model>();
     generator.subschema_for::<Request>();
     generator.subschema_for::<Message>();

@@ -6,6 +6,7 @@
 #![deny(missing_docs)]
 
 mod handshake;
+mod hook;
 mod message;
 mod model;
 mod provider;
@@ -13,6 +14,7 @@ mod schema;
 mod tool;
 
 pub use handshake::{InitializeParams, Manifest, PROTOCOL_VERSION, PluginError};
+pub use hook::{Hook, PromptSection};
 pub use message::{AssistantBlock, AssistantMessage, Message, Origin, StopReason, Usage};
 pub use model::{Modality, Model, ThinkingLevel};
 pub use provider::{ProviderError, ProviderErrorKind, ProviderEvent, Request};

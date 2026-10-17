@@ -6,6 +6,7 @@ use velox_core::Registry;
 pub(crate) fn first_party() -> Registry {
     Registry::new()
         .with(velox_plugin_files::ID, velox_plugin_files::plugin())
+        .with(velox_plugin_shell::ID, velox_plugin_shell::plugin())
         .with(
             velox_plugin_openai_compat::ID,
             velox_plugin_openai_compat::plugin(),

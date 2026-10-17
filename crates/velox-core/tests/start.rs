@@ -4,8 +4,8 @@
 
 use velox_core::{Config, Core, Registry, StartError};
 use velox_test_fakes::{
-    fake_plugin, fake_plugin_named, plugin_requiring_config, plugin_with_unreachable_catalog,
-    tools_plugin,
+    environment, fake_plugin, fake_plugin_named, plugin_requiring_config,
+    plugin_with_unreachable_catalog, tools_plugin,
 };
 
 const MODEL: &str = "model = \"fake/fake-1\"\n";
@@ -18,7 +18,7 @@ fn config(source: &str) -> Config {
 }
 
 async fn start(source: &str, registry: Registry) -> Result<Core, StartError> {
-    Core::start(config(source), registry).await
+    Core::start(config(source), registry, environment()).await
 }
 
 fn fake_registry() -> Registry {

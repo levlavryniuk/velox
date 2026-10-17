@@ -4,7 +4,8 @@ use std::future::Future;
 use std::pin::Pin;
 
 use velox_protocol::{
-    InitializeParams, Manifest, Model, PluginError, ProviderError, Request, ToolResult,
+    InitializeParams, Manifest, Model, PluginError, PromptSection, ProviderError, Request,
+    ToolResult,
 };
 
 use crate::cx::{ProviderCx, ToolCx};
@@ -49,4 +50,9 @@ pub trait Plugin: Send + Sync {
         args: serde_json::Value,
         cx: &'a ToolCx,
     ) -> BoxFuture<'a, ToolResult>;
+
+    /// The `system_prompt` hook: the sections this plugin adds to the system prompt. The Core
+    /// calls it at the start of every run, and only on plugins that subscribed to
+    /// [`Hook::SystemPrompt`](velox_protocol::Hook::SystemPrompt).
+    fn system_prompt(&self) -> BoxFuture<'_, Result<Vec<PromptSection>, PluginError>>;
 }

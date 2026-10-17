@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use velox_plugin_files::{ID, plugin};
 use velox_sdk::{
-    Cancel, ExecutionMode, InitializeParams, Manifest, PROTOCOL_VERSION, Plugin, ToolCx, ToolResult,
+    Cancel, ExecutionMode, Hook, InitializeParams, Manifest, PROTOCOL_VERSION, Plugin, ToolCx,
+    ToolResult,
 };
 
 async fn load() -> (Arc<dyn Plugin>, Manifest) {
@@ -58,6 +59,18 @@ async fn the_manifest_declares_read_write_and_edit() {
     );
     for tool in &manifest.tools {
         assert_eq!(tool.parameters["type"], "object", "{}", tool.name);
+    }
+}
+
+#[tokio::test]
+async fn it_contributes_one_prompt_section_naming_its_tools() {
+    let (plugin, manifest) = load().await;
+
+    assert_eq!(manifest.hooks, [Hook::SystemPrompt]);
+    let sections = plugin.system_prompt().await.unwrap();
+    assert_eq!(sections.len(), 1);
+    for tool in ["`read`", "`edit`", "`write`"] {
+        assert!(sections[0].text.contains(tool), "{tool}");
     }
 }
 

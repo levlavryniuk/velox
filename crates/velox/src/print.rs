@@ -3,7 +3,7 @@
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
 
-use velox_core::{Config, Core, Event, RunOutcome, StartError, resolve_config_path};
+use velox_core::{Config, Core, Environment, Event, RunOutcome, StartError, resolve_config_path};
 use velox_protocol::{Message, ToolCall};
 
 use crate::cli::Cli;
@@ -38,7 +38,16 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         Ok(config) => config,
         Err(message) => return fail(&message, EXIT_USAGE),
     };
-    let core = match Core::start(config, first_party()).await {
+    let environment = match Environment::detect() {
+        Ok(environment) => environment,
+        Err(error) => {
+            return fail(
+                &format!("could not read the working directory: {error}"),
+                EXIT_FAILURE,
+            );
+        }
+    };
+    let core = match Core::start(config, first_party(), environment).await {
         Ok(core) => core,
         Err(error) => return fail(&error.to_string(), start_exit_code(&error)),
     };
@@ -80,6 +89,7 @@ async fn answer(core: &Core, prompt: String, verbose: bool) -> Result<String, St
         match event {
             Event::MessageEnd(Message::Assistant(message)) => answer = message.text(),
             Event::ToolStart(call) if verbose => warn(&tool_line(&call)),
+            Event::Warning { text } => warn(&format!("warning: {text}")),
             Event::RunEnd(RunOutcome::Failed(error)) => return Err(error.to_string()),
             Event::ToolStart(_)
             | Event::RunStart

@@ -14,7 +14,7 @@ Status: **draft, protocol version `1.0`**. The Rust in-process adapter exists to
 ## Handshake
 
 1. The Core starts the process and sends `initialize` as its first message. Nothing else is sent before the plugin has answered.
-2. The plugin answers with a [`Manifest`](schema.json). Everything it contributes (provider ids and tool declarations) is fixed from then until the next `initialize`.
+2. The plugin answers with a [`Manifest`](schema.json). Everything it contributes (provider ids, tool declarations and hook subscriptions) is fixed from then until the next `initialize`.
 3. Only after that may the Core send `models`, `stream` and `call_tool`.
 
 ### Version negotiation
@@ -23,14 +23,14 @@ Status: **draft, protocol version `1.0`**. The Rust in-process adapter exists to
 
 ## Methods
 
-All four are requests from the Core to the plugin. Type names refer to `$defs` in `schema.json`.
+All five are requests from the Core to the plugin. Type names refer to `$defs` in `schema.json`.
 
 ### `initialize`
 
 | | |
 |---|---|
 | params | `InitializeParams`: `{ "protocol": "1.0", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.0", "providers": ["my-provider"], "tools": [] }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.0", "providers": ["my-provider"], "tools": [], "hooks": ["system_prompt"] }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start |
 
 `config` is the plugin's `[plugin.config]` TOML section as JSON, an empty object when absent. The plugin validates it and should reject unknown keys. `Manifest.id` must equal the id of the plugin's config entry, or the Core refuses it.
@@ -88,6 +88,16 @@ While the call runs the plugin may send partial output:
 
 *(Provisional)* `id` is the `id` of the `call_tool` request; `output` is a `ToolOutput`. Calls have no timeout and the plugin must stop on `cancel` (below).
 
+### `system_prompt`
+
+| | |
+|---|---|
+| params | none |
+| result | an array of `PromptSection`: `[{ "id": "my-plugin", "text": "..." }]` |
+| error | `PluginError` |
+
+*(Provisional)* The `system_prompt` hook. The Core sends it only to plugins whose manifest lists `"system_prompt"` in `hooks`, at the start of every run. The system prompt is the Core's base text followed by every section, plugins in config order and a plugin's sections in the order it returned them, separated by blank lines. `id` names the section for diagnostics. If the call fails, the plugin's sections are left out of that run and the user is told; the run goes on. Hook timeouts arrive with the other hooks.
+
 ### Cancelling
 
 *(Provisional)* The Core sends the notification `cancel` with `{ "id": <id of the request> }`. For a `stream` request the plugin stops as soon as it can and responds with a `ProviderError` of kind `cancelled`; events already sent are kept. For a `call_tool` request it stops and responds with an error `ToolResult`.
@@ -109,7 +119,7 @@ A provider reports a tool call as one complete `tool_call` event, `{"type":"tool
 
 ## Not specified yet
 
-Commands, hooks, UI contributions, credentials, plugin→Core requests and shutdown are not in protocol `1.0`. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
+Commands, the other hooks, UI contributions, credentials, plugin→Core requests and shutdown are not in protocol `1.0`. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
 
 ## Keeping this in sync
 

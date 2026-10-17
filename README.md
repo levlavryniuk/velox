@@ -6,7 +6,7 @@ Planning lives in the `wayfinder:map` issue. Vocabulary: [CONTEXT.md](CONTEXT.md
 
 ## Try it (work in progress)
 
-velox is being built slice by slice. Today `velox -p` sends a prompt to a keyless OpenAI-compatible endpoint, lets the model read, write and edit files with the `files` plugin, and prints the final answer. There is no setup wizard yet, so the config is hand-written.
+velox is being built slice by slice. Today `velox -p` sends a prompt to a keyless OpenAI-compatible endpoint, lets the model read, write and edit files with the `files` plugin and run commands with the `shell` plugin, and prints the final answer. There is no setup wizard yet, so the config is hand-written.
 
 `~/.config/velox/config.toml` (override with `VELOX_CONFIG` or `--config`), here for a local [Ollama](https://ollama.com):
 
@@ -18,6 +18,10 @@ model = "ollama/llama3.2"
 # `files` gives the model its read, write and edit tools.
 [[plugin]]
 id = "files"
+
+# `shell` gives the model `bash`. Each plugin also adds a section to the system prompt, in this order.
+[[plugin]]
+id = "shell"
 
 [[plugin]]
 id = "openai-compat"

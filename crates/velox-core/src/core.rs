@@ -6,11 +6,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::mpsc;
 use velox_plugin::{Plugin, ProviderCx};
-use velox_protocol::{InitializeParams, Model, PROTOCOL_VERSION, ProviderError, ToolDeclaration};
+use velox_protocol::{
+    Hook, InitializeParams, Model, PROTOCOL_VERSION, ProviderError, ToolDeclaration,
+};
 
 use crate::config::{Config, ModelRef, PluginEntry};
 use crate::error::{StartError, SubmitError};
 use crate::event::Events;
+use crate::prompt::{Environment, PromptHook, PromptPipeline};
 use crate::run;
 use crate::tools::ToolRegistry;
 
@@ -48,6 +51,7 @@ pub struct Core {
 pub(crate) struct Inner {
     pub(crate) active: Active,
     pub(crate) tools: ToolRegistry,
+    pub(crate) prompt: PromptPipeline,
     busy: AtomicBool,
 }
 
@@ -89,12 +93,12 @@ pub(crate) fn collision_warning(owner: &str, kind: &str, name: &str, first: &str
     format!("plugin `{owner}`: {kind} `{name}` dropped, plugin `{first}` already contributes it")
 }
 
-/// The providers and tools contributed by the plugins loaded so far, first in config order
-/// winning.
+/// What the plugins loaded so far contribute, first in config order winning.
 #[derive(Default)]
 struct Contributions {
     providers: HashMap<String, LoadedProvider>,
     tools: ToolRegistry,
+    prompt_hooks: Vec<PromptHook>,
     warnings: Vec<String>,
 }
 
@@ -122,6 +126,12 @@ impl Contributions {
             });
         }
         self.add_tools(&entry.id, &plugin, manifest.tools)?;
+        if manifest.hooks.contains(&Hook::SystemPrompt) {
+            self.prompt_hooks.push(PromptHook {
+                owner: entry.id.clone(),
+                plugin: Arc::clone(&plugin),
+            });
+        }
         self.add_providers(&entry.id, &plugin, manifest.providers)
             .await;
         Ok(())
@@ -179,12 +189,8 @@ impl Contributions {
         }
     }
 
-    /// The active model's provider and model, plus the tools and the warnings gathered while
-    /// loading.
-    fn select(
-        mut self,
-        selected: ModelRef,
-    ) -> Result<(Active, ToolRegistry, Vec<String>), StartError> {
+    /// Takes the selected model's provider out of the loaded ones.
+    fn select(&mut self, selected: ModelRef) -> Result<Active, StartError> {
         let Some(loaded) = self.providers.remove(&selected.provider) else {
             return Err(StartError::UnknownModel { model: selected });
         };
@@ -195,12 +201,11 @@ impl Contributions {
         let Some(model) = models.into_iter().find(|model| model.id == selected.model) else {
             return Err(StartError::UnknownModel { model: selected });
         };
-        let active = Active {
+        Ok(Active {
             plugin: loaded.plugin,
             provider: selected.provider,
             model,
-        };
-        Ok((active, self.tools, self.warnings))
+        })
     }
 }
 
@@ -211,7 +216,11 @@ impl Core {
     ///
     /// Returns [`StartError`] when no model is configured, a plugin is unknown or fails its
     /// handshake, or the selected model is not offered by any loaded provider.
-    pub async fn start(config: Config, mut registry: Registry) -> Result<Self, StartError> {
+    pub async fn start(
+        config: Config,
+        mut registry: Registry,
+        environment: Environment,
+    ) -> Result<Self, StartError> {
         let selected = config.model.ok_or(StartError::NoModel)?;
         let entries: Vec<PluginEntry> = config.plugins.into_iter().filter(|e| e.enabled).collect();
         reject_repeated_ids(&entries)?;
@@ -227,15 +236,16 @@ impl Core {
                     })?;
             contributions.load(entry, plugin).await?;
         }
-        let (active, tools, warnings) = contributions.select(selected)?;
+        let active = contributions.select(selected)?;
 
         Ok(Self {
             inner: Arc::new(Inner {
                 active,
-                tools,
+                tools: contributions.tools,
+                prompt: PromptPipeline::new(environment, contributions.prompt_hooks),
                 busy: AtomicBool::new(false),
             }),
-            warnings,
+            warnings: contributions.warnings,
         })
     }
 

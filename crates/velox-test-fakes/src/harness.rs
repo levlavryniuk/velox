@@ -1,7 +1,7 @@
 //! The test Front-end: drives a real Core against the fake provider and the fake tools.
 
 use tempfile::TempDir;
-use velox_core::{Config, Core, Event, Events, Registry, RunOutcome, SubmitError};
+use velox_core::{Config, Core, Environment, Event, Events, Registry, RunOutcome, SubmitError};
 use velox_protocol::Message;
 
 use crate::provider::{FakeProviderHandle, fake_plugin};
@@ -46,7 +46,9 @@ impl Harness {
         let (plugin, provider) = fake_plugin();
         let (tools, tool_log) = tools_plugin("tools");
         let registry = Registry::new().with("fake", plugin).with("tools", tools);
-        let core = Core::start(config, registry).await.expect("start core");
+        let core = Core::start(config, registry, environment())
+            .await
+            .expect("start core");
         Self {
             _dir: dir,
             provider,
@@ -65,6 +67,15 @@ impl Harness {
     }
 }
 
+/// An [`Environment`] that never changes: working directory `/work/project`, date `2026-10-17`.
+#[must_use]
+pub fn environment() -> Environment {
+    Environment {
+        cwd: "/work/project".into(),
+        today: || "2026-10-17".to_owned(),
+    }
+}
+
 /// Collects a run's events up to and including `RunEnd`.
 pub async fn collect(mut events: Events) -> Vec<Event> {
     let mut collected = Vec::new();
@@ -76,11 +87,12 @@ pub async fn collect(mut events: Events) -> Vec<Event> {
 
 /// One short line naming an event, for asserting the order things happened in: `run_start`,
 /// `user`, `assistant`, `tool_result <id>`, `tool_start <id>`, `tool_progress <id>`,
-/// `tool_end <id>`, `text_delta <text>`, `run_end completed`.
+/// `tool_end <id>`, `text_delta <text>`, `warning <text>`, `run_end completed`.
 #[must_use]
 pub fn describe(event: &Event) -> String {
     match event {
         Event::RunStart => "run_start".to_owned(),
+        Event::Warning { text } => format!("warning {text}"),
         Event::TextDelta { text } => format!("text_delta {text}"),
         Event::ThinkingDelta { text } => format!("thinking_delta {text}"),
         Event::MessageEnd(Message::User { .. }) => "user".to_owned(),

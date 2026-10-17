@@ -153,6 +153,16 @@ expression: "velox_protocol::schema()"
         }
       ]
     },
+    "Hook": {
+      "description": "A hook a plugin can subscribe to in its [`Manifest`](crate::Manifest).\n\nThe Core only calls a hook on the plugins that subscribed to it. Hooks run as a chain in\nconfig order.",
+      "oneOf": [
+        {
+          "const": "system_prompt",
+          "description": "Contributes [`PromptSection`]s to the system prompt, at the start of every run.",
+          "type": "string"
+        }
+      ]
+    },
     "InitializeParams": {
       "description": "What the Core sends in the handshake.",
       "properties": {
@@ -173,6 +183,14 @@ expression: "velox_protocol::schema()"
     "Manifest": {
       "description": "What a plugin reports in the handshake.",
       "properties": {
+        "hooks": {
+          "default": [],
+          "description": "The hooks it subscribes to.",
+          "items": {
+            "$ref": "#/$defs/Hook"
+          },
+          "type": "array"
+        },
         "id": {
           "description": "The plugin id; must equal the id of its config entry.",
           "type": "string"
@@ -358,7 +376,7 @@ expression: "velox_protocol::schema()"
       "type": "object"
     },
     "PluginError": {
-      "description": "The handshake failed; most often an invalid config section.",
+      "description": "A plugin call failed. At the handshake, most often an invalid config section.",
       "properties": {
         "message": {
           "description": "Human-readable detail.",
@@ -367,6 +385,24 @@ expression: "velox_protocol::schema()"
       },
       "required": [
         "message"
+      ],
+      "type": "object"
+    },
+    "PromptSection": {
+      "description": "A piece of the system prompt, contributed by a plugin.",
+      "properties": {
+        "id": {
+          "description": "Names the section, for diagnostics.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The text the model reads.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
       ],
       "type": "object"
     },
