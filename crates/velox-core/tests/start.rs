@@ -5,6 +5,7 @@
 use velox_core::{Config, Core, Registry, StartError};
 use velox_test_fakes::{
     fake_plugin, fake_plugin_named, plugin_requiring_config, plugin_with_unreachable_catalog,
+    tools_plugin,
 };
 
 const MODEL: &str = "model = \"fake/fake-1\"\n";
@@ -129,5 +130,24 @@ async fn a_selected_provider_that_cannot_list_models_fails_the_start_with_that_e
     assert_eq!(
         error.to_string(),
         "provider `fake` could not list its models: catalog unreachable"
+    );
+}
+
+#[tokio::test]
+async fn a_tool_name_offered_twice_keeps_the_first_plugin_and_warns() {
+    let source = format!(
+        "{MODEL}[[plugin]]\nid = \"first\"\n[[plugin]]\nid = \"second\"\n[[plugin]]\nid = \"fake\"\n"
+    );
+    let registry = fake_registry()
+        .with("first", tools_plugin("first").0)
+        .with("second", tools_plugin("second").0);
+
+    let core = start(&source, registry).await.unwrap();
+
+    let warnings = core.warnings();
+    assert_eq!(warnings.len(), 5, "{warnings:?}");
+    assert_eq!(
+        warnings.first().map(String::as_str),
+        Some("plugin `second`: tool `echo` dropped, plugin `first` already contributes it")
     );
 }

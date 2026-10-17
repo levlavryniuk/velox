@@ -1,23 +1,30 @@
-//! The test Front-end: drives a real Core against the fake provider.
+//! The test Front-end: drives a real Core against the fake provider and the fake tools.
 
 use tempfile::TempDir;
-use velox_core::{Config, Core, Event, Events, Registry, SubmitError};
+use velox_core::{Config, Core, Event, Events, Registry, RunOutcome, SubmitError};
+use velox_protocol::Message;
 
 use crate::provider::{FakeProviderHandle, fake_plugin};
+use crate::tools::{ToolLog, tools_plugin};
 
 const CONFIG: &str = r#"
 model = "fake/fake-1"
 
 [[plugin]]
 id = "fake"
+
+[[plugin]]
+id = "tools"
 "#;
 
-/// A Core wired to the fake provider, with its config in a tempdir.
+/// A Core wired to the fake provider and the [`tools_plugin`], with its config in a tempdir.
 pub struct Harness {
     /// Keeps the tempdir holding the config alive.
     _dir: TempDir,
     /// Drives the fake provider.
     pub provider: FakeProviderHandle,
+    /// What the timed fake tools logged.
+    pub tool_log: ToolLog,
     core: Core,
 }
 
@@ -37,12 +44,13 @@ impl Harness {
         std::fs::write(&path, CONFIG).expect("write config");
         let config = Config::load(&path).expect("load config");
         let (plugin, provider) = fake_plugin();
-        let core = Core::start(config, Registry::new().with("fake", plugin))
-            .await
-            .expect("start core");
+        let (tools, tool_log) = tools_plugin("tools");
+        let registry = Registry::new().with("fake", plugin).with("tools", tools);
+        let core = Core::start(config, registry).await.expect("start core");
         Self {
             _dir: dir,
             provider,
+            tool_log,
             core,
         }
     }
@@ -64,4 +72,24 @@ pub async fn collect(mut events: Events) -> Vec<Event> {
         collected.push(event);
     }
     collected
+}
+
+/// One short line naming an event, for asserting the order things happened in: `run_start`,
+/// `user`, `assistant`, `tool_result <id>`, `tool_start <id>`, `tool_progress <id>`,
+/// `tool_end <id>`, `text_delta <text>`, `run_end completed`.
+#[must_use]
+pub fn describe(event: &Event) -> String {
+    match event {
+        Event::RunStart => "run_start".to_owned(),
+        Event::TextDelta { text } => format!("text_delta {text}"),
+        Event::ThinkingDelta { text } => format!("thinking_delta {text}"),
+        Event::MessageEnd(Message::User { .. }) => "user".to_owned(),
+        Event::MessageEnd(Message::Assistant(_)) => "assistant".to_owned(),
+        Event::MessageEnd(Message::ToolResult { call_id, .. }) => format!("tool_result {call_id}"),
+        Event::ToolStart(call) => format!("tool_start {}", call.id),
+        Event::ToolProgress { id, .. } => format!("tool_progress {id}"),
+        Event::ToolEnd { id, .. } => format!("tool_end {id}"),
+        Event::RunEnd(RunOutcome::Completed) => "run_end completed".to_owned(),
+        Event::RunEnd(RunOutcome::Failed(_)) => "run_end failed".to_owned(),
+    }
 }

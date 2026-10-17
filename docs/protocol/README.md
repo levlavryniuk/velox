@@ -14,8 +14,8 @@ Status: **draft, protocol version `1.0`**. The Rust in-process adapter exists to
 ## Handshake
 
 1. The Core starts the process and sends `initialize` as its first message. Nothing else is sent before the plugin has answered.
-2. The plugin answers with a [`Manifest`](schema.json). Everything it contributes (today: provider ids) is fixed from then until the next `initialize`.
-3. Only after that may the Core send `models` and `stream`.
+2. The plugin answers with a [`Manifest`](schema.json). Everything it contributes (provider ids and tool declarations) is fixed from then until the next `initialize`.
+3. Only after that may the Core send `models`, `stream` and `call_tool`.
 
 ### Version negotiation
 
@@ -23,14 +23,14 @@ Status: **draft, protocol version `1.0`**. The Rust in-process adapter exists to
 
 ## Methods
 
-All three are requests from the Core to the plugin. Type names refer to `$defs` in `schema.json`.
+All four are requests from the Core to the plugin. Type names refer to `$defs` in `schema.json`.
 
 ### `initialize`
 
 | | |
 |---|---|
 | params | `InitializeParams`: `{ "protocol": "1.0", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.0", "providers": ["my-provider"] }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.0", "providers": ["my-provider"], "tools": [] }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start |
 
 `config` is the plugin's `[plugin.config]` TOML section as JSON, an empty object when absent. The plugin validates it and should reject unknown keys. `Manifest.id` must equal the id of the plugin's config entry, or the Core refuses it.
@@ -66,13 +66,35 @@ Runs one request. While it runs, the plugin sends one notification per event:
 - The plugin does not retry. It classifies a failure in `ProviderError` (`kind`, `retryable`, `retry_after`) and responds with it; the Core decides.
 - The Core assembles the assistant message from the events. The plugin never sends one.
 
+### `call_tool`
+
+| | |
+|---|---|
+| params | `{ "tool": "<tool name>", "args": { ... } }` |
+| result | `ToolResult`: `{ "content": [...], "details": ..., "is_error": false }` |
+
+Runs one call of one of the plugin's tools. A tool is declared in `Manifest.tools` as a `ToolDecl`: a `name` (unique across all loaded plugins; the first plugin in config order keeps a contested name), a `description` for the model, a JSON Schema for the arguments object in `parameters`, and a `mode`:
+
+- `parallel` (the default): consecutive parallel calls in one assistant message form a group that the Core runs concurrently.
+- `sequential`: the call is a barrier that runs alone, after everything before it has finished.
+
+The Core validates `args` against `parameters` before sending the call, so a plugin may assume they are well-formed. A call that fails is still a *successful response* with `is_error: true` and the reason in `content`; the model reads it and may recover. `details` is JSON for renderers and other plugins and is never sent to the model.
+
+While the call runs the plugin may send partial output:
+
+```json
+{"jsonrpc":"2.0","method":"tool/progress","params":{"id":8,"output":{"content":[{"type":"text","text":"3 of 10 files"}],"details":null}}}
+```
+
+*(Provisional)* `id` is the `id` of the `call_tool` request; `output` is a `ToolOutput`. Calls have no timeout and the plugin must stop on `cancel` (below).
+
 ### Cancelling
 
-*(Provisional)* The Core sends the notification `cancel` with `{ "id": <id of the stream request> }`. The plugin stops as soon as it can and responds to that `stream` request with a `ProviderError` of kind `cancelled`. Events already sent are kept.
+*(Provisional)* The Core sends the notification `cancel` with `{ "id": <id of the request> }`. For a `stream` request the plugin stops as soon as it can and responds with a `ProviderError` of kind `cancelled`; events already sent are kept. For a `call_tool` request it stops and responds with an error `ToolResult`.
 
 ## Encoding notes
 
-- Enums are tagged by a field, in `snake_case`: `Message` by `role`, `AssistantBlock` and `ProviderEvent` by `type`. A variant that wraps a struct has that struct's fields next to the tag: `{"type":"usage","input":12,"output":3}`.
+- Enums are tagged by a field, in `snake_case`: `Message` by `role`, `AssistantBlock`, `ProviderEvent` and `ContentBlock` by `type`. A variant that wraps a struct has that struct's fields next to the tag: `{"type":"usage","input":12,"output":3}`.
 - A `null` or missing optional field means "not present".
 - A `Duration` is `{ "secs": u64, "nanos": u32 }`.
 - A `ProviderError` travels in the JSON-RPC `error`. *(Provisional)* the object goes in `error.data`, with `error.message` repeating `ProviderError.message`; a `PluginError` is the same with `error.data = { "message": ... }`.
@@ -81,9 +103,13 @@ Runs one request. While it runs, the plugin sends one notification per event:
 {"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"rate limited","data":{"kind":"rate_limit","retryable":true,"retry_after":{"secs":2,"nanos":0},"message":"rate limited"}}}
 ```
 
+## Tool calls in a stream
+
+A provider reports a tool call as one complete `tool_call` event, `{"type":"tool_call","id":"call_1","name":"read","args":{...}}`, once the model has finished producing its arguments; the Core never sees argument fragments. If the model's arguments are not valid JSON, the provider sends the raw text as a JSON string in `args`; it fails schema validation and the model gets an error result. The stream then ends with `done` and `stop_reason: "tool_use"`. The Core replays the call to the provider on the next request as a `tool_call` block of the assistant message, followed by a `Message` with `role: "tool_result"` for it.
+
 ## Not specified yet
 
-Tools, commands, hooks, UI contributions, credentials, plugin→Core requests and shutdown are not in protocol `1.0`. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
+Commands, hooks, UI contributions, credentials, plugin→Core requests and shutdown are not in protocol `1.0`. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
 
 ## Keeping this in sync
 

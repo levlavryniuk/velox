@@ -1,8 +1,10 @@
-//! Per-call context: cancellation.
+//! Per-call context: cancellation, and progress for tools.
 
+use std::fmt;
 use std::sync::Arc;
 
 use tokio::sync::watch;
+use velox_protocol::ToolOutput;
 
 /// Per-call context handed to a provider.
 #[derive(Debug, Clone, Default)]
@@ -21,6 +23,44 @@ impl ProviderCx {
     #[must_use]
     pub fn cancel(&self) -> &Cancel {
         &self.cancel
+    }
+}
+
+/// Per-call context handed to a tool.
+#[derive(Clone)]
+pub struct ToolCx {
+    cancel: Cancel,
+    progress: Arc<dyn Fn(ToolOutput) + Send + Sync>,
+}
+
+impl fmt::Debug for ToolCx {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ToolCx")
+            .field("cancel", &self.cancel)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ToolCx {
+    /// A context whose calls are cancelled through `cancel` and whose progress goes to
+    /// `on_progress`. The callback must not block.
+    #[must_use]
+    pub fn new(cancel: Cancel, on_progress: impl Fn(ToolOutput) + Send + Sync + 'static) -> Self {
+        Self {
+            cancel,
+            progress: Arc::new(on_progress),
+        }
+    }
+
+    /// The token signalling that the Core wants the call to stop.
+    #[must_use]
+    pub fn cancel(&self) -> &Cancel {
+        &self.cancel
+    }
+
+    /// Reports partial output while the call is still running.
+    pub fn progress(&self, output: ToolOutput) {
+        (self.progress)(output);
     }
 }
 

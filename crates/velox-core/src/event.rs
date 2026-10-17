@@ -1,7 +1,7 @@
 //! The events a Front-end receives from a run.
 
 use tokio::sync::mpsc;
-use velox_protocol::Message;
+use velox_protocol::{Message, ToolCall, ToolOutput, ToolResult};
 
 use crate::error::RunError;
 
@@ -22,6 +22,24 @@ pub enum Event {
     },
     /// A complete message was appended to the conversation.
     MessageEnd(Message),
+    /// A tool call is about to run. Every call of the assistant message gets one, including
+    /// calls that are rejected before running.
+    ToolStart(ToolCall),
+    /// A running tool reported partial output.
+    ToolProgress {
+        /// The id of the call.
+        id: String,
+        /// What the tool reported.
+        output: ToolOutput,
+    },
+    /// A tool call finished; the result is the one the model gets. Calls in a parallel group end
+    /// in completion order, not call order.
+    ToolEnd {
+        /// The id of the call.
+        id: String,
+        /// The result.
+        result: ToolResult,
+    },
     /// The run is over. Always the last event.
     RunEnd(RunOutcome),
 }
@@ -50,4 +68,9 @@ impl Events {
     pub async fn recv(&mut self) -> Option<Event> {
         self.receiver.recv().await
     }
+}
+
+pub(crate) fn send(events: &mpsc::UnboundedSender<Event>, event: Event) {
+    // A Front-end that stopped listening has nothing left to tell; the run still finishes.
+    events.send(event).ok();
 }

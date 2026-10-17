@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::{
     InitializeParams, Manifest, Message, Model, PluginError, ProviderError, ProviderEvent, Request,
+    ToolOutput, ToolResult,
 };
 
 /// The JSON Schema (draft 2020-12) of the wire types, one `$defs` entry per type.
@@ -23,6 +24,8 @@ pub fn schema() -> Value {
     generator.subschema_for::<Message>();
     generator.subschema_for::<ProviderEvent>();
     generator.subschema_for::<ProviderError>();
+    generator.subschema_for::<ToolOutput>();
+    generator.subschema_for::<ToolResult>();
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "velox plugin protocol",

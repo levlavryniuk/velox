@@ -1,0 +1,136 @@
+//! Tools: what a plugin declares, what the model calls, what comes back.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// A tool a plugin offers the model, as declared in the handshake.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ToolDecl {
+    /// The name the model calls it by; unique across all loaded plugins.
+    pub name: String,
+    /// What the tool does and when to use it, written for the model.
+    pub description: String,
+    /// JSON Schema of the arguments object. The Core validates a call against it before the
+    /// plugin sees the call.
+    pub parameters: serde_json::Value,
+    /// How the Core schedules a call relative to the others in the same assistant message.
+    #[serde(default)]
+    pub mode: ExecutionMode,
+}
+
+/// How a tool's calls are scheduled within one assistant message.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionMode {
+    /// Consecutive parallel calls form a group that runs concurrently.
+    #[default]
+    Parallel,
+    /// The call is a barrier: it runs alone, after everything before it has finished.
+    Sequential,
+}
+
+/// A tool call the model made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ToolCall {
+    /// The provider's id for the call; the result refers back to it.
+    pub id: String,
+    /// The tool's name.
+    pub name: String,
+    /// The arguments, as the model produced them. A provider that cannot parse the model's
+    /// arguments as JSON passes the raw text as a JSON string, which fails validation like any
+    /// other malformed call.
+    pub args: serde_json::Value,
+}
+
+/// A piece of tool output the model reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ContentBlock {
+    /// Text.
+    Text {
+        /// The text.
+        text: String,
+    },
+}
+
+impl ContentBlock {
+    /// A text block.
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text { text: text.into() }
+    }
+}
+
+/// What a tool produced: progress while it runs, or the success value when it ends.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ToolOutput {
+    /// What the model reads.
+    pub content: Vec<ContentBlock>,
+    /// Structured data for renderers and plugins; never sent to the model.
+    #[serde(default)]
+    pub details: serde_json::Value,
+}
+
+impl ToolOutput {
+    /// An output of one text block and no details.
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            content: vec![ContentBlock::text(text)],
+            details: serde_json::Value::Null,
+        }
+    }
+
+    /// Attaches `details`.
+    #[must_use]
+    pub fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.details = details;
+        self
+    }
+}
+
+/// The final result of a tool call, success or failure, as the model gets it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ToolResult {
+    /// What the model reads.
+    pub content: Vec<ContentBlock>,
+    /// Structured data for renderers and plugins; never sent to the model.
+    #[serde(default)]
+    pub details: serde_json::Value,
+    /// Whether the call failed. The content then says why.
+    pub is_error: bool,
+}
+
+impl ToolResult {
+    /// A successful result.
+    #[must_use]
+    pub fn success(output: ToolOutput) -> Self {
+        Self {
+            content: output.content,
+            details: output.details,
+            is_error: false,
+        }
+    }
+
+    /// A failed result whose content is `message`.
+    #[must_use]
+    pub fn error(message: impl Into<String>) -> Self {
+        Self {
+            content: vec![ContentBlock::text(message)],
+            details: serde_json::Value::Null,
+            is_error: true,
+        }
+    }
+
+    /// The text blocks of the content, joined with newlines.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.content
+            .iter()
+            .map(|block| match block {
+                ContentBlock::Text { text } => text.as_str(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}

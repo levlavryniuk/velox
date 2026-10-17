@@ -3,6 +3,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::tool::ToolDecl;
+
 /// The protocol version spoken across the seam. A major-version mismatch will refuse a plugin
 /// once the subprocess adapter exists; in-process plugins always match.
 pub const PROTOCOL_VERSION: &str = "1.0";
@@ -25,6 +27,9 @@ pub struct Manifest {
     pub protocol: String,
     /// Ids of the providers it contributes.
     pub providers: Vec<String>,
+    /// The tools it contributes.
+    #[serde(default)]
+    pub tools: Vec<ToolDecl>,
 }
 
 /// The handshake failed; most often an invalid config section.

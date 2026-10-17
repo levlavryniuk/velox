@@ -8,9 +8,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use velox_plugin_openai_compat::plugin;
 use velox_sdk::{
-    AssistantBlock, AssistantMessage, Cancel, EventSink, InitializeParams, Message, Origin,
-    PROTOCOL_VERSION, Plugin, ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent, Request,
-    StopReason, ThinkingLevel, Usage,
+    AssistantBlock, AssistantMessage, Cancel, EventSink, ExecutionMode, InitializeParams, Message,
+    Origin, PROTOCOL_VERSION, Plugin, ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent,
+    Request, StopReason, ThinkingLevel, ToolCall, ToolDecl, ToolOutput, ToolResult, Usage,
 };
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -60,6 +60,7 @@ fn request() -> Request {
         model: "llama3.2".to_owned(),
         system: String::new(),
         messages: vec![Message::user("hi")],
+        tools: Vec::new(),
         thinking: ThinkingLevel::Off,
         max_output: None,
     }
@@ -387,4 +388,112 @@ async fn invalid_config_fails_the_handshake() {
         let error = initialize(config.clone()).await.err().unwrap();
         assert!(error.contains(expected), "{config}: {error}");
     }
+}
+
+fn tool_call(id: &str, name: &str, args: Value) -> ProviderEvent {
+    ProviderEvent::ToolCall(ToolCall {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        args,
+    })
+}
+
+#[tokio::test]
+async fn tool_call_fragments_are_assembled_into_whole_calls_in_index_order() {
+    let endpoint = endpoint(sse(include_str!("fixtures/tool_calls.sse"))).await;
+
+    let (events, result) = stream(&endpoint).await;
+
+    result.unwrap();
+    assert_eq!(
+        events,
+        [
+            tool_call("call_a", "read", json!({ "path": "a.txt" })),
+            tool_call("call_b", "write", json!({ "path": "b", "content": "x" })),
+            done(StopReason::ToolUse),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_tool_call_finished_with_stop_is_still_tool_use_and_gets_an_id() {
+    let endpoint = endpoint(sse(include_str!(
+        "fixtures/tool_call_finished_with_stop.sse"
+    )))
+    .await;
+
+    let (events, result) = stream(&endpoint).await;
+
+    result.unwrap();
+    assert_eq!(
+        events,
+        [
+            tool_call("call_0", "read", json!({ "path": "a.txt" })),
+            done(StopReason::ToolUse),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn arguments_that_are_not_json_are_passed_on_as_a_string() {
+    let endpoint = endpoint(sse(include_str!("fixtures/tool_call_bad_arguments.sse"))).await;
+
+    let (events, result) = stream(&endpoint).await;
+
+    result.unwrap();
+    assert_eq!(
+        events,
+        [
+            tool_call("call_x", "read", json!("{\"path\": \"a.tx")),
+            done(StopReason::Length),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_request_body_carries_tools_calls_and_results() {
+    let endpoint = endpoint(sse(include_str!("fixtures/text.sse"))).await;
+    let call = ToolCall {
+        id: "call_a".to_owned(),
+        name: "read".to_owned(),
+        args: json!({ "path": "a.txt" }),
+    };
+    let assistant = AssistantMessage {
+        content: vec![AssistantBlock::ToolCall(call)],
+        origin: Origin {
+            provider: "local".to_owned(),
+            model: "llama3.2".to_owned(),
+        },
+        usage: None,
+        stop_reason: StopReason::ToolUse,
+    };
+    let request = Request {
+        messages: vec![
+            Message::user("read a.txt"),
+            Message::Assistant(assistant),
+            Message::ToolResult {
+                call_id: "call_a".to_owned(),
+                result: ToolResult::success(ToolOutput::text("contents")),
+            },
+        ],
+        tools: vec![ToolDecl {
+            name: "read".to_owned(),
+            description: "Read a file.".to_owned(),
+            parameters: json!({
+                "type": "object",
+                "properties": { "path": { "type": "string" } },
+                "required": ["path"],
+            }),
+            mode: ExecutionMode::Parallel,
+        }],
+        ..request()
+    };
+    stream_request(&endpoint, request).await.1.unwrap();
+
+    let received = endpoint.server.received_requests().await.unwrap();
+    let [received] = received.as_slice() else {
+        panic!("expected one request, got {}", received.len());
+    };
+    let body: Value = serde_json::from_slice(&received.body).unwrap();
+    insta::assert_json_snapshot!(body);
 }

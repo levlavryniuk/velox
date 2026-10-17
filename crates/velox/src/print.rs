@@ -4,7 +4,7 @@ use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
 
 use velox_core::{Config, Core, Event, RunOutcome, StartError, resolve_config_path};
-use velox_protocol::Message;
+use velox_protocol::{Message, ToolCall};
 
 use crate::cli::Cli;
 use crate::plugins::first_party;
@@ -13,6 +13,8 @@ use crate::plugins::first_party;
 pub(crate) const EXIT_FAILURE: u8 = 1;
 /// Usage, config or credential error, before any run.
 const EXIT_USAGE: u8 = 2;
+/// How many characters of a tool call a verbose line shows.
+const TOOL_LINE_LIMIT: usize = 200;
 
 pub(crate) async fn run(cli: Cli) -> ExitCode {
     if !cli.print {
@@ -31,6 +33,7 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         }
         Err(error) => return fail(&format!("could not read stdin: {error}"), EXIT_USAGE),
     };
+    let verbose = cli.verbose;
     let config = match load_config(cli) {
         Ok(config) => config,
         Err(message) => return fail(&message, EXIT_USAGE),
@@ -43,7 +46,7 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         warn(&format!("warning: {warning}"));
     }
 
-    match answer(&core, prompt).await {
+    match answer(&core, prompt, verbose).await {
         Ok(text) => match write_answer(&text) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => fail(&format!("could not write to stdout: {error}"), EXIT_FAILURE),
@@ -68,21 +71,37 @@ fn load_config(cli: Cli) -> Result<Config, String> {
 }
 
 /// Runs `prompt` to the end and returns the final assistant text, or the failure message.
-async fn answer(core: &Core, prompt: String) -> Result<String, String> {
+///
+/// With `verbose`, each tool call is reported on stderr as it starts.
+async fn answer(core: &Core, prompt: String, verbose: bool) -> Result<String, String> {
     let mut events = core.submit(prompt).map_err(|error| error.to_string())?;
     let mut answer = String::new();
     while let Some(event) = events.recv().await {
         match event {
             Event::MessageEnd(Message::Assistant(message)) => answer = message.text(),
+            Event::ToolStart(call) if verbose => warn(&tool_line(&call)),
             Event::RunEnd(RunOutcome::Failed(error)) => return Err(error.to_string()),
-            Event::RunStart
+            Event::ToolStart(_)
+            | Event::RunStart
             | Event::TextDelta { .. }
             | Event::ThinkingDelta { .. }
-            | Event::MessageEnd(Message::User { .. })
+            | Event::ToolProgress { .. }
+            | Event::ToolEnd { .. }
+            | Event::MessageEnd(Message::User { .. } | Message::ToolResult { .. })
             | Event::RunEnd(RunOutcome::Completed) => {}
         }
     }
     Ok(answer)
+}
+
+/// The default verbose line for a tool call: its name and compact arguments, cut to one
+/// screen-friendly length.
+fn tool_line(call: &ToolCall) -> String {
+    let line = format!("{} {}", call.name, call.args);
+    match line.char_indices().nth(TOOL_LINE_LIMIT) {
+        Some((cut, _)) => format!("{}…", line.get(..cut).unwrap_or(&line)),
+        None => line,
+    }
 }
 
 /// The prompt: piped stdin first, then the argument. Stdin is read only when it is not a TTY.

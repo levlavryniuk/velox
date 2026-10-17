@@ -1,5 +1,6 @@
 //! The Chat Completions provider: request building, SSE decoding, error classification.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
 
@@ -7,8 +8,8 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use velox_sdk::{
-    EventSink, Message, Model, Provider, ProviderCx, ProviderError, ProviderErrorKind,
-    ProviderEvent, Request, StopReason, Usage,
+    AssistantMessage, EventSink, Message, Model, Provider, ProviderCx, ProviderError,
+    ProviderErrorKind, ProviderEvent, Request, StopReason, ToolCall, ToolDecl, Usage,
 };
 
 use crate::config::ProviderConfig;
@@ -114,24 +115,77 @@ fn body(request: &Request) -> Value {
     if !request.system.is_empty() {
         messages.push(json!({ "role": "system", "content": request.system }));
     }
-    for message in &request.messages {
-        messages.push(match message {
-            Message::User { text } => json!({ "role": "user", "content": text }),
-            Message::Assistant(assistant) => {
-                json!({ "role": "assistant", "content": assistant.text() })
-            }
-        });
-    }
+    messages.extend(request.messages.iter().map(wire_message));
     let mut body = json!({
         "model": request.model,
         "messages": messages,
         "stream": true,
         "stream_options": { "include_usage": true },
     });
-    if let (Some(max_output), Some(object)) = (request.max_output, body.as_object_mut()) {
-        object.insert("max_tokens".to_owned(), json!(max_output));
+    if let Some(object) = body.as_object_mut() {
+        if let Some(max_output) = request.max_output {
+            object.insert("max_tokens".to_owned(), json!(max_output));
+        }
+        if !request.tools.is_empty() {
+            object.insert("tools".to_owned(), wire_tools(&request.tools));
+        }
     }
     body
+}
+
+fn wire_tools(tools: &[ToolDecl]) -> Value {
+    tools
+        .iter()
+        .map(|tool| {
+            json!({
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": tool.parameters,
+                },
+            })
+        })
+        .collect()
+}
+
+fn wire_message(message: &Message) -> Value {
+    match message {
+        Message::User { text } => json!({ "role": "user", "content": text }),
+        Message::Assistant(assistant) => wire_assistant(assistant),
+        Message::ToolResult { call_id, result } => {
+            json!({ "role": "tool", "tool_call_id": call_id, "content": result.text() })
+        }
+    }
+}
+
+fn wire_assistant(assistant: &AssistantMessage) -> Value {
+    let text = assistant.text();
+    let calls: Vec<Value> = assistant.tool_calls().map(wire_call).collect();
+    if calls.is_empty() {
+        return json!({ "role": "assistant", "content": text });
+    }
+    let content = if text.is_empty() {
+        Value::Null
+    } else {
+        json!(text)
+    };
+    json!({ "role": "assistant", "content": content, "tool_calls": calls })
+}
+
+fn wire_call(call: &ToolCall) -> Value {
+    // Arguments the model sent that were not valid JSON come back as the raw string; send that
+    // text back unchanged rather than a JSON-quoted copy of it.
+    let arguments = if let Value::String(raw) = &call.args {
+        raw.clone()
+    } else {
+        call.args.to_string()
+    };
+    json!({
+        "id": call.id,
+        "type": "function",
+        "function": { "name": call.name, "arguments": arguments },
+    })
 }
 
 #[derive(Deserialize)]
@@ -155,6 +209,60 @@ struct Delta {
     /// `DeepSeek`, `Ollama` and `vLLM` name reasoning text `reasoning_content`; `OpenRouter` `reasoning`.
     #[serde(alias = "reasoning")]
     reasoning_content: Option<String>,
+    tool_calls: Option<Vec<ToolCallDelta>>,
+}
+
+/// A fragment of a tool call; the fragments of one call share an `index`.
+#[derive(Deserialize)]
+struct ToolCallDelta {
+    #[serde(default)]
+    index: usize,
+    id: Option<String>,
+    function: Option<FunctionDelta>,
+}
+
+#[derive(Deserialize)]
+struct FunctionDelta {
+    name: Option<String>,
+    arguments: Option<String>,
+}
+
+/// A tool call being assembled from fragments.
+#[derive(Default)]
+struct PartialCall {
+    id: Option<String>,
+    name: String,
+    arguments: String,
+}
+
+impl PartialCall {
+    fn add(&mut self, fragment: ToolCallDelta) {
+        if let Some(id) = fragment.id.filter(|id| !id.is_empty()) {
+            self.id = Some(id);
+        }
+        if let Some(function) = fragment.function {
+            self.name.extend(function.name);
+            self.arguments.extend(function.arguments);
+        }
+    }
+
+    fn into_call(self, index: usize) -> ToolCall {
+        ToolCall {
+            // Some servers leave the id out; the result only needs to match the call.
+            id: self.id.unwrap_or_else(|| format!("call_{index}")),
+            name: self.name,
+            args: parse_arguments(&self.arguments),
+        }
+    }
+}
+
+/// The model's argument text as JSON; text that is not JSON is passed on as a string, which the
+/// Core's schema validation rejects like any other malformed call.
+fn parse_arguments(text: &str) -> Value {
+    if text.trim().is_empty() {
+        return json!({});
+    }
+    serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned()))
 }
 
 #[derive(Deserialize)]
@@ -174,15 +282,14 @@ struct WireError {
 #[derive(Default)]
 struct Decoder {
     stop_reason: Option<StopReason>,
+    calls: BTreeMap<usize, PartialCall>,
 }
 
 impl Decoder {
     /// Handles one SSE payload; `Ok(true)` once the stream is complete.
     fn handle(&mut self, data: &str, sink: &EventSink) -> Result<bool, ProviderError> {
         if data.trim() == "[DONE]" {
-            sink.push(ProviderEvent::Done {
-                stop_reason: self.stop_reason.unwrap_or(StopReason::Stop),
-            });
+            self.complete(self.stop_reason.unwrap_or(StopReason::Stop), sink);
             return Ok(true);
         }
         let chunk: Chunk = serde_json::from_str(data).map_err(|error| {
@@ -210,6 +317,9 @@ impl Decoder {
             if let Some(text) = choice.delta.content.filter(|text| !text.is_empty()) {
                 sink.push(ProviderEvent::TextDelta { text });
             }
+            for fragment in choice.delta.tool_calls.into_iter().flatten() {
+                self.calls.entry(fragment.index).or_default().add(fragment);
+            }
             if let Some(reason) = choice.finish_reason {
                 self.stop_reason = Some(stop_reason(&reason));
             }
@@ -225,15 +335,30 @@ impl Decoder {
 
     /// The connection closed without `[DONE]`. Some servers do that after the finish reason;
     /// with no finish reason either, the response was cut short.
-    fn end_of_stream(&self, sink: &EventSink) -> Result<(), ProviderError> {
+    fn end_of_stream(&mut self, sink: &EventSink) -> Result<(), ProviderError> {
         let Some(stop_reason) = self.stop_reason else {
             return Err(ProviderError::new(
                 ProviderErrorKind::Network,
                 "the stream ended before the response completed",
             ));
         };
-        sink.push(ProviderEvent::Done { stop_reason });
+        self.complete(stop_reason, sink);
         Ok(())
+    }
+
+    /// Emits the assembled tool calls, then `Done`.
+    fn complete(&mut self, stop_reason: StopReason, sink: &EventSink) {
+        let had_calls = !self.calls.is_empty();
+        for (index, call) in std::mem::take(&mut self.calls) {
+            sink.push(ProviderEvent::ToolCall(call.into_call(index)));
+        }
+        // Some servers (Ollama) finish a tool-calling response with `stop`.
+        let stop_reason = if had_calls && stop_reason == StopReason::Stop {
+            StopReason::ToolUse
+        } else {
+            stop_reason
+        };
+        sink.push(ProviderEvent::Done { stop_reason });
     }
 }
 

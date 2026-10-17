@@ -10,7 +10,7 @@ use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc};
 use velox_sdk::{
     EventSink, Modality, Model, Plugin, PluginBuilder, Provider, ProviderCx, ProviderError,
-    ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel,
+    ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolCall,
 };
 
 /// The id the fake provider, its plugin and its single model share.
@@ -104,11 +104,27 @@ impl PendingRequest {
         });
     }
 
+    /// Streams a complete tool call.
+    pub fn tool_call(&self, id: &str, name: &str, args: serde_json::Value) {
+        self.push(ProviderEvent::ToolCall(ToolCall {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            args,
+        }));
+    }
+
     /// Pushes `Done { Stop }` and ends the call successfully.
     pub fn finish(&self) {
-        self.push(ProviderEvent::Done {
-            stop_reason: StopReason::Stop,
-        });
+        self.finish_with(StopReason::Stop);
+    }
+
+    /// Pushes `Done { ToolUse }` and ends the call successfully.
+    pub fn finish_tool_use(&self) {
+        self.finish_with(StopReason::ToolUse);
+    }
+
+    fn finish_with(&self, stop_reason: StopReason) {
+        self.push(ProviderEvent::Done { stop_reason });
         self.send(Step::Finish);
     }
 

@@ -21,14 +21,48 @@ struct Env {
     server: MockServer,
 }
 
+/// A model turn that calls `read` on `path`.
+fn reads(path: &str) -> ResponseTemplate {
+    let arguments = json!({ "path": path }).to_string();
+    let call = json!({
+        "choices": [{ "delta": { "tool_calls": [{
+            "index": 0,
+            "id": "call_1",
+            "function": { "name": "read", "arguments": arguments },
+        }]}}]
+    });
+    let body = format!(
+        "data: {call}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
+    );
+    ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
+}
+
+fn answer() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_raw(ANSWER, "text/event-stream")
+}
+
 impl Env {
     async fn new(response: ResponseTemplate) -> Self {
+        Self::scripted(vec![response]).await
+    }
+
+    /// An endpoint that gives its responses to successive requests, in order; the last one is
+    /// given to every request after that.
+    async fn scripted(responses: Vec<ResponseTemplate>) -> Self {
         let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/v1/chat/completions"))
-            .respond_with(response)
-            .mount(&server)
-            .await;
+        let last = responses.len().saturating_sub(1);
+        for (index, response) in responses.into_iter().enumerate() {
+            let mock = Mock::given(method("POST"))
+                .and(path("/v1/chat/completions"))
+                .respond_with(response)
+                .with_priority(u8::try_from(index + 1).unwrap());
+            let mock = if index < last {
+                mock.up_to_n_times(1)
+            } else {
+                mock
+            };
+            mock.mount(&server).await;
+        }
         Self {
             dir: TempDir::new().unwrap(),
             server,
@@ -36,7 +70,7 @@ impl Env {
     }
 
     async fn answering() -> Self {
-        Self::new(ResponseTemplate::new(200).set_body_raw(ANSWER, "text/event-stream")).await
+        Self::new(answer()).await
     }
 
     fn config_path(&self) -> PathBuf {
@@ -47,6 +81,9 @@ impl Env {
     fn write_config(&self, model: &str) {
         let config = format!(
             r#"model = "{model}"
+
+[[plugin]]
+id = "files"
 
 [[plugin]]
 id = "openai-compat"
@@ -371,4 +408,58 @@ async fn a_plugin_listed_twice_is_a_config_error() {
         "{}",
         stderr(&output)
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_call_runs_and_verbose_prints_a_line_for_it() {
+    let notes = TempDir::new().unwrap();
+    let file = notes.path().join("notes.txt").to_str().unwrap().to_owned();
+    std::fs::write(&file, "remember the milk\n").unwrap();
+    let env = Env::scripted(vec![reads(&file), answer()]).await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(
+            &[
+                "-p",
+                "-v",
+                "what do my notes say?",
+                "--config",
+                &config_arg(&env),
+            ],
+            "",
+        )
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Hello\n");
+    assert_eq!(
+        stderr(&output),
+        format!("read {}\n", json!({ "path": file }))
+    );
+    let bodies = env.bodies().await;
+    assert_eq!(bodies.len(), 2);
+    let messages = bodies[1]["messages"].as_array().unwrap();
+    assert_eq!(messages[1]["tool_calls"][0]["id"], "call_1");
+    assert_eq!(
+        messages[2],
+        json!({ "role": "tool", "tool_call_id": "call_1", "content": "remember the milk\n" })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_calls_are_silent_on_stderr_without_verbose() {
+    let notes = TempDir::new().unwrap();
+    let file = notes.path().join("notes.txt").to_str().unwrap().to_owned();
+    std::fs::write(&file, "x").unwrap();
+    let env = Env::scripted(vec![reads(&file), answer()]).await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(&["-p", "go", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Hello\n");
+    assert_eq!(stderr(&output), "");
 }

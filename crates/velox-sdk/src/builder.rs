@@ -5,13 +5,14 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use serde::de::DeserializeOwned;
 
-use velox_plugin::{BoxFuture, EventSink, Plugin, ProviderCx};
+use velox_plugin::{BoxFuture, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
     InitializeParams, Manifest, Model, PROTOCOL_VERSION, PluginError, ProviderError,
-    ProviderErrorKind, Request,
+    ProviderErrorKind, Request, ToolDecl, ToolResult,
 };
 
 use crate::provider::Provider;
+use crate::tool::Tool;
 
 type Providers = Vec<Arc<dyn DynProvider>>;
 type ProviderFactory<C> = Box<dyn Fn(&C) -> Result<Providers, PluginError> + Send + Sync>;
@@ -26,6 +27,7 @@ pub struct PluginBuilder<C = ()> {
     id: String,
     parse_config: ConfigParser<C>,
     provider_sources: Vec<ProviderSource<C>>,
+    tools: Vec<Arc<dyn DynTool>>,
 }
 
 /// Where some of a plugin's providers come from.
@@ -66,6 +68,7 @@ impl PluginBuilder<()> {
                 }
             }),
             provider_sources: Vec::new(),
+            tools: Vec::new(),
         }
     }
 }
@@ -82,6 +85,7 @@ impl<C: DeserializeOwned + 'static> PluginBuilder<C> {
                     .map_err(|error| PluginError::new(format!("invalid config: {error}")))
             }),
             provider_sources: Vec::new(),
+            tools: Vec::new(),
         }
     }
 }
@@ -109,6 +113,12 @@ impl<C: 'static> PluginBuilder<C> {
         self
     }
 
+    /// Contributes one tool.
+    pub fn tool(mut self, tool: impl Tool) -> Self {
+        self.tools.push(Arc::new(tool));
+        self
+    }
+
     /// Erases the contributions into the wire [`Plugin`].
     #[must_use]
     pub fn build(self) -> Arc<dyn Plugin> {
@@ -117,6 +127,7 @@ impl<C: 'static> PluginBuilder<C> {
             parse_config: self.parse_config,
             provider_sources: self.provider_sources,
             providers: RwLock::new(Vec::new()),
+            tools: self.tools,
         })
     }
 }
@@ -126,6 +137,7 @@ struct Built<C> {
     parse_config: ConfigParser<C>,
     provider_sources: Vec<ProviderSource<C>>,
     providers: RwLock<Providers>,
+    tools: Vec<Arc<dyn DynTool>>,
 }
 
 impl<C> Built<C> {
@@ -144,21 +156,27 @@ impl<C> Built<C> {
             })
     }
 
+    fn call_tool_now<'a>(
+        &'a self,
+        tool: &'a str,
+        args: serde_json::Value,
+        cx: &'a ToolCx,
+    ) -> BoxFuture<'a, ToolResult> {
+        let Some(found) = self.tools.iter().find(|candidate| candidate.name() == tool) else {
+            let message = format!("plugin `{}` has no tool `{tool}`", self.id);
+            return Box::pin(std::future::ready(ToolResult::error(message)));
+        };
+        found.call(args, cx)
+    }
+
     fn initialize_now(&self, params: InitializeParams) -> Result<Manifest, PluginError> {
         let config = (self.parse_config)(params.config)?;
         let mut providers = Vec::new();
         for source in &self.provider_sources {
             providers.extend(source.create(&config)?);
         }
-        let mut seen = HashSet::new();
-        for provider in &providers {
-            if !seen.insert(provider.id().to_owned()) {
-                return Err(PluginError::new(format!(
-                    "duplicate provider id `{}`",
-                    provider.id()
-                )));
-            }
-        }
+        reject_repeats("provider", providers.iter().map(|provider| provider.id()))?;
+        reject_repeats("tool", self.tools.iter().map(|tool| tool.name()))?;
         let ids = providers
             .iter()
             .map(|provider| provider.id().to_owned())
@@ -171,7 +189,17 @@ impl<C> Built<C> {
             id: self.id.clone(),
             protocol: PROTOCOL_VERSION.to_owned(),
             providers: ids,
+            tools: self.tools.iter().map(|tool| tool.decl()).collect(),
         })
+    }
+}
+
+/// A repeated id within one plugin is a bug in the plugin, caught at the handshake.
+fn reject_repeats<'a>(kind: &str, ids: impl Iterator<Item = &'a str>) -> Result<(), PluginError> {
+    let mut seen = HashSet::new();
+    match ids.into_iter().find(|id| !seen.insert(*id)) {
+        Some(id) => Err(PluginError::new(format!("duplicate {kind} id `{id}`"))),
+        None => Ok(()),
     }
 }
 
@@ -196,6 +224,15 @@ impl<C: 'static> Plugin for Built<C> {
         sink: EventSink,
     ) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(async move { self.provider(provider)?.stream(request, cx, sink).await })
+    }
+
+    fn call_tool<'a>(
+        &'a self,
+        tool: &'a str,
+        args: serde_json::Value,
+        cx: &'a ToolCx,
+    ) -> BoxFuture<'a, ToolResult> {
+        self.call_tool_now(tool, args, cx)
     }
 }
 
@@ -231,5 +268,40 @@ impl<P: Provider> DynProvider for P {
         sink: EventSink,
     ) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(Provider::stream(self, request, cx, sink))
+    }
+}
+
+/// Object-safe twin of [`Tool`].
+trait DynTool: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn decl(&self) -> ToolDecl;
+    fn call<'a>(&'a self, args: serde_json::Value, cx: &'a ToolCx) -> BoxFuture<'a, ToolResult>;
+}
+
+impl<T: Tool> DynTool for T {
+    fn name(&self) -> &'static str {
+        T::NAME
+    }
+
+    fn decl(&self) -> ToolDecl {
+        ToolDecl {
+            name: T::NAME.to_owned(),
+            description: T::DESCRIPTION.to_owned(),
+            parameters: schemars::schema_for!(T::Args).to_value(),
+            mode: T::MODE,
+        }
+    }
+
+    fn call<'a>(&'a self, args: serde_json::Value, cx: &'a ToolCx) -> BoxFuture<'a, ToolResult> {
+        Box::pin(async move {
+            let args = match serde_json::from_value(args) {
+                Ok(args) => args,
+                Err(error) => return ToolResult::error(format!("invalid arguments: {error}")),
+            };
+            match Tool::call(self, args, cx).await {
+                Ok(output) => ToolResult::success(output),
+                Err(error) => ToolResult::error(error.message()),
+            }
+        })
     }
 }

@@ -3,9 +3,11 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use velox_protocol::{InitializeParams, Manifest, Model, PluginError, ProviderError, Request};
+use velox_protocol::{
+    InitializeParams, Manifest, Model, PluginError, ProviderError, Request, ToolResult,
+};
 
-use crate::cx::ProviderCx;
+use crate::cx::{ProviderCx, ToolCx};
 use crate::events::EventSink;
 
 /// A boxed, sendable future: what the object-safe [`Plugin`] methods return.
@@ -37,4 +39,14 @@ pub trait Plugin: Send + Sync {
         cx: &'a ProviderCx,
         sink: EventSink,
     ) -> BoxFuture<'a, Result<(), ProviderError>>;
+
+    /// Runs one call of one of this plugin's tools. The Core has already validated `args`
+    /// against the tool's declared schema; a failure of the call itself is an error result, not
+    /// an `Err`.
+    fn call_tool<'a>(
+        &'a self,
+        tool: &'a str,
+        args: serde_json::Value,
+        cx: &'a ToolCx,
+    ) -> BoxFuture<'a, ToolResult>;
 }
