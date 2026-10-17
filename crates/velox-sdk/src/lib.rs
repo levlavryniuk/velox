@@ -1,11 +1,9 @@
 //! The velox plugin SDK.
 //!
-//! Plugins are written against the typed [`Provider`] trait and registered on a
-//! [`PluginBuilder`], which erases them into the object-safe wire [`Plugin`] trait. That trait
-//! is the plugin seam: the Core only ever talks to a `dyn Plugin`.
-//!
-//! The data types that cross the seam are `velox-protocol`'s and the call plumbing is
-//! `velox-plugin`'s; both are re-exported here so a plugin depends on this crate alone.
+//! Write a plugin by implementing [`Provider`] and registering it on a [`PluginBuilder`];
+//! [`build`](PluginBuilder::build) returns the [`Plugin`] the Core loads. The types a provider
+//! works with ([`Request`], [`ProviderEvent`], [`ProviderCx`], [`EventSink`] and so on) are
+//! exported from this crate.
 #![deny(missing_docs)]
 
 mod builder;

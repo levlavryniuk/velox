@@ -14,7 +14,7 @@ use velox_protocol::{
 use crate::provider::Provider;
 
 type Providers = Vec<Arc<dyn DynProvider>>;
-type ProviderSource<C> = Box<dyn Fn(&C) -> Result<Providers, PluginError> + Send + Sync>;
+type ProviderFactory<C> = Box<dyn Fn(&C) -> Result<Providers, PluginError> + Send + Sync>;
 type ConfigParser<C> = Box<dyn Fn(serde_json::Value) -> Result<C, PluginError> + Send + Sync>;
 
 /// Registers a plugin's contributions and builds the wire [`Plugin`].
@@ -26,6 +26,23 @@ pub struct PluginBuilder<C = ()> {
     id: String,
     parse_config: ConfigParser<C>,
     provider_sources: Vec<ProviderSource<C>>,
+}
+
+/// Where some of a plugin's providers come from.
+enum ProviderSource<C> {
+    /// One provider, built before the handshake.
+    Fixed(Arc<dyn DynProvider>),
+    /// Providers created from the plugin's config at every handshake.
+    FromConfig(ProviderFactory<C>),
+}
+
+impl<C> ProviderSource<C> {
+    fn create(&self, config: &C) -> Result<Providers, PluginError> {
+        match self {
+            Self::Fixed(provider) => Ok(vec![Arc::clone(provider)]),
+            Self::FromConfig(factory) => factory(config),
+        }
+    }
 }
 
 impl PluginBuilder<()> {
@@ -72,9 +89,8 @@ impl<C: DeserializeOwned + 'static> PluginBuilder<C> {
 impl<C: 'static> PluginBuilder<C> {
     /// Contributes one provider.
     pub fn provider(mut self, provider: impl Provider) -> Self {
-        let provider: Arc<dyn DynProvider> = Arc::new(provider);
         self.provider_sources
-            .push(Box::new(move |_| Ok(vec![Arc::clone(&provider)])));
+            .push(ProviderSource::Fixed(Arc::new(provider)));
         self
     }
 
@@ -83,12 +99,13 @@ impl<C: 'static> PluginBuilder<C> {
         mut self,
         build: impl Fn(&C) -> Result<Vec<P>, PluginError> + Send + Sync + 'static,
     ) -> Self {
-        self.provider_sources.push(Box::new(move |config| {
-            Ok(build(config)?
-                .into_iter()
-                .map(|provider| Arc::new(provider) as Arc<dyn DynProvider>)
-                .collect())
-        }));
+        self.provider_sources
+            .push(ProviderSource::FromConfig(Box::new(move |config| {
+                Ok(build(config)?
+                    .into_iter()
+                    .map(|provider| Arc::new(provider) as Arc<dyn DynProvider>)
+                    .collect())
+            })));
         self
     }
 
@@ -131,7 +148,7 @@ impl<C> Built<C> {
         let config = (self.parse_config)(params.config)?;
         let mut providers = Vec::new();
         for source in &self.provider_sources {
-            providers.extend(source(&config)?);
+            providers.extend(source.create(&config)?);
         }
         let mut seen = HashSet::new();
         for provider in &providers {
