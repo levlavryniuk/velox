@@ -29,6 +29,7 @@ pub(crate) async fn run(
 
 /// The messages the next request sends to the model.
 struct Context {
+    system: String,
     messages: Vec<Message>,
 }
 
@@ -44,6 +45,7 @@ impl Context {
 async fn run_turns(inner: &Inner, text: String, events: &UnboundedSender<Event>) -> RunOutcome {
     send(events, Event::RunStart);
     let mut context = Context {
+        system: inner.prompt.build(events).await,
         messages: Vec::new(),
     };
     context.push(Message::user(text), events);
@@ -72,7 +74,7 @@ async fn request_answer(
     let active = &inner.active;
     let request = Request {
         model: active.model.id.clone(),
-        system: String::new(),
+        system: context.system.clone(),
         messages: context.messages.clone(),
         tools: inner.tools.declarations(),
         thinking: ThinkingLevel::Off,

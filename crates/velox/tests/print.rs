@@ -37,6 +37,22 @@ fn reads(path: &str) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
 }
 
+/// A model turn that calls `bash` with `command`.
+fn runs(command: &str) -> ResponseTemplate {
+    let arguments = json!({ "command": command }).to_string();
+    let call = json!({
+        "choices": [{ "delta": { "tool_calls": [{
+            "index": 0,
+            "id": "call_1",
+            "function": { "name": "bash", "arguments": arguments },
+        }]}}]
+    });
+    let body = format!(
+        "data: {call}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
+    );
+    ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
+}
+
 fn answer() -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_raw(ANSWER, "text/event-stream")
 }
@@ -84,6 +100,9 @@ impl Env {
 
 [[plugin]]
 id = "files"
+
+[[plugin]]
+id = "shell"
 
 [[plugin]]
 id = "openai-compat"
@@ -151,9 +170,10 @@ async fn prints_the_answer_and_exits_zero() {
     let bodies = env.bodies().await;
     assert_eq!(bodies.len(), 1);
     assert_eq!(bodies[0]["model"], "llama3.2");
+    assert_eq!(bodies[0]["messages"][0]["role"], "system");
     assert_eq!(
-        bodies[0]["messages"],
-        json!([{"role": "user", "content": "hi"}])
+        bodies[0]["messages"][1],
+        json!({"role": "user", "content": "hi"})
     );
 }
 
@@ -236,7 +256,7 @@ async fn piped_stdin_comes_before_the_argument() {
         .bodies()
         .await
         .iter()
-        .map(|body| body["messages"][0]["content"].as_str().unwrap().to_owned())
+        .map(|body| body["messages"][1]["content"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(prompts, ["just stdin", "some context\n\nthe question"]);
 }
@@ -440,9 +460,9 @@ async fn a_tool_call_runs_and_verbose_prints_a_line_for_it() {
     let bodies = env.bodies().await;
     assert_eq!(bodies.len(), 2);
     let messages = bodies[1]["messages"].as_array().unwrap();
-    assert_eq!(messages[1]["tool_calls"][0]["id"], "call_1");
+    assert_eq!(messages[2]["tool_calls"][0]["id"], "call_1");
     assert_eq!(
-        messages[2],
+        messages[3],
         json!({ "role": "tool", "tool_call_id": "call_1", "content": "remember the milk\n" })
     );
 }
@@ -462,4 +482,35 @@ async fn tool_calls_are_silent_on_stderr_without_verbose() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "Hello\n");
     assert_eq!(stderr(&output), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_system_prompt_lists_the_enabled_plugins_and_bash_runs() {
+    let env = Env::scripted(vec![runs("echo from bash; exit 4"), answer()]).await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(&["-p", "go", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let bodies = env.bodies().await;
+    let system = bodies[0]["messages"][0]["content"].as_str().unwrap();
+    assert_eq!(bodies[0]["messages"][0]["role"], "system");
+    assert!(system.starts_with("You are velox"), "{system}");
+    assert!(system.contains(&format!(
+        "Current working directory: {}",
+        std::env::current_dir().unwrap().display()
+    )));
+    let files = system.find("Use `read` to look at a file").unwrap();
+    let shell = system.find("`bash` runs a command").unwrap();
+    assert!(files < shell, "sections follow config order");
+    assert_eq!(
+        bodies[1]["messages"][3],
+        json!({
+            "role": "tool",
+            "tool_call_id": "call_1",
+            "content": "from bash\n\nCommand exited with code 4",
+        })
+    );
 }

@@ -18,7 +18,7 @@ async fn a_submitted_prompt_reaches_the_provider_and_the_answer_streams_back() {
 
     let request = pending.request();
     assert_eq!(request.model, "fake-1");
-    assert_eq!(request.system, "");
+    assert!(request.system.starts_with("You are velox"));
     assert_eq!(request.messages, vec![Message::user("hi")]);
     assert_eq!(request.thinking, ThinkingLevel::Off);
 
@@ -81,6 +81,7 @@ async fn deltas_merge_into_ordered_blocks_and_the_last_usage_wins() {
         .find_map(|event| match event {
             Event::MessageEnd(Message::Assistant(answer)) => Some(answer),
             Event::RunStart
+            | Event::Warning { .. }
             | Event::TextDelta { .. }
             | Event::ThinkingDelta { .. }
             | Event::MessageEnd(Message::User { .. } | Message::ToolResult { .. })

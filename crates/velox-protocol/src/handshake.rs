@@ -3,6 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::hook::Hook;
 use crate::tool::ToolDeclaration;
 
 /// The protocol version spoken across the seam. A major-version mismatch will refuse a plugin
@@ -30,9 +31,12 @@ pub struct Manifest {
     /// The tools it contributes; names are unique within the plugin.
     #[serde(default)]
     pub tools: Vec<ToolDeclaration>,
+    /// The hooks it subscribes to.
+    #[serde(default)]
+    pub hooks: Vec<Hook>,
 }
 
-/// The handshake failed; most often an invalid config section.
+/// A plugin call failed. At the handshake, most often an invalid config section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, thiserror::Error)]
 #[error("{message}")]
 pub struct PluginError {

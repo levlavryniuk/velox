@@ -10,6 +10,11 @@ use crate::error::RunError;
 pub enum Event {
     /// Input was accepted and the run began.
     RunStart,
+    /// Something went wrong that did not stop the run, such as a plugin hook that failed.
+    Warning {
+        /// What happened, worded for the user.
+        text: String,
+    },
     /// A piece of answer text is streaming in.
     TextDelta {
         /// The text.

@@ -7,16 +7,18 @@
 #![deny(missing_docs)]
 
 mod builder;
+mod hooks;
 mod provider;
 mod tool;
 
 pub use builder::PluginBuilder;
+pub use hooks::SystemPrompt;
 pub use provider::Provider;
 pub use tool::{Tool, ToolError};
 pub use velox_plugin::{BoxFuture, Cancel, EventSink, EventStream, Plugin, ProviderCx, ToolCx};
 pub use velox_protocol::{
-    AssistantBlock, AssistantMessage, ContentBlock, ExecutionMode, InitializeParams, Manifest,
-    Message, Modality, Model, Origin, PROTOCOL_VERSION, PluginError, ProviderError,
-    ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolCall,
+    AssistantBlock, AssistantMessage, ContentBlock, ExecutionMode, Hook, InitializeParams,
+    Manifest, Message, Modality, Model, Origin, PROTOCOL_VERSION, PluginError, PromptSection,
+    ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolCall,
     ToolDeclaration, ToolOutput, ToolResult, Usage,
 };
