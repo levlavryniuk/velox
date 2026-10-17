@@ -54,7 +54,6 @@ struct EchoArgs {
     text: String,
 }
 
-/// Returns its `text`.
 struct Echo;
 
 impl Tool for Echo {

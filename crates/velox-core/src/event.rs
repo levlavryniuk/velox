@@ -27,17 +27,17 @@ pub enum Event {
     ToolStart(ToolCall),
     /// A running tool reported partial output.
     ToolProgress {
-        /// The id of the call.
+        /// The `id` of the [`ToolCall`] reporting.
         id: String,
-        /// What the tool reported.
+        /// What the tool passed to `cx.progress()`.
         output: ToolOutput,
     },
     /// A tool call finished; the result is the one the model gets. Calls in a parallel group end
     /// in completion order, not call order.
     ToolEnd {
-        /// The id of the call.
+        /// The `id` of the [`ToolCall`] that finished.
         id: String,
-        /// The result.
+        /// The result, error or not.
         result: ToolResult,
     },
     /// The run is over. Always the last event.

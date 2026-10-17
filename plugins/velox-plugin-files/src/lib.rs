@@ -19,7 +19,6 @@ use crate::write::Write;
 /// The plugin id, as used in `[[plugin]] id = "files"`.
 pub const ID: &str = "files";
 
-/// Builds the plugin.
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {
     PluginBuilder::new(ID)

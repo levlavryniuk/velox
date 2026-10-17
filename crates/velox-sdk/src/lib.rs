@@ -17,6 +17,6 @@ pub use velox_plugin::{BoxFuture, Cancel, EventSink, EventStream, Plugin, Provid
 pub use velox_protocol::{
     AssistantBlock, AssistantMessage, ContentBlock, ExecutionMode, InitializeParams, Manifest,
     Message, Modality, Model, Origin, PROTOCOL_VERSION, PluginError, ProviderError,
-    ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolCall, ToolDecl,
-    ToolOutput, ToolResult, Usage,
+    ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolCall,
+    ToolDeclaration, ToolOutput, ToolResult, Usage,
 };

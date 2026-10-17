@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// A tool a plugin offers the model, as declared in the handshake.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ToolDecl {
+pub struct ToolDeclaration {
     /// The name the model calls it by; unique across all loaded plugins.
     pub name: String,
     /// What the tool does and when to use it, written for the model.
@@ -34,7 +34,7 @@ pub enum ExecutionMode {
 pub struct ToolCall {
     /// The provider's id for the call; the result refers back to it.
     pub id: String,
-    /// The tool's name.
+    /// The name of the tool being called, as declared by its plugin.
     pub name: String,
     /// The arguments, as the model produced them. A provider that cannot parse the model's
     /// arguments as JSON passes the raw text as a JSON string, which fails validation like any
@@ -46,9 +46,9 @@ pub struct ToolCall {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentBlock {
-    /// Text.
+    /// Plain text, passed to the model as written.
     Text {
-        /// The text.
+        /// The text, which the Core never trims or rewrites.
         text: String,
     },
 }
@@ -81,7 +81,7 @@ impl ToolOutput {
         }
     }
 
-    /// Attaches `details`.
+    /// Sets the structured details that renderers and plugins see; the model never does.
     #[must_use]
     pub fn with_details(mut self, details: serde_json::Value) -> Self {
         self.details = details;

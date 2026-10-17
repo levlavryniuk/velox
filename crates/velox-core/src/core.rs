@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::mpsc;
 use velox_plugin::{Plugin, ProviderCx};
-use velox_protocol::{InitializeParams, Model, PROTOCOL_VERSION, ProviderError, ToolDecl};
+use velox_protocol::{InitializeParams, Model, PROTOCOL_VERSION, ProviderError, ToolDeclaration};
 
 use crate::config::{Config, ModelRef, PluginEntry};
 use crate::error::{StartError, SubmitError};
@@ -131,15 +131,16 @@ impl Contributions {
         &mut self,
         owner: &str,
         plugin: &Arc<dyn Plugin>,
-        decls: Vec<ToolDecl>,
+        declarations: Vec<ToolDeclaration>,
     ) -> Result<(), StartError> {
-        for decl in decls {
-            let dropped = self.tools.register(owner, plugin, decl).map_err(|source| {
-                StartError::PluginLoad {
+        for declaration in declarations {
+            let dropped = self
+                .tools
+                .register(owner, plugin, declaration)
+                .map_err(|source| StartError::PluginLoad {
                     id: owner.to_owned(),
                     source,
-                }
-            })?;
+                })?;
             self.warnings.extend(dropped);
         }
         Ok(())

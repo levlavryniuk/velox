@@ -73,7 +73,7 @@ Runs one request. While it runs, the plugin sends one notification per event:
 | params | `{ "tool": "<tool name>", "args": { ... } }` |
 | result | `ToolResult`: `{ "content": [...], "details": ..., "is_error": false }` |
 
-Runs one call of one of the plugin's tools. A tool is declared in `Manifest.tools` as a `ToolDecl`: a `name` (unique across all loaded plugins; the first plugin in config order keeps a contested name), a `description` for the model, a JSON Schema for the arguments object in `parameters`, and a `mode`:
+Runs one call of one of the plugin's tools. A tool is declared in `Manifest.tools` as a `ToolDeclaration`: a `name` (unique across all loaded plugins; the first plugin in config order keeps a contested name), a `description` for the model, a JSON Schema for the arguments object in `parameters`, and a `mode`:
 
 - `parallel` (the default): consecutive parallel calls in one assistant message form a group that the Core runs concurrently.
 - `sequential`: the call is a barrier that runs alone, after everything before it has finished.

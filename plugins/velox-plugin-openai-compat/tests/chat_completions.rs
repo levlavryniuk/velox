@@ -10,7 +10,7 @@ use velox_plugin_openai_compat::plugin;
 use velox_sdk::{
     AssistantBlock, AssistantMessage, Cancel, EventSink, ExecutionMode, InitializeParams, Message,
     Origin, PROTOCOL_VERSION, Plugin, ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent,
-    Request, StopReason, ThinkingLevel, ToolCall, ToolDecl, ToolOutput, ToolResult, Usage,
+    Request, StopReason, ThinkingLevel, ToolCall, ToolDeclaration, ToolOutput, ToolResult, Usage,
 };
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -476,7 +476,7 @@ async fn the_request_body_carries_tools_calls_and_results() {
                 result: ToolResult::success(ToolOutput::text("contents")),
             },
         ],
-        tools: vec![ToolDecl {
+        tools: vec![ToolDeclaration {
             name: "read".to_owned(),
             description: "Read a file.".to_owned(),
             parameters: json!({

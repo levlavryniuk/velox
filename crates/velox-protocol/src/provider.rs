@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::message::{Message, StopReason, Usage};
 use crate::model::ThinkingLevel;
-use crate::tool::{ToolCall, ToolDecl};
+use crate::tool::{ToolCall, ToolDeclaration};
 
 /// What the Core sends a provider for one model request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -20,7 +20,7 @@ pub struct Request {
     pub messages: Vec<Message>,
     /// The tools the model may call.
     #[serde(default)]
-    pub tools: Vec<ToolDecl>,
+    pub tools: Vec<ToolDeclaration>,
     /// The requested thinking level, already clamped to what the model supports.
     pub thinking: ThinkingLevel,
     /// Cap on output tokens, when the Core wants one.

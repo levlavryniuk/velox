@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use velox_plugin::{BoxFuture, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
     InitializeParams, Manifest, Model, PROTOCOL_VERSION, PluginError, ProviderError,
-    ProviderErrorKind, Request, ToolDecl, ToolResult,
+    ProviderErrorKind, Request, ToolDeclaration, ToolResult,
 };
 
 use crate::provider::Provider;
@@ -113,7 +113,7 @@ impl<C: 'static> PluginBuilder<C> {
         self
     }
 
-    /// Contributes one tool.
+    /// Contributes a tool. Its name must be unique within the plugin, or the handshake fails.
     pub fn tool(mut self, tool: impl Tool) -> Self {
         self.tools.push(Arc::new(tool));
         self
@@ -189,7 +189,7 @@ impl<C> Built<C> {
             id: self.id.clone(),
             protocol: PROTOCOL_VERSION.to_owned(),
             providers: ids,
-            tools: self.tools.iter().map(|tool| tool.decl()).collect(),
+            tools: self.tools.iter().map(|tool| tool.declaration()).collect(),
         })
     }
 }
@@ -274,7 +274,7 @@ impl<P: Provider> DynProvider for P {
 /// Object-safe twin of [`Tool`].
 trait DynTool: Send + Sync {
     fn name(&self) -> &'static str;
-    fn decl(&self) -> ToolDecl;
+    fn declaration(&self) -> ToolDeclaration;
     fn call<'a>(&'a self, args: serde_json::Value, cx: &'a ToolCx) -> BoxFuture<'a, ToolResult>;
 }
 
@@ -283,8 +283,8 @@ impl<T: Tool> DynTool for T {
         T::NAME
     }
 
-    fn decl(&self) -> ToolDecl {
-        ToolDecl {
+    fn declaration(&self) -> ToolDeclaration {
+        ToolDeclaration {
             name: T::NAME.to_owned(),
             description: T::DESCRIPTION.to_owned(),
             parameters: schemars::schema_for!(T::Args).to_value(),

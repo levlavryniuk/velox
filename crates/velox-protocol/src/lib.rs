@@ -17,4 +17,4 @@ pub use message::{AssistantBlock, AssistantMessage, Message, Origin, StopReason,
 pub use model::{Modality, Model, ThinkingLevel};
 pub use provider::{ProviderError, ProviderErrorKind, ProviderEvent, Request};
 pub use schema::schema;
-pub use tool::{ContentBlock, ExecutionMode, ToolCall, ToolDecl, ToolOutput, ToolResult};
+pub use tool::{ContentBlock, ExecutionMode, ToolCall, ToolDeclaration, ToolOutput, ToolResult};

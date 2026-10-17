@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use velox_sdk::{
     AssistantMessage, EventSink, Message, Model, Provider, ProviderCx, ProviderError,
-    ProviderErrorKind, ProviderEvent, Request, StopReason, ToolCall, ToolDecl, Usage,
+    ProviderErrorKind, ProviderEvent, Request, StopReason, ToolCall, ToolDeclaration, Usage,
 };
 
 use crate::config::ProviderConfig;
@@ -133,7 +133,7 @@ fn body(request: &Request) -> Value {
     body
 }
 
-fn wire_tools(tools: &[ToolDecl]) -> Value {
+fn wire_tools(tools: &[ToolDeclaration]) -> Value {
     tools
         .iter()
         .map(|tool| {

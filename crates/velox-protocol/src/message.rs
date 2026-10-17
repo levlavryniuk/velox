@@ -20,7 +20,7 @@ pub enum Message {
     ToolResult {
         /// The id of the call this answers.
         call_id: String,
-        /// The result.
+        /// What the tool returned, success or failure.
         #[serde(flatten)]
         result: ToolResult,
     },

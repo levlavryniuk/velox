@@ -96,10 +96,10 @@
       "description": "A piece of tool output the model reads.",
       "oneOf": [
         {
-          "description": "Text.",
+          "description": "Plain text, passed to the model as written.",
           "properties": {
             "text": {
-              "description": "The text.",
+              "description": "The text, which the Core never trims or rewrites.",
               "type": "string"
             },
             "type": {
@@ -186,9 +186,9 @@
         },
         "tools": {
           "default": [],
-          "description": "The tools it contributes.",
+          "description": "The tools it contributes; names are unique within the plugin.",
           "items": {
-            "$ref": "#/$defs/ToolDecl"
+            "$ref": "#/$defs/ToolDeclaration"
           },
           "type": "array"
         }
@@ -567,7 +567,7 @@
           "default": [],
           "description": "The tools the model may call.",
           "items": {
-            "$ref": "#/$defs/ToolDecl"
+            "$ref": "#/$defs/ToolDeclaration"
           },
           "type": "array"
         }
@@ -646,7 +646,7 @@
           "type": "string"
         },
         "name": {
-          "description": "The tool's name.",
+          "description": "The name of the tool being called, as declared by its plugin.",
           "type": "string"
         }
       },
@@ -657,7 +657,7 @@
       ],
       "type": "object"
     },
-    "ToolDecl": {
+    "ToolDeclaration": {
       "description": "A tool a plugin offers the model, as declared in the handshake.",
       "properties": {
         "description": {

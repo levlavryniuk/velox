@@ -32,7 +32,7 @@ pub trait Tool: Send + Sync + 'static {
     /// call against, so a call reaching [`call`](Self::call) is already well-formed.
     type Args: DeserializeOwned + JsonSchema + Send;
 
-    /// Runs one call.
+    /// Runs one call. `args` has already passed validation against the schema of [`Self::Args`].
     fn call(
         &self,
         args: Self::Args,

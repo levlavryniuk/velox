@@ -4,20 +4,20 @@ use std::sync::Arc;
 
 use jsonschema::Validator;
 use velox_plugin::Plugin;
-use velox_protocol::{ExecutionMode, PluginError, ToolDecl};
+use velox_protocol::{ExecutionMode, PluginError, ToolDeclaration};
 
 use crate::core::collision_warning;
 
 /// A tool and what the Core needs to call it.
 pub(crate) struct RegisteredTool {
     pub(crate) plugin: Arc<dyn Plugin>,
-    decl: ToolDecl,
+    declaration: ToolDeclaration,
     arguments: Validator,
 }
 
 impl RegisteredTool {
     pub(crate) fn mode(&self) -> ExecutionMode {
-        self.decl.mode
+        self.declaration.mode
     }
 
     /// Checks `args` against the schema the tool declared; the error lists every violation.
@@ -39,7 +39,7 @@ impl RegisteredTool {
         } else {
             Err(format!(
                 "invalid arguments for `{}`: {}",
-                self.decl.name,
+                self.declaration.name,
                 violations.join("; ")
             ))
         }
@@ -53,7 +53,7 @@ pub(crate) struct ToolRegistry {
 }
 
 impl ToolRegistry {
-    /// Registers `decl` as contributed by plugin `owner`.
+    /// Registers `declaration` as contributed by plugin `owner`.
     ///
     /// Returns a warning instead when an earlier plugin already offers the name.
     ///
@@ -64,26 +64,31 @@ impl ToolRegistry {
         &mut self,
         owner: &str,
         plugin: &Arc<dyn Plugin>,
-        decl: ToolDecl,
+        declaration: ToolDeclaration,
     ) -> Result<Option<String>, PluginError> {
         if let Some((first, _)) = self
             .tools
             .iter()
-            .find(|(_, tool)| tool.decl.name == decl.name)
+            .find(|(_, tool)| tool.declaration.name == declaration.name)
         {
-            return Ok(Some(collision_warning(owner, "tool", &decl.name, first)));
+            return Ok(Some(collision_warning(
+                owner,
+                "tool",
+                &declaration.name,
+                first,
+            )));
         }
-        let arguments = jsonschema::validator_for(&decl.parameters).map_err(|error| {
+        let arguments = jsonschema::validator_for(&declaration.parameters).map_err(|error| {
             PluginError::new(format!(
                 "tool `{}`: invalid argument schema: {error}",
-                decl.name
+                declaration.name
             ))
         })?;
         self.tools.push((
             owner.to_owned(),
             RegisteredTool {
                 plugin: Arc::clone(plugin),
-                decl,
+                declaration,
                 arguments,
             },
         ));
@@ -94,14 +99,14 @@ impl ToolRegistry {
         self.tools
             .iter()
             .map(|(_, tool)| tool)
-            .find(|tool| tool.decl.name == name)
+            .find(|tool| tool.declaration.name == name)
     }
 
     /// The declarations to offer the model.
-    pub(crate) fn decls(&self) -> Vec<ToolDecl> {
+    pub(crate) fn declarations(&self) -> Vec<ToolDeclaration> {
         self.tools
             .iter()
-            .map(|(_, tool)| tool.decl.clone())
+            .map(|(_, tool)| tool.declaration.clone())
             .collect()
     }
 }

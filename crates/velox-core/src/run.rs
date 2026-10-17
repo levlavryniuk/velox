@@ -74,7 +74,7 @@ async fn request_answer(
         model: active.model.id.clone(),
         system: String::new(),
         messages: context.messages.clone(),
-        tools: inner.tools.decls(),
+        tools: inner.tools.declarations(),
         thinking: ThinkingLevel::Off,
         max_output: None,
     };
