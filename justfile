@@ -7,4 +7,30 @@ ci:
     cargo fmt --check
     just clippy
     cargo machete
+    just layering
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+
+# Regenerate the wire schema published for plugin authors in other languages.
+protocol-schema:
+    cargo run -q -p velox-protocol --example schema > docs/protocol/schema.json
+
+# The crate layering is a build rule, not a review item: core -> plugin -> protocol, sdk -> plugin
+# -> protocol, and protocol is pure data.
+layering:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    forbid() {
+        if cargo tree -p "$1" -e normal --prefix none | awk '{print $1}' | grep -qx "$2"; then
+            echo "layering violation: $1 must not depend on $2" >&2
+            exit 1
+        fi
+    }
+    forbid velox-core velox-sdk
+    forbid velox-sdk velox-core
+    forbid velox-plugin velox-sdk
+    forbid velox-plugin velox-core
+    forbid velox-protocol velox-plugin
+    forbid velox-protocol velox-sdk
+    forbid velox-protocol velox-core
+    forbid velox-protocol tokio
+    forbid velox-protocol futures-util

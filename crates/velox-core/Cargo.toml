@@ -1,0 +1,25 @@
+[package]
+name = "velox-core"
+description = "The headless velox Core: agent loop and plugin host."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+tokio = { version = "1.53.3", features = ["rt", "sync", "macros"] }
+toml = "1.1.8"
+velox-plugin = { version = "0.1.0", path = "../velox-plugin" }
+velox-protocol = { version = "0.1.0", path = "../velox-protocol" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json = "1.0.154"
+tempfile = "3.27.0"
+tokio = { version = "1.53.3", features = ["rt-multi-thread"] }
+velox-test-fakes = { path = "../velox-test-fakes" }

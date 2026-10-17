@@ -17,6 +17,7 @@ velox is a pi-inspired coding agent in Rust. It is in the **build phase**: the w
 - **`--no-verify` is forbidden.** Fix what the hook reports.
 - Lints live in the root `[workspace.lints]`; every crate sets `lints.workspace = true`.
 - Suppress a lint only with `#[expect(lint, reason = "...")]` on the smallest item or statement. Never at module or crate level, and never `#[allow]`.
+- Integration test files (`tests/*.rs`) start with `#![cfg(test)]`: clippy's `allow-*-in-tests` covers `#[test]` functions and `cfg(test)` items, not the helpers in between.
 - Dead code fails the build. `#[expect(dead_code)]` is only for compiler false positives (e.g. `cfg`-specific code).
 
 ### Craft

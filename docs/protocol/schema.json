@@ -1,0 +1,546 @@
+{
+  "$defs": {
+    "AssistantBlock": {
+      "description": "One block of an assistant message.",
+      "oneOf": [
+        {
+          "description": "Answer text.",
+          "properties": {
+            "text": {
+              "description": "The text.",
+              "type": "string"
+            },
+            "type": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reasoning the model exposed.",
+          "properties": {
+            "text": {
+              "description": "The reasoning text.",
+              "type": "string"
+            },
+            "type": {
+              "const": "thinking",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AssistantMessage": {
+      "description": "A complete assistant message, assembled by the Core from provider events.",
+      "properties": {
+        "content": {
+          "description": "The content blocks, in the order the model produced them.",
+          "items": {
+            "$ref": "#/$defs/AssistantBlock"
+          },
+          "type": "array"
+        },
+        "origin": {
+          "$ref": "#/$defs/Origin",
+          "description": "The provider and model that produced it."
+        },
+        "stop_reason": {
+          "$ref": "#/$defs/StopReason",
+          "description": "Why the model stopped."
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Usage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Token counts reported for the request, when the provider reported any."
+        }
+      },
+      "required": [
+        "content",
+        "origin",
+        "stop_reason"
+      ],
+      "type": "object"
+    },
+    "Duration": {
+      "properties": {
+        "nanos": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "secs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "secs",
+        "nanos"
+      ],
+      "type": "object"
+    },
+    "InitializeParams": {
+      "description": "What the Core sends in the handshake.",
+      "properties": {
+        "config": {
+          "description": "The plugin's `[plugin.config]` section as JSON; an empty object when absent."
+        },
+        "protocol": {
+          "description": "The protocol version the Core speaks.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol",
+        "config"
+      ],
+      "type": "object"
+    },
+    "Manifest": {
+      "description": "What a plugin reports in the handshake.",
+      "properties": {
+        "id": {
+          "description": "The plugin id; must equal the id of its config entry.",
+          "type": "string"
+        },
+        "protocol": {
+          "description": "The protocol version the plugin speaks.",
+          "type": "string"
+        },
+        "providers": {
+          "description": "Ids of the providers it contributes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "protocol",
+        "providers"
+      ],
+      "type": "object"
+    },
+    "Message": {
+      "description": "One message of the conversation, as sent to and received from providers.",
+      "oneOf": [
+        {
+          "description": "Text the user typed.",
+          "properties": {
+            "role": {
+              "const": "user",
+              "type": "string"
+            },
+            "text": {
+              "description": "The message text.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "role",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/AssistantMessage",
+          "description": "What the model answered.",
+          "properties": {
+            "role": {
+              "const": "assistant",
+              "type": "string"
+            }
+          },
+          "required": [
+            "role"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Modality": {
+      "description": "A kind of input a model accepts.",
+      "oneOf": [
+        {
+          "const": "text",
+          "description": "Text.",
+          "type": "string"
+        },
+        {
+          "const": "image",
+          "description": "Images.",
+          "type": "string"
+        }
+      ]
+    },
+    "Model": {
+      "description": "A selectable LLM offered by a provider.",
+      "properties": {
+        "context_window": {
+          "description": "Context window in tokens.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "description": "The id the provider knows the model by; the Core addresses it as `provider_id/model_id`.",
+          "type": "string"
+        },
+        "input": {
+          "description": "What the model accepts as input.",
+          "items": {
+            "$ref": "#/$defs/Modality"
+          },
+          "type": "array"
+        },
+        "max_output": {
+          "description": "Maximum output tokens.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Display name.",
+          "type": "string"
+        },
+        "thinking_levels": {
+          "description": "The thinking levels the model supports; empty for a non-reasoning model.",
+          "items": {
+            "$ref": "#/$defs/ThinkingLevel"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "context_window",
+        "max_output",
+        "input",
+        "thinking_levels"
+      ],
+      "type": "object"
+    },
+    "Origin": {
+      "description": "The provider and model an assistant message came from.",
+      "properties": {
+        "model": {
+          "description": "Model id, as the provider knows it.",
+          "type": "string"
+        },
+        "provider": {
+          "description": "Provider id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ],
+      "type": "object"
+    },
+    "PluginError": {
+      "description": "The handshake failed; most often an invalid config section.",
+      "properties": {
+        "message": {
+          "description": "Human-readable detail.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
+    "ProviderError": {
+      "description": "A failed provider call, classified so the Core can decide whether to retry.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ProviderErrorKind",
+          "description": "What went wrong."
+        },
+        "message": {
+          "description": "Human-readable detail.",
+          "type": "string"
+        },
+        "retry_after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long the service asked the caller to wait."
+        },
+        "retryable": {
+          "description": "Whether retrying the same request may succeed.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "retryable",
+        "message"
+      ],
+      "type": "object"
+    },
+    "ProviderErrorKind": {
+      "description": "The class of a provider failure.",
+      "oneOf": [
+        {
+          "const": "auth",
+          "description": "Missing or rejected credentials.",
+          "type": "string"
+        },
+        {
+          "const": "rate_limit",
+          "description": "Too many requests.",
+          "type": "string"
+        },
+        {
+          "const": "overloaded",
+          "description": "The service is overloaded or unavailable.",
+          "type": "string"
+        },
+        {
+          "const": "network",
+          "description": "The connection failed or dropped.",
+          "type": "string"
+        },
+        {
+          "const": "context_overflow",
+          "description": "The input exceeds the model's context window.",
+          "type": "string"
+        },
+        {
+          "const": "invalid_request",
+          "description": "The service rejected the request itself.",
+          "type": "string"
+        },
+        {
+          "const": "cancelled",
+          "description": "The call was cancelled by the Core.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Anything else.",
+          "type": "string"
+        }
+      ]
+    },
+    "ProviderEvent": {
+      "description": "One event of a streamed response. The Core assembles these into the assistant message.",
+      "oneOf": [
+        {
+          "description": "A piece of answer text.",
+          "properties": {
+            "text": {
+              "description": "The text.",
+              "type": "string"
+            },
+            "type": {
+              "const": "text_delta",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A piece of reasoning text.",
+          "properties": {
+            "text": {
+              "description": "The text.",
+              "type": "string"
+            },
+            "type": {
+              "const": "thinking_delta",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Usage",
+          "description": "Token counts; the latest one wins.",
+          "properties": {
+            "type": {
+              "const": "usage",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The response is complete. Always the last event of a successful stream.",
+          "properties": {
+            "stop_reason": {
+              "$ref": "#/$defs/StopReason",
+              "description": "Why the model stopped."
+            },
+            "type": {
+              "const": "done",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "stop_reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Request": {
+      "description": "What the Core sends a provider for one model request.",
+      "properties": {
+        "max_output": {
+          "description": "Cap on output tokens, when the Core wants one.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "messages": {
+          "description": "The conversation so far.",
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "type": "array"
+        },
+        "model": {
+          "description": "The model id, as the provider knows it.",
+          "type": "string"
+        },
+        "system": {
+          "description": "The system prompt; empty when there is none.",
+          "type": "string"
+        },
+        "thinking": {
+          "$ref": "#/$defs/ThinkingLevel",
+          "description": "The requested thinking level, already clamped to what the model supports."
+        }
+      },
+      "required": [
+        "model",
+        "system",
+        "messages",
+        "thinking"
+      ],
+      "type": "object"
+    },
+    "StopReason": {
+      "description": "Why a model stopped producing output.",
+      "oneOf": [
+        {
+          "const": "stop",
+          "description": "The model finished its answer.",
+          "type": "string"
+        },
+        {
+          "const": "length",
+          "description": "The model hit its output limit.",
+          "type": "string"
+        },
+        {
+          "const": "tool_use",
+          "description": "The model wants to call tools.",
+          "type": "string"
+        }
+      ]
+    },
+    "ThinkingLevel": {
+      "description": "How much reasoning effort the user asks of a model.",
+      "oneOf": [
+        {
+          "const": "off",
+          "description": "No reasoning.",
+          "type": "string"
+        },
+        {
+          "const": "minimal",
+          "description": "Minimal effort.",
+          "type": "string"
+        },
+        {
+          "const": "low",
+          "description": "Low effort.",
+          "type": "string"
+        },
+        {
+          "const": "medium",
+          "description": "Medium effort.",
+          "type": "string"
+        },
+        {
+          "const": "high",
+          "description": "High effort.",
+          "type": "string"
+        },
+        {
+          "const": "xhigh",
+          "description": "Highest effort.",
+          "type": "string"
+        }
+      ]
+    },
+    "Usage": {
+      "description": "Raw token counts for one request.",
+      "properties": {
+        "input": {
+          "description": "Input tokens.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "description": "Output tokens.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "input",
+        "output"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "velox plugin protocol"
+}

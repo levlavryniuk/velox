@@ -1,0 +1,4 @@
+data: {"choices":[{"index":0,"delta":{"content":"start"},"finish_reason":null}]}
+
+data: {"error":{"message":"upstream exploded","type":"server_error"}}
+

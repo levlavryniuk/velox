@@ -1,0 +1,17 @@
+//! The headless velox Core: config, plugin host, and the agent loop.
+//!
+//! A Front-end (print mode, the TUI, the test harness) builds a [`Core`] from a [`Config`] and a
+//! [`Registry`] of first-party plugins, submits input, and presents the [`Event`]s that come
+//! back. The Core knows nothing about the terminal.
+#![deny(missing_docs)]
+
+mod config;
+mod core;
+mod error;
+mod event;
+mod run;
+
+pub use config::{Config, ConfigError, ModelRef, PluginEntry, resolve_config_path};
+pub use core::{Core, Registry};
+pub use error::{RunError, StartError, SubmitError};
+pub use event::{Event, Events, RunOutcome};

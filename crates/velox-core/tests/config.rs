@@ -1,0 +1,119 @@
+//! Config loading: strict keys, file and line in errors, path precedence.
+
+#![cfg(test)]
+
+use std::path::{Path, PathBuf};
+
+use velox_core::{Config, ConfigError, resolve_config_path};
+
+fn load(source: &str) -> Result<Config, ConfigError> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, source).unwrap();
+    Config::load(&path)
+}
+
+/// The error message with the tempdir prefix stripped, so it can be asserted on.
+fn message(error: &ConfigError) -> String {
+    let text = error.to_string();
+    text.rsplit_once("config.toml")
+        .map_or(text.clone(), |(_, rest)| format!("config.toml{rest}"))
+}
+
+#[test]
+fn a_full_config_parses_in_file_order() {
+    let config = load(
+        r#"
+model = "ollama/llama3.2"
+
+[[plugin]]
+id = "first"
+
+[[plugin]]
+id = "second"
+enabled = false
+[plugin.config]
+answer = 42
+nested = { ok = true }
+"#,
+    )
+    .unwrap();
+
+    assert_eq!(config.model.unwrap().to_string(), "ollama/llama3.2");
+    let ids: Vec<_> = config
+        .plugins
+        .iter()
+        .map(|p| (p.id.as_str(), p.enabled))
+        .collect();
+    assert_eq!(ids, [("first", true), ("second", false)]);
+    assert_eq!(config.plugins[0].config, serde_json::json!({}));
+    assert_eq!(
+        config.plugins[1].config,
+        serde_json::json!({"answer": 42, "nested": {"ok": true}})
+    );
+}
+
+#[test]
+fn a_model_id_may_contain_slashes() {
+    let config = load("model = \"openrouter/anthropic/claude\"").unwrap();
+    let model = config.model.unwrap();
+    assert_eq!(model.provider, "openrouter");
+    assert_eq!(model.model, "anthropic/claude");
+}
+
+#[test]
+fn unknown_top_level_keys_are_errors_with_file_and_line() {
+    let error = load("model = \"a/b\"\n\nbogus = 1\n").unwrap_err();
+    assert_eq!(
+        message(&error),
+        "config.toml:3:1: unknown field `bogus`, expected `model` or `plugin`"
+    );
+}
+
+#[test]
+fn unknown_plugin_keys_are_errors_with_file_and_line() {
+    let error = load("[[plugin]]\nid = \"x\"\nsurce = \"y\"\n").unwrap_err();
+    assert!(
+        message(&error).starts_with("config.toml:3:1: unknown field `surce`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_malformed_model_points_at_its_value() {
+    let error = load("model = \"no-slash\"\n").unwrap_err();
+    assert!(
+        message(&error).starts_with("config.toml:1:9: invalid model `no-slash`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn broken_toml_reports_its_position() {
+    let error = load("model = \n").unwrap_err();
+    assert!(message(&error).starts_with("config.toml:1:"), "{error}");
+}
+
+#[test]
+fn a_missing_file_is_not_found() {
+    let error = Config::load(Path::new("/nonexistent/velox/config.toml")).unwrap_err();
+    assert!(matches!(error, ConfigError::NotFound { .. }));
+}
+
+#[test]
+fn the_flag_beats_the_env_var_beats_the_home_default() {
+    let path = |value: &str| Some(PathBuf::from(value));
+    assert_eq!(
+        resolve_config_path(path("flag"), path("env"), path("/home/u")),
+        path("flag")
+    );
+    assert_eq!(
+        resolve_config_path(None, path("env"), path("/home/u")),
+        path("env")
+    );
+    assert_eq!(
+        resolve_config_path(None, None, path("/home/u")),
+        path("/home/u/.config/velox/config.toml")
+    );
+    assert_eq!(resolve_config_path(None, None, None), None);
+}

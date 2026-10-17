@@ -1,0 +1,18 @@
+//! The velox plugin wire protocol: the data that crosses the seam between the Core and a plugin.
+//!
+//! Everything here is owned and serializable, and nothing else lives here: no traits, no
+//! runtime. It is the source of the JSON Schema in `docs/protocol/`, which is what plugin
+//! authors in other languages read. The Rust-only call plumbing is in `velox-plugin`.
+#![deny(missing_docs)]
+
+mod handshake;
+mod message;
+mod model;
+mod provider;
+mod schema;
+
+pub use handshake::{InitializeParams, Manifest, PROTOCOL_VERSION, PluginError};
+pub use message::{AssistantBlock, AssistantMessage, Message, Origin, StopReason, Usage};
+pub use model::{Modality, Model, ThinkingLevel};
+pub use provider::{ProviderError, ProviderErrorKind, ProviderEvent, Request};
+pub use schema::schema;

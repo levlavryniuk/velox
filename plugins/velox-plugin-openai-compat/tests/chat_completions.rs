@@ -1,0 +1,390 @@
+//! The plugin through the wire `Plugin` trait, against a local mock of the endpoint.
+
+#![cfg(test)]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use velox_plugin_openai_compat::plugin;
+use velox_sdk::{
+    AssistantBlock, AssistantMessage, Cancel, EventSink, InitializeParams, Message, Origin,
+    PROTOCOL_VERSION, Plugin, ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent, Request,
+    StopReason, ThinkingLevel, Usage,
+};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+struct Endpoint {
+    server: MockServer,
+    plugin: Arc<dyn Plugin>,
+}
+
+async fn initialize(config: Value) -> Result<Arc<dyn Plugin>, String> {
+    let plugin = plugin();
+    plugin
+        .initialize(InitializeParams {
+            protocol: PROTOCOL_VERSION.to_owned(),
+            config,
+        })
+        .await
+        .map(|_| plugin)
+        .map_err(|error| error.message)
+}
+
+async fn endpoint(response: ResponseTemplate) -> Endpoint {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(response)
+        .mount(&server)
+        .await;
+    let plugin = initialize(json!({
+        "providers": [{
+            "id": "local",
+            "base_url": format!("{}/v1", server.uri()),
+            "models": ["llama3.2"],
+        }]
+    }))
+    .await
+    .unwrap();
+    Endpoint { server, plugin }
+}
+
+fn sse(body: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_raw(body.as_bytes().to_vec(), "text/event-stream")
+}
+
+fn request() -> Request {
+    Request {
+        model: "llama3.2".to_owned(),
+        system: String::new(),
+        messages: vec![Message::user("hi")],
+        thinking: ThinkingLevel::Off,
+        max_output: None,
+    }
+}
+
+async fn stream(endpoint: &Endpoint) -> (Vec<ProviderEvent>, Result<(), ProviderError>) {
+    stream_request(endpoint, request()).await
+}
+
+async fn stream_request(
+    endpoint: &Endpoint,
+    request: Request,
+) -> (Vec<ProviderEvent>, Result<(), ProviderError>) {
+    let (sink, mut events) = EventSink::channel();
+    let result = endpoint
+        .plugin
+        .stream("local", request, &ProviderCx::default(), sink)
+        .await;
+    let mut collected = Vec::new();
+    while let Some(event) = events.try_recv() {
+        collected.push(event);
+    }
+    (collected, result)
+}
+
+fn text(text: &str) -> ProviderEvent {
+    ProviderEvent::TextDelta {
+        text: text.to_owned(),
+    }
+}
+
+fn done(stop_reason: StopReason) -> ProviderEvent {
+    ProviderEvent::Done { stop_reason }
+}
+
+#[tokio::test]
+async fn streams_text_usage_and_done() {
+    let endpoint = endpoint(sse(include_str!("fixtures/text.sse"))).await;
+
+    let (events, result) = stream(&endpoint).await;
+
+    result.unwrap();
+    assert_eq!(
+        events,
+        [
+            text("Hel"),
+            text("lo"),
+            ProviderEvent::Usage(Usage {
+                input: 9,
+                output: 2
+            }),
+            done(StopReason::Stop),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_request_body_is_stable() {
+    let endpoint = endpoint(sse(include_str!("fixtures/text.sse"))).await;
+    let assistant = AssistantMessage {
+        content: vec![
+            AssistantBlock::Thinking {
+                text: "pondering".to_owned(),
+            },
+            AssistantBlock::Text {
+                text: "Hello!".to_owned(),
+            },
+        ],
+        origin: Origin {
+            provider: "local".to_owned(),
+            model: "llama3.2".to_owned(),
+        },
+        usage: None,
+        stop_reason: StopReason::Stop,
+    };
+
+    let request = Request {
+        system: "You are terse.".to_owned(),
+        messages: vec![
+            Message::user("hi"),
+            Message::Assistant(assistant),
+            Message::user("again"),
+        ],
+        thinking: ThinkingLevel::High,
+        max_output: Some(256),
+        ..request()
+    };
+    stream_request(&endpoint, request).await.1.unwrap();
+
+    let received = endpoint.server.received_requests().await.unwrap();
+    let [received] = received.as_slice() else {
+        panic!("expected one request, got {}", received.len());
+    };
+    let body: Value = serde_json::from_slice(&received.body).unwrap();
+    insta::assert_json_snapshot!(body);
+}
+
+#[tokio::test]
+async fn requests_are_keyless() {
+    let endpoint = endpoint(sse(include_str!("fixtures/text.sse"))).await;
+
+    stream(&endpoint).await.1.unwrap();
+
+    let received = endpoint.server.received_requests().await.unwrap();
+    assert!(
+        received
+            .iter()
+            .all(|r| !r.headers.contains_key("authorization"))
+    );
+}
+
+#[tokio::test]
+async fn reasoning_text_becomes_thinking_deltas() {
+    let endpoint = endpoint(sse(include_str!("fixtures/reasoning.sse"))).await;
+
+    let (events, result) = stream(&endpoint).await;
+
+    result.unwrap();
+    let thinking = |text: &str| ProviderEvent::ThinkingDelta {
+        text: text.to_owned(),
+    };
+    assert_eq!(
+        events,
+        [
+            thinking("Let me "),
+            thinking("think."),
+            text("42"),
+            done(StopReason::Stop)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_length_finish_is_reported() {
+    let endpoint = endpoint(sse(include_str!("fixtures/length.sse"))).await;
+
+    let (events, result) = stream(&endpoint).await;
+
+    result.unwrap();
+    assert_eq!(events, [text("cut"), done(StopReason::Length)]);
+}
+
+#[tokio::test]
+async fn a_stream_closed_after_the_finish_reason_still_completes() {
+    let endpoint = endpoint(sse(include_str!("fixtures/no_done.sse"))).await;
+
+    let (events, result) = stream(&endpoint).await;
+
+    result.unwrap();
+    assert_eq!(events, [text("ok"), done(StopReason::Stop)]);
+}
+
+#[tokio::test]
+async fn a_stream_cut_short_is_a_retryable_network_error() {
+    let endpoint = endpoint(sse(include_str!("fixtures/truncated.sse"))).await;
+
+    let (events, result) = stream(&endpoint).await;
+
+    let error = result.unwrap_err();
+    assert_eq!(error.kind, ProviderErrorKind::Network);
+    assert!(error.retryable);
+    assert_eq!(events, [text("half an ans")]);
+}
+
+#[tokio::test]
+async fn an_error_object_mid_stream_fails_the_call() {
+    let endpoint = endpoint(sse(include_str!("fixtures/mid_stream_error.sse"))).await;
+
+    let (events, result) = stream(&endpoint).await;
+
+    let error = result.unwrap_err();
+    assert_eq!(error.kind, ProviderErrorKind::Other);
+    assert_eq!(error.message, "upstream exploded");
+    assert_eq!(events, [text("start")]);
+}
+
+#[tokio::test]
+async fn http_failures_are_classified() {
+    let overflow =
+        json!({"error": {"message": "This model's maximum context length is 8192 tokens"}});
+    let cases = [
+        (401, ProviderErrorKind::Auth, false),
+        (429, ProviderErrorKind::RateLimit, true),
+        (503, ProviderErrorKind::Overloaded, true),
+        (500, ProviderErrorKind::Other, true),
+        (404, ProviderErrorKind::InvalidRequest, false),
+    ];
+    for (status, kind, retryable) in cases {
+        let endpoint = endpoint(ResponseTemplate::new(status).set_body_string("nope")).await;
+        let error = stream(&endpoint).await.1.unwrap_err();
+        assert_eq!(
+            (error.kind, error.retryable),
+            (kind, retryable),
+            "HTTP {status}"
+        );
+        assert_eq!(error.message, format!("HTTP {status}: nope"));
+    }
+
+    let endpoint = endpoint(ResponseTemplate::new(400).set_body_json(overflow)).await;
+    let error = stream(&endpoint).await.1.unwrap_err();
+    assert_eq!(error.kind, ProviderErrorKind::ContextOverflow);
+    assert!(!error.retryable);
+}
+
+#[tokio::test]
+async fn retry_after_is_passed_on() {
+    let response = ResponseTemplate::new(429).insert_header("retry-after", "7");
+    let endpoint = endpoint(response).await;
+
+    let error = stream(&endpoint).await.1.unwrap_err();
+
+    assert_eq!(error.kind, ProviderErrorKind::RateLimit);
+    assert_eq!(error.retry_after, Some(Duration::from_secs(7)));
+}
+
+#[tokio::test]
+async fn an_unreachable_endpoint_is_a_retryable_network_error() {
+    // Bind and drop a listener to get a local port nothing listens on.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let plugin = initialize(json!({
+        "providers": [{
+            "id": "local",
+            "base_url": format!("http://127.0.0.1:{port}/v1"),
+            "models": ["llama3.2"],
+        }]
+    }))
+    .await
+    .unwrap();
+    let (sink, _events) = EventSink::channel();
+
+    let error = plugin
+        .stream("local", request(), &ProviderCx::default(), sink)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ProviderErrorKind::Network);
+    assert!(error.retryable);
+}
+
+#[tokio::test]
+async fn cancelling_stops_the_call() {
+    let response = sse(include_str!("fixtures/text.sse")).set_delay(Duration::from_secs(30));
+    let endpoint = endpoint(response).await;
+    let cancel = Cancel::new();
+    let cx = ProviderCx::new(cancel.clone());
+    let (sink, _events) = EventSink::channel();
+
+    let call = endpoint.plugin.stream("local", request(), &cx, sink);
+    let canceller = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cancel.cancel();
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(call, canceller)
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(result.unwrap_err().kind, ProviderErrorKind::Cancelled);
+}
+
+#[tokio::test]
+async fn the_handshake_lists_providers_and_their_models() {
+    let plugin = plugin();
+    let manifest = plugin
+        .initialize(InitializeParams {
+            protocol: PROTOCOL_VERSION.to_owned(),
+            config: json!({
+                "providers": [
+                    {"id": "a", "base_url": "http://localhost:1/v1", "models": ["m1"]},
+                    {"id": "b", "base_url": "http://localhost:2/v1", "models": [
+                        {"id": "big", "name": "Big", "context_window": 1_000_000, "max_output": 64_000}
+                    ]},
+                ]
+            }),
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(manifest.id, "openai-compat");
+    assert_eq!(manifest.providers, ["a", "b"]);
+    let cx = ProviderCx::default();
+    let m1 = plugin.models("a", &cx).await.unwrap();
+    assert_eq!((m1[0].id.as_str(), m1[0].name.as_str()), ("m1", "m1"));
+    let big = plugin.models("b", &cx).await.unwrap();
+    assert_eq!(
+        (
+            big[0].name.as_str(),
+            big[0].context_window,
+            big[0].max_output
+        ),
+        ("Big", 1_000_000, 64_000)
+    );
+}
+
+#[tokio::test]
+async fn invalid_config_fails_the_handshake() {
+    let provider = |extra: Value| {
+        let mut provider = json!({"id": "a", "base_url": "http://localhost:1/v1", "models": ["m"]});
+        provider
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!({"providers": [provider]})
+    };
+    let cases = [
+        (json!({}), "missing field `providers`"),
+        (
+            json!({"providers": [], "extra": 1}),
+            "unknown field `extra`",
+        ),
+        (provider(json!({"typo": 1})), "unknown field `typo`"),
+        (
+            provider(json!({"base_url": "not a url"})),
+            "invalid base_url `not a url`",
+        ),
+        (provider(json!({"models": []})), "lists no models"),
+        (provider(json!({"id": "a/b"})), "no `/`"),
+    ];
+    for (config, expected) in cases {
+        let error = initialize(config.clone()).await.err().unwrap();
+        assert!(error.contains(expected), "{config}: {error}");
+    }
+}

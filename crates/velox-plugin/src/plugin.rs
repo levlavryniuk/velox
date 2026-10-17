@@ -1,0 +1,40 @@
+//! The wire `Plugin` trait: the seam between the Core and every plugin.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use velox_protocol::{InitializeParams, Manifest, Model, PluginError, ProviderError, Request};
+
+use crate::cx::ProviderCx;
+use crate::events::EventSink;
+
+/// A boxed, sendable future: what the object-safe [`Plugin`] methods return.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// The object-safe plugin trait the Core calls.
+///
+/// `PluginBuilder` in `velox-sdk` builds one from typed contributions. Every argument and result
+/// is owned `velox-protocol` data, apart from the call plumbing ([`ProviderCx`], [`EventSink`]),
+/// which an adapter turns into messages. An in-process call and a JSON-RPC proxy are therefore
+/// interchangeable.
+pub trait Plugin: Send + Sync {
+    /// The handshake: validates the plugin's config section and reports what it contributes.
+    /// Contributions are fixed until the next `initialize` (a reload).
+    fn initialize(&self, params: InitializeParams) -> BoxFuture<'_, Result<Manifest, PluginError>>;
+
+    /// The models one of this plugin's providers offers.
+    fn models<'a>(
+        &'a self,
+        provider: &'a str,
+        cx: &'a ProviderCx,
+    ) -> BoxFuture<'a, Result<Vec<Model>, ProviderError>>;
+
+    /// Runs one request through one of this plugin's providers.
+    fn stream<'a>(
+        &'a self,
+        provider: &'a str,
+        request: Request,
+        cx: &'a ProviderCx,
+        sink: EventSink,
+    ) -> BoxFuture<'a, Result<(), ProviderError>>;
+}

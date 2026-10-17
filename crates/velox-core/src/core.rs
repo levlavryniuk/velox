@@ -1,0 +1,225 @@
+//! The Core: plugin host, active-model selection, and the Front-end seam.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tokio::sync::mpsc;
+use velox_plugin::{Plugin, ProviderCx};
+use velox_protocol::{InitializeParams, Model, PROTOCOL_VERSION, ProviderError};
+
+use crate::config::{Config, ModelRef, PluginEntry};
+use crate::error::{StartError, SubmitError};
+use crate::event::Events;
+use crate::run;
+
+/// The first-party plugins a binary was built with, by id.
+///
+/// A `[[plugin]]` entry without a `source` is looked up here.
+#[derive(Default)]
+pub struct Registry {
+    plugins: HashMap<String, Arc<dyn Plugin>>,
+}
+
+impl Registry {
+    /// An empty registry.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a plugin under the id its config entry uses.
+    #[must_use]
+    pub fn with(mut self, id: impl Into<String>, plugin: Arc<dyn Plugin>) -> Self {
+        self.plugins.insert(id.into(), plugin);
+        self
+    }
+}
+
+/// The headless Core. A Front-end drives it with [`submit`](Self::submit) and presents the
+/// resulting [`Events`].
+pub struct Core {
+    inner: Arc<Inner>,
+    warnings: Vec<String>,
+}
+
+/// State shared with the run task.
+pub(crate) struct Inner {
+    pub(crate) active: Active,
+    busy: AtomicBool,
+}
+
+/// The active model and the plugin that serves it.
+pub(crate) struct Active {
+    pub(crate) plugin: Arc<dyn Plugin>,
+    pub(crate) provider: String,
+    pub(crate) model: Model,
+}
+
+/// Marks a run as in progress until dropped.
+pub(crate) struct BusyGuard(Arc<Inner>);
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::Release);
+    }
+}
+
+struct LoadedProvider {
+    owner: String,
+    plugin: Arc<dyn Plugin>,
+    models: Result<Vec<Model>, ProviderError>,
+}
+
+/// A repeated id is a config error, so it is reported before any plugin runs.
+fn reject_repeated_ids(entries: &[PluginEntry]) -> Result<(), StartError> {
+    let mut seen = HashSet::new();
+    match entries.iter().find(|entry| !seen.insert(entry.id.as_str())) {
+        Some(entry) => Err(StartError::DuplicatePlugin {
+            id: entry.id.clone(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// The providers contributed by the plugins loaded so far, first in config order winning.
+#[derive(Default)]
+struct Providers {
+    by_id: HashMap<String, LoadedProvider>,
+    warnings: Vec<String>,
+}
+
+impl Providers {
+    /// Runs the handshake for `entry` and registers the providers it contributes.
+    async fn load(
+        &mut self,
+        entry: PluginEntry,
+        plugin: Arc<dyn Plugin>,
+    ) -> Result<(), StartError> {
+        let manifest = plugin
+            .initialize(InitializeParams {
+                protocol: PROTOCOL_VERSION.to_owned(),
+                config: entry.config,
+            })
+            .await
+            .map_err(|source| StartError::PluginLoad {
+                id: entry.id.clone(),
+                source,
+            })?;
+        if manifest.id != entry.id {
+            return Err(StartError::PluginIdMismatch {
+                entry: entry.id,
+                reported: manifest.id,
+            });
+        }
+        for provider_id in manifest.providers {
+            if let Some(first) = self.by_id.get(&provider_id) {
+                self.warnings.push(format!(
+                    "plugin `{}`: provider `{provider_id}` dropped, plugin `{}` already contributes it",
+                    entry.id, first.owner
+                ));
+                continue;
+            }
+            let models = plugin.models(&provider_id, &ProviderCx::default()).await;
+            if let Err(error) = &models {
+                self.warnings.push(format!(
+                    "provider `{provider_id}`: could not list models: {error}"
+                ));
+            }
+            self.by_id.insert(
+                provider_id,
+                LoadedProvider {
+                    owner: entry.id.clone(),
+                    plugin: Arc::clone(&plugin),
+                    models,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// The active model's provider and model, plus the warnings gathered while loading.
+    fn select(mut self, selected: ModelRef) -> Result<(Active, Vec<String>), StartError> {
+        let Some(loaded) = self.by_id.remove(&selected.provider) else {
+            return Err(StartError::UnknownModel { model: selected });
+        };
+        let models = loaded.models.map_err(|source| StartError::ModelList {
+            provider: selected.provider.clone(),
+            source,
+        })?;
+        let Some(model) = models.into_iter().find(|model| model.id == selected.model) else {
+            return Err(StartError::UnknownModel { model: selected });
+        };
+        let active = Active {
+            plugin: loaded.plugin,
+            provider: selected.provider,
+            model,
+        };
+        Ok((active, self.warnings))
+    }
+}
+
+impl Core {
+    /// Loads the configured plugins in config order and selects the active model.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StartError`] when no model is configured, a plugin is unknown or fails its
+    /// handshake, or the selected model is not offered by any loaded provider.
+    pub async fn start(config: Config, mut registry: Registry) -> Result<Self, StartError> {
+        let selected = config.model.ok_or(StartError::NoModel)?;
+        let entries: Vec<PluginEntry> = config.plugins.into_iter().filter(|e| e.enabled).collect();
+        reject_repeated_ids(&entries)?;
+
+        let mut providers = Providers::default();
+        for entry in entries {
+            let plugin =
+                registry
+                    .plugins
+                    .remove(&entry.id)
+                    .ok_or_else(|| StartError::UnknownPlugin {
+                        id: entry.id.clone(),
+                    })?;
+            providers.load(entry, plugin).await?;
+        }
+        let (active, warnings) = providers.select(selected)?;
+
+        Ok(Self {
+            inner: Arc::new(Inner {
+                active,
+                busy: AtomicBool::new(false),
+            }),
+            warnings,
+        })
+    }
+
+    /// Problems found while starting that did not stop it, such as a dropped provider.
+    #[must_use]
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// Starts a run from `text` and returns its events.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubmitError::Busy`] while another run is in progress.
+    pub fn submit(&self, text: impl Into<String>) -> Result<Events, SubmitError> {
+        if self
+            .inner
+            .busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(SubmitError::Busy);
+        }
+        let (sender, receiver) = mpsc::unbounded_channel();
+        tokio::spawn(run::run(
+            Arc::clone(&self.inner),
+            text.into(),
+            sender,
+            BusyGuard(Arc::clone(&self.inner)),
+        ));
+        Ok(Events::new(receiver))
+    }
+}
