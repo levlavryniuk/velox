@@ -13,6 +13,10 @@ pub(crate) struct Cli {
     #[arg(short, long)]
     pub(crate) print: bool,
 
+    /// Also print one line per tool call on stderr.
+    #[arg(short, long)]
+    pub(crate) verbose: bool,
+
     /// Config file; overrides `VELOX_CONFIG`.
     #[arg(long, value_name = "PATH")]
     pub(crate) config: Option<PathBuf>,

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::message::{Message, StopReason, Usage};
 use crate::model::ThinkingLevel;
+use crate::tool::{ToolCall, ToolDeclaration};
 
 /// What the Core sends a provider for one model request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -17,6 +18,9 @@ pub struct Request {
     pub system: String,
     /// The conversation so far.
     pub messages: Vec<Message>,
+    /// The tools the model may call.
+    #[serde(default)]
+    pub tools: Vec<ToolDeclaration>,
     /// The requested thinking level, already clamped to what the model supports.
     pub thinking: ThinkingLevel,
     /// Cap on output tokens, when the Core wants one.
@@ -37,6 +41,9 @@ pub enum ProviderEvent {
         /// The text.
         text: String,
     },
+    /// A complete tool call. A provider assembles it from the model's streamed fragments and
+    /// sends it only once its arguments are complete.
+    ToolCall(ToolCall),
     /// Token counts; the latest one wins.
     Usage(Usage),
     /// The response is complete. Always the last event of a successful stream.

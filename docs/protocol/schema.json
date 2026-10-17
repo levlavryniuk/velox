@@ -38,6 +38,20 @@
             "text"
           ],
           "type": "object"
+        },
+        {
+          "$ref": "#/$defs/ToolCall",
+          "description": "A call to one of the tools.",
+          "properties": {
+            "type": {
+              "const": "tool_call",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -78,6 +92,29 @@
       ],
       "type": "object"
     },
+    "ContentBlock": {
+      "description": "A piece of tool output the model reads.",
+      "oneOf": [
+        {
+          "description": "Plain text, passed to the model as written.",
+          "properties": {
+            "text": {
+              "description": "The text, which the Core never trims or rewrites.",
+              "type": "string"
+            },
+            "type": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Duration": {
       "properties": {
         "nanos": {
@@ -96,6 +133,21 @@
         "nanos"
       ],
       "type": "object"
+    },
+    "ExecutionMode": {
+      "description": "How a tool's calls are scheduled within one assistant message.",
+      "oneOf": [
+        {
+          "const": "parallel",
+          "description": "Consecutive parallel calls form a group that runs concurrently.",
+          "type": "string"
+        },
+        {
+          "const": "sequential",
+          "description": "The call is a barrier: it runs alone, after everything before it has finished.",
+          "type": "string"
+        }
+      ]
     },
     "InitializeParams": {
       "description": "What the Core sends in the handshake.",
@@ -129,6 +181,14 @@
           "description": "Ids of the providers it contributes.",
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "tools": {
+          "default": [],
+          "description": "The tools it contributes; names are unique within the plugin.",
+          "items": {
+            "$ref": "#/$defs/ToolDeclaration"
           },
           "type": "array"
         }
@@ -172,6 +232,41 @@
           },
           "required": [
             "role"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What a tool call returned.",
+          "properties": {
+            "call_id": {
+              "description": "The id of the call this answers.",
+              "type": "string"
+            },
+            "content": {
+              "description": "What the model reads.",
+              "items": {
+                "$ref": "#/$defs/ContentBlock"
+              },
+              "type": "array"
+            },
+            "details": {
+              "default": null,
+              "description": "Structured data for renderers and plugins; never sent to the model."
+            },
+            "is_error": {
+              "description": "Whether the call failed. The content then says why.",
+              "type": "boolean"
+            },
+            "role": {
+              "const": "tool_result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "role",
+            "call_id",
+            "content",
+            "is_error"
           ],
           "type": "object"
         }
@@ -390,6 +485,20 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/ToolCall",
+          "description": "A complete tool call. A provider assembles it from the model's streamed fragments and\nsends it only once its arguments are complete.",
+          "properties": {
+            "type": {
+              "const": "tool_call",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
           "$ref": "#/$defs/Usage",
           "description": "Token counts; the latest one wins.",
           "properties": {
@@ -453,6 +562,14 @@
         "thinking": {
           "$ref": "#/$defs/ThinkingLevel",
           "description": "The requested thinking level, already clamped to what the model supports."
+        },
+        "tools": {
+          "default": [],
+          "description": "The tools the model may call.",
+          "items": {
+            "$ref": "#/$defs/ToolDeclaration"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -517,6 +634,100 @@
           "type": "string"
         }
       ]
+    },
+    "ToolCall": {
+      "description": "A tool call the model made.",
+      "properties": {
+        "args": {
+          "description": "The arguments, as the model produced them. A provider that cannot parse the model's\narguments as JSON passes the raw text as a JSON string, which fails validation like any\nother malformed call."
+        },
+        "id": {
+          "description": "The provider's id for the call; the result refers back to it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name of the tool being called, as declared by its plugin.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "args"
+      ],
+      "type": "object"
+    },
+    "ToolDeclaration": {
+      "description": "A tool a plugin offers the model, as declared in the handshake.",
+      "properties": {
+        "description": {
+          "description": "What the tool does and when to use it, written for the model.",
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/ExecutionMode",
+          "default": "parallel",
+          "description": "How the Core schedules a call relative to the others in the same assistant message."
+        },
+        "name": {
+          "description": "The name the model calls it by; unique across all loaded plugins.",
+          "type": "string"
+        },
+        "parameters": {
+          "description": "JSON Schema of the arguments object. The Core validates a call against it before the\nplugin sees the call."
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "parameters"
+      ],
+      "type": "object"
+    },
+    "ToolOutput": {
+      "description": "What a tool produced: progress while it runs, or the success value when it ends.",
+      "properties": {
+        "content": {
+          "description": "What the model reads.",
+          "items": {
+            "$ref": "#/$defs/ContentBlock"
+          },
+          "type": "array"
+        },
+        "details": {
+          "default": null,
+          "description": "Structured data for renderers and plugins; never sent to the model."
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "type": "object"
+    },
+    "ToolResult": {
+      "description": "The final result of a tool call, success or failure, as the model gets it.",
+      "properties": {
+        "content": {
+          "description": "What the model reads.",
+          "items": {
+            "$ref": "#/$defs/ContentBlock"
+          },
+          "type": "array"
+        },
+        "details": {
+          "default": null,
+          "description": "Structured data for renderers and plugins; never sent to the model."
+        },
+        "is_error": {
+          "description": "Whether the call failed. The content then says why.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "content",
+        "is_error"
+      ],
+      "type": "object"
     },
     "Usage": {
       "description": "Raw token counts for one request.",

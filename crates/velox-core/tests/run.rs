@@ -7,7 +7,7 @@ use velox_protocol::{
     AssistantBlock, Message, ProviderError, ProviderErrorKind, ProviderEvent, StopReason,
     ThinkingLevel, Usage,
 };
-use velox_test_fakes::{Harness, collect};
+use velox_test_fakes::{Harness, collect, describe};
 
 #[tokio::test]
 async fn a_submitted_prompt_reaches_the_provider_and_the_answer_streams_back() {
@@ -36,7 +36,7 @@ async fn a_submitted_prompt_reaches_the_provider_and_the_answer_streams_back() {
     assert_eq!(answer.origin.model, "fake-1");
 
     assert_eq!(
-        events.iter().map(kind).collect::<Vec<_>>(),
+        events.iter().map(describe).collect::<Vec<_>>(),
         [
             "run_start",
             "user",
@@ -83,7 +83,10 @@ async fn deltas_merge_into_ordered_blocks_and_the_last_usage_wins() {
             Event::RunStart
             | Event::TextDelta { .. }
             | Event::ThinkingDelta { .. }
-            | Event::MessageEnd(Message::User { .. })
+            | Event::MessageEnd(Message::User { .. } | Message::ToolResult { .. })
+            | Event::ToolStart(_)
+            | Event::ToolProgress { .. }
+            | Event::ToolEnd { .. }
             | Event::RunEnd(_) => None,
         })
         .unwrap();
@@ -167,16 +170,4 @@ async fn only_one_run_exists_at_a_time() {
     pending.finish();
     collect(second).await;
     assert_eq!(harness.provider.recorded().await.len(), 2);
-}
-
-fn kind(event: &Event) -> String {
-    match event {
-        Event::RunStart => "run_start".to_owned(),
-        Event::TextDelta { text } => format!("text_delta {text}"),
-        Event::ThinkingDelta { text } => format!("thinking_delta {text}"),
-        Event::MessageEnd(Message::User { .. }) => "user".to_owned(),
-        Event::MessageEnd(Message::Assistant(_)) => "assistant".to_owned(),
-        Event::RunEnd(RunOutcome::Completed) => "run_end completed".to_owned(),
-        Event::RunEnd(RunOutcome::Failed(_)) => "run_end failed".to_owned(),
-    }
 }

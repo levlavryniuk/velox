@@ -3,6 +3,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::tool::{ToolCall, ToolResult};
+
 /// One message of the conversation, as sent to and received from providers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "role", rename_all = "snake_case")]
@@ -14,6 +16,14 @@ pub enum Message {
     },
     /// What the model answered.
     Assistant(AssistantMessage),
+    /// What a tool call returned.
+    ToolResult {
+        /// The id of the call this answers.
+        call_id: String,
+        /// What the tool returned, success or failure.
+        #[serde(flatten)]
+        result: ToolResult,
+    },
 }
 
 impl Message {
@@ -45,9 +55,17 @@ impl AssistantMessage {
             .iter()
             .filter_map(|block| match block {
                 AssistantBlock::Text { text } => Some(text.as_str()),
-                AssistantBlock::Thinking { .. } => None,
+                AssistantBlock::Thinking { .. } | AssistantBlock::ToolCall(_) => None,
             })
             .collect()
+    }
+
+    /// The tool calls, in the order the model made them.
+    pub fn tool_calls(&self) -> impl Iterator<Item = &ToolCall> {
+        self.content.iter().filter_map(|block| match block {
+            AssistantBlock::ToolCall(call) => Some(call),
+            AssistantBlock::Text { .. } | AssistantBlock::Thinking { .. } => None,
+        })
     }
 }
 
@@ -65,6 +83,8 @@ pub enum AssistantBlock {
         /// The reasoning text.
         text: String,
     },
+    /// A call to one of the tools.
+    ToolCall(ToolCall),
 }
 
 /// The provider and model an assistant message came from.

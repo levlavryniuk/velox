@@ -10,9 +10,11 @@ mod message;
 mod model;
 mod provider;
 mod schema;
+mod tool;
 
 pub use handshake::{InitializeParams, Manifest, PROTOCOL_VERSION, PluginError};
 pub use message::{AssistantBlock, AssistantMessage, Message, Origin, StopReason, Usage};
 pub use model::{Modality, Model, ThinkingLevel};
 pub use provider::{ProviderError, ProviderErrorKind, ProviderEvent, Request};
 pub use schema::schema;
+pub use tool::{ContentBlock, ExecutionMode, ToolCall, ToolDeclaration, ToolOutput, ToolResult};

@@ -6,12 +6,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::mpsc;
 use velox_plugin::{Plugin, ProviderCx};
-use velox_protocol::{InitializeParams, Model, PROTOCOL_VERSION, ProviderError};
+use velox_protocol::{InitializeParams, Model, PROTOCOL_VERSION, ProviderError, ToolDeclaration};
 
 use crate::config::{Config, ModelRef, PluginEntry};
 use crate::error::{StartError, SubmitError};
 use crate::event::Events;
 use crate::run;
+use crate::tools::ToolRegistry;
 
 /// The first-party plugins a binary was built with, by id.
 ///
@@ -43,9 +44,10 @@ pub struct Core {
     warnings: Vec<String>,
 }
 
-/// State shared with the run task.
+/// State shared with the spawned run.
 pub(crate) struct Inner {
     pub(crate) active: Active,
+    pub(crate) tools: ToolRegistry,
     busy: AtomicBool,
 }
 
@@ -82,15 +84,22 @@ fn reject_repeated_ids(entries: &[PluginEntry]) -> Result<(), StartError> {
     }
 }
 
-/// The providers contributed by the plugins loaded so far, first in config order winning.
+/// The warning for a contribution dropped because an earlier plugin already offers the name.
+pub(crate) fn collision_warning(owner: &str, kind: &str, name: &str, first: &str) -> String {
+    format!("plugin `{owner}`: {kind} `{name}` dropped, plugin `{first}` already contributes it")
+}
+
+/// The providers and tools contributed by the plugins loaded so far, first in config order
+/// winning.
 #[derive(Default)]
-struct Providers {
-    by_id: HashMap<String, LoadedProvider>,
+struct Contributions {
+    providers: HashMap<String, LoadedProvider>,
+    tools: ToolRegistry,
     warnings: Vec<String>,
 }
 
-impl Providers {
-    /// Runs the handshake for `entry` and registers the providers it contributes.
+impl Contributions {
+    /// Runs the handshake for `entry` and registers what it contributes.
     async fn load(
         &mut self,
         entry: PluginEntry,
@@ -112,11 +121,44 @@ impl Providers {
                 reported: manifest.id,
             });
         }
-        for provider_id in manifest.providers {
-            if let Some(first) = self.by_id.get(&provider_id) {
-                self.warnings.push(format!(
-                    "plugin `{}`: provider `{provider_id}` dropped, plugin `{}` already contributes it",
-                    entry.id, first.owner
+        self.add_tools(&entry.id, &plugin, manifest.tools)?;
+        self.add_providers(&entry.id, &plugin, manifest.providers)
+            .await;
+        Ok(())
+    }
+
+    fn add_tools(
+        &mut self,
+        owner: &str,
+        plugin: &Arc<dyn Plugin>,
+        declarations: Vec<ToolDeclaration>,
+    ) -> Result<(), StartError> {
+        for declaration in declarations {
+            let dropped = self
+                .tools
+                .register(owner, plugin, declaration)
+                .map_err(|source| StartError::PluginLoad {
+                    id: owner.to_owned(),
+                    source,
+                })?;
+            self.warnings.extend(dropped);
+        }
+        Ok(())
+    }
+
+    async fn add_providers(
+        &mut self,
+        owner: &str,
+        plugin: &Arc<dyn Plugin>,
+        provider_ids: Vec<String>,
+    ) {
+        for provider_id in provider_ids {
+            if let Some(first) = self.providers.get(&provider_id) {
+                self.warnings.push(collision_warning(
+                    owner,
+                    "provider",
+                    &provider_id,
+                    &first.owner,
                 ));
                 continue;
             }
@@ -126,21 +168,24 @@ impl Providers {
                     "provider `{provider_id}`: could not list models: {error}"
                 ));
             }
-            self.by_id.insert(
+            self.providers.insert(
                 provider_id,
                 LoadedProvider {
-                    owner: entry.id.clone(),
-                    plugin: Arc::clone(&plugin),
+                    owner: owner.to_owned(),
+                    plugin: Arc::clone(plugin),
                     models,
                 },
             );
         }
-        Ok(())
     }
 
-    /// The active model's provider and model, plus the warnings gathered while loading.
-    fn select(mut self, selected: ModelRef) -> Result<(Active, Vec<String>), StartError> {
-        let Some(loaded) = self.by_id.remove(&selected.provider) else {
+    /// The active model's provider and model, plus the tools and the warnings gathered while
+    /// loading.
+    fn select(
+        mut self,
+        selected: ModelRef,
+    ) -> Result<(Active, ToolRegistry, Vec<String>), StartError> {
+        let Some(loaded) = self.providers.remove(&selected.provider) else {
             return Err(StartError::UnknownModel { model: selected });
         };
         let models = loaded.models.map_err(|source| StartError::ModelList {
@@ -155,7 +200,7 @@ impl Providers {
             provider: selected.provider,
             model,
         };
-        Ok((active, self.warnings))
+        Ok((active, self.tools, self.warnings))
     }
 }
 
@@ -171,7 +216,7 @@ impl Core {
         let entries: Vec<PluginEntry> = config.plugins.into_iter().filter(|e| e.enabled).collect();
         reject_repeated_ids(&entries)?;
 
-        let mut providers = Providers::default();
+        let mut contributions = Contributions::default();
         for entry in entries {
             let plugin =
                 registry
@@ -180,13 +225,14 @@ impl Core {
                     .ok_or_else(|| StartError::UnknownPlugin {
                         id: entry.id.clone(),
                     })?;
-            providers.load(entry, plugin).await?;
+            contributions.load(entry, plugin).await?;
         }
-        let (active, warnings) = providers.select(selected)?;
+        let (active, tools, warnings) = contributions.select(selected)?;
 
         Ok(Self {
             inner: Arc::new(Inner {
                 active,
+                tools,
                 busy: AtomicBool::new(false),
             }),
             warnings,

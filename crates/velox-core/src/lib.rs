@@ -10,6 +10,8 @@ mod core;
 mod error;
 mod event;
 mod run;
+mod tool_exec;
+mod tools;
 
 pub use config::{Config, ConfigError, ModelRef, PluginEntry, resolve_config_path};
 pub use core::{Core, Registry};

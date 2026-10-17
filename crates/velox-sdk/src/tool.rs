@@ -1,0 +1,80 @@
+//! The author-facing `Tool` trait and its error type.
+
+use std::error::Error;
+use std::fmt;
+use std::future::Future;
+
+use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
+use velox_plugin::ToolCx;
+use velox_protocol::{ExecutionMode, ToolOutput};
+
+/// An action a plugin offers the model.
+///
+/// Authors write `async fn call`; the `Send` bound on its future is what the Core needs to run
+/// calls concurrently. Return [`ToolError`] for a failure the model should see and may recover
+/// from: the Core flattens it into an error result, so authors never handle the wire flag. A
+/// call has no timeout and must stop when `cx.cancel()` fires.
+pub trait Tool: Send + Sync + 'static {
+    /// The name the model calls the tool by.
+    const NAME: &'static str;
+
+    /// What the tool does and when to use it, written for the model.
+    const DESCRIPTION: &'static str;
+
+    /// How calls are scheduled within one assistant message. [`Parallel`] unless a tool's calls
+    /// must not overlap.
+    ///
+    /// [`Parallel`]: ExecutionMode::Parallel
+    const MODE: ExecutionMode = ExecutionMode::Parallel;
+
+    /// The arguments. Their JSON Schema is what the model sees and what the Core validates a
+    /// call against, so a call reaching [`call`](Self::call) is already well-formed.
+    type Args: DeserializeOwned + JsonSchema + Send;
+
+    /// Runs one call. `args` has already passed validation against the schema of [`Self::Args`].
+    fn call(
+        &self,
+        args: Self::Args,
+        cx: &ToolCx,
+    ) -> impl Future<Output = Result<ToolOutput, ToolError>> + Send;
+}
+
+/// A tool call that failed; the model sees the message and may try something else.
+///
+/// Any [`std::error::Error`] converts into one, so `?` works. The conversion keeps only the
+/// message, so wrap errors that need context with [`ToolError::new`] and `format!`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolError {
+    message: String,
+}
+
+impl ToolError {
+    /// An error with the given message.
+    #[must_use]
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+
+    /// What the model will read.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl fmt::Display for ToolError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+// `ToolError` deliberately does not implement `Error`: that would make this blanket impl overlap
+// with the reflexive `From<T> for T`.
+impl<E: Error> From<E> for ToolError {
+    fn from(error: E) -> Self {
+        Self::new(error.to_string())
+    }
+}
