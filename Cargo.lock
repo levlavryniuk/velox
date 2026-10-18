@@ -2559,6 +2559,7 @@ dependencies = [
 name = "velox-plugin"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
  "thiserror",
  "tokio",
@@ -2585,6 +2586,7 @@ dependencies = [
  "futures-util",
  "insta",
  "reqwest",
+ "schemars",
  "serde",
  "serde_json",
  "tokio",

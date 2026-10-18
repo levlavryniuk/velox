@@ -43,7 +43,7 @@ impl Home {
     fn install_fake_plugin(&self) {
         let bin = self.data_dir().join("plugins/fake/bin");
         std::fs::create_dir_all(&bin).unwrap();
-        std::fs::copy(example_binary("fake-plugin"), bin.join("velox-fake")).unwrap();
+        std::fs::copy(example_binary("fake-provider"), bin.join("velox-fake")).unwrap();
     }
 
     fn write_config(&self, plugin_config: &str) -> std::path::PathBuf {

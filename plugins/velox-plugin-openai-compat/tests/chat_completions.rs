@@ -342,6 +342,8 @@ velox_test_fakes::over_both_transports! {
             .unwrap();
 
         assert_eq!(manifest.id, "openai-compat");
+        let schema = manifest.config_schema.unwrap();
+        assert!(schema["properties"]["providers"].is_object(), "{schema}");
         assert_eq!(manifest.providers, ["a", "b"]);
         let cx = ProviderCx::default();
         let m1 = plugin.models("a", &cx).await.unwrap();

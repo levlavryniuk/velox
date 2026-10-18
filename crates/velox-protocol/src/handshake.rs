@@ -45,6 +45,10 @@ pub struct Manifest {
     /// The hooks it subscribes to.
     #[serde(default)]
     pub hooks: Vec<Hook>,
+    /// JSON Schema of the plugin's `[plugin.config]` section, which the setup wizard prompts
+    /// from; `None` when the plugin takes no config.
+    #[serde(default)]
+    pub config_schema: Option<serde_json::Value>,
 }
 
 /// A plugin call failed. At the handshake, most often an invalid config section.

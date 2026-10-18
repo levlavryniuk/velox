@@ -100,8 +100,10 @@ async fn the_handshake_reports_what_the_plugin_contributes() {
         .iter()
         .map(|tool| tool.name.as_str())
         .collect();
-    assert_eq!(tools, ["echo", "chatty", "wait", "crash"]);
+    assert_eq!(tools, ["echo", "chatty", "wait", "crash", "panic"]);
     assert_eq!(manifest.hooks, [Hook::SystemPrompt]);
+    let schema = manifest.config_schema.unwrap();
+    assert!(schema["properties"]["turns"].is_object(), "{schema}");
     let models = within(plugin.models("fake", &ProviderCx::default()))
         .await
         .unwrap();
@@ -206,6 +208,23 @@ async fn a_crash_fails_the_call_it_interrupts_and_disables_the_plugin() {
         "{}",
         later.text()
     );
+}
+
+#[tokio::test]
+async fn a_panic_fails_its_call_and_leaves_the_plugin_serving() {
+    let plugin = fake(json!([])).await;
+
+    let panicked = call(&plugin, "panic").await;
+
+    assert!(panicked.is_error);
+    assert!(panicked.text().contains("panicked"), "{}", panicked.text());
+    let after = within(plugin.call_tool(
+        "echo",
+        json!({ "text": "still here" }),
+        &ToolCx::new(Cancel::new(), |_| {}),
+    ))
+    .await;
+    assert_eq!(after.text(), "still here");
 }
 
 #[tokio::test]

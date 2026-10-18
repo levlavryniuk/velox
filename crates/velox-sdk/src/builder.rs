@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, PoisonError, RwLock};
 
+use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 
 use velox_plugin::{BoxFuture, EventSink, Plugin, ProviderCx, ToolCx};
@@ -27,6 +28,7 @@ type ConfigParser<C> = Box<dyn Fn(serde_json::Value) -> Result<C, PluginError> +
 pub struct PluginBuilder<C = ()> {
     id: String,
     parse_config: ConfigParser<C>,
+    config_schema: Option<serde_json::Value>,
     provider_sources: Vec<ProviderSource<C>>,
     tools: Vec<Arc<dyn DynTool>>,
     system_prompts: Vec<Arc<dyn DynSystemPrompt>>,
@@ -69,6 +71,7 @@ impl PluginBuilder<()> {
                     Err(PluginError::new("this plugin takes no config"))
                 }
             }),
+            config_schema: None,
             provider_sources: Vec::new(),
             tools: Vec::new(),
             system_prompts: Vec::new(),
@@ -76,8 +79,9 @@ impl PluginBuilder<()> {
     }
 }
 
-impl<C: DeserializeOwned + 'static> PluginBuilder<C> {
-    /// A builder for a plugin whose `[plugin.config]` section deserializes into `C`.
+impl<C: DeserializeOwned + JsonSchema + 'static> PluginBuilder<C> {
+    /// A builder for a plugin whose `[plugin.config]` section deserializes into `C`. The schema
+    /// of `C` goes out in the handshake.
     ///
     /// Put `#[serde(deny_unknown_fields)]` on `C` so typos are errors.
     pub fn with_config(id: impl Into<String>) -> Self {
@@ -87,6 +91,7 @@ impl<C: DeserializeOwned + 'static> PluginBuilder<C> {
                 serde_json::from_value(value)
                     .map_err(|error| PluginError::new(format!("invalid config: {error}")))
             }),
+            config_schema: Some(schemars::schema_for!(C).to_value()),
             provider_sources: Vec::new(),
             tools: Vec::new(),
             system_prompts: Vec::new(),
@@ -141,6 +146,7 @@ impl<C: 'static> PluginBuilder<C> {
         Arc::new(Built {
             id: self.id,
             parse_config: self.parse_config,
+            config_schema: self.config_schema,
             provider_sources: self.provider_sources,
             providers: RwLock::new(Vec::new()),
             tools: self.tools,
@@ -152,6 +158,7 @@ impl<C: 'static> PluginBuilder<C> {
 struct Built<C> {
     id: String,
     parse_config: ConfigParser<C>,
+    config_schema: Option<serde_json::Value>,
     provider_sources: Vec<ProviderSource<C>>,
     providers: RwLock<Providers>,
     tools: Vec<Arc<dyn DynTool>>,
@@ -225,6 +232,7 @@ impl<C> Built<C> {
             providers: ids,
             tools: self.tools.iter().map(|tool| tool.declaration()).collect(),
             hooks: self.subscribed_hooks(),
+            config_schema: self.config_schema.clone(),
         })
     }
 }

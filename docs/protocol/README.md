@@ -11,7 +11,7 @@ Status: **draft, protocol version `1.0`**. Both adapters exist: first-party plug
 - `id` is a non-negative integer, unique among the sender's requests in flight. A line that is not a JSON-RPC 2.0 message is a protocol violation: the Core stops the plugin and disables it.
 - stdout carries protocol messages only; print nothing else to it. stderr is for log lines: the Core keeps the last few and shows them if the plugin dies.
 - Requests in both directions may be in flight at once; match responses to requests by `id`. The Core answers a request from the plugin that it has no method for with error code `-32601`. Version `1.0` defines no method a plugin can call; plugin-to-Core calls are added by later minor versions.
-- **Shutdown.** The Core closes the plugin's stdin. The plugin cancels what it is running and exits; the Core kills it if it does not.
+- **Shutdown.** There is no goodbye message: the Core kills the process when the session ends. EOF on stdin means the Core is gone, so a plugin that sees it cancels what it is running and exits.
 - **Failure.** If the plugin exits or violates the protocol, the Core disables it for the rest of the session: requests in flight and every later request fail with an error that names the plugin and says how it ended. There is no restart; a reload starts a new process.
 
 ## Handshake
@@ -33,10 +33,10 @@ All five are requests from the Core to the plugin. Type names refer to `$defs` i
 | | |
 |---|---|
 | params | `InitializeParams`: `{ "protocol": "1.0", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.0", "providers": ["my-provider"], "tools": [], "hooks": ["system_prompt"] }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.0", "providers": ["my-provider"], "tools": [], "hooks": ["system_prompt"], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start |
 
-`config` is the plugin's `[plugin.config]` TOML section as JSON, an empty object when absent. The plugin validates it and should reject unknown keys. `Manifest.id` must equal the id of the plugin's config entry, or the Core refuses it.
+`config` is the plugin's `[plugin.config]` TOML section as JSON, an empty object when absent. The plugin validates it and should reject unknown keys. `Manifest.config_schema` is a JSON Schema of that section (`null` for a plugin that takes none); the setup wizard prompts from it. `Manifest.id` must equal the id of the plugin's config entry, or the Core refuses it.
 
 ### `models`
 

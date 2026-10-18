@@ -7,6 +7,7 @@ use std::future::Future;
 use std::process::ExitCode;
 use std::sync::{Mutex, PoisonError};
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 use velox_sdk::{
     EventSink, Model, PluginBuilder, PluginError, Provider, ProviderCx, ProviderError,
@@ -14,10 +15,10 @@ use velox_sdk::{
 };
 
 use crate::provider::{ID, fake_model};
-use crate::tools::{Chatty, Crash, Echo, Wait};
+use crate::tools::{Chatty, Crash, Echo, Panic, Wait};
 
 /// The plugin's `[plugin.config]`: what each successive request to the provider does.
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Script {
     #[serde(default)]
@@ -25,7 +26,7 @@ struct Script {
 }
 
 /// What the provider does with one request.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum Turn {
     /// Streams these events and finishes.
@@ -91,7 +92,7 @@ impl Provider for Scripted {
 }
 
 /// The body of the fake plugin binary: plugin `fake` with provider `fake` playing the `turns` of
-/// its config, the tools `echo`, `chatty`, `wait` and `crash`, and a prompt section.
+/// its config, the tools `echo`, `chatty`, `wait`, `crash` and `panic`, and a prompt section.
 #[must_use]
 pub fn run_fake_plugin() -> ExitCode {
     velox_sdk::run(
@@ -105,6 +106,7 @@ pub fn run_fake_plugin() -> ExitCode {
             .tool(Chatty)
             .tool(Wait)
             .tool(Crash)
+            .tool(Panic)
             .prompt_section(ID, "The fake plugin speaks over a pipe."),
     )
 }

@@ -60,9 +60,9 @@ impl SubprocessPlugin {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()?;
-        let stdin = piped(child.stdin.take())?;
-        let stdout = piped(child.stdout.take())?;
-        let stderr = piped(child.stderr.take())?;
+        let stdin = take_pipe(child.stdin.take())?;
+        let stdout = take_pipe(child.stdout.take())?;
+        let stderr = take_pipe(child.stderr.take())?;
 
         let (outgoing, queue) = unbounded_channel();
         tokio::spawn(write_frames(stdin, queue));
@@ -84,7 +84,7 @@ impl SubprocessPlugin {
     }
 }
 
-fn piped<T>(pipe: Option<T>) -> io::Result<T> {
+fn take_pipe<T>(pipe: Option<T>) -> io::Result<T> {
     pipe.ok_or_else(|| io::Error::other("the process has no stdio pipe"))
 }
 
@@ -186,24 +186,29 @@ async fn supervise(
     stderr: ChildStderr,
 ) {
     let tail = Arc::new(Mutex::new(VecDeque::new()));
-    let collecting = tokio::spawn(collect_tail(stderr, Arc::clone(&tail)));
+    let mut stderr_reader = tokio::spawn(collect_tail(stderr, Arc::clone(&tail)));
     let violation = connection.read_until_closed(FrameReader::new(stdout)).await;
     // A plugin that closed stdout can no longer answer, whether or not it is still running.
     child.start_kill().ok();
     let status = child.wait().await;
-    tokio::time::timeout(STDERR_GRACE, collecting).await.ok();
+    if tokio::time::timeout(STDERR_GRACE, &mut stderr_reader)
+        .await
+        .is_err()
+    {
+        stderr_reader.abort();
+    }
 
-    let how = match (violation, status) {
+    let ending = match (violation, status) {
         (Some(violation), _) => format!("it sent something that is not a message: {violation}"),
         (None, Ok(status)) => format!("it exited ({status})"),
         (None, Err(error)) => format!("it could not be waited for: {error}"),
     };
     let lines = tail.lock().unwrap_or_else(PoisonError::into_inner);
     let reason = if lines.is_empty() {
-        how
+        ending
     } else {
-        let last: Vec<&str> = lines.iter().map(String::as_str).collect();
-        format!("{how}; its last stderr: {}", last.join(" | "))
+        let kept: Vec<&str> = lines.iter().map(String::as_str).collect();
+        format!("{ending}; its last stderr: {}", kept.join(" | "))
     };
     connection.close(&reason);
 }

@@ -1,5 +1,6 @@
 //! The plugin's `[plugin.config]` section.
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 use velox_sdk::{Modality, Model, PluginError, ThinkingLevel};
 
@@ -7,14 +8,14 @@ const DEFAULT_CONTEXT_WINDOW: u32 = 128_000;
 const DEFAULT_MAX_OUTPUT: u32 = 16_384;
 
 /// The plugin's config: one entry per endpoint.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
     /// The providers to contribute, each an OpenAI-compatible endpoint.
     providers: Vec<ProviderConfig>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProviderConfig {
     pub(crate) id: String,
@@ -23,14 +24,14 @@ pub(crate) struct ProviderConfig {
 }
 
 /// A model is either a bare id or a table with details.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(untagged)]
 enum ModelConfig {
     Id(String),
     Detailed(DetailedModel),
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct DetailedModel {
     id: String,

@@ -186,6 +186,35 @@ impl Tool for Wait {
     }
 }
 
+/// Panics, which should fail the call and nothing else.
+pub(crate) struct Panic;
+
+impl Tool for Panic {
+    const NAME: &'static str = "panic";
+    const DESCRIPTION: &'static str = "Panics.";
+    type Args = NoArgs;
+
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "an `async fn` whose body only diverges trips `unused_async_trait_impl`"
+    )]
+    fn call(
+        &self,
+        _args: NoArgs,
+        _cx: &ToolCx,
+    ) -> impl Future<Output = Result<ToolOutput, ToolError>> + Send {
+        async {
+            #[expect(
+                clippy::panic,
+                reason = "the point of this tool is a plugin that panics"
+            )]
+            {
+                panic!("the panic tool panicked");
+            }
+        }
+    }
+}
+
 /// Takes the whole process down, with status 3.
 pub(crate) struct Crash;
 

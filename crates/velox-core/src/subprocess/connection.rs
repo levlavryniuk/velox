@@ -10,7 +10,7 @@ use serde_json::Value;
 use tokio::io::AsyncRead;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
-use velox_plugin::stdio::FrameReader;
+use velox_plugin::stdio::{FrameReader, notify};
 use velox_plugin::{Cancel, EventSink, ToolCx};
 use velox_protocol::{
     CancelParams, Frame, PluginError, ProviderError, ProviderErrorKind, RpcError,
@@ -151,19 +151,13 @@ impl Connection {
             answer = &mut reply => return answer.unwrap_or_else(|_| Err(self.torn_down())),
             () = cancelled => {}
         }
-        self.notify_plugin(method::CANCEL, &CancelParams { id });
+        notify(&self.outgoing, method::CANCEL, &CancelParams { id });
         reply.await.unwrap_or_else(|_| Err(self.torn_down()))
     }
 
     /// The error for a reply that was dropped without an answer.
     fn torn_down(&self) -> CallError {
         CallError::Closed(self.disabled("it was shut down"))
-    }
-
-    fn notify_plugin(&self, name: &str, params: &impl Serialize) {
-        if let Ok(frame) = Frame::notification(name, params) {
-            self.outgoing.send(frame).ok();
-        }
     }
 
     /// Reads frames from the plugin until its stdout closes, handing each to

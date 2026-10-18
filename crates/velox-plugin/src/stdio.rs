@@ -3,8 +3,9 @@
 
 use std::io;
 
+use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines};
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use velox_protocol::{Frame, FrameError};
 
 /// Why the next frame could not be read.
@@ -42,6 +43,14 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
             Some(line) => Ok(Some(Frame::parse(&line)?)),
             None => Ok(None),
         }
+    }
+}
+
+/// Queues a notification for [`write_frames`]. One that cannot be encoded, or has nobody left to
+/// hear it, is dropped: a notification never decides the outcome of a call.
+pub fn notify(outgoing: &UnboundedSender<Frame>, method: &str, params: &impl Serialize) {
+    if let Ok(frame) = Frame::notification(method, params) {
+        outgoing.send(frame).ok();
     }
 }
 

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -12,7 +12,7 @@ use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::task::JoinSet;
-use velox_plugin::stdio::{FrameReader, ReadError, write_frames};
+use velox_plugin::stdio::{FrameReader, ReadError, notify, write_frames};
 use velox_plugin::{Cancel, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
     CallToolParams, CancelParams, Frame, InitializeParams, ModelsParams, PROTOCOL_VERSION,
@@ -83,6 +83,10 @@ where
 /// The calls the Core has started and not yet had an answer to, by request id.
 type InFlight = Arc<Mutex<HashMap<u64, Cancel>>>;
 
+fn lock(in_flight: &InFlight) -> MutexGuard<'_, HashMap<u64, Cancel>> {
+    in_flight.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 struct Server {
     plugin: Arc<dyn Plugin>,
     outgoing: UnboundedSender<Frame>,
@@ -113,7 +117,7 @@ impl Server {
 
     fn start(&mut self, id: u64, name: String, params: Value) {
         let cancel = Cancel::new();
-        self.lock_in_flight().insert(id, cancel.clone());
+        lock(&self.in_flight).insert(id, cancel.clone());
         let call = Call {
             plugin: Arc::clone(&self.plugin),
             id,
@@ -121,13 +125,14 @@ impl Server {
             outgoing: self.outgoing.clone(),
         };
         let in_flight = Arc::clone(&self.in_flight);
+        let outgoing = self.outgoing.clone();
         self.calls.spawn(async move {
-            let outcome = call.handle(&name, params).await;
-            in_flight
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&id);
-            call.outgoing.send(Frame::Response { id, outcome }).ok();
+            // A panic in the plugin fails its call, not the process, and still gets an answer.
+            let outcome = tokio::spawn(async move { call.handle(&name, params).await })
+                .await
+                .unwrap_or_else(|_| Err(RpcError::internal("the plugin panicked in this call")));
+            lock(&in_flight).remove(&id);
+            outgoing.send(Frame::Response { id, outcome }).ok();
         });
     }
 
@@ -135,20 +140,14 @@ impl Server {
         let Ok(CancelParams { id }) = serde_json::from_value(params) else {
             return;
         };
-        if let Some(cancel) = self.lock_in_flight().get(&id) {
+        if let Some(cancel) = lock(&self.in_flight).get(&id) {
             cancel.cancel();
         }
     }
 
-    fn lock_in_flight(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Cancel>> {
-        self.in_flight
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// Cancels what is still running and gives it a moment to wind down.
     async fn finish(mut self) {
-        for cancel in self.lock_in_flight().values() {
+        for cancel in lock(&self.in_flight).values() {
             cancel.cancel();
         }
         let drained = async { while self.calls.join_next().await.is_some() {} };
@@ -242,14 +241,6 @@ impl Call {
             .await
             .map_err(|error| RpcError::from_plugin(&error))?;
         encode(&sections)
-    }
-}
-
-/// Sends a notification. One that cannot be encoded or has nobody to hear it is dropped: a
-/// notification never decides the outcome of a call.
-fn notify(outgoing: &UnboundedSender<Frame>, name: &str, params: &impl Serialize) {
-    if let Ok(frame) = Frame::notification(name, params) {
-        outgoing.send(frame).ok();
     }
 }
 

@@ -215,6 +215,10 @@ expression: "velox_protocol::schema()"
     "Manifest": {
       "description": "What a plugin reports in the handshake.",
       "properties": {
+        "config_schema": {
+          "default": null,
+          "description": "JSON Schema of the plugin's `[plugin.config]` section, which the setup wizard prompts\nfrom; `None` when the plugin takes no config."
+        },
         "hooks": {
           "default": [],
           "description": "The hooks it subscribes to.",

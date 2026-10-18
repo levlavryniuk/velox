@@ -46,6 +46,7 @@ velox_test_fakes::over_both_transports! {
         let (_, manifest) = load(transport).await;
 
         assert_eq!(manifest.id, ID);
+        assert_eq!(manifest.config_schema, None);
         let tools: Vec<_> = manifest
             .tools
             .iter()
