@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use velox_core::{Config, ConfigError, resolve_config_path};
+use velox_core::{Config, ConfigError, HostDirs, resolve_config_path};
 
 fn load(source: &str) -> Result<Config, ConfigError> {
     let dir = tempfile::tempdir().unwrap();
@@ -66,7 +66,7 @@ fn unknown_top_level_keys_are_errors_with_file_and_line() {
     let error = load("model = \"a/b\"\n\nbogus = 1\n").unwrap_err();
     assert_eq!(
         message(&error),
-        "config.toml:3:1: unknown field `bogus`, expected `model` or `plugin`"
+        "config.toml:3:1: unknown field `bogus`, expected one of `model`, `data_dir`, `sessions_dir`, `plugin`"
     );
 }
 
@@ -116,4 +116,53 @@ fn the_flag_beats_the_env_var_beats_the_home_default() {
         path("/home/u/.config/velox/config.toml")
     );
     assert_eq!(resolve_config_path(None, None, None), None);
+}
+
+fn host(env: Option<&str>, xdg: Option<&str>, home: Option<&str>) -> HostDirs {
+    HostDirs {
+        velox_data_dir: env.map(PathBuf::from),
+        xdg_data_home: xdg.map(PathBuf::from),
+        home: home.map(PathBuf::from),
+    }
+}
+
+#[test]
+fn sessions_live_under_the_data_dir_which_the_env_var_beats_the_config_beats_the_default() {
+    let configured = load("data_dir = \"/configured\"").unwrap();
+    let bare = load("").unwrap();
+
+    let sessions = |config: &Config, host| config.sessions_dir(&host);
+    assert_eq!(
+        sessions(&configured, host(Some("/env"), None, Some("/home/u"))),
+        Some(PathBuf::from("/env/sessions"))
+    );
+    assert_eq!(
+        sessions(&configured, host(None, None, Some("/home/u"))),
+        Some(PathBuf::from("/configured/sessions"))
+    );
+    let (xdg, relative_xdg) = if cfg!(target_os = "macos") {
+        // macOS ignores XDG_DATA_HOME.
+        let default = "/home/u/Library/Application Support/velox/sessions";
+        (default, default)
+    } else {
+        ("/xdg/velox/sessions", "/home/u/.local/share/velox/sessions")
+    };
+    assert_eq!(
+        sessions(&bare, host(None, Some("/xdg"), Some("/home/u"))),
+        Some(PathBuf::from(xdg))
+    );
+    assert_eq!(
+        sessions(&bare, host(None, Some("relative"), Some("/home/u"))),
+        Some(PathBuf::from(relative_xdg))
+    );
+    assert_eq!(sessions(&bare, host(None, None, None)), None);
+}
+
+#[test]
+fn a_configured_sessions_dir_beats_every_data_dir() {
+    let config = load("data_dir = \"/configured\"\nsessions_dir = \"/elsewhere\"").unwrap();
+    assert_eq!(
+        config.sessions_dir(&host(Some("/env"), None, None)),
+        Some(PathBuf::from("/elsewhere"))
+    );
 }

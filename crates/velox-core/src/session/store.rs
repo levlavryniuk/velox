@@ -1,0 +1,189 @@
+//! Where session files live, and finding them again.
+//!
+//! Files sit at `<root>/<working directory>/<start time>_<id>.jsonl`. Listing scans the files;
+//! there is no index.
+
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use jiff::Timestamp;
+use velox_protocol::Message;
+
+use super::format::{self, Entry, Header};
+use super::{Session, SessionError};
+
+/// How many characters of the first user message a [`SessionInfo`] previews.
+const PREVIEW_CHARS: usize = 200;
+
+/// A directory of session files.
+#[derive(Debug, Clone)]
+pub struct SessionStore {
+    root: PathBuf,
+}
+
+/// What a session picker shows about one session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionInfo {
+    /// The session's id, which [`SessionStore::open`] takes.
+    pub id: String,
+    /// When the session was created.
+    pub started: Timestamp,
+    /// When the file was last written.
+    pub modified: SystemTime,
+    /// How many messages the session holds.
+    pub message_count: usize,
+    /// The first line of the first user message, cut to a screen-friendly length.
+    pub preview: String,
+}
+
+/// A session file of one working directory, known by the first line alone.
+struct Candidate {
+    path: PathBuf,
+    modified: SystemTime,
+    cwd: PathBuf,
+}
+
+impl SessionStore {
+    /// A store rooted at `root`; nothing is created until a session is written.
+    #[must_use]
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// A new session for `cwd`. Its file is created when its first entry is written.
+    #[must_use]
+    pub fn create(&self, cwd: &Path) -> Session {
+        let id = uuid::Uuid::new_v4().to_string();
+        let started = Timestamp::now();
+        let file_name = format!("{}_{id}.jsonl", started.strftime("%Y-%m-%dT%H-%M-%SZ"));
+        let path = self.cwd_dir(cwd).join(file_name);
+        Session::unwritten(Header::new(id, started, cwd.to_owned()), path)
+    }
+
+    /// The sessions started in `cwd`, most recently written first. Files that are not readable
+    /// sessions are left out.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionError::Io`] when the sessions directory cannot be read.
+    pub fn list_sessions(&self, cwd: &Path) -> Result<Vec<SessionInfo>, SessionError> {
+        Ok(self.candidates(cwd)?.iter().filter_map(describe).collect())
+    }
+
+    /// Opens the session with `id`, whichever working directory it belongs to.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionError::NotFound`] when there is none, [`SessionError::Locked`] when
+    /// another process has it open, and the other [`SessionError`]s when the file is unusable.
+    pub fn open(&self, id: &str) -> Result<Session, SessionError> {
+        let suffix = format!("_{id}.jsonl");
+        let is_session_with_id = |path: &PathBuf| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().ends_with(&suffix))
+        };
+        let mut all_files = Vec::new();
+        for dir in children(&self.root)? {
+            if dir.is_dir() {
+                all_files.extend(children(&dir)?);
+            }
+        }
+        let path = all_files
+            .into_iter()
+            .find(is_session_with_id)
+            .ok_or_else(|| SessionError::NotFound { id: id.to_owned() })?;
+        Session::open(&path)
+    }
+
+    /// Opens the session in `cwd` that was written most recently, or `None` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    pub fn open_latest(&self, cwd: &Path) -> Result<Option<Session>, SessionError> {
+        self.candidates(cwd)?
+            .first()
+            .map(|latest| Session::open(&latest.path))
+            .transpose()
+    }
+
+    fn cwd_dir(&self, cwd: &Path) -> PathBuf {
+        let slug: String = cwd
+            .to_string_lossy()
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { '-' })
+            .collect();
+        self.root.join(slug)
+    }
+
+    /// The files of `cwd` whose first line says they are sessions for it, most recently written
+    /// first. This includes files this velox cannot read, so that opening one can say why.
+    ///
+    /// Directory names only group sessions; the first line says which working directory one is for.
+    fn candidates(&self, cwd: &Path) -> Result<Vec<Candidate>, SessionError> {
+        let mut found: Vec<Candidate> = children(&self.cwd_dir(cwd))?
+            .into_iter()
+            .filter_map(read_candidate)
+            .filter(|candidate| candidate.cwd == cwd)
+            .collect();
+        found.sort_by(|a, b| (b.modified, &b.path).cmp(&(a.modified, &a.path)));
+        Ok(found)
+    }
+}
+
+/// What is directly inside `dir`; nothing when it does not exist.
+fn children(dir: &Path) -> Result<Vec<PathBuf>, SessionError> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(SessionError::io(dir)(error)),
+    };
+    Ok(entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .collect())
+}
+
+/// Reads the first line of `path`; `None` when it is not a session file at all.
+fn read_candidate(path: PathBuf) -> Option<Candidate> {
+    if path.extension()? != "jsonl" {
+        return None;
+    }
+    let mut first_line = Vec::new();
+    BufReader::new(fs::File::open(&path).ok()?)
+        .read_until(b'\n', &mut first_line)
+        .ok()?;
+    let cwd = format::peek_cwd(&first_line)?;
+    let modified = fs::metadata(&path).and_then(|meta| meta.modified()).ok()?;
+    Some(Candidate {
+        path,
+        modified,
+        cwd,
+    })
+}
+
+/// Reads a whole file for the picker; `None` when it does not parse.
+fn describe(candidate: &Candidate) -> Option<SessionInfo> {
+    let bytes = fs::read(&candidate.path).ok()?;
+    let loaded = format::parse(&candidate.path, &bytes).ok()?;
+    let messages = || loaded.entries.iter().filter_map(Entry::message);
+    Some(SessionInfo {
+        id: loaded.header.id.clone(),
+        started: loaded.header.timestamp,
+        modified: candidate.modified,
+        message_count: messages().count(),
+        preview: preview(messages()),
+    })
+}
+
+fn preview<'a>(mut messages: impl Iterator<Item = &'a Message>) -> String {
+    messages
+        .find_map(|message| match message {
+            Message::User { text } => text.lines().find(|line| !line.trim().is_empty()),
+            Message::Assistant(_) | Message::ToolResult { .. } => None,
+        })
+        .map(|line| line.trim().chars().take(PREVIEW_CHARS).collect())
+        .unwrap_or_default()
+}

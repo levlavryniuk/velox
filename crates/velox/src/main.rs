@@ -3,6 +3,7 @@
 mod cli;
 mod plugins;
 mod print;
+mod session;
 
 use std::process::ExitCode;
 

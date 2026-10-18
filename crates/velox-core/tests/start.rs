@@ -2,7 +2,7 @@
 
 #![cfg(test)]
 
-use velox_core::{Config, Core, Registry, StartError};
+use velox_core::{Config, Core, Registry, Session, StartError};
 use velox_test_fakes::{
     environment, fake_plugin, fake_plugin_named, plugin_requiring_config,
     plugin_with_unreachable_catalog, tools_plugin,
@@ -18,7 +18,13 @@ fn config(source: &str) -> Config {
 }
 
 async fn start(source: &str, registry: Registry) -> Result<Core, StartError> {
-    Core::start(config(source), registry, environment()).await
+    Core::start(
+        config(source),
+        registry,
+        environment(),
+        Session::ephemeral(),
+    )
+    .await
 }
 
 fn fake_registry() -> Registry {

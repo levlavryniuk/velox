@@ -3,6 +3,7 @@
 use velox_protocol::{PluginError, ProviderError};
 
 use crate::config::{ConfigError, ModelRef};
+use crate::session::SessionError;
 
 /// Why the Core could not start.
 #[derive(Debug, thiserror::Error)]
@@ -74,4 +75,13 @@ pub enum RunError {
     /// The provider's stream ended without a `done` event.
     #[error("provider ended the stream without finishing the response")]
     IncompleteStream,
+    /// The conversation could not be saved to the session file.
+    #[error("could not save the session: {0}")]
+    Session(String),
+}
+
+impl From<SessionError> for RunError {
+    fn from(error: SessionError) -> Self {
+        Self::Session(error.to_string())
+    }
 }

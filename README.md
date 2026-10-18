@@ -38,8 +38,20 @@ velox -p "Say hello in five words"
 git diff | velox -p "Write a commit message for this"   # stdin comes first, then the argument
 velox -p --model ollama/llama3.2 "hi"                  # model for this run only (must be listed)
 velox -p -v "Add a --verbose flag to src/main.rs"      # -v: one stderr line per tool call
+velox -p -c "Now add a test for it"                    # -c: continue the latest session of this directory
 ```
 
 stdout is only the final answer; stderr stays empty unless something is wrong, or `-v` asks for the tool calls. Exit codes: `0` ok, `1` the run or a plugin failed (stdout empty), `2` usage or config error (config errors name the file and line). Unknown config keys are errors.
 
 A model can also be given as a table to set its limits: `models = [{ id = "llama3.2", context_window = 131072, max_output = 8192 }]`.
+
+## Sessions
+
+Every run is saved as a session, one JSONL file per session, so a later run can pick up the conversation:
+
+- `-c` continues the latest session of the current directory (a new one if there is none), `--session <id>` continues a specific one (the id is in the file name), and `--no-session` keeps a run out of any file.
+- A resumed session uses the model it last used; `--model` overrides it.
+- A session is open in one velox process at a time; a second one is refused.
+- A last line cut short by a crash is dropped with a warning on stderr.
+
+Files live in `<data dir>/sessions/<working directory>/`. The data dir is `VELOX_DATA_DIR`, else `data_dir` in the config, else `$XDG_DATA_HOME/velox` (`~/.local/share/velox`; `~/Library/Application Support/velox` on macOS). `sessions_dir` in the config moves just the sessions.

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use tokio::sync::Mutex;
 use tokio::sync::mpsc::UnboundedSender;
 use velox_plugin::{EventSink, ProviderCx};
 use velox_protocol::{
@@ -12,6 +13,7 @@ use velox_protocol::{
 use crate::core::{BusyGuard, Inner};
 use crate::error::RunError;
 use crate::event::{Event, RunOutcome, send};
+use crate::session::Session;
 use crate::tool_exec;
 
 pub(crate) async fn run(
@@ -20,47 +22,65 @@ pub(crate) async fn run(
     events: UnboundedSender<Event>,
     busy: BusyGuard,
 ) {
-    let outcome = run_turns(&inner, text, &events).await;
+    let outcome = match run_turns(&inner, text, &events).await {
+        Ok(()) => RunOutcome::Completed,
+        Err(error) => RunOutcome::Failed(error),
+    };
     // Free the Core before announcing the end, so a Front-end that submits on `RunEnd` is not
-    // told the Core is busy.
+    // told the Core is busy, and one that drops the Core after `RunEnd` has released the
+    // session file's lock.
     drop(busy);
+    drop(inner);
     send(&events, Event::RunEnd(outcome));
 }
 
-/// The messages the next request sends to the model.
-struct Context {
+/// What the next request sends to the model: the system prompt and the session's messages.
+struct Context<'a> {
     system: String,
-    messages: Vec<Message>,
+    session: &'a Mutex<Session>,
+    events: &'a UnboundedSender<Event>,
 }
 
-impl Context {
-    /// Appends `message` and announces it to the Front-end.
-    fn push(&mut self, message: Message, events: &UnboundedSender<Event>) {
-        send(events, Event::MessageEnd(message.clone()));
-        self.messages.push(message);
+impl Context<'_> {
+    /// Saves `message` to the session, then announces it to the Front-end.
+    async fn push(&self, message: Message) -> Result<(), RunError> {
+        self.session.lock().await.append_message(message.clone())?;
+        send(self.events, Event::MessageEnd(message));
+        Ok(())
+    }
+
+    async fn messages(&self) -> Vec<Message> {
+        self.session.lock().await.messages().to_vec()
     }
 }
 
 /// Takes turns until the model answers without calling a tool.
-async fn run_turns(inner: &Inner, text: String, events: &UnboundedSender<Event>) -> RunOutcome {
+async fn run_turns(
+    inner: &Inner,
+    text: String,
+    events: &UnboundedSender<Event>,
+) -> Result<(), RunError> {
     send(events, Event::RunStart);
-    let mut context = Context {
+    let context = Context {
         system: inner.prompt.build(events).await,
-        messages: Vec::new(),
+        session: &inner.session,
+        events,
     };
-    context.push(Message::user(text), events);
+    inner
+        .session
+        .lock()
+        .await
+        .record_model(&inner.active.model_ref())?;
+    context.push(Message::user(text)).await?;
     loop {
-        let answer = match request_answer(inner, &context, events).await {
-            Ok(answer) => answer,
-            Err(error) => return RunOutcome::Failed(error),
-        };
+        let answer = request_answer(inner, &context).await?;
         let calls: Vec<ToolCall> = answer.tool_calls().cloned().collect();
-        context.push(Message::Assistant(answer), events);
+        context.push(Message::Assistant(answer)).await?;
         if calls.is_empty() {
-            return RunOutcome::Completed;
+            return Ok(());
         }
         for result in tool_exec::execute(&inner.tools, calls, events).await {
-            context.push(result, events);
+            context.push(result).await?;
         }
     }
 }
@@ -68,14 +88,14 @@ async fn run_turns(inner: &Inner, text: String, events: &UnboundedSender<Event>)
 /// One provider request, streamed and assembled into an assistant message.
 async fn request_answer(
     inner: &Inner,
-    context: &Context,
-    events: &UnboundedSender<Event>,
+    context: &Context<'_>,
 ) -> Result<AssistantMessage, RunError> {
     let active = &inner.active;
+    let events = context.events;
     let request = Request {
         model: active.model.id.clone(),
         system: context.system.clone(),
-        messages: context.messages.clone(),
+        messages: context.messages().await,
         tools: inner.tools.declarations(),
         thinking: ThinkingLevel::Off,
         max_output: None,
