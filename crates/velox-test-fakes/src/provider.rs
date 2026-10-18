@@ -14,7 +14,19 @@ use velox_sdk::{
 };
 
 /// The id the fake provider, its plugin and its single model share.
-const ID: &str = "fake";
+pub(crate) const ID: &str = "fake";
+
+/// The one model every fake provider offers.
+pub(crate) fn fake_model() -> Model {
+    Model {
+        id: "fake-1".to_owned(),
+        name: "Fake 1".to_owned(),
+        context_window: 100_000,
+        max_output: 8_192,
+        input: vec![Modality::Text],
+        thinking_levels: vec![ThinkingLevel::Off],
+    }
+}
 
 enum Step {
     Event(ProviderEvent),
@@ -153,14 +165,7 @@ impl Provider for FakeProvider {
         &self,
         _cx: &ProviderCx,
     ) -> impl Future<Output = Result<Vec<Model>, ProviderError>> + Send {
-        std::future::ready(Ok(vec![Model {
-            id: "fake-1".to_owned(),
-            name: "Fake 1".to_owned(),
-            context_window: 100_000,
-            max_output: 8_192,
-            input: vec![Modality::Text],
-            thinking_levels: vec![ThinkingLevel::Off],
-        }]))
+        std::future::ready(Ok(vec![fake_model()]))
     }
 
     async fn stream(

@@ -29,8 +29,69 @@ pub struct PluginEntry {
     pub id: String,
     /// Whether the plugin loads. A disabled entry keeps its place and config.
     pub enabled: bool,
+    /// Where a third-party plugin was installed from; `None` for a first-party plugin.
+    pub source: Option<PluginSource>,
     /// The `[plugin.config]` section as JSON; an empty object when absent.
     pub config: serde_json::Value,
+}
+
+/// The `source` of a third-party `[[plugin]]` entry: a cargo dependency spec naming what
+/// `velox plugin add` installed, which lives in `<data dir>/plugins/<id>/`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "RawSource")]
+pub struct PluginSource {
+    /// The crates.io package.
+    pub crate_name: Option<String>,
+    /// The version requirement for `crate_name`.
+    pub version: Option<String>,
+    /// The git repository.
+    pub git: Option<String>,
+    /// The git revision.
+    pub rev: Option<String>,
+    /// The git tag.
+    pub tag: Option<String>,
+    /// The git branch.
+    pub branch: Option<String>,
+    /// A local path.
+    pub path: Option<PathBuf>,
+    /// The installed executable: `bin` as written, else the crate name.
+    pub bin: String,
+}
+
+/// A [`PluginSource`] as written in the file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSource {
+    #[serde(rename = "crate")]
+    crate_name: Option<String>,
+    version: Option<String>,
+    git: Option<String>,
+    rev: Option<String>,
+    tag: Option<String>,
+    branch: Option<String>,
+    path: Option<PathBuf>,
+    bin: Option<String>,
+}
+
+impl TryFrom<RawSource> for PluginSource {
+    type Error = String;
+
+    fn try_from(raw: RawSource) -> Result<Self, Self::Error> {
+        let bin = raw
+            .bin
+            .or_else(|| raw.crate_name.clone())
+            .ok_or("`source` needs `crate` or `bin` to name the installed executable")?;
+        Ok(Self {
+            crate_name: raw.crate_name,
+            version: raw.version,
+            git: raw.git,
+            rev: raw.rev,
+            tag: raw.tag,
+            branch: raw.branch,
+            path: raw.path,
+            bin,
+        })
+    }
 }
 
 /// A model addressed as `provider_id/model_id`.
@@ -128,6 +189,7 @@ struct RawPlugin {
     id: String,
     #[serde(default = "enabled_by_default")]
     enabled: bool,
+    source: Option<PluginSource>,
     #[serde(default)]
     config: toml::Table,
 }
@@ -184,6 +246,7 @@ impl Config {
                 Ok(PluginEntry {
                     id: plugin.id,
                     enabled: plugin.enabled,
+                    source: plugin.source,
                     config,
                 })
             })
@@ -197,21 +260,33 @@ impl Config {
     }
 
     /// Where sessions live: `sessions_dir` from the file, else `sessions` inside the data
-    /// directory. The data directory is `VELOX_DATA_DIR`, then `data_dir` from the file, then
-    /// the platform default (`$XDG_DATA_HOME/velox`, `~/.local/share/velox`, or
-    /// `~/Library/Application Support/velox` on macOS).
+    /// directory. See [`data_dir`](Self::data_dir).
     ///
     /// Returns `None` only when nothing is configured and there is no home directory.
     #[must_use]
     pub fn sessions_dir(&self, host: &HostDirs) -> Option<PathBuf> {
-        self.sessions_dir.clone().or_else(|| {
-            let data_dir = host
-                .velox_data_dir
-                .clone()
-                .or_else(|| self.data_dir.clone())
-                .or_else(|| host.default_data_dir())?;
-            Some(data_dir.join("sessions"))
-        })
+        self.sessions_dir
+            .clone()
+            .or_else(|| Some(self.data_dir(host)?.join("sessions")))
+    }
+
+    /// Where third-party plugins are installed: `plugins` inside the data directory.
+    #[must_use]
+    pub fn plugins_dir(&self, host: &HostDirs) -> Option<PathBuf> {
+        Some(self.data_dir(host)?.join("plugins"))
+    }
+
+    /// The data directory: `VELOX_DATA_DIR`, then `data_dir` from the file, then the platform
+    /// default (`$XDG_DATA_HOME/velox`, `~/.local/share/velox`, or
+    /// `~/Library/Application Support/velox` on macOS).
+    ///
+    /// Returns `None` only when nothing is configured and there is no home directory.
+    #[must_use]
+    pub fn data_dir(&self, host: &HostDirs) -> Option<PathBuf> {
+        host.velox_data_dir
+            .clone()
+            .or_else(|| self.data_dir.clone())
+            .or_else(|| host.default_data_dir())
     }
 }
 

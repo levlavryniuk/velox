@@ -1,0 +1,253 @@
+//! The plugin side of the stdio transport: [`run`] serves a built plugin to the Core.
+
+use std::collections::HashMap;
+use std::io::Write as _;
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::task::JoinSet;
+use velox_plugin::stdio::{FrameReader, ReadError, notify, write_frames};
+use velox_plugin::{Cancel, EventSink, Plugin, ProviderCx, ToolCx};
+use velox_protocol::{
+    CallToolParams, CancelParams, Frame, InitializeParams, ModelsParams, PROTOCOL_VERSION,
+    PluginError, RpcError, StreamEventParams, StreamParams, ToolProgressParams, is_compatible,
+    method,
+};
+
+use crate::PluginBuilder;
+
+/// How long running calls get to wind down once the Core has closed the pipe.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+
+/// Runs the plugin as a subprocess of the Core: serves it over stdin and stdout until the Core
+/// closes stdin. Return the result from `main`.
+///
+/// Stdout carries protocol messages only, so print nothing to it; stderr is for log lines.
+#[must_use]
+pub fn run<C: 'static>(builder: PluginBuilder<C>) -> ExitCode {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => return fail(&format!("could not start the async runtime: {error}")),
+    };
+    let outcome = runtime.block_on(serve(
+        builder.build(),
+        tokio::io::stdin(),
+        tokio::io::stdout(),
+    ));
+    // A read of stdin nobody will answer must not keep the process alive.
+    runtime.shutdown_background();
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => fail(&error.to_string()),
+    }
+}
+
+fn fail(message: &str) -> ExitCode {
+    // Nowhere left to report a failure to write to stderr.
+    writeln!(std::io::stderr(), "velox plugin: {message}").ok();
+    ExitCode::FAILURE
+}
+
+/// Answers the Core's requests on `input` through `plugin`, writing to `output`, until `input`
+/// closes.
+async fn serve<R, W>(plugin: Arc<dyn Plugin>, input: R, output: W) -> Result<(), ReadError>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    let (outgoing, queue) = unbounded_channel();
+    let writer = tokio::spawn(write_frames(output, queue));
+    let mut server = Server {
+        plugin,
+        outgoing,
+        in_flight: Arc::default(),
+        calls: JoinSet::new(),
+    };
+    let ended = server.read_until_closed(&mut FrameReader::new(input)).await;
+    server.finish().await;
+    // Once every sender is gone the writer has flushed what it had; a failure to write means the
+    // Core is gone and has nothing left to be told.
+    writer.await.ok();
+    ended
+}
+
+/// The calls the Core has started and not yet had an answer to, by request id.
+type InFlight = Arc<Mutex<HashMap<u64, Cancel>>>;
+
+fn lock(in_flight: &InFlight) -> MutexGuard<'_, HashMap<u64, Cancel>> {
+    in_flight.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct Server {
+    plugin: Arc<dyn Plugin>,
+    outgoing: UnboundedSender<Frame>,
+    in_flight: InFlight,
+    calls: JoinSet<()>,
+}
+
+impl Server {
+    async fn read_until_closed<R: AsyncRead + Unpin>(
+        &mut self,
+        reader: &mut FrameReader<R>,
+    ) -> Result<(), ReadError> {
+        while let Some(frame) = reader.next().await? {
+            match frame {
+                Frame::Request { id, method, params } => self.start(id, method, params),
+                Frame::Notification { method, params } if method == method::CANCEL => {
+                    self.cancel(params);
+                }
+                // A notification this plugin does not know is from a newer minor version; the
+                // Core sends this plugin no requests it would be waiting on, so a response
+                // has nothing to answer.
+                Frame::Notification { .. } | Frame::Response { .. } => {}
+            }
+            while self.calls.try_join_next().is_some() {}
+        }
+        Ok(())
+    }
+
+    fn start(&mut self, id: u64, name: String, params: Value) {
+        let cancel = Cancel::new();
+        lock(&self.in_flight).insert(id, cancel.clone());
+        let call = Call {
+            plugin: Arc::clone(&self.plugin),
+            id,
+            cancel,
+            outgoing: self.outgoing.clone(),
+        };
+        let in_flight = Arc::clone(&self.in_flight);
+        let outgoing = self.outgoing.clone();
+        self.calls.spawn(async move {
+            // A panic in the plugin fails its call, not the process, and still gets an answer.
+            let outcome = tokio::spawn(async move { call.handle(&name, params).await })
+                .await
+                .unwrap_or_else(|_| Err(RpcError::internal("the plugin panicked in this call")));
+            lock(&in_flight).remove(&id);
+            outgoing.send(Frame::Response { id, outcome }).ok();
+        });
+    }
+
+    fn cancel(&self, params: Value) {
+        let Ok(CancelParams { id }) = serde_json::from_value(params) else {
+            return;
+        };
+        if let Some(cancel) = lock(&self.in_flight).get(&id) {
+            cancel.cancel();
+        }
+    }
+
+    /// Cancels what is still running and gives it a moment to wind down.
+    async fn finish(mut self) {
+        for cancel in lock(&self.in_flight).values() {
+            cancel.cancel();
+        }
+        let drained = async { while self.calls.join_next().await.is_some() {} };
+        tokio::time::timeout(SHUTDOWN_GRACE, drained).await.ok();
+    }
+}
+
+/// One request being answered.
+struct Call {
+    plugin: Arc<dyn Plugin>,
+    id: u64,
+    cancel: Cancel,
+    outgoing: UnboundedSender<Frame>,
+}
+
+impl Call {
+    async fn handle(&self, name: &str, params: Value) -> Result<Value, RpcError> {
+        match name {
+            method::INITIALIZE => self.initialize(decode(params)?).await,
+            method::MODELS => self.models(decode(params)?).await,
+            method::STREAM => self.stream(decode(params)?).await,
+            method::CALL_TOOL => self.call_tool(decode(params)?).await,
+            method::SYSTEM_PROMPT => self.system_prompt().await,
+            other => Err(RpcError::method_not_found(other)),
+        }
+    }
+
+    async fn initialize(&self, params: InitializeParams) -> Result<Value, RpcError> {
+        if !is_compatible(&params.protocol) {
+            return Err(RpcError::from_plugin(&PluginError::new(format!(
+                "the Core speaks protocol {}, this plugin speaks {PROTOCOL_VERSION}: \
+                 the major versions must match",
+                params.protocol
+            ))));
+        }
+        let manifest = self
+            .plugin
+            .initialize(params)
+            .await
+            .map_err(|error| RpcError::from_plugin(&error))?;
+        encode(&manifest)
+    }
+
+    async fn models(&self, params: ModelsParams) -> Result<Value, RpcError> {
+        let cx = ProviderCx::new(self.cancel.clone());
+        let models = self
+            .plugin
+            .models(&params.provider, &cx)
+            .await
+            .map_err(|error| RpcError::from_provider(&error))?;
+        encode(&models)
+    }
+
+    async fn stream(&self, params: StreamParams) -> Result<Value, RpcError> {
+        let (sink, mut events) = EventSink::channel();
+        let cx = ProviderCx::new(self.cancel.clone());
+        let call = self
+            .plugin
+            .stream(&params.provider, params.request, &cx, sink);
+        events
+            .during(call, |event| {
+                notify(
+                    &self.outgoing,
+                    method::STREAM_EVENT,
+                    &StreamEventParams { id: self.id, event },
+                );
+            })
+            .await
+            .map_err(|error| RpcError::from_provider(&error))?;
+        Ok(Value::Null)
+    }
+
+    async fn call_tool(&self, params: CallToolParams) -> Result<Value, RpcError> {
+        let outgoing = self.outgoing.clone();
+        let id = self.id;
+        let cx = ToolCx::new(self.cancel.clone(), move |output| {
+            notify(
+                &outgoing,
+                method::TOOL_PROGRESS,
+                &ToolProgressParams { id, output },
+            );
+        });
+        let result = self.plugin.call_tool(&params.tool, params.args, &cx).await;
+        encode(&result)
+    }
+
+    async fn system_prompt(&self) -> Result<Value, RpcError> {
+        let sections = self
+            .plugin
+            .system_prompt()
+            .await
+            .map_err(|error| RpcError::from_plugin(&error))?;
+        encode(&sections)
+    }
+}
+
+fn decode<T: DeserializeOwned>(params: Value) -> Result<T, RpcError> {
+    serde_json::from_value(params).map_err(|error| RpcError::invalid_params(error.to_string()))
+}
+
+fn encode(value: &impl Serialize) -> Result<Value, RpcError> {
+    serde_json::to_value(value).map_err(|error| RpcError::internal(error.to_string()))
+}

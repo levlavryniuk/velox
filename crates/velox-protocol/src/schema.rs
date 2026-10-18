@@ -5,8 +5,9 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
 
 use crate::{
-    InitializeParams, Manifest, Message, Model, PluginError, PromptSection, ProviderError,
-    ProviderEvent, Request, ToolOutput, ToolResult,
+    CallToolParams, CancelParams, InitializeParams, Manifest, Message, Model, ModelsParams,
+    PluginError, PromptSection, ProviderError, ProviderEvent, Request, RpcError, StreamEventParams,
+    StreamParams, ToolOutput, ToolProgressParams, ToolResult,
 };
 
 /// The JSON Schema (draft 2020-12) of the wire types, one `$defs` entry per type.
@@ -27,6 +28,13 @@ pub fn schema() -> Value {
     generator.subschema_for::<ProviderError>();
     generator.subschema_for::<ToolOutput>();
     generator.subschema_for::<ToolResult>();
+    generator.subschema_for::<RpcError>();
+    generator.subschema_for::<ModelsParams>();
+    generator.subschema_for::<StreamParams>();
+    generator.subschema_for::<StreamEventParams>();
+    generator.subschema_for::<CallToolParams>();
+    generator.subschema_for::<ToolProgressParams>();
+    generator.subschema_for::<CancelParams>();
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "velox plugin protocol",

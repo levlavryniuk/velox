@@ -2,14 +2,17 @@
 
 What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json) (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
 
-Status: **draft, protocol version `1.0`**. The Rust in-process adapter exists today; the subprocess transport described here is built in a later slice (S6), which may adjust the parts marked *provisional*. The data shapes in `schema.json` are already the ones in-process plugins use.
+Status: **draft, protocol version `1.0`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). The parts marked *provisional* may still change when hooks, commands and the UI points arrive. `schema.json` holds the data shapes, including the params of every method below.
 
 ## Transport
 
 - JSON-RPC 2.0 over the plugin's stdio, one JSON message per line (newline-delimited, no embedded newlines; `\n` inside strings is escaped as usual).
 - The Core writes requests to the plugin's stdin and reads responses from its stdout. One plugin is one process, started with the session and kept alive for all of it.
-- stdout carries protocol messages only. *(Provisional)* anything on stderr is treated as a log line.
-- Requests in both directions may be in flight at once; match responses to requests by `id`.
+- `id` is a non-negative integer, unique among the sender's requests in flight. A line that is not a JSON-RPC 2.0 message is a protocol violation: the Core stops the plugin and disables it.
+- stdout carries protocol messages only; print nothing else to it. stderr is for log lines: the Core keeps the last few and shows them if the plugin dies.
+- Requests in both directions may be in flight at once; match responses to requests by `id`. The Core answers a request from the plugin that it has no method for with error code `-32601`. Version `1.0` defines no method a plugin can call; plugin-to-Core calls are added by later minor versions.
+- **Shutdown.** There is no goodbye message: the Core kills the process when the session ends. EOF on stdin means the Core is gone, so a plugin that sees it cancels what it is running and exits.
+- **Failure.** If the plugin exits or violates the protocol, the Core disables it for the rest of the session: requests in flight and every later request fail with an error that names the plugin and says how it ended. There is no restart; a reload starts a new process.
 
 ## Handshake
 
@@ -19,21 +22,21 @@ Status: **draft, protocol version `1.0`**. The Rust in-process adapter exists to
 
 ### Version negotiation
 
-`protocol` is `"major.minor"`. The Core sends its version in `initialize`; the plugin reports its own in the manifest. If the majors differ, the Core refuses the plugin and shows an error. Minor versions only add optional capabilities, so a plugin must ignore fields and event types it does not know.
+`protocol` is `"major.minor"`. The Core sends its version in `initialize`; the plugin reports its own in the manifest. If the majors differ, either side refuses: the plugin answers `initialize` with an error, or the Core drops the plugin and shows an error that names both versions. Minor versions only add optional capabilities, so a plugin must ignore fields, notifications and event types it does not know.
 
 ## Methods
 
-All five are requests from the Core to the plugin. Type names refer to `$defs` in `schema.json`.
+All five are requests from the Core to the plugin. Type names refer to `$defs` in `schema.json`; the `*Params` types there are the `params` of each method.
 
 ### `initialize`
 
 | | |
 |---|---|
 | params | `InitializeParams`: `{ "protocol": "1.0", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.0", "providers": ["my-provider"], "tools": [], "hooks": ["system_prompt"] }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.0", "providers": ["my-provider"], "tools": [], "hooks": ["system_prompt"], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start |
 
-`config` is the plugin's `[plugin.config]` TOML section as JSON, an empty object when absent. The plugin validates it and should reject unknown keys. `Manifest.id` must equal the id of the plugin's config entry, or the Core refuses it.
+`config` is the plugin's `[plugin.config]` TOML section as JSON, an empty object when absent. The plugin validates it and should reject unknown keys. `Manifest.config_schema` is a JSON Schema of that section (`null` for a plugin that takes none); the setup wizard prompts from it. `Manifest.id` must equal the id of the plugin's config entry, or the Core refuses it.
 
 ### `models`
 
@@ -59,7 +62,7 @@ Runs one request. While it runs, the plugin sends one notification per event:
 {"jsonrpc":"2.0","method":"stream/event","params":{"id":7,"event":{"type":"text_delta","text":"Hel"}}}
 ```
 
-*(Provisional)* `id` is the `id` of the `stream` request the event belongs to. The rules:
+`id` is the `id` of the `stream` request the event belongs to (`StreamEventParams`). The rules:
 
 - Events are sent in order, all before the response to the `stream` request.
 - A successful stream's last event is `done`; the plugin then responds with `null`.
@@ -86,7 +89,7 @@ While the call runs the plugin may send partial output:
 {"jsonrpc":"2.0","method":"tool/progress","params":{"id":8,"output":{"content":[{"type":"text","text":"3 of 10 files"}],"details":null}}}
 ```
 
-*(Provisional)* `id` is the `id` of the `call_tool` request; `output` is a `ToolOutput`. Calls have no timeout and the plugin must stop on `cancel` (below).
+`id` is the `id` of the `call_tool` request; `output` is a `ToolOutput` (`ToolProgressParams`). Calls have no timeout and the plugin must stop on `cancel` (below).
 
 ### `system_prompt`
 
@@ -96,18 +99,18 @@ While the call runs the plugin may send partial output:
 | result | an array of `PromptSection`: `[{ "id": "my-plugin", "text": "..." }]` |
 | error | `PluginError` |
 
-*(Provisional)* The `system_prompt` hook. The Core sends it only to plugins whose manifest lists `"system_prompt"` in `hooks`, at the start of every run. The system prompt is the Core's base text followed by every section, plugins in config order and a plugin's sections in the order it returned them, separated by blank lines. `id` names the section for diagnostics. If the call fails, the plugin's sections are left out of that run and the user is told; the run goes on. Hook timeouts arrive with the other hooks.
+The `system_prompt` hook. The Core sends it only to plugins whose manifest lists `"system_prompt"` in `hooks`, at the start of every run. The system prompt is the Core's base text followed by every section, plugins in config order and a plugin's sections in the order it returned them, separated by blank lines. `id` names the section for diagnostics. If the call fails, the plugin's sections are left out of that run and the user is told; the run goes on. *(Provisional)* hook timeouts arrive with the other hooks.
 
 ### Cancelling
 
-*(Provisional)* The Core sends the notification `cancel` with `{ "id": <id of the request> }`. For a `stream` request the plugin stops as soon as it can and responds with a `ProviderError` of kind `cancelled`; events already sent are kept. For a `call_tool` request it stops and responds with an error `ToolResult`.
+The Core sends the notification `cancel` with `{ "id": <id of the request> }` (`CancelParams`) and keeps waiting for the response. For a `stream` request the plugin stops as soon as it can and responds with a `ProviderError` of kind `cancelled`; events already sent are kept. For a `call_tool` request it stops and responds with an error `ToolResult`. A `cancel` for a request that has already finished is ignored.
 
 ## Encoding notes
 
 - Enums are tagged by a field, in `snake_case`: `Message` by `role`, `AssistantBlock`, `ProviderEvent` and `ContentBlock` by `type`. A variant that wraps a struct has that struct's fields next to the tag: `{"type":"usage","input":12,"output":3}`.
 - A `null` or missing optional field means "not present".
 - A `Duration` is `{ "secs": u64, "nanos": u32 }`.
-- A `ProviderError` travels in the JSON-RPC `error`. *(Provisional)* the object goes in `error.data`, with `error.message` repeating `ProviderError.message`; a `PluginError` is the same with `error.data = { "message": ... }`.
+- A `ProviderError` travels in the JSON-RPC `error`: the object goes in `error.data`, with `error.message` repeating `ProviderError.message` and `error.code` `-32000`. A `PluginError` is the same with `error.data = { "message": ... }`. An error without that `data` (code `-32601` for an unknown method, `-32602` for params that do not fit, `-32603` for a failure inside the receiver) reads as an `other` provider error or a plugin error carrying `error.message`.
 
 ```json
 {"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"rate limited","data":{"kind":"rate_limit","retryable":true,"retry_after":{"secs":2,"nanos":0},"message":"rate limited"}}}
@@ -119,7 +122,7 @@ A provider reports a tool call as one complete `tool_call` event, `{"type":"tool
 
 ## Not specified yet
 
-Commands, the other hooks, UI contributions, credentials, plugin→Core requests and shutdown are not in protocol `1.0`. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
+Commands, the other hooks, UI contributions, credentials and plugin→Core requests are not in protocol `1.0`. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
 
 ## Keeping this in sync
 

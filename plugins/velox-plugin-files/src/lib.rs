@@ -8,6 +8,7 @@ mod read;
 mod write;
 
 use std::path::Path;
+use std::process::ExitCode;
 use std::sync::Arc;
 
 use velox_sdk::{Plugin, PluginBuilder, ToolError};
@@ -24,15 +25,24 @@ Use `read` to look at a file, not shell commands such as cat or sed. Use `edit` 
 changes: each `old_text` must match exactly one place in the file, so include enough \
 surrounding text to be unambiguous. Use `write` only to create a file or replace one completely.";
 
-/// The `read`, `write` and `edit` tools and their system-prompt section.
-#[must_use]
-pub fn plugin() -> Arc<dyn Plugin> {
+fn builder() -> PluginBuilder {
     PluginBuilder::new(ID)
         .tool(Read)
         .tool(Write)
         .tool(Edit)
         .prompt_section(ID, PROMPT)
-        .build()
+}
+
+/// The `read`, `write` and `edit` tools and their system-prompt section.
+#[must_use]
+pub fn plugin() -> Arc<dyn Plugin> {
+    builder().build()
+}
+
+/// Runs the plugin as a subprocess of the Core; the body of the `velox-plugin-files` binary.
+#[must_use]
+pub fn run() -> ExitCode {
+    velox_sdk::run(builder())
 }
 
 /// A failed file operation, worded for the model: what was attempted, on which path, and why.

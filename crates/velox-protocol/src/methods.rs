@@ -1,0 +1,82 @@
+//! The methods of the stdio transport and the params each one takes.
+//!
+//! Requests go from the Core to the plugin; `initialize` and `system_prompt` take the data
+//! types of the same name from the rest of this crate. A plugin answers `stream` and `call_tool`
+//! with the notifications below, then with the response.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::provider::{ProviderEvent, Request};
+use crate::tool::ToolOutput;
+
+/// The method names, as they appear in a [`Frame`](crate::Frame).
+pub mod method {
+    /// Request, Core to plugin: the handshake. Params: `InitializeParams`; result: `Manifest`.
+    pub const INITIALIZE: &str = "initialize";
+    /// Request, Core to plugin. Params: [`ModelsParams`](super::ModelsParams); result: `Model[]`.
+    pub const MODELS: &str = "models";
+    /// Request, Core to plugin. Params: [`StreamParams`](super::StreamParams); result: `null`.
+    pub const STREAM: &str = "stream";
+    /// Request, Core to plugin. Params: [`CallToolParams`](super::CallToolParams); result:
+    /// `ToolResult`.
+    pub const CALL_TOOL: &str = "call_tool";
+    /// Request, Core to plugin. No params; result: `PromptSection[]`.
+    pub const SYSTEM_PROMPT: &str = "system_prompt";
+    /// Notification, Core to plugin. Params: [`CancelParams`](super::CancelParams).
+    pub const CANCEL: &str = "cancel";
+    /// Notification, plugin to Core. Params: [`StreamEventParams`](super::StreamEventParams).
+    pub const STREAM_EVENT: &str = "stream/event";
+    /// Notification, plugin to Core. Params: [`ToolProgressParams`](super::ToolProgressParams).
+    pub const TOOL_PROGRESS: &str = "tool/progress";
+}
+
+/// Params of `models`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ModelsParams {
+    /// The provider whose models are wanted.
+    pub provider: String,
+}
+
+/// Params of `stream`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StreamParams {
+    /// The provider to run the request through.
+    pub provider: String,
+    /// The request.
+    pub request: Request,
+}
+
+/// Params of `call_tool`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CallToolParams {
+    /// The tool to call.
+    pub tool: String,
+    /// Its arguments, already validated against the declared schema.
+    pub args: serde_json::Value,
+}
+
+/// Params of `cancel`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CancelParams {
+    /// The id of the request to cancel.
+    pub id: u64,
+}
+
+/// Params of `stream/event`: one event of the stream of request `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StreamEventParams {
+    /// The id of the `stream` request.
+    pub id: u64,
+    /// The event.
+    pub event: ProviderEvent,
+}
+
+/// Params of `tool/progress`: partial output of the tool call of request `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ToolProgressParams {
+    /// The id of the `call_tool` request.
+    pub id: u64,
+    /// What the tool has produced so far.
+    pub output: ToolOutput,
+}

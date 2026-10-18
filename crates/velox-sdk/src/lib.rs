@@ -4,16 +4,21 @@
 //! [`PluginBuilder`]; [`build`](PluginBuilder::build) returns the [`Plugin`] the Core loads. The
 //! types they work with ([`Request`], [`ProviderEvent`], [`ToolOutput`], [`ToolCx`] and so on)
 //! are exported from this crate.
+//!
+//! A plugin that runs as its own process ends its `main` with [`run`], which serves the plugin
+//! over stdio until the Core closes the pipe. tokio stays hidden behind it.
 #![deny(missing_docs)]
 
 mod builder;
 mod hooks;
 mod provider;
+mod serve;
 mod tool;
 
 pub use builder::PluginBuilder;
 pub use hooks::SystemPrompt;
 pub use provider::Provider;
+pub use serve::run;
 pub use tool::{Tool, ToolError};
 pub use velox_plugin::{BoxFuture, Cancel, EventSink, EventStream, Plugin, ProviderCx, ToolCx};
 pub use velox_protocol::{

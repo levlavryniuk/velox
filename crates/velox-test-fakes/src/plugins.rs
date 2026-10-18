@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 use velox_sdk::{
     EventSink, Model, Plugin, PluginBuilder, Provider, ProviderCx, ProviderError,
@@ -14,7 +15,7 @@ use crate::provider::fake_provider;
 /// A plugin that rejects any config section but one with a string field `needed`.
 #[must_use]
 pub fn plugin_requiring_config(plugin_id: &str) -> Arc<dyn Plugin> {
-    #[derive(Deserialize)]
+    #[derive(Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
     struct Strict {
         #[serde(rename = "needed")]

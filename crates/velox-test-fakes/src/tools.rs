@@ -4,6 +4,7 @@
 //! how a test sees whether calls overlapped.
 
 use std::future::Future;
+use std::io::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -62,12 +63,12 @@ pub fn tools_plugin(plugin_id: &str) -> (Arc<dyn Plugin>, ToolLog) {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct EchoArgs {
+pub(crate) struct EchoArgs {
     /// What to return.
     text: String,
 }
 
-struct Echo;
+pub(crate) struct Echo;
 
 impl Tool for Echo {
     const NAME: &'static str = "echo";
@@ -150,10 +151,10 @@ impl Tool for Fail {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct NoArgs {}
+pub(crate) struct NoArgs {}
 
 /// Reports two progress updates, then finishes.
-struct Chatty;
+pub(crate) struct Chatty;
 
 impl Tool for Chatty {
     const NAME: &'static str = "chatty";
@@ -168,6 +169,74 @@ impl Tool for Chatty {
         cx.progress(ToolOutput::text("step 1"));
         cx.progress(ToolOutput::text("step 2"));
         std::future::ready(Ok(ToolOutput::text("done")))
+    }
+}
+
+/// Runs until it is cancelled, then fails.
+pub(crate) struct Wait;
+
+impl Tool for Wait {
+    const NAME: &'static str = "wait";
+    const DESCRIPTION: &'static str = "Does not return until it is cancelled.";
+    type Args = NoArgs;
+
+    async fn call(&self, _args: NoArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
+        cx.cancel().cancelled().await;
+        Err(ToolError::new("cancelled"))
+    }
+}
+
+/// Panics, which should fail the call and nothing else.
+pub(crate) struct Panic;
+
+impl Tool for Panic {
+    const NAME: &'static str = "panic";
+    const DESCRIPTION: &'static str = "Panics.";
+    type Args = NoArgs;
+
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "an `async fn` whose body only diverges trips `unused_async_trait_impl`"
+    )]
+    fn call(
+        &self,
+        _args: NoArgs,
+        _cx: &ToolCx,
+    ) -> impl Future<Output = Result<ToolOutput, ToolError>> + Send {
+        async {
+            #[expect(
+                clippy::panic,
+                reason = "the point of this tool is a plugin that panics"
+            )]
+            {
+                panic!("the panic tool panicked");
+            }
+        }
+    }
+}
+
+/// Takes the whole process down, with status 3.
+pub(crate) struct Crash;
+
+impl Tool for Crash {
+    const NAME: &'static str = "crash";
+    const DESCRIPTION: &'static str = "Exits the process it runs in, saying so on stderr.";
+    type Args = NoArgs;
+
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "an `async fn` whose body only diverges trips `unused_async_trait_impl`"
+    )]
+    fn call(
+        &self,
+        _args: NoArgs,
+        _cx: &ToolCx,
+    ) -> impl Future<Output = Result<ToolOutput, ToolError>> + Send {
+        async {
+            // The process is about to exit; there is nowhere to report a failed write.
+            writeln!(std::io::stderr(), "crash tool: going down").ok();
+            std::process::exit(3);
+        }
     }
 }
 
