@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 use velox_core::{Config, Core, Environment, Registry, Session};
 use velox_test_fakes::{
-    FakeProviderHandle, bash_plugin, collect, environment, fake_plugin, prompt_plugin, read_plugin,
+    FakeProviderHandle, bash_plugin, collect, environment, fake_plugin, no_credentials,
+    prompt_plugin, read_plugin,
 };
 
 /// A home directory and a project (a git repo) in a tempdir, with the working directory two
@@ -110,6 +111,7 @@ async fn start(tree: &Tree, tools: Tools) -> Started {
         registry,
         tree.environment(),
         Session::ephemeral(),
+        no_credentials(),
     )
     .await
     .unwrap();

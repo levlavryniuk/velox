@@ -16,8 +16,8 @@ use velox_plugin::stdio::{FrameReader, ReadError, notify, write_frames};
 use velox_plugin::{Cancel, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
     CallToolParams, CancelParams, Frame, InitializeParams, ModelsParams, PROTOCOL_VERSION,
-    PluginError, RpcError, StreamEventParams, StreamParams, ToolProgressParams, is_compatible,
-    method,
+    PluginError, RefreshParams, RpcError, StreamEventParams, StreamParams, ToolProgressParams,
+    is_compatible, method,
 };
 
 use crate::PluginBuilder;
@@ -168,6 +168,7 @@ impl Call {
         match name {
             method::INITIALIZE => self.initialize(decode(params)?).await,
             method::MODELS => self.models(decode(params)?).await,
+            method::REFRESH => self.refresh(decode(params)?).await,
             method::STREAM => self.stream(decode(params)?).await,
             method::CALL_TOOL => self.call_tool(decode(params)?).await,
             method::SYSTEM_PROMPT => self.system_prompt().await,
@@ -192,7 +193,7 @@ impl Call {
     }
 
     async fn models(&self, params: ModelsParams) -> Result<Value, RpcError> {
-        let cx = ProviderCx::new(self.cancel.clone());
+        let cx = ProviderCx::new(self.cancel.clone()).with_credential(params.credential);
         let models = self
             .plugin
             .models(&params.provider, &cx)
@@ -201,9 +202,18 @@ impl Call {
         encode(&models)
     }
 
+    async fn refresh(&self, params: RefreshParams) -> Result<Value, RpcError> {
+        let credential = self
+            .plugin
+            .refresh(&params.provider, params.credential)
+            .await
+            .map_err(|error| RpcError::from_provider(&error))?;
+        encode(&credential)
+    }
+
     async fn stream(&self, params: StreamParams) -> Result<Value, RpcError> {
         let (sink, mut events) = EventSink::channel();
-        let cx = ProviderCx::new(self.cancel.clone());
+        let cx = ProviderCx::new(self.cancel.clone()).with_credential(params.credential);
         let call = self
             .plugin
             .stream(&params.provider, params.request, &cx, sink);

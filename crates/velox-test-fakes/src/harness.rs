@@ -2,16 +2,21 @@
 
 use tempfile::TempDir;
 use velox_core::{
-    Config, Core, Environment, Event, Events, Registry, RunOutcome, Session, SessionStore,
-    SubmitError,
+    Config, Core, CredentialStore, Environment, Event, Events, Registry, RunOutcome, Session,
+    SessionStore, SubmitError,
 };
-use velox_protocol::Message;
+use velox_protocol::{AssistantMessage, Credential, Message};
 
-use crate::provider::{FakeProviderHandle, fake_plugin};
+use crate::provider::{FakeProviderHandle, fake_plugin, keyed_fake_plugin};
 use crate::tools::{ToolLog, tools_plugin};
 
 const CONFIG: &str = r#"
 model = "fake/fake-1"
+
+[retry]
+attempts = 3
+base_delay = "1s"
+max_delay = "10s"
 
 [[plugin]]
 id = "fake"
@@ -20,11 +25,13 @@ id = "fake"
 id = "tools"
 "#;
 
-/// A Core wired to the fake provider and the [`tools_plugin`], with its config and its session
-/// files in a tempdir.
+/// A Core wired to the fake provider and the [`tools_plugin`], with its config, session files
+/// and credentials in a tempdir. Failed requests are retried up to 3 times, waiting 1s, then 2s.
 pub struct Harness {
-    /// Holds the config and the session files.
+    /// Holds the config, the session files and the credential store.
     dir: TempDir,
+    /// Whether the fake provider needs an API key.
+    keyed: bool,
     /// Drives the fake provider.
     pub provider: FakeProviderHandle,
     /// What the timed fake tools logged.
@@ -45,7 +52,26 @@ impl Harness {
     pub async fn new() -> Self {
         let dir = TempDir::new().expect("create tempdir");
         let session = Self::store_in(&dir).create(&environment().cwd);
-        Self::start(dir, session).await
+        Self::start(dir, session, false).await
+    }
+
+    /// Like [`new`](Self::new), but the fake provider needs an API key, and `stored` is the one
+    /// in the credential store.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the tempdir, the store or the Core cannot be set up; this is test support.
+    #[expect(
+        clippy::expect_used,
+        reason = "test support: a broken harness should fail the test loudly"
+    )]
+    pub async fn keyed(stored: Credential) -> Self {
+        let dir = TempDir::new().expect("create tempdir");
+        Self::credential_store_in(&dir)
+            .put("fake", stored)
+            .expect("store the credential");
+        let session = Self::store_in(&dir).create(&environment().cwd);
+        Self::start(dir, session, true).await
     }
 
     /// A fresh Core on the latest session of this one, which is shut down first. The new Core
@@ -59,13 +85,19 @@ impl Harness {
         reason = "test support: a broken harness should fail the test loudly"
     )]
     pub async fn resumed(self) -> Self {
-        let Self { dir, core, .. } = self;
+        let Self {
+            dir, core, keyed, ..
+        } = self;
         drop(core);
         let session = Self::store_in(&dir)
             .open_latest(&environment().cwd)
             .expect("open the latest session")
             .expect("a session to resume");
-        Self::start(dir, session).await
+        Self::start(dir, session, keyed).await
+    }
+
+    fn credential_store_in(dir: &TempDir) -> CredentialStore {
+        CredentialStore::new(dir.path().join("credentials.json"))
     }
 
     fn store_in(dir: &TempDir) -> SessionStore {
@@ -76,22 +108,44 @@ impl Harness {
         clippy::expect_used,
         reason = "test support: a broken harness should fail the test loudly"
     )]
-    async fn start(dir: TempDir, session: Session) -> Self {
+    async fn start(dir: TempDir, session: Session, keyed: bool) -> Self {
         let path = dir.path().join("config.toml");
         std::fs::write(&path, CONFIG).expect("write config");
         let config = Config::load(&path).expect("load config");
-        let (plugin, provider) = fake_plugin();
+        let (plugin, provider) = if keyed {
+            keyed_fake_plugin()
+        } else {
+            fake_plugin()
+        };
         let (tools, tool_log) = tools_plugin("tools");
         let registry = Registry::new().with("fake", plugin).with("tools", tools);
-        let core = Core::start(config, registry, environment(), session)
+        let credentials = Self::credential_store_in(&dir);
+        let core = Core::start(config, registry, environment(), session, credentials)
             .await
             .expect("start core");
         Self {
             dir,
+            keyed,
             provider,
             tool_log,
             core,
         }
+    }
+
+    /// The credential stored for the fake provider.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the store cannot be read; this is test support.
+    #[expect(
+        clippy::expect_used,
+        reason = "test support: a broken harness should fail the test loudly"
+    )]
+    #[must_use]
+    pub fn stored_credential(&self) -> Option<Credential> {
+        Self::credential_store_in(&self.dir)
+            .get("fake")
+            .expect("read the credential store")
     }
 
     /// The session's file as JSON values, one per line; empty before anything was written.
@@ -144,6 +198,12 @@ pub fn environment() -> Environment {
     }
 }
 
+/// A credential store with nothing in it, which no test writes to.
+#[must_use]
+pub fn no_credentials() -> CredentialStore {
+    CredentialStore::new("/nonexistent/velox-test/credentials.json")
+}
+
 /// Collects a run's events up to and including `RunEnd`.
 pub async fn collect(mut events: Events) -> Vec<Event> {
     let mut collected = Vec::new();
@@ -151,6 +211,26 @@ pub async fn collect(mut events: Events) -> Vec<Event> {
         collected.push(event);
     }
     collected
+}
+
+/// The assistant messages of a run's events, in order.
+#[must_use]
+pub fn assistant_messages(events: &[Event]) -> Vec<&AssistantMessage> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::MessageEnd(Message::Assistant(message)) => Some(message),
+            Event::RunStart
+            | Event::Warning { .. }
+            | Event::TextDelta { .. }
+            | Event::ThinkingDelta { .. }
+            | Event::MessageEnd(Message::User { .. } | Message::ToolResult { .. })
+            | Event::ToolStart(_)
+            | Event::ToolProgress { .. }
+            | Event::ToolEnd { .. }
+            | Event::RunEnd(_) => None,
+        })
+        .collect()
 }
 
 /// One short line naming an event, for asserting the order things happened in: `run_start`,

@@ -8,14 +8,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{Mutex, mpsc};
 use velox_plugin::{Plugin, ProviderCx};
 use velox_protocol::{
-    Hook, InitializeParams, Model, PROTOCOL_VERSION, ProviderError, ToolDeclaration,
+    Hook, InitializeParams, Model, PROTOCOL_VERSION, ProviderDeclaration, ProviderError,
+    ProviderErrorKind, ToolDeclaration,
 };
 
 use crate::config::{Config, ModelRef, PluginEntry, PluginSource};
+use crate::credentials::{CredentialStore, Credentials};
 use crate::error::{StartError, SubmitError};
 use crate::event::Events;
 use crate::instructions::Instructions;
 use crate::prompt::{Environment, PromptHook, PromptPipeline};
+use crate::retry::RetryPolicy;
 use crate::run;
 use crate::session::Session;
 use crate::subprocess::SubprocessPlugin;
@@ -98,23 +101,36 @@ pub struct Core {
 /// State shared with the spawned run.
 pub(crate) struct Inner {
     pub(crate) active: Active,
+    pub(crate) credentials: Credentials,
+    pub(crate) retry: RetryPolicy,
     pub(crate) tools: ToolRegistry,
     pub(crate) prompt: PromptPipeline,
     pub(crate) session: Mutex<Session>,
     busy: AtomicBool,
 }
 
-/// The active model and the plugin that serves it.
-pub(crate) struct Active {
+/// One provider of a loaded plugin: the plugin that serves it and what it declared.
+pub(crate) struct ProviderHandle {
     pub(crate) plugin: Arc<dyn Plugin>,
-    pub(crate) provider: String,
+    pub(crate) declaration: ProviderDeclaration,
+}
+
+impl ProviderHandle {
+    pub(crate) fn id(&self) -> &str {
+        &self.declaration.id
+    }
+}
+
+/// The active model and the provider that serves it.
+pub(crate) struct Active {
+    pub(crate) provider: ProviderHandle,
     pub(crate) model: Model,
 }
 
 impl Active {
     pub(crate) fn model_ref(&self) -> ModelRef {
         ModelRef {
-            provider: self.provider.clone(),
+            provider: self.provider.id().to_owned(),
             model: self.model.id.clone(),
         }
     }
@@ -131,7 +147,7 @@ impl Drop for BusyGuard {
 
 struct LoadedProvider {
     owner: String,
-    plugin: Arc<dyn Plugin>,
+    handle: ProviderHandle,
     models: Result<Vec<Model>, ProviderError>,
 }
 
@@ -166,6 +182,7 @@ impl Contributions {
         &mut self,
         entry: PluginEntry,
         plugin: Arc<dyn Plugin>,
+        credentials: &Credentials,
     ) -> Result<(), StartError> {
         let manifest = plugin
             .initialize(InitializeParams {
@@ -190,7 +207,7 @@ impl Contributions {
                 plugin: Arc::clone(&plugin),
             });
         }
-        self.add_providers(&entry.id, &plugin, manifest.providers)
+        self.add_providers(&entry.id, &plugin, manifest.providers, credentials)
             .await;
         Ok(())
     }
@@ -218,40 +235,52 @@ impl Contributions {
         &mut self,
         owner: &str,
         plugin: &Arc<dyn Plugin>,
-        provider_ids: Vec<String>,
+        declarations: Vec<ProviderDeclaration>,
+        credentials: &Credentials,
     ) {
-        for provider_id in provider_ids {
-            if let Some(first) = self.providers.get(&provider_id) {
+        for declaration in declarations {
+            if let Some(first) = self.providers.get(&declaration.id) {
                 self.warnings.push(collision_warning(
                     owner,
                     "provider",
-                    &provider_id,
+                    &declaration.id,
                     &first.owner,
                 ));
                 continue;
             }
-            let models = plugin.models(&provider_id, &ProviderCx::default()).await;
+            let handle = ProviderHandle {
+                plugin: Arc::clone(plugin),
+                declaration,
+            };
+            let models = list_models(&handle, credentials).await;
             if let Err(error) = &models {
                 self.warnings.push(format!(
-                    "provider `{provider_id}`: could not list models: {error}"
+                    "provider `{}`: could not list models: {error}",
+                    handle.id()
                 ));
             }
             self.providers.insert(
-                provider_id,
+                handle.id().to_owned(),
                 LoadedProvider {
                     owner: owner.to_owned(),
-                    plugin: Arc::clone(plugin),
+                    handle,
                     models,
                 },
             );
         }
     }
 
-    /// Takes the selected model's provider out of the loaded ones.
-    fn select(&mut self, selected: ModelRef) -> Result<Active, StartError> {
+    /// Takes the selected model's provider out of the loaded ones, which must have the
+    /// credential it needs.
+    async fn select(
+        &mut self,
+        selected: ModelRef,
+        credentials: &Credentials,
+    ) -> Result<Active, StartError> {
         let Some(loaded) = self.providers.remove(&selected.provider) else {
             return Err(StartError::UnknownModel { model: selected });
         };
+        credentials.required(&loaded.handle).await?;
         let models = loaded.models.map_err(|source| StartError::ModelList {
             provider: selected.provider.clone(),
             source,
@@ -260,37 +289,53 @@ impl Contributions {
             return Err(StartError::UnknownModel { model: selected });
         };
         Ok(Active {
-            plugin: loaded.plugin,
-            provider: selected.provider,
+            provider: loaded.handle,
             model,
         })
     }
 }
 
+/// The models `provider` offers, called with its credential when one is stored.
+async fn list_models(
+    provider: &ProviderHandle,
+    credentials: &Credentials,
+) -> Result<Vec<Model>, ProviderError> {
+    let credential = credentials
+        .current(provider)
+        .await
+        .map_err(|error| ProviderError::new(ProviderErrorKind::Auth, error.to_string()))?;
+    let cx = ProviderCx::default().with_credential(credential);
+    provider.plugin.models(provider.id(), &cx).await
+}
+
 impl Core {
     /// Loads the configured plugins in config order and selects the active model. The run's
-    /// messages are appended to `session`.
+    /// messages are appended to `session`, and providers get their credentials from
+    /// `credential_store`.
     ///
     /// # Errors
     ///
     /// Returns [`StartError`] when no model is configured, a plugin is unknown or fails its
-    /// handshake, or the selected model is not offered by any loaded provider.
+    /// handshake, the selected model is not offered by any loaded provider, or its provider
+    /// needs a credential and has none.
     pub async fn start(
         config: Config,
         mut registry: Registry,
         environment: Environment,
         session: Session,
+        credential_store: CredentialStore,
     ) -> Result<Self, StartError> {
         let selected = config.model.ok_or(StartError::NoModel)?;
         let entries: Vec<PluginEntry> = config.plugins.into_iter().filter(|e| e.enabled).collect();
         reject_repeated_ids(&entries)?;
 
+        let credentials = Credentials::new(credential_store);
         let mut contributions = Contributions::default();
         for entry in entries {
             let plugin = registry.load(&entry)?;
-            contributions.load(entry, plugin).await?;
+            contributions.load(entry, plugin, &credentials).await?;
         }
-        let active = contributions.select(selected)?;
+        let active = contributions.select(selected, &credentials).await?;
         let (instructions, instruction_warnings) =
             Instructions::discover(&environment, &contributions.tools);
         contributions.warnings.extend(instruction_warnings);
@@ -301,6 +346,8 @@ impl Core {
         Ok(Self {
             inner: Arc::new(Inner {
                 active,
+                credentials,
+                retry: config.retry,
                 tools: contributions.tools,
                 prompt: PromptPipeline::new(environment, contributions.prompt_hooks, instructions),
                 session: Mutex::new(session),

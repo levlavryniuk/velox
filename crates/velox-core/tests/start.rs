@@ -4,7 +4,7 @@
 
 use velox_core::{Config, Core, Registry, Session, StartError};
 use velox_test_fakes::{
-    environment, fake_plugin, fake_plugin_named, plugin_requiring_config,
+    environment, fake_plugin, fake_plugin_named, no_credentials, plugin_requiring_config,
     plugin_with_unreachable_catalog, tools_plugin,
 };
 
@@ -23,6 +23,7 @@ async fn start(source: &str, registry: Registry) -> Result<Core, StartError> {
         registry,
         environment(),
         Session::ephemeral(),
+        no_credentials(),
     )
     .await
 }

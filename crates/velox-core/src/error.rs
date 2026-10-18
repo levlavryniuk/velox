@@ -2,9 +2,10 @@
 
 use std::path::PathBuf;
 
-use velox_protocol::{PluginError, ProviderError};
+use velox_protocol::{PluginError, ProviderError, ProviderErrorKind};
 
 use crate::config::{ConfigError, ModelRef};
+use crate::credentials::CredentialError;
 use crate::session::SessionError;
 
 /// Why the Core could not start.
@@ -48,6 +49,9 @@ pub enum StartError {
         /// What went wrong.
         source: std::io::Error,
     },
+    /// The selected model's provider needs a credential and has none, or the store is unusable.
+    #[error(transparent)]
+    Credentials(#[from] CredentialError),
     /// The selected model's provider could not list its models.
     #[error("provider `{provider}` could not list its models: {source}")]
     ModelList {
@@ -93,13 +97,43 @@ pub enum SubmitError {
 pub enum RunError {
     /// The provider failed.
     #[error("provider error: {0}")]
-    Provider(#[from] ProviderError),
+    Provider(ProviderError),
+    /// The conversation no longer fits the model's context window.
+    #[error(
+        "the conversation no longer fits the model's context window ({}); start a new session",
+        .0.message
+    )]
+    ContextOverflow(ProviderError),
+    /// The provider's credential could not be read or renewed.
+    #[error("{0}")]
+    Credential(String),
     /// The provider's stream ended without a `done` event.
     #[error("provider ended the stream without finishing the response")]
     IncompleteStream,
     /// The conversation could not be saved to the session file.
     #[error("could not save the session: {0}")]
     Session(String),
+}
+
+impl From<ProviderError> for RunError {
+    fn from(error: ProviderError) -> Self {
+        match error.kind {
+            ProviderErrorKind::ContextOverflow => Self::ContextOverflow(error),
+            ProviderErrorKind::Auth
+            | ProviderErrorKind::RateLimit
+            | ProviderErrorKind::Overloaded
+            | ProviderErrorKind::Network
+            | ProviderErrorKind::InvalidRequest
+            | ProviderErrorKind::Cancelled
+            | ProviderErrorKind::Other => Self::Provider(error),
+        }
+    }
+}
+
+impl From<CredentialError> for RunError {
+    fn from(error: CredentialError) -> Self {
+        Self::Credential(error.to_string())
+    }
 }
 
 impl From<SessionError> for RunError {

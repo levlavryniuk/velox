@@ -103,8 +103,20 @@ async fn a_failed_run_keeps_what_completed_before_the_failure() {
 
     let events = harness.submit("hi").unwrap();
     let pending = harness.provider.next_request().await.unwrap();
-    pending.fail(ProviderError::new(ProviderErrorKind::Overloaded, "later"));
+    pending.fail(ProviderError::new(
+        ProviderErrorKind::InvalidRequest,
+        "later",
+    ));
     collect(events).await;
 
-    assert_eq!(shape(&harness), ["session", "model_change", "message:user"]);
+    assert_eq!(
+        shape(&harness),
+        [
+            "session",
+            "model_change",
+            "message:user",
+            "message:assistant"
+        ],
+        "the failed request leaves an assistant message marked as an error"
+    );
 }

@@ -8,8 +8,9 @@ use serde::de::DeserializeOwned;
 
 use velox_plugin::{BoxFuture, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
-    Hook, InitializeParams, Manifest, Model, PROTOCOL_VERSION, PluginError, PromptSection,
-    ProviderError, ProviderErrorKind, Request, ToolDeclaration, ToolResult,
+    AuthMethod, Credential, Hook, InitializeParams, Manifest, Model, PROTOCOL_VERSION, PluginError,
+    PromptSection, ProviderDeclaration, ProviderError, ProviderErrorKind, Request, ToolDeclaration,
+    ToolResult,
 };
 
 use crate::hooks::{StaticSection, SystemPrompt};
@@ -218,9 +219,12 @@ impl<C> Built<C> {
         }
         reject_repeats("provider", providers.iter().map(|provider| provider.id()))?;
         reject_repeats("tool", self.tools.iter().map(|tool| tool.name()))?;
-        let ids = providers
+        let declarations = providers
             .iter()
-            .map(|provider| provider.id().to_owned())
+            .map(|provider| ProviderDeclaration {
+                id: provider.id().to_owned(),
+                auth: provider.auth(),
+            })
             .collect();
         *self
             .providers
@@ -229,7 +233,7 @@ impl<C> Built<C> {
         Ok(Manifest {
             id: self.id.clone(),
             protocol: PROTOCOL_VERSION.to_owned(),
-            providers: ids,
+            providers: declarations,
             tools: self.tools.iter().map(|tool| tool.declaration()).collect(),
             hooks: self.subscribed_hooks(),
             config_schema: self.config_schema.clone(),
@@ -259,6 +263,14 @@ impl<C: 'static> Plugin for Built<C> {
         Box::pin(async move { self.provider(provider)?.models(cx).await })
     }
 
+    fn refresh<'a>(
+        &'a self,
+        provider: &'a str,
+        credential: Credential,
+    ) -> BoxFuture<'a, Result<Credential, ProviderError>> {
+        Box::pin(async move { self.provider(provider)?.refresh(credential).await })
+    }
+
     fn stream<'a>(
         &'a self,
         provider: &'a str,
@@ -286,6 +298,8 @@ impl<C: 'static> Plugin for Built<C> {
 /// Object-safe twin of [`Provider`].
 trait DynProvider: Send + Sync {
     fn id(&self) -> &str;
+    fn auth(&self) -> Vec<AuthMethod>;
+    fn refresh(&self, credential: Credential) -> BoxFuture<'_, Result<Credential, ProviderError>>;
     fn models<'a>(&'a self, cx: &'a ProviderCx)
     -> BoxFuture<'a, Result<Vec<Model>, ProviderError>>;
     fn stream<'a>(
@@ -299,6 +313,14 @@ trait DynProvider: Send + Sync {
 impl<P: Provider> DynProvider for P {
     fn id(&self) -> &str {
         Provider::id(self)
+    }
+
+    fn auth(&self) -> Vec<AuthMethod> {
+        Provider::auth(self)
+    }
+
+    fn refresh(&self, credential: Credential) -> BoxFuture<'_, Result<Credential, ProviderError>> {
+        Box::pin(Provider::refresh(self, credential))
     }
 
     fn models<'a>(

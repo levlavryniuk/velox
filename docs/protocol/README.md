@@ -18,7 +18,7 @@ Status: **draft, protocol version `1.0`**. Both adapters exist: first-party plug
 
 1. The Core starts the process and sends `initialize` as its first message. Nothing else is sent before the plugin has answered.
 2. The plugin answers with a [`Manifest`](schema.json). Everything it contributes (provider ids, tool declarations and hook subscriptions) is fixed from then until the next `initialize`.
-3. Only after that may the Core send `models`, `stream` and `call_tool`.
+3. Only after that may the Core send `models`, `refresh`, `stream` and `call_tool`.
 
 ### Version negotiation
 
@@ -26,15 +26,17 @@ Status: **draft, protocol version `1.0`**. Both adapters exist: first-party plug
 
 ## Methods
 
-All five are requests from the Core to the plugin. Type names refer to `$defs` in `schema.json`; the `*Params` types there are the `params` of each method.
+All six are requests from the Core to the plugin. Type names refer to `$defs` in `schema.json`; the `*Params` types there are the `params` of each method.
 
 ### `initialize`
 
 | | |
 |---|---|
 | params | `InitializeParams`: `{ "protocol": "1.0", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.0", "providers": ["my-provider"], "tools": [], "hooks": ["system_prompt"], "config_schema": null }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.0", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "hooks": ["system_prompt"], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start |
+
+Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; `[{ "type": "api_key" }]` makes the Core refuse to run the provider until it has a stored credential for it.
 
 `config` is the plugin's `[plugin.config]` TOML section as JSON, an empty object when absent. The plugin validates it and should reject unknown keys. `Manifest.config_schema` is a JSON Schema of that section (`null` for a plugin that takes none); the setup wizard prompts from it. `Manifest.id` must equal the id of the plugin's config entry, or the Core refuses it.
 
@@ -42,17 +44,27 @@ All five are requests from the Core to the plugin. Type names refer to `$defs` i
 
 | | |
 |---|---|
-| params | `{ "provider": "<provider id>" }` |
+| params | `{ "provider": "<provider id>", "credential": Credential \| null }` |
 | result | an array of `Model` |
 | error | `ProviderError` |
 
 The models one of the plugin's providers offers. The Core addresses a model as `provider_id/model_id` and calls this when it starts and on reload.
 
+### `refresh`
+
+| | |
+|---|---|
+| params | `{ "provider": "<provider id>", "credential": Credential }` |
+| result | the renewed `Credential` |
+| error | `ProviderError` |
+
+The Core calls it shortly before a credential's `expires_at`, and once after a `stream` failed with an `auth` error. It stores the result. A provider that cannot renew its credential answers with an error, which ends the run. Renewals are serialised across velox processes, so a rotating refresh token is spent once.
+
 ### `stream`
 
 | | |
 |---|---|
-| params | `{ "provider": "<provider id>", "request": Request }` |
+| params | `{ "provider": "<provider id>", "request": Request, "credential": Credential \| null }` |
 | result | `null` once the stream ended with a `done` event |
 | error | `ProviderError` |
 
@@ -66,7 +78,7 @@ Runs one request. While it runs, the plugin sends one notification per event:
 
 - Events are sent in order, all before the response to the `stream` request.
 - A successful stream's last event is `done`; the plugin then responds with `null`.
-- The plugin does not retry. It classifies a failure in `ProviderError` (`kind`, `retryable`, `retry_after`) and responds with it; the Core decides.
+- The plugin does not retry. It classifies a failure in `ProviderError` (`kind`, `retryable`, `retry_after`) and responds with it; the Core decides. The Core retries only a failure that comes before the first content event (`text_delta`, `thinking_delta` or `tool_call`). A stream that fails after one ends the run, and the Core keeps what arrived.
 - The Core assembles the assistant message from the events. The plugin never sends one.
 
 ### `call_tool`
@@ -120,9 +132,17 @@ The Core sends the notification `cancel` with `{ "id": <id of the request> }` (`
 
 A provider reports a tool call as one complete `tool_call` event, `{"type":"tool_call","id":"call_1","name":"read","args":{...}}`, once the model has finished producing its arguments; the Core never sees argument fragments. If the model's arguments are not valid JSON, the provider sends the raw text as a JSON string in `args`; it fails schema validation and the model gets an error result. The stream then ends with `done` and `stop_reason: "tool_use"`. The Core replays the call to the provider on the next request as a `tool_call` block of the assistant message, followed by a `Message` with `role: "tool_result"` for it.
 
+## Replaying failed answers
+
+The partial answer of a request that failed is kept in the conversation as an assistant message with `stop_reason: "error"`, possibly with no content at all; the Core answers its tool calls with error results. A plugin replays such a message like any other, but must leave out one that is empty, since most APIs reject an empty assistant message.
+
+## Credentials
+
+A `Credential` is a JSON object the Core stores per provider id in a 0600 file the plugin never touches, and sends with every `models` and `stream` request, so a plugin keeps no auth state. Its only key the Core reads is `expires_at` (Unix seconds, optional); the rest is the provider's own shape. An API key is `{"api_key": "<key>"}`. `null` means the Core has none stored, which for a provider that declared `auth` only happens when listing models. How a credential is obtained (`login`) is not in protocol `1.0` yet.
+
 ## Not specified yet
 
-Commands, the other hooks, UI contributions, credentials and plugin→Core requests are not in protocol `1.0`. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
+Commands, the other hooks, UI contributions, login and plugin→Core requests are not in protocol `1.0`. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
 
 ## Keeping this in sync
 

@@ -4,19 +4,36 @@ use std::fmt;
 use std::sync::Arc;
 
 use tokio::sync::watch;
-use velox_protocol::ToolOutput;
+use velox_protocol::{Credential, ToolOutput};
 
 /// Per-call context handed to a provider.
 #[derive(Debug, Clone, Default)]
 pub struct ProviderCx {
     cancel: Cancel,
+    credential: Option<Credential>,
 }
 
 impl ProviderCx {
-    /// A context whose calls are cancelled through `cancel`.
+    /// A context whose calls are cancelled through `cancel`, with no credential.
     #[must_use]
     pub fn new(cancel: Cancel) -> Self {
-        Self { cancel }
+        Self {
+            cancel,
+            credential: None,
+        }
+    }
+
+    /// The same context carrying the provider's stored `credential`.
+    #[must_use]
+    pub fn with_credential(mut self, credential: Option<Credential>) -> Self {
+        self.credential = credential;
+        self
+    }
+
+    /// The provider's credential, which the Core keeps fresh; `None` when it has none stored.
+    #[must_use]
+    pub fn credential(&self) -> Option<&Credential> {
+        self.credential.as_ref()
     }
 
     /// The token signalling that the Core wants the call to stop.
