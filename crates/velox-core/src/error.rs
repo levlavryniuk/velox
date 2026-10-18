@@ -1,5 +1,7 @@
 //! Error types of the Core's public surface.
 
+use std::path::PathBuf;
+
 use velox_protocol::{PluginError, ProviderError};
 
 use crate::config::{ConfigError, ModelRef};
@@ -21,10 +23,30 @@ pub enum StartError {
         model: ModelRef,
     },
     /// A `[[plugin]]` entry names a plugin velox does not have.
-    #[error("unknown plugin `{id}`: it is not a first-party plugin")]
+    #[error("unknown plugin `{id}`: it is not a first-party plugin and has no `source`")]
     UnknownPlugin {
         /// The entry's id.
         id: String,
+    },
+    /// A `[[plugin]]` entry has a `source`, but there is nowhere third-party plugins are
+    /// installed.
+    #[error(
+        "plugin `{id}` is third-party, but there is no data directory to find it in: set HOME, \
+         VELOX_DATA_DIR or `data_dir` in the config"
+    )]
+    NoPluginsDir {
+        /// The entry's id.
+        id: String,
+    },
+    /// A third-party plugin's executable could not be started.
+    #[error("plugin `{id}` could not be started from {}: {source}", .program.display())]
+    PluginSpawn {
+        /// The entry's id.
+        id: String,
+        /// The executable that was run.
+        program: PathBuf,
+        /// What went wrong.
+        source: std::io::Error,
     },
     /// The selected model's provider could not list its models.
     #[error("provider `{provider}` could not list its models: {source}")]

@@ -1,6 +1,7 @@
 //! The Core: plugin host, active-model selection, and the Front-end seam.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -10,21 +11,25 @@ use velox_protocol::{
     Hook, InitializeParams, Model, PROTOCOL_VERSION, ProviderError, ToolDeclaration,
 };
 
-use crate::config::{Config, ModelRef, PluginEntry};
+use crate::config::{Config, ModelRef, PluginEntry, PluginSource};
 use crate::error::{StartError, SubmitError};
 use crate::event::Events;
 use crate::instructions::Instructions;
 use crate::prompt::{Environment, PromptHook, PromptPipeline};
 use crate::run;
 use crate::session::Session;
+use crate::subprocess::SubprocessPlugin;
 use crate::tools::ToolRegistry;
 
-/// The first-party plugins a binary was built with, by id.
+/// Where the Core finds the plugins a config names: the first-party plugins a binary was built
+/// with, by id, and the directory third-party plugins are installed in.
 ///
-/// A `[[plugin]]` entry without a `source` is looked up here.
+/// A `[[plugin]]` entry without a `source` is looked up among the first-party plugins. One with
+/// a `source` is started as a subprocess from `<installed dir>/<id>/bin/`.
 #[derive(Default)]
 pub struct Registry {
     plugins: HashMap<String, Arc<dyn Plugin>>,
+    installed_in: Option<PathBuf>,
 }
 
 impl Registry {
@@ -39,6 +44,47 @@ impl Registry {
     pub fn with(mut self, id: impl Into<String>, plugin: Arc<dyn Plugin>) -> Self {
         self.plugins.insert(id.into(), plugin);
         self
+    }
+
+    /// Sets the directory third-party plugins are installed in.
+    #[must_use]
+    pub fn installed_in(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.installed_in = Some(dir.into());
+        self
+    }
+
+    /// The plugin `entry` names: started if it is third-party, taken from the first-party ones
+    /// otherwise.
+    fn load(&mut self, entry: &PluginEntry) -> Result<Arc<dyn Plugin>, StartError> {
+        match &entry.source {
+            Some(source) => self.start_installed(&entry.id, source),
+            None => self
+                .plugins
+                .remove(&entry.id)
+                .ok_or_else(|| StartError::UnknownPlugin {
+                    id: entry.id.clone(),
+                }),
+        }
+    }
+
+    fn start_installed(
+        &self,
+        id: &str,
+        source: &PluginSource,
+    ) -> Result<Arc<dyn Plugin>, StartError> {
+        let root = self
+            .installed_in
+            .as_ref()
+            .ok_or_else(|| StartError::NoPluginsDir { id: id.to_owned() })?;
+        let program = root.join(id).join("bin").join(&source.bin);
+        match SubprocessPlugin::spawn(id, &program) {
+            Ok(plugin) => Ok(Arc::new(plugin)),
+            Err(error) => Err(StartError::PluginSpawn {
+                id: id.to_owned(),
+                program,
+                source: error,
+            }),
+        }
     }
 }
 
@@ -241,13 +287,7 @@ impl Core {
 
         let mut contributions = Contributions::default();
         for entry in entries {
-            let plugin =
-                registry
-                    .plugins
-                    .remove(&entry.id)
-                    .ok_or_else(|| StartError::UnknownPlugin {
-                        id: entry.id.clone(),
-                    })?;
+            let plugin = registry.load(&entry)?;
             contributions.load(entry, plugin).await?;
         }
         let active = contributions.select(selected)?;

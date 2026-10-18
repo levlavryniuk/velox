@@ -18,5 +18,6 @@ velox-sdk = { version = "0.1.0", path = "../../crates/velox-sdk" }
 workspace = true
 
 [dev-dependencies]
+velox-test-fakes = { path = "../../crates/velox-test-fakes" }
 tempfile = "3.27.0"
 tokio = { version = "1.53.3", features = ["rt", "macros", "time"] }

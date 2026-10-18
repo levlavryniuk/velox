@@ -6,7 +6,10 @@ mod harness;
 mod plugins;
 mod prompts;
 mod provider;
+mod rogue;
+mod scripted;
 mod tools;
+mod transport;
 
 pub use harness::{Harness, collect, describe, environment};
 pub use plugins::{plugin_requiring_config, plugin_with_unreachable_catalog};
@@ -14,4 +17,7 @@ pub use prompts::{counting_prompt_plugin, failing_prompt_plugin, prompt_plugin};
 pub use provider::{
     FakeProvider, FakeProviderHandle, PendingRequest, fake_plugin, fake_plugin_named, fake_provider,
 };
+pub use rogue::run_rogue_plugin;
+pub use scripted::run_fake_plugin;
 pub use tools::{ToolLog, bash_plugin, read_plugin, tools_plugin};
+pub use transport::{Transport, example_binary};

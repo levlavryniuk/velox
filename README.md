@@ -45,6 +45,20 @@ stdout is only the final answer; stderr stays empty unless something is wrong, o
 
 A model can also be given as a table to set its limits: `models = [{ id = "llama3.2", context_window = 131072, max_output = 8192 }]`.
 
+## Third-party plugins
+
+A `[[plugin]]` entry with a `source` is a third-party plugin: velox starts the executable `<data dir>/plugins/<id>/bin/<bin>` as a subprocess and speaks the [plugin protocol](docs/protocol/README.md) to it over stdio. `<bin>` is the `bin` key of the source, else its `crate`; `velox plugin add` (not built yet) installs plugins there, so for now you put the executable in place yourself.
+
+```toml
+[[plugin]]
+id = "my-lint"
+source = { crate = "velox-plugin-lint" }   # also: version, git, rev, tag, branch, path, bin
+[plugin.config]                            # handed to the plugin at startup
+level = "strict"
+```
+
+The `id` must be the one the plugin reports. A plugin that exits or breaks the protocol is disabled for the rest of the session, and its calls fail with the reason. velox kills the process when it exits.
+
 ## Sessions
 
 Every run is saved as a session, one JSONL file per session, so a later run can pick up the conversation:

@@ -2529,6 +2529,7 @@ dependencies = [
  "velox-plugin-openai-compat",
  "velox-plugin-shell",
  "velox-protocol",
+ "velox-test-fakes",
  "wiremock",
 ]
 
@@ -2559,6 +2560,7 @@ name = "velox-plugin"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "thiserror",
  "tokio",
  "velox-protocol",
 ]
@@ -2573,6 +2575,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "velox-sdk",
+ "velox-test-fakes",
 ]
 
 [[package]]
@@ -2586,6 +2589,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "velox-sdk",
+ "velox-test-fakes",
  "wiremock",
 ]
 
@@ -2600,6 +2604,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "velox-sdk",
+ "velox-test-fakes",
 ]
 
 [[package]]
@@ -2620,6 +2625,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tokio",
  "velox-plugin",
  "velox-protocol",
 ]

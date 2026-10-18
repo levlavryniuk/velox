@@ -11,7 +11,7 @@ use velox_core::{
 use velox_protocol::{Message, ToolCall};
 
 use crate::cli::Cli;
-use crate::plugins::first_party;
+use crate::plugins;
 use crate::session;
 
 /// The run or a plugin failed.
@@ -71,7 +71,8 @@ async fn start_core(cli: Cli) -> Result<Core, (String, u8)> {
     let session = session::open(choice, &config, &environment.cwd)
         .map_err(|message| (message, EXIT_USAGE))?;
     config.model = chosen_model(model_flag, &session, config.model);
-    Core::start(config, first_party(), environment, session)
+    let registry = plugins::registry(&config);
+    Core::start(config, registry, environment, session)
         .await
         .map_err(|error| (error.to_string(), start_exit_code(&error)))
 }
@@ -151,9 +152,11 @@ fn start_exit_code(error: &StartError) -> u8 {
         StartError::Config(_)
         | StartError::NoModel
         | StartError::UnknownModel { .. }
-        | StartError::DuplicatePlugin { .. } => EXIT_USAGE,
+        | StartError::DuplicatePlugin { .. }
+        | StartError::NoPluginsDir { .. } => EXIT_USAGE,
         StartError::ModelList { .. }
         | StartError::UnknownPlugin { .. }
+        | StartError::PluginSpawn { .. }
         | StartError::PluginLoad { .. }
         | StartError::PluginIdMismatch { .. } => EXIT_FAILURE,
     }

@@ -6,9 +6,20 @@ use serde::{Deserialize, Serialize};
 use crate::hook::Hook;
 use crate::tool::ToolDeclaration;
 
-/// The protocol version spoken across the seam. A major-version mismatch will refuse a plugin
-/// once the subprocess adapter exists; in-process plugins always match.
+/// The protocol version spoken across the seam, as `major.minor`. A plugin whose major version
+/// differs is refused; see [`is_compatible`].
 pub const PROTOCOL_VERSION: &str = "1.0";
+
+/// Whether a plugin speaking protocol `version` can be loaded by a Core speaking
+/// [`PROTOCOL_VERSION`]: the major versions must match. Minor versions only add optional
+/// capabilities. A version that is not `major.minor` is incompatible.
+#[must_use]
+pub fn is_compatible(version: &str) -> bool {
+    fn major(version: &str) -> Option<u64> {
+        version.split('.').next()?.parse().ok()
+    }
+    major(version).is_some_and(|theirs| Some(theirs) == major(PROTOCOL_VERSION))
+}
 
 /// What the Core sends in the handshake.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

@@ -1,5 +1,7 @@
 //! The channel a provider pushes the events of one stream into.
 
+use std::future::Future;
+
 use tokio::sync::mpsc;
 use velox_protocol::ProviderEvent;
 
@@ -34,6 +36,28 @@ impl EventStream {
     /// The next event, or `None` once every sink is dropped and the buffer is drained.
     pub async fn recv(&mut self) -> Option<ProviderEvent> {
         self.receiver.recv().await
+    }
+
+    /// Hands every event to `on_event` as it arrives while `call` runs, then the ones it left
+    /// buffered, and returns what `call` returned. Events are never handled after this returns,
+    /// so a caller that acts on `call`'s result sees all of them first.
+    pub async fn during<T>(
+        &mut self,
+        call: impl Future<Output = T>,
+        mut on_event: impl FnMut(ProviderEvent),
+    ) -> T {
+        tokio::pin!(call);
+        let result = loop {
+            tokio::select! {
+                biased;
+                Some(event) = self.recv() => on_event(event),
+                result = &mut call => break result,
+            }
+        };
+        while let Some(event) = self.try_recv() {
+            on_event(event);
+        }
+        result
     }
 
     /// An already-buffered event, without waiting.

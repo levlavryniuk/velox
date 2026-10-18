@@ -6,6 +6,7 @@
 mod bash;
 mod tail;
 
+use std::process::ExitCode;
 use std::sync::Arc;
 
 use velox_sdk::{Plugin, PluginBuilder};
@@ -22,11 +23,18 @@ a command that waits for input. Start a long-running process in the background, 
 redirected, rather than waiting on it. Long output is cut to its last lines: when you only need \
 part of it, filter it in the command.";
 
+fn builder() -> PluginBuilder {
+    PluginBuilder::new(ID).tool(Bash).prompt_section(ID, PROMPT)
+}
+
 /// The `bash` tool and its system-prompt section.
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {
-    PluginBuilder::new(ID)
-        .tool(Bash)
-        .prompt_section(ID, PROMPT)
-        .build()
+    builder().build()
+}
+
+/// Runs the plugin as a subprocess of the Core; the body of the `velox-plugin-shell` binary.
+#[must_use]
+pub fn run() -> ExitCode {
+    velox_sdk::run(builder())
 }

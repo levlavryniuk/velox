@@ -1,4 +1,5 @@
-//! The `files` tools through the wire `Plugin` trait, against a tempdir.
+//! The `files` tools through the wire `Plugin` trait, against a tempdir, in-process and as a
+//! subprocess.
 
 #![cfg(test)]
 
@@ -12,9 +13,10 @@ use velox_sdk::{
     Cancel, ExecutionMode, Hook, InitializeParams, Manifest, PROTOCOL_VERSION, Plugin, ToolCx,
     ToolResult,
 };
+use velox_test_fakes::Transport;
 
-async fn load() -> (Arc<dyn Plugin>, Manifest) {
-    let plugin = plugin();
+async fn load(transport: Transport) -> (Arc<dyn Plugin>, Manifest) {
+    let plugin = transport.load(plugin(), env!("CARGO_BIN_EXE_velox-plugin-files"));
     let manifest = plugin
         .initialize(InitializeParams {
             protocol: PROTOCOL_VERSION.to_owned(),
@@ -25,8 +27,8 @@ async fn load() -> (Arc<dyn Plugin>, Manifest) {
     (plugin, manifest)
 }
 
-async fn call(tool: &str, args: Value) -> ToolResult {
-    let (plugin, _) = load().await;
+async fn call(transport: Transport, tool: &str, args: Value) -> ToolResult {
+    let (plugin, _) = load(transport).await;
     let cx = ToolCx::new(Cancel::new(), |_| {});
     plugin.call_tool(tool, args, &cx).await
 }
@@ -39,172 +41,163 @@ fn text(result: &ToolResult) -> String {
     result.text()
 }
 
-#[tokio::test]
-async fn the_manifest_declares_read_write_and_edit() {
-    let (_, manifest) = load().await;
+velox_test_fakes::over_both_transports! {
+    async fn the_manifest_declares_read_write_and_edit(transport) {
+        let (_, manifest) = load(transport).await;
 
-    assert_eq!(manifest.id, ID);
-    let tools: Vec<_> = manifest
-        .tools
-        .iter()
-        .map(|tool| (tool.name.as_str(), tool.mode))
-        .collect();
-    assert_eq!(
-        tools,
-        [
-            ("read", ExecutionMode::Parallel),
-            ("write", ExecutionMode::Sequential),
-            ("edit", ExecutionMode::Sequential),
-        ]
-    );
-    for tool in &manifest.tools {
-        assert_eq!(tool.parameters["type"], "object", "{}", tool.name);
+        assert_eq!(manifest.id, ID);
+        let tools: Vec<_> = manifest
+            .tools
+            .iter()
+            .map(|tool| (tool.name.as_str(), tool.mode))
+            .collect();
+        assert_eq!(
+            tools,
+            [
+                ("read", ExecutionMode::Parallel),
+                ("write", ExecutionMode::Sequential),
+                ("edit", ExecutionMode::Sequential),
+            ]
+        );
+        for tool in &manifest.tools {
+            assert_eq!(tool.parameters["type"], "object", "{}", tool.name);
+        }
     }
-}
 
-#[tokio::test]
-async fn it_contributes_one_prompt_section_naming_its_tools() {
-    let (plugin, manifest) = load().await;
+    async fn it_contributes_one_prompt_section_naming_its_tools(transport) {
+        let (plugin, manifest) = load(transport).await;
 
-    assert_eq!(manifest.hooks, [Hook::SystemPrompt]);
-    let sections = plugin.system_prompt().await.unwrap();
-    assert_eq!(sections.len(), 1);
-    for tool in ["`read`", "`edit`", "`write`"] {
-        assert!(sections[0].text.contains(tool), "{tool}");
+        assert_eq!(manifest.hooks, [Hook::SystemPrompt]);
+        let sections = plugin.system_prompt().await.unwrap();
+        assert_eq!(sections.len(), 1);
+        for tool in ["`read`", "`edit`", "`write`"] {
+            assert!(sections[0].text.contains(tool), "{tool}");
+        }
     }
-}
 
-#[tokio::test]
-async fn write_creates_missing_directories_and_read_returns_the_content() {
-    let dir = TempDir::new().unwrap();
-    let path = at(&dir, "deep/nested/hello.txt");
+    async fn write_creates_missing_directories_and_read_returns_the_content(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "deep/nested/hello.txt");
 
-    let written = call(
-        "write",
-        json!({ "path": path, "content": "hello\nworld\n" }),
-    )
-    .await;
-    assert!(!written.is_error, "{}", text(&written));
-    assert_eq!(written.details["bytes"], 12);
+        let written = call(transport,
+            "write",
+            json!({ "path": path, "content": "hello\nworld\n" }),
+        )
+        .await;
+        assert!(!written.is_error, "{}", text(&written));
+        assert_eq!(written.details["bytes"], 12);
 
-    let read = call("read", json!({ "path": path })).await;
-    assert!(!read.is_error, "{}", text(&read));
-    assert_eq!(text(&read), "hello\nworld\n");
-    assert_eq!(read.details["total_lines"], 2);
-    assert_eq!(read.details["truncated"], false);
-}
+        let read = call(transport, "read", json!({ "path": path })).await;
+        assert!(!read.is_error, "{}", text(&read));
+        assert_eq!(text(&read), "hello\nworld\n");
+        assert_eq!(read.details["total_lines"], 2);
+        assert_eq!(read.details["truncated"], false);
+    }
 
-#[tokio::test]
-async fn write_replaces_an_existing_file() {
-    let dir = TempDir::new().unwrap();
-    let path = at(&dir, "a.txt");
-    std::fs::write(&path, "old old old").unwrap();
+    async fn write_replaces_an_existing_file(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "a.txt");
+        std::fs::write(&path, "old old old").unwrap();
 
-    call("write", json!({ "path": path, "content": "new" })).await;
+        call(transport, "write", json!({ "path": path, "content": "new" })).await;
 
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
-}
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+    }
 
-#[tokio::test]
-async fn read_returns_the_requested_lines_and_says_how_to_continue() {
-    let dir = TempDir::new().unwrap();
-    let path = at(&dir, "lines.txt");
-    std::fs::write(&path, "one\ntwo\nthree\nfour\n").unwrap();
+    async fn read_returns_the_requested_lines_and_says_how_to_continue(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "lines.txt");
+        std::fs::write(&path, "one\ntwo\nthree\nfour\n").unwrap();
 
-    let read = call("read", json!({ "path": path, "offset": 2, "limit": 2 })).await;
+        let read = call(transport, "read", json!({ "path": path, "offset": 2, "limit": 2 })).await;
 
-    assert_eq!(
-        text(&read),
-        "two\nthree\n\n[Showing lines 2-3 of 4. Use offset=4 to continue.]"
-    );
-    assert_eq!(read.details["truncated"], true);
-}
+        assert_eq!(
+            text(&read),
+            "two\nthree\n\n[Showing lines 2-3 of 4. Use offset=4 to continue.]"
+        );
+        assert_eq!(read.details["truncated"], true);
+    }
 
-#[tokio::test]
-async fn reading_a_missing_file_is_an_error_result_naming_the_path() {
-    let dir = TempDir::new().unwrap();
-    let path = at(&dir, "missing.txt");
+    async fn reading_a_missing_file_is_an_error_result_naming_the_path(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "missing.txt");
 
-    let read = call("read", json!({ "path": path })).await;
+        let read = call(transport, "read", json!({ "path": path })).await;
 
-    assert!(read.is_error);
-    assert!(text(&read).contains(&path), "{}", text(&read));
-}
+        assert!(read.is_error);
+        assert!(text(&read).contains(&path), "{}", text(&read));
+    }
 
-#[tokio::test]
-async fn reading_a_binary_file_is_an_error_result() {
-    let dir = TempDir::new().unwrap();
-    let path = at(&dir, "blob.bin");
-    std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+    async fn reading_a_binary_file_is_an_error_result(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "blob.bin");
+        std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
 
-    let read = call("read", json!({ "path": path })).await;
+        let read = call(transport, "read", json!({ "path": path })).await;
 
-    assert!(read.is_error);
-    assert!(text(&read).contains("not a UTF-8 text file"));
-}
+        assert!(read.is_error);
+        assert!(text(&read).contains("not a UTF-8 text file"));
+    }
 
-#[tokio::test]
-async fn edit_replaces_text_and_reports_the_count() {
-    let dir = TempDir::new().unwrap();
-    let path = at(&dir, "code.rs");
-    std::fs::write(&path, "fn a() {}\nfn b() {}\n").unwrap();
+    async fn edit_replaces_text_and_reports_the_count(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "code.rs");
+        std::fs::write(&path, "fn a() {}\nfn b() {}\n").unwrap();
 
-    let edited = call(
-        "edit",
-        json!({ "path": path, "edits": [
-            { "old_text": "fn a()", "new_text": "fn alpha()" },
-            { "old_text": "fn b()", "new_text": "fn beta()" },
-        ]}),
-    )
-    .await;
+        let edited = call(transport,
+            "edit",
+            json!({ "path": path, "edits": [
+                { "old_text": "fn a()", "new_text": "fn alpha()" },
+                { "old_text": "fn b()", "new_text": "fn beta()" },
+            ]}),
+        )
+        .await;
 
-    assert!(!edited.is_error, "{}", text(&edited));
-    assert_eq!(edited.details["edits"], 2);
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        "fn alpha() {}\nfn beta() {}\n"
-    );
-}
+        assert!(!edited.is_error, "{}", text(&edited));
+        assert_eq!(edited.details["edits"], 2);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "fn alpha() {}\nfn beta() {}\n"
+        );
+    }
 
-#[tokio::test]
-async fn a_failing_edit_leaves_the_file_untouched() {
-    let dir = TempDir::new().unwrap();
-    let path = at(&dir, "code.rs");
-    std::fs::write(&path, "one two").unwrap();
+    async fn a_failing_edit_leaves_the_file_untouched(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "code.rs");
+        std::fs::write(&path, "one two").unwrap();
 
-    let edited = call(
-        "edit",
-        json!({ "path": path, "edits": [
-            { "old_text": "one", "new_text": "1" },
-            { "old_text": "three", "new_text": "3" },
-        ]}),
-    )
-    .await;
+        let edited = call(transport,
+            "edit",
+            json!({ "path": path, "edits": [
+                { "old_text": "one", "new_text": "1" },
+                { "old_text": "three", "new_text": "3" },
+            ]}),
+        )
+        .await;
 
-    assert!(edited.is_error);
-    assert!(text(&edited).starts_with("edit 2:"), "{}", text(&edited));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "one two");
-}
+        assert!(edited.is_error);
+        assert!(text(&edited).starts_with("edit 2:"), "{}", text(&edited));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one two");
+    }
 
-#[tokio::test]
-async fn editing_a_missing_file_is_an_error_result() {
-    let dir = TempDir::new().unwrap();
-    let path = at(&dir, "missing.rs");
+    async fn editing_a_missing_file_is_an_error_result(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "missing.rs");
 
-    let edited = call(
-        "edit",
-        json!({ "path": path, "edits": [{ "old_text": "a", "new_text": "b" }] }),
-    )
-    .await;
+        let edited = call(transport,
+            "edit",
+            json!({ "path": path, "edits": [{ "old_text": "a", "new_text": "b" }] }),
+        )
+        .await;
 
-    assert!(edited.is_error);
-    assert!(!Path::new(&path).exists());
-}
+        assert!(edited.is_error);
+        assert!(!Path::new(&path).exists());
+    }
 
-#[tokio::test]
-async fn malformed_arguments_are_an_error_result_not_a_crash() {
-    let result = call("read", json!({ "path": 7 })).await;
+    async fn malformed_arguments_are_an_error_result_not_a_crash(transport) {
+        let result = call(transport, "read", json!({ "path": 7 })).await;
 
-    assert!(result.is_error);
-    assert!(text(&result).starts_with("invalid arguments"));
+        assert!(result.is_error);
+        assert!(text(&result).starts_with("invalid arguments"));
+    }
 }

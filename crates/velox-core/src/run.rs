@@ -108,18 +108,9 @@ async fn request_answer(
     });
 
     let call = active.plugin.stream(&active.provider, request, &cx, sink);
-    tokio::pin!(call);
-    let result = loop {
-        tokio::select! {
-            biased;
-            Some(event) = stream.recv() => assembler.handle(event, events),
-            result = &mut call => break result,
-        }
-    };
-    while let Some(event) = stream.try_recv() {
-        assembler.handle(event, events);
-    }
-    result?;
+    stream
+        .during(call, |event| assembler.handle(event, events))
+        .await?;
     assembler.finish().ok_or(RunError::IncompleteStream)
 }
 

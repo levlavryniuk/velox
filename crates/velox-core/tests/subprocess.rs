@@ -1,0 +1,440 @@
+//! The protocol suite: plugins run as real subprocesses, spoken to through the wire `Plugin`
+//! trait, and a Core that loads a third-party plugin from the data directory.
+//!
+//! Real time, generous timeouts: a paused clock would treat waiting on a pipe as idle.
+
+#![cfg(test)]
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use velox_core::{
+    Config, Core, Event, Registry, RunOutcome, Session, StartError, SubprocessPlugin,
+};
+use velox_plugin::{Cancel, EventSink, Plugin, ProviderCx, ToolCx};
+use velox_protocol::{
+    Hook, InitializeParams, Manifest, Message, PROTOCOL_VERSION, PluginError, ProviderError,
+    ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolOutput, ToolResult,
+};
+use velox_test_fakes::{collect, environment, example_binary};
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+async fn within<T>(what: impl Future<Output = T>) -> T {
+    tokio::time::timeout(PATIENCE, what)
+        .await
+        .expect("timed out waiting for the plugin")
+}
+
+fn spawn(example: &str) -> SubprocessPlugin {
+    SubprocessPlugin::spawn("under-test", &example_binary(example)).unwrap()
+}
+
+async fn initialize(plugin: &SubprocessPlugin, config: Value) -> Result<Manifest, PluginError> {
+    within(plugin.initialize(InitializeParams {
+        protocol: PROTOCOL_VERSION.to_owned(),
+        config,
+    }))
+    .await
+}
+
+/// A fake plugin that has completed its handshake, playing `turns`.
+async fn fake(turns: Value) -> SubprocessPlugin {
+    let plugin = spawn("fake-plugin");
+    initialize(&plugin, json!({ "turns": turns }))
+        .await
+        .unwrap();
+    plugin
+}
+
+async fn call(plugin: &SubprocessPlugin, tool: &str) -> ToolResult {
+    within(plugin.call_tool(tool, json!({}), &ToolCx::new(Cancel::new(), |_| {}))).await
+}
+
+fn request() -> Request {
+    Request {
+        model: "fake-1".to_owned(),
+        system: String::new(),
+        messages: vec![Message::user("hi")],
+        tools: Vec::new(),
+        thinking: ThinkingLevel::Off,
+        max_output: None,
+    }
+}
+
+async fn stream(
+    plugin: &SubprocessPlugin,
+    cancel: Cancel,
+) -> (Vec<ProviderEvent>, Result<(), ProviderError>) {
+    let (sink, mut events) = EventSink::channel();
+    let cx = ProviderCx::new(cancel);
+    let result = within(plugin.stream("fake", request(), &cx, sink)).await;
+    let mut received = Vec::new();
+    while let Some(event) = events.try_recv() {
+        received.push(event);
+    }
+    (received, result)
+}
+
+fn text(text: &str) -> Value {
+    json!({ "type": "text_delta", "text": text })
+}
+
+fn done() -> Value {
+    json!({ "type": "done", "stop_reason": "stop" })
+}
+
+#[tokio::test]
+async fn the_handshake_reports_what_the_plugin_contributes() {
+    let plugin = spawn("fake-plugin");
+
+    let manifest = initialize(&plugin, json!({})).await.unwrap();
+
+    assert_eq!(manifest.id, "fake");
+    assert_eq!(manifest.providers, ["fake"]);
+    let tools: Vec<_> = manifest
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert_eq!(tools, ["echo", "chatty", "wait", "crash"]);
+    assert_eq!(manifest.hooks, [Hook::SystemPrompt]);
+    let models = within(plugin.models("fake", &ProviderCx::default()))
+        .await
+        .unwrap();
+    assert_eq!(
+        models.first().map(|model| model.id.as_str()),
+        Some("fake-1")
+    );
+    let sections = within(plugin.system_prompt()).await.unwrap();
+    assert_eq!(sections.len(), 1);
+}
+
+#[tokio::test]
+async fn a_config_the_plugin_rejects_fails_the_handshake_with_its_message() {
+    let plugin = spawn("fake-plugin");
+
+    let error = initialize(&plugin, json!({ "bogus": 1 }))
+        .await
+        .unwrap_err();
+
+    assert!(error.message.contains("invalid config"), "{error}");
+}
+
+#[tokio::test]
+async fn a_plugin_on_another_major_protocol_version_is_refused_with_a_clear_error() {
+    let plugin = spawn("rogue-plugin");
+
+    let error = initialize(&plugin, json!({ "mode": "old_protocol" }))
+        .await
+        .unwrap_err();
+
+    assert!(error.message.contains("protocol 2.0"), "{error}");
+    assert!(
+        error.message.contains("major versions must match"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_plugin_is_refused_by_the_core_that_speaks_another_major_version() {
+    let plugin = spawn("fake-plugin");
+
+    let error = within(plugin.initialize(InitializeParams {
+        protocol: "2.0".to_owned(),
+        config: json!({}),
+    }))
+    .await
+    .unwrap_err();
+
+    assert!(
+        error.message.contains("major versions must match"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_plugin_that_asks_the_core_for_a_method_it_lacks_is_told_so_and_carries_on() {
+    let plugin = spawn("rogue-plugin");
+
+    let manifest = initialize(&plugin, json!({ "mode": "asks_core" })).await;
+
+    assert_eq!(manifest.unwrap().id, "rogue");
+}
+
+#[tokio::test]
+async fn a_plugin_that_prints_what_is_not_a_message_is_disabled() {
+    let plugin = spawn("rogue-plugin");
+
+    let error = initialize(&plugin, json!({ "mode": "garbage" }))
+        .await
+        .unwrap_err();
+
+    assert!(
+        error.message.contains("disabled for this session"),
+        "{error}"
+    );
+    assert!(error.message.contains("not a message"), "{error}");
+    let later = call(&plugin, "echo").await;
+    assert!(later.is_error);
+    assert!(later.text().contains("disabled for this session"));
+}
+
+#[tokio::test]
+async fn a_crash_fails_the_call_it_interrupts_and_disables_the_plugin() {
+    let plugin = spawn("rogue-plugin");
+    initialize(&plugin, json!({ "mode": "crash_on_call" }))
+        .await
+        .unwrap();
+
+    let interrupted = call(&plugin, "boom").await;
+
+    assert!(interrupted.is_error);
+    let message = interrupted.text();
+    assert!(
+        message.contains("plugin `under-test` is disabled for this session"),
+        "{message}"
+    );
+    assert!(message.contains("exit status: 3"), "{message}");
+    assert!(message.contains("rogue: giving up"), "{message}");
+    let later = call(&plugin, "boom").await;
+    assert!(
+        later.is_error && later.text().contains("disabled"),
+        "{}",
+        later.text()
+    );
+}
+
+#[tokio::test]
+async fn a_crash_fails_every_call_in_flight_and_every_kind_of_call_after_it() {
+    let plugin = fake(json!([])).await;
+
+    let (waiting, crashing) = tokio::join!(call(&plugin, "wait"), call(&plugin, "crash"));
+
+    for result in [&waiting, &crashing] {
+        assert!(result.is_error);
+        assert!(
+            result.text().contains("disabled for this session"),
+            "{}",
+            result.text()
+        );
+    }
+    let models = plugin.models("fake", &ProviderCx::default()).await;
+    assert!(models.unwrap_err().message.contains("disabled"));
+    let (events, result) = stream(&plugin, Cancel::new()).await;
+    assert!(events.is_empty());
+    let error = result.unwrap_err();
+    assert_eq!(error.kind, ProviderErrorKind::Other);
+    assert!(!error.retryable);
+    assert!(
+        plugin
+            .system_prompt()
+            .await
+            .unwrap_err()
+            .message
+            .contains("disabled")
+    );
+}
+
+#[tokio::test]
+async fn streamed_events_arrive_in_order_before_the_result() {
+    let plugin = fake(json!([{ "events": [text("Hel"), text("lo"), done()] }])).await;
+
+    let (events, result) = stream(&plugin, Cancel::new()).await;
+
+    result.unwrap();
+    assert_eq!(
+        events,
+        [
+            ProviderEvent::TextDelta {
+                text: "Hel".to_owned()
+            },
+            ProviderEvent::TextDelta {
+                text: "lo".to_owned()
+            },
+            ProviderEvent::Done {
+                stop_reason: StopReason::Stop
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_provider_error_arrives_as_itself() {
+    let error = ProviderError::new(ProviderErrorKind::RateLimit, "slow down")
+        .with_retry_after(Duration::from_secs(2));
+    let plugin = fake(json!([{ "error": error }])).await;
+
+    let (_, result) = stream(&plugin, Cancel::new()).await;
+
+    assert_eq!(result.unwrap_err(), error);
+}
+
+#[tokio::test]
+async fn tool_progress_is_streamed_before_the_result() {
+    let plugin = fake(json!([])).await;
+    let progress = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&progress);
+    let cx = ToolCx::new(Cancel::new(), move |output: ToolOutput| {
+        sink.lock().unwrap().push(output);
+    });
+
+    let result = within(plugin.call_tool("chatty", json!({}), &cx)).await;
+
+    assert_eq!(result.text(), "done");
+    let steps: Vec<_> = progress
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|output| output.content.clone())
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            ToolOutput::text("step 1").content,
+            ToolOutput::text("step 2").content
+        ]
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_tool_call_stops_it_in_the_plugin() {
+    let plugin = fake(json!([])).await;
+    let cancel = Cancel::new();
+    let cx = ToolCx::new(cancel.clone(), |_| {});
+
+    let running = plugin.call_tool("wait", json!({}), &cx);
+    cancel.cancel();
+    let result = within(running).await;
+
+    assert!(result.is_error);
+    assert_eq!(result.text(), "cancelled");
+}
+
+#[tokio::test]
+async fn cancelling_a_stream_ends_it_as_cancelled() {
+    let plugin = fake(json!([{ "hang": null }])).await;
+    let cancel = Cancel::new();
+    cancel.cancel();
+
+    let (_, result) = stream(&plugin, cancel).await;
+
+    assert_eq!(result.unwrap_err().kind, ProviderErrorKind::Cancelled);
+}
+
+/// `<data dir>/plugins/<id>/bin/<executable>`, with the example binary copied in.
+fn install(dir: &Path, id: &str, executable: &str, example: &str) {
+    let bin = dir.join("plugins").join(id).join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::copy(example_binary(example), bin.join(executable)).unwrap();
+}
+
+fn config(dir: &Path, entry: &str) -> Config {
+    let path = dir.join("config.toml");
+    std::fs::write(&path, format!("model = \"fake/fake-1\"\n{entry}")).unwrap();
+    Config::load(&path).unwrap()
+}
+
+const THIRD_PARTY: &str = r#"
+[[plugin]]
+id = "fake"
+source = { crate = "velox-fake-plugin" }
+[plugin.config]
+turns = [{ events = [{ type = "text_delta", text = "Hello" }, { type = "done", stop_reason = "stop" }] }]
+"#;
+
+#[tokio::test]
+async fn the_core_runs_a_third_party_plugin_installed_in_the_data_directory() {
+    let dir = TempDir::new().unwrap();
+    install(dir.path(), "fake", "velox-fake-plugin", "fake-plugin");
+    let registry = Registry::new().installed_in(dir.path().join("plugins"));
+    let core = Core::start(
+        config(dir.path(), THIRD_PARTY),
+        registry,
+        environment(),
+        Session::ephemeral(),
+    )
+    .await
+    .unwrap();
+
+    let events = collect(core.submit("hi").unwrap()).await;
+
+    let answer = events.iter().find_map(|event| {
+        if let Event::MessageEnd(Message::Assistant(message)) = event {
+            Some(message.text())
+        } else {
+            None
+        }
+    });
+    assert_eq!(answer.as_deref(), Some("Hello"));
+    assert!(matches!(
+        events.last(),
+        Some(Event::RunEnd(RunOutcome::Completed))
+    ));
+}
+
+#[tokio::test]
+async fn a_third_party_plugin_that_is_not_installed_names_where_it_looked() {
+    let dir = TempDir::new().unwrap();
+    let registry = Registry::new().installed_in(dir.path().join("plugins"));
+
+    let error = Core::start(
+        config(dir.path(), THIRD_PARTY),
+        registry,
+        environment(),
+        Session::ephemeral(),
+    )
+    .await
+    .err()
+    .unwrap();
+
+    assert!(matches!(error, StartError::PluginSpawn { .. }), "{error}");
+    let message = error.to_string();
+    assert!(
+        message.contains("plugins/fake/bin/velox-fake-plugin"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn a_plugin_that_reports_another_id_than_its_entry_is_refused() {
+    let dir = TempDir::new().unwrap();
+    install(dir.path(), "fake", "velox-fake-plugin", "rogue-plugin");
+    let registry = Registry::new().installed_in(dir.path().join("plugins"));
+    let entry = "[[plugin]]\nid = \"fake\"\nsource = { bin = \"velox-fake-plugin\" }\n";
+
+    let error = Core::start(
+        config(dir.path(), entry),
+        registry,
+        environment(),
+        Session::ephemeral(),
+    )
+    .await
+    .err()
+    .unwrap();
+
+    assert!(
+        matches!(&error, StartError::PluginIdMismatch { entry, reported } if entry == "fake" && reported == "rogue"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_third_party_entry_without_a_data_directory_is_a_usage_error() {
+    let dir = TempDir::new().unwrap();
+
+    let error = Core::start(
+        config(dir.path(), THIRD_PARTY),
+        Registry::new(),
+        environment(),
+        Session::ephemeral(),
+    )
+    .await
+    .err()
+    .unwrap();
+
+    assert!(matches!(error, StartError::NoPluginsDir { .. }), "{error}");
+}

@@ -8,15 +8,22 @@
 mod handshake;
 mod hook;
 mod message;
+mod methods;
 mod model;
 mod provider;
+mod rpc;
 mod schema;
 mod tool;
 
-pub use handshake::{InitializeParams, Manifest, PROTOCOL_VERSION, PluginError};
+pub use handshake::{InitializeParams, Manifest, PROTOCOL_VERSION, PluginError, is_compatible};
 pub use hook::{Hook, PromptSection};
 pub use message::{AssistantBlock, AssistantMessage, Message, Origin, StopReason, Usage};
+pub use methods::{
+    CallToolParams, CancelParams, ModelsParams, StreamEventParams, StreamParams,
+    ToolProgressParams, method,
+};
 pub use model::{Modality, Model, ThinkingLevel};
 pub use provider::{ProviderError, ProviderErrorKind, ProviderEvent, Request};
+pub use rpc::{Frame, FrameError, RpcError};
 pub use schema::schema;
 pub use tool::{ContentBlock, ExecutionMode, ToolCall, ToolDeclaration, ToolOutput, ToolResult};

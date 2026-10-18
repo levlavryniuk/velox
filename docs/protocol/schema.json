@@ -92,6 +92,38 @@
       ],
       "type": "object"
     },
+    "CallToolParams": {
+      "description": "Params of `call_tool`.",
+      "properties": {
+        "args": {
+          "description": "Its arguments, already validated against the declared schema."
+        },
+        "tool": {
+          "description": "The tool to call.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "args"
+      ],
+      "type": "object"
+    },
+    "CancelParams": {
+      "description": "Params of `cancel`.",
+      "properties": {
+        "id": {
+          "description": "The id of the request to cancel.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
     "ContentBlock": {
       "description": "A piece of tool output the model reads.",
       "oneOf": [
@@ -350,6 +382,19 @@
         "max_output",
         "input",
         "thinking_levels"
+      ],
+      "type": "object"
+    },
+    "ModelsParams": {
+      "description": "Params of `models`.",
+      "properties": {
+        "provider": {
+          "description": "The provider whose models are wanted.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider"
       ],
       "type": "object"
     },
@@ -616,6 +661,28 @@
       ],
       "type": "object"
     },
+    "RpcError": {
+      "description": "The `error` of a failed response.\n\nA [`ProviderError`] or [`PluginError`] travels as the `data` of an `RpcError` with the code\n[`RpcError::APPLICATION`], and reads back as itself.",
+      "properties": {
+        "code": {
+          "description": "What kind of failure; see the associated constants.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "data": {
+          "description": "The structured error, when there is one."
+        },
+        "message": {
+          "description": "Human-readable detail.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
     "StopReason": {
       "description": "Why a model stopped producing output.",
       "oneOf": [
@@ -635,6 +702,44 @@
           "type": "string"
         }
       ]
+    },
+    "StreamEventParams": {
+      "description": "Params of `stream/event`: one event of the stream of request `id`.",
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/ProviderEvent",
+          "description": "The event."
+        },
+        "id": {
+          "description": "The id of the `stream` request.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "event"
+      ],
+      "type": "object"
+    },
+    "StreamParams": {
+      "description": "Params of `stream`.",
+      "properties": {
+        "provider": {
+          "description": "The provider to run the request through.",
+          "type": "string"
+        },
+        "request": {
+          "$ref": "#/$defs/Request",
+          "description": "The request."
+        }
+      },
+      "required": [
+        "provider",
+        "request"
+      ],
+      "type": "object"
     },
     "ThinkingLevel": {
       "description": "How much reasoning effort the user asks of a model.",
@@ -737,6 +842,26 @@
       },
       "required": [
         "content"
+      ],
+      "type": "object"
+    },
+    "ToolProgressParams": {
+      "description": "Params of `tool/progress`: partial output of the tool call of request `id`.",
+      "properties": {
+        "id": {
+          "description": "The id of the `call_tool` request.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "$ref": "#/$defs/ToolOutput",
+          "description": "What the tool has produced so far."
+        }
+      },
+      "required": [
+        "id",
+        "output"
       ],
       "type": "object"
     },
