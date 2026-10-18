@@ -32,3 +32,13 @@ velox is a pi-inspired coding agent in Rust. It is in the **build phase**: the w
 - `CONTEXT.md` is the domain glossary. Use its terms exactly, and don't use the synonyms it lists under `_Avoid_`. Skills that say `GLOSSARY.md` mean this file.
 - `docs/adr/` holds architecture decisions (created lazily). Surface any conflict with an ADR explicitly; don't silently override it.
 - Research findings live on `research/*` branches, linked from their closed tickets on the map.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues (`levlavryniuk/velox`); build work is tracked on the `build:map` issue. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
