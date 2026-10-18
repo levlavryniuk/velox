@@ -33,6 +33,19 @@ impl ToolLog {
     }
 }
 
+/// A plugin offering only a `read` tool, which reads nothing; for tests that need the Core to see
+/// a file-read tool.
+#[must_use]
+pub fn read_plugin(plugin_id: &str) -> Arc<dyn Plugin> {
+    PluginBuilder::new(plugin_id).tool(Read).build()
+}
+
+/// A plugin offering only a `bash` tool, which runs nothing.
+#[must_use]
+pub fn bash_plugin(plugin_id: &str) -> Arc<dyn Plugin> {
+    PluginBuilder::new(plugin_id).tool(Bash).build()
+}
+
 /// A plugin offering `echo`, `slow`, `barrier`, `fail` and `chatty`, and the log the timed
 /// tools write to.
 #[must_use]
@@ -157,3 +170,27 @@ impl Tool for Chatty {
         std::future::ready(Ok(ToolOutput::text("done")))
     }
 }
+
+/// Defines a tool named by the literal that returns `ok` without doing anything.
+macro_rules! stub_tool {
+    ($type:ident, $name:literal) => {
+        struct $type;
+
+        impl Tool for $type {
+            const NAME: &'static str = $name;
+            const DESCRIPTION: &'static str = "Does nothing.";
+            type Args = NoArgs;
+
+            fn call(
+                &self,
+                _args: NoArgs,
+                _cx: &ToolCx,
+            ) -> impl Future<Output = Result<ToolOutput, ToolError>> + Send {
+                std::future::ready(Ok(ToolOutput::text("ok")))
+            }
+        }
+    };
+}
+
+stub_tool!(Read, "read");
+stub_tool!(Bash, "bash");

@@ -6,6 +6,9 @@ use std::str::FromStr;
 
 use serde::Deserialize;
 
+/// velox's global directory, relative to the home directory.
+pub(crate) const GLOBAL_DIR: &str = ".config/velox";
+
 /// The parsed config file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
@@ -270,5 +273,5 @@ pub fn resolve_config_path(
     home: Option<PathBuf>,
 ) -> Option<PathBuf> {
     flag.or(env)
-        .or_else(|| home.map(|home| home.join(".config/velox/config.toml")))
+        .or_else(|| home.map(|home| home.join(GLOBAL_DIR).join("config.toml")))
 }

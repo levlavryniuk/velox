@@ -14,4 +14,4 @@ pub use prompts::{counting_prompt_plugin, failing_prompt_plugin, prompt_plugin};
 pub use provider::{
     FakeProvider, FakeProviderHandle, PendingRequest, fake_plugin, fake_plugin_named, fake_provider,
 };
-pub use tools::{ToolLog, tools_plugin};
+pub use tools::{ToolLog, bash_plugin, read_plugin, tools_plugin};

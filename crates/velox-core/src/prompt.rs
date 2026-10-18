@@ -6,13 +6,18 @@ use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
 use velox_plugin::Plugin;
 
+use crate::config::GLOBAL_DIR;
 use crate::event::{Event, send};
+use crate::instructions::Instructions;
 
 /// What the Core tells the model about where it is running.
 #[derive(Debug, Clone)]
 pub struct Environment {
     /// The working directory the model's tools operate in.
     pub cwd: PathBuf,
+    /// The user's home directory, where the global skills and context file live; `None` means
+    /// there are none.
+    pub home: Option<PathBuf>,
     /// Today's local date as `YYYY-MM-DD`; asked at the start of every run, so a long session
     /// does not go stale.
     pub today: fn() -> String,
@@ -27,8 +32,16 @@ impl Environment {
     pub fn detect() -> std::io::Result<Self> {
         Ok(Self {
             cwd: std::env::current_dir()?,
+            home: std::env::home_dir(),
             today: || jiff::Zoned::now().date().to_string(),
         })
+    }
+}
+
+impl Environment {
+    /// velox's global directory, `~/.config/velox`: the global `AGENTS.md` and `skills/`.
+    pub(crate) fn global_dir(&self) -> Option<PathBuf> {
+        self.home.as_ref().map(|home| home.join(GLOBAL_DIR))
     }
 }
 
@@ -42,15 +55,24 @@ pub(crate) struct PromptHook {
 pub(crate) struct PromptPipeline {
     environment: Environment,
     hooks: Vec<PromptHook>,
+    instructions: Instructions,
 }
 
 impl PromptPipeline {
-    pub(crate) fn new(environment: Environment, hooks: Vec<PromptHook>) -> Self {
-        Self { environment, hooks }
+    pub(crate) fn new(
+        environment: Environment,
+        hooks: Vec<PromptHook>,
+        instructions: Instructions,
+    ) -> Self {
+        Self {
+            environment,
+            hooks,
+            instructions,
+        }
     }
 
-    /// The base prompt, then every subscribed plugin's sections in config order, separated by
-    /// blank lines.
+    /// The base prompt, every subscribed plugin's sections in config order, then the skills and
+    /// the context files, separated by blank lines.
     ///
     /// A plugin whose hook fails is left out of this run and the Front-end is told.
     pub(crate) async fn build(&self, events: &UnboundedSender<Event>) -> String {
@@ -69,6 +91,7 @@ impl PromptPipeline {
                 ),
             }
         }
+        parts.extend(self.instructions.sections());
         parts.join("\n\n")
     }
 

@@ -55,3 +55,12 @@ Every run is saved as a session, one JSONL file per session, so a later run can 
 - A last line cut short by a crash is dropped with a warning on stderr.
 
 Files live in `<data dir>/sessions/<working directory>/`. The data dir is `VELOX_DATA_DIR`, else `data_dir` in the config, else `$XDG_DATA_HOME/velox` (`~/.local/share/velox`; `~/Library/Application Support/velox` on macOS). `sessions_dir` in the config moves just the sessions.
+
+## Skills and context files
+
+velox reads both the way [pi](https://github.com/earendil-works/pi) does, and puts them in the system prompt after the plugins' sections.
+
+- **Context files** (`AGENTS.md`): from each directory between the filesystem root and the working directory, plus `~/.config/velox/`, global first and the working directory last. In each directory the first of `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md` wins.
+- **Skills** (`SKILL.md`, [Agent Skills format](https://agentskills.io)): `<cwd>/.velox/skills`, `.agents/skills` in the working directory and its ancestors up to the git root, `~/.config/velox/skills`, then `~/.agents/skills`. When two skills share a name, the earlier location wins and a warning names both.
+
+Only each skill's name, description and path go into the prompt; the model loads the file with a plugin's `read` tool (or `bash`). Without either, skills are left out and velox warns. A skill with `disable-model-invocation: true` is not listed.

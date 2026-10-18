@@ -134,11 +134,12 @@ impl Harness {
     }
 }
 
-/// An [`Environment`] that never changes: working directory `/work/project`, date `2026-10-17`.
+/// An [`Environment`] that never changes: working directory `/work/project`, no home directory, date `2026-10-17`.
 #[must_use]
 pub fn environment() -> Environment {
     Environment {
         cwd: "/work/project".into(),
+        home: None,
         today: || "2026-10-17".to_owned(),
     }
 }
