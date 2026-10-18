@@ -191,9 +191,9 @@ fn default_name(file: &Path, is_skill_md: bool) -> Option<String> {
 /// The files under `root` that may hold a skill: every `SKILL.md`, and the `.md` files directly
 /// in `root`.
 ///
-/// A directory with a `SKILL.md` is a skill and is not searched further. Hidden entries,
-/// `node_modules` and whatever `.gitignore`, `.ignore` or `.fdignore` files under `root` exclude
-/// are skipped; symlinks are followed. Entries the walk cannot read are skipped too, as pi does.
+/// A directory with a `SKILL.md` is a skill and is not searched further. Hidden entries and
+/// whatever `.gitignore`, `.ignore` or `.fdignore` files under `root` exclude are skipped;
+/// symlinks are followed. Entries the walk cannot read are skipped too, as pi does.
 fn skill_files(root: &Path) -> Vec<PathBuf> {
     WalkBuilder::new(root)
         .parents(false)
@@ -203,9 +203,7 @@ fn skill_files(root: &Path) -> Vec<PathBuf> {
         .follow_links(true)
         .add_custom_ignore_filename(IGNORE_FILE)
         .sort_by_file_name(Ord::cmp)
-        .filter_entry(|entry| {
-            entry.file_name() != "node_modules" && !is_inside_skill(entry.path(), entry.depth())
-        })
+        .filter_entry(|entry| !is_inside_skill(entry.path(), entry.depth()))
         .build()
         .flatten()
         .filter(|entry| {

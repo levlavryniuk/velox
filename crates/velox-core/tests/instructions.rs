@@ -324,12 +324,11 @@ async fn loose_markdown_files_count_only_directly_in_a_root_and_only_with_a_desc
 }
 
 #[tokio::test]
-async fn hidden_entries_node_modules_and_ignored_paths_are_skipped() {
+async fn hidden_entries_and_ignored_paths_are_skipped() {
     let tree = Tree::new();
     let skills = "project/.agents/skills";
     tree.skill(&format!("{skills}/kept/SKILL.md"), "kept", "x");
     tree.skill(&format!("{skills}/.hidden/SKILL.md"), "hidden", "x");
-    tree.skill(&format!("{skills}/node_modules/dep/SKILL.md"), "dep", "x");
     tree.skill(&format!("{skills}/drafts/wip/SKILL.md"), "wip", "x");
     tree.skill(&format!("{skills}/scratch/SKILL.md"), "scratch", "x");
     tree.write(&format!("{skills}/.gitignore"), "drafts/\n");
