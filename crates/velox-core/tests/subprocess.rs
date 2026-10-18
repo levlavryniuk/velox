@@ -244,7 +244,7 @@ async fn a_crash_fails_every_call_in_flight_and_every_kind_of_call_after_it() {
     let models = plugin.models("fake", &ProviderCx::default()).await;
     assert!(models.unwrap_err().message.contains("disabled"));
     let (events, result) = stream(&plugin, Cancel::new()).await;
-    assert!(events.is_empty());
+    assert_eq!(events, Vec::<ProviderEvent>::new());
     let error = result.unwrap_err();
     assert_eq!(error.kind, ProviderErrorKind::Other);
     assert!(!error.retryable);
