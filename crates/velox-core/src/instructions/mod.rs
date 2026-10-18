@@ -9,35 +9,7 @@ mod skills;
 use crate::prompt::Environment;
 use crate::tools::ToolRegistry;
 use context_files::ContextFile;
-use skills::Skill;
-
-/// The tool the model loads skill files with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SkillReader {
-    /// A tool named `read`.
-    Read,
-    /// No `read` tool, but a `bash` one that can `cat` the file.
-    Bash,
-}
-
-impl SkillReader {
-    /// The tool `tools` offers for reading a skill file, preferring `read` over `bash`.
-    fn detect(tools: &ToolRegistry) -> Option<Self> {
-        [(Self::Read, "read"), (Self::Bash, "bash")]
-            .into_iter()
-            .find(|(_, name)| tools.get(name).is_some())
-            .map(|(reader, _)| reader)
-    }
-
-    fn hint(self) -> &'static str {
-        match self {
-            Self::Read => {
-                "Use the read tool to load a skill's file when the task matches its description."
-            }
-            Self::Bash => "Use bash to load a skill's file when the task matches its description.",
-        }
-    }
-}
+use skills::{Skill, SkillReader};
 
 /// The skills and context files found for this working directory.
 pub(crate) struct Instructions {
@@ -79,7 +51,7 @@ impl Instructions {
         let skills = self
             .reader
             .filter(|_| !self.skills.is_empty())
-            .map(|reader| skills::render(&self.skills, reader.hint()));
+            .map(|reader| skills::render(&self.skills, reader));
         let context_files =
             (!self.context_files.is_empty()).then(|| context_files::render(&self.context_files));
         skills.into_iter().chain(context_files).collect()

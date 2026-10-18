@@ -36,9 +36,7 @@ impl Environment {
             today: || jiff::Zoned::now().date().to_string(),
         })
     }
-}
 
-impl Environment {
     /// velox's global directory, `~/.config/velox`: the global `AGENTS.md` and `skills/`.
     pub(crate) fn global_dir(&self) -> Option<PathBuf> {
         self.home.as_ref().map(|home| home.join(GLOBAL_DIR))

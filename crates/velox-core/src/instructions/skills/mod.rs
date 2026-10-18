@@ -12,29 +12,56 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use ignore::WalkBuilder;
-use serde::Deserialize;
-
 use crate::prompt::Environment;
+use crate::tools::ToolRegistry;
+use ignore::WalkBuilder;
+
+mod frontmatter;
 
 const SKILL_FILE: &str = "SKILL.md";
 const IGNORE_FILE: &str = ".fdignore";
-const MAX_NAME_LENGTH: usize = 64;
-const MAX_DESCRIPTION_LENGTH: usize = 1024;
 
 /// A skill as the model is told about it.
 pub(super) struct Skill {
     name: String,
     description: String,
     path: PathBuf,
-    model_invocable: bool,
+    model_invocation_disabled: bool,
 }
 
 impl Skill {
     /// Whether the model may pick the skill itself; `disable-model-invocation: true` reserves it
     /// for the user.
     pub(super) fn is_model_invocable(&self) -> bool {
-        self.model_invocable
+        !self.model_invocation_disabled
+    }
+}
+
+/// The tool the model loads skill files with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SkillReader {
+    /// A tool named `read`.
+    Read,
+    /// No `read` tool, but a `bash` one that can `cat` the file.
+    Bash,
+}
+
+impl SkillReader {
+    /// The tool `tools` offers for reading a skill file, preferring `read` over `bash`.
+    pub(super) fn detect(tools: &ToolRegistry) -> Option<Self> {
+        [(Self::Read, "read"), (Self::Bash, "bash")]
+            .into_iter()
+            .find(|(_, name)| tools.get(name).is_some())
+            .map(|(reader, _)| reader)
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Read => {
+                "Use the read tool to load a skill's file when the task matches its description."
+            }
+            Self::Bash => "Use bash to load a skill's file when the task matches its description.",
+        }
     }
 }
 
@@ -53,6 +80,7 @@ fn roots(environment: &Environment) -> Vec<PathBuf> {
         .as_ref()
         .map(|home| home.join(".agents/skills"));
     let mut roots = vec![environment.cwd.join(".velox/skills")];
+    // `~/.agents/skills` is a global root: when the ancestor walk reaches it, it still ranks last.
     roots.extend(
         project_dirs(&environment.cwd)
             .into_iter()
@@ -110,7 +138,7 @@ impl Collector {
     /// Reads the skill in `file`. Problems that leave the skill usable are warned about; a
     /// skill that cannot be used is skipped, with a warning unless the file is only a candidate.
     fn load(&mut self, file: &Path) -> Option<Skill> {
-        let declared = file.file_name() == Some(OsStr::new(SKILL_FILE));
+        let is_skill_md = file.file_name() == Some(OsStr::new(SKILL_FILE));
         let mut warn = |message: String| {
             self.warnings
                 .push(format!("skill {}: {message}", file.display()));
@@ -118,17 +146,17 @@ impl Collector {
         let source = std::fs::read_to_string(file)
             .map_err(|error| warn(error.to_string()))
             .ok()?;
-        let metadata = match parse_frontmatter(&source) {
+        let metadata = match frontmatter::parse(&source) {
             Ok(metadata) => metadata,
             Err(error) => {
-                if declared {
+                if is_skill_md {
                     warn(error);
                 }
                 return None;
             }
         };
         let Some(description) = metadata.description.filter(|text| !text.trim().is_empty()) else {
-            if declared {
+            if is_skill_md {
                 warn("description is required, skill skipped".to_owned());
             }
             return None;
@@ -136,23 +164,23 @@ impl Collector {
         let name = metadata
             .name
             .filter(|name| !name.is_empty())
-            .or_else(|| default_name(file, declared))?;
-        name_problems(&name)
+            .or_else(|| default_name(file, is_skill_md))?;
+        frontmatter::name_problems(&name)
             .into_iter()
-            .chain(description_problem(&description))
+            .chain(frontmatter::description_problem(&description))
             .for_each(&mut warn);
         Some(Skill {
             name,
             description,
             path: file.to_owned(),
-            model_invocable: !metadata.disable_model_invocation,
+            model_invocation_disabled: metadata.model_invocation_disabled,
         })
     }
 }
 
 /// The name a skill without a `name` goes by: its directory, or for a loose `.md` file its stem.
-fn default_name(file: &Path, declared: bool) -> Option<String> {
-    let name = if declared {
+fn default_name(file: &Path, is_skill_md: bool) -> Option<String> {
+    let name = if is_skill_md {
         file.parent()?.file_name()?
     } else {
         file.file_stem()?
@@ -199,73 +227,11 @@ fn is_inside_skill(path: &Path, depth: usize) -> bool {
             .is_some_and(|dir| dir.join(SKILL_FILE).is_file())
 }
 
-/// The fields of the YAML frontmatter that velox reads; the rest of the Agent Skills fields are
-/// ignored.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Frontmatter {
-    name: Option<String>,
-    description: Option<String>,
-    #[serde(rename = "disable-model-invocation")]
-    disable_model_invocation: bool,
-}
-
-/// The frontmatter of a skill file, or the defaults when the file has none.
-fn parse_frontmatter(source: &str) -> Result<Frontmatter, String> {
-    let Some(yaml) = frontmatter_block(source) else {
-        return Ok(Frontmatter::default());
-    };
-    if yaml.trim().is_empty() {
-        return Ok(Frontmatter::default());
-    }
-    serde_norway::from_str(yaml).map_err(|error| format!("invalid frontmatter: {error}"))
-}
-
-/// The text between the opening `---` line and the next `---` line.
-fn frontmatter_block(source: &str) -> Option<&str> {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let rest = source
-        .strip_prefix("---\n")
-        .or_else(|| source.strip_prefix("---\r\n"))?;
-    let end = rest.find("\n---")?;
-    rest.get(..end)
-}
-
-/// What the Agent Skills spec says is wrong with `name`.
-fn name_problems(name: &str) -> Vec<String> {
-    let mut problems = Vec::new();
-    let length = name.chars().count();
-    if length > MAX_NAME_LENGTH {
-        problems.push(format!(
-            "name exceeds {MAX_NAME_LENGTH} characters ({length})"
-        ));
-    }
-    if !name
-        .chars()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-    {
-        problems.push("name must be lowercase a-z, 0-9 and hyphens only".to_owned());
-    }
-    if name.starts_with('-') || name.ends_with('-') {
-        problems.push("name must not start or end with a hyphen".to_owned());
-    }
-    if name.contains("--") {
-        problems.push("name must not contain consecutive hyphens".to_owned());
-    }
-    problems
-}
-
-fn description_problem(description: &str) -> Option<String> {
-    let length = description.chars().count();
-    (length > MAX_DESCRIPTION_LENGTH)
-        .then(|| format!("description exceeds {MAX_DESCRIPTION_LENGTH} characters ({length})"))
-}
-
 /// The skills list for the system prompt, as the Agent Skills standard formats it.
-pub(super) fn render(skills: &[Skill], reader_hint: &str) -> String {
+pub(super) fn render(skills: &[Skill], reader: SkillReader) -> String {
     let mut lines = vec![
         "The following skills provide specialized instructions for specific tasks.".to_owned(),
-        reader_hint.to_owned(),
+        reader.hint().to_owned(),
         "When a skill file references a relative path, resolve it against the skill directory \
          (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands."
             .to_owned(),

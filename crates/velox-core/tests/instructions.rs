@@ -25,6 +25,7 @@ impl Tree {
             dir: TempDir::new().unwrap(),
         };
         tree.write("project/.git/HEAD", "");
+        fs::create_dir_all(tree.cwd()).unwrap();
         tree
     }
 
@@ -60,7 +61,6 @@ impl Tree {
     }
 
     fn environment(&self) -> Environment {
-        fs::create_dir_all(self.cwd()).unwrap();
         Environment {
             cwd: self.cwd(),
             home: Some(self.home()),
@@ -69,11 +69,12 @@ impl Tree {
     }
 }
 
-/// Which file-reading tool the plugins offer.
+/// Which file-reading tools the plugins offer.
 #[derive(Clone, Copy)]
 enum Tools {
     Read,
     Bash,
+    Both,
     Neither,
 }
 
@@ -83,27 +84,29 @@ struct Started {
     warnings: Vec<String>,
 }
 
-/// Starts a Core on `tree`, with a plugin section `SECTION` and the given file-reading tool, and
+/// Starts a Core on `tree` with a plugin section `SECTION` and the given file-reading tools, and
 /// returns the system prompt of its first run.
 async fn start(tree: &Tree, tools: Tools) -> Started {
     let (fake, mut provider): (_, FakeProviderHandle) = fake_plugin();
     let mut registry = Registry::new()
         .with("fake", fake)
         .with("section", prompt_plugin("section", "SECTION"));
-    let mut plugins = vec!["section"];
-    match tools {
-        Tools::Read => {
-            registry = registry.with("tools", read_plugin("tools"));
-            plugins.push("tools");
-        }
-        Tools::Bash => {
-            registry = registry.with("tools", bash_plugin("tools"));
-            plugins.push("tools");
-        }
-        Tools::Neither => {}
+    let mut ids = vec!["section"];
+    let tool_plugins = match tools {
+        Tools::Read => vec![("reader", read_plugin("reader"))],
+        Tools::Bash => vec![("shell", bash_plugin("shell"))],
+        Tools::Both => vec![
+            ("shell", bash_plugin("shell")),
+            ("reader", read_plugin("reader")),
+        ],
+        Tools::Neither => vec![],
+    };
+    for (id, plugin) in tool_plugins {
+        registry = registry.with(id, plugin);
+        ids.push(id);
     }
     let core = Core::start(
-        config(&plugins),
+        config(tree, &ids),
         registry,
         tree.environment(),
         Session::ephemeral(),
@@ -119,13 +122,13 @@ async fn start(tree: &Tree, tools: Tools) -> Started {
     Started { system, warnings }
 }
 
-fn config(plugin_ids: &[&str]) -> Config {
+/// A config selecting the fake model and loading `fake` and then `plugin_ids`.
+fn config(tree: &Tree, plugin_ids: &[&str]) -> Config {
     let mut source = String::from("model = \"fake/fake-1\"\n[[plugin]]\nid = \"fake\"\n");
     for id in plugin_ids {
         writeln!(source, "[[plugin]]\nid = \"{id}\"").unwrap();
     }
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("config.toml");
+    let path = tree.dir.path().join("config.toml");
     fs::write(&path, source).unwrap();
     Config::load(&path).unwrap()
 }
@@ -249,7 +252,11 @@ async fn skill_roots_rank_project_velox_then_agents_then_global_then_home_agents
             "only-home"
         ]
     );
-    assert!(started.system.contains("from velox"));
+    assert!(
+        started
+            .system
+            .contains("<description>from velox</description>")
+    );
     assert_eq!(
         started.warnings,
         [
@@ -359,7 +366,7 @@ async fn a_skill_reserved_for_the_user_stays_out_of_the_prompt() {
         "---\nname: manual\ndescription: x\ndisable-model-invocation: true\n---\n",
     );
 
-    let started = start(&tree, Tools::Neither).await;
+    let started = start(&tree, Tools::Read).await;
 
     assert!(!started.system.contains("<available_skills>"));
     assert_eq!(started.warnings, Vec::<String>::new());
@@ -530,6 +537,35 @@ async fn bash_alone_can_load_skills_and_the_hint_says_so() {
             .system
             .contains("Use bash to load a skill's file when the task matches its description.")
     );
+    assert_eq!(started.warnings, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn read_is_preferred_over_bash_whatever_the_config_order() {
+    let tree = Tree::new();
+    tree.skill("project/.agents/skills/a/SKILL.md", "a", "x");
+
+    let started = start(&tree, Tools::Both).await;
+
+    assert!(
+        started
+            .system
+            .contains("Use the read tool to load a skill's file")
+    );
+    assert!(!started.system.contains("Use bash"));
+}
+
+#[tokio::test]
+async fn frontmatter_fields_of_the_wrong_type_count_as_absent() {
+    let tree = Tree::new();
+    tree.write(
+        "project/.agents/skills/typed/SKILL.md",
+        "---\nname: 2024\ndescription: x\ndisable-model-invocation: \"true\"\n---\n",
+    );
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert_eq!(skill_names(&started.system), ["typed"]);
     assert_eq!(started.warnings, Vec::<String>::new());
 }
 
