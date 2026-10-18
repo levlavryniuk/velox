@@ -1,0 +1,578 @@
+//! Skills and context files: found around the working directory and the home directory, listed
+//! in the system prompt after the plugin sections, with a warning when nothing can read them.
+
+#![cfg(test)]
+
+use std::fmt::Write;
+use std::fs;
+use std::path::PathBuf;
+
+use tempfile::TempDir;
+use velox_core::{Config, Core, Environment, Registry, Session};
+use velox_test_fakes::{
+    FakeProviderHandle, bash_plugin, collect, environment, fake_plugin, prompt_plugin, read_plugin,
+};
+
+/// A home directory and a project (a git repo) in a tempdir, with the working directory two
+/// levels below the project root.
+struct Tree {
+    dir: TempDir,
+}
+
+impl Tree {
+    fn new() -> Self {
+        let tree = Self {
+            dir: TempDir::new().unwrap(),
+        };
+        tree.write("project/.git/HEAD", "");
+        fs::create_dir_all(tree.cwd()).unwrap();
+        tree
+    }
+
+    fn home(&self) -> PathBuf {
+        self.dir.path().join("home")
+    }
+
+    fn project(&self) -> PathBuf {
+        self.dir.path().join("project")
+    }
+
+    fn cwd(&self) -> PathBuf {
+        self.project().join("crates/app")
+    }
+
+    /// Creates `relative` under the tempdir, with `content`.
+    fn write(&self, relative: &str, content: &str) {
+        let path = self.dir.path().join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    /// Writes a skill with the given frontmatter name and description to `relative`.
+    fn skill(&self, relative: &str, name: &str, description: &str) {
+        self.write(
+            relative,
+            &format!("---\nname: {name}\ndescription: {description}\n---\n\n# {name}\n"),
+        );
+    }
+
+    fn path(&self, relative: &str) -> String {
+        self.dir.path().join(relative).display().to_string()
+    }
+
+    fn environment(&self) -> Environment {
+        Environment {
+            cwd: self.cwd(),
+            home: Some(self.home()),
+            ..environment()
+        }
+    }
+}
+
+/// Which file-reading tools the plugins offer.
+#[derive(Clone, Copy)]
+enum Tools {
+    Read,
+    Bash,
+    Both,
+    Neither,
+}
+
+/// What the model was told, and what the user was warned of.
+struct Started {
+    system: String,
+    warnings: Vec<String>,
+}
+
+/// Starts a Core on `tree` with a plugin section `SECTION` and the given file-reading tools, and
+/// returns the system prompt of its first run.
+async fn start(tree: &Tree, tools: Tools) -> Started {
+    let (fake, mut provider): (_, FakeProviderHandle) = fake_plugin();
+    let mut registry = Registry::new()
+        .with("fake", fake)
+        .with("section", prompt_plugin("section", "SECTION"));
+    let mut ids = vec!["section"];
+    let tool_plugins = match tools {
+        Tools::Read => vec![("reader", read_plugin("reader"))],
+        Tools::Bash => vec![("shell", bash_plugin("shell"))],
+        Tools::Both => vec![
+            ("shell", bash_plugin("shell")),
+            ("reader", read_plugin("reader")),
+        ],
+        Tools::Neither => vec![],
+    };
+    for (id, plugin) in tool_plugins {
+        registry = registry.with(id, plugin);
+        ids.push(id);
+    }
+    let core = Core::start(
+        config(tree, &ids),
+        registry,
+        tree.environment(),
+        Session::ephemeral(),
+    )
+    .await
+    .unwrap();
+    let warnings = core.warnings().to_vec();
+    let events = core.submit("hi").unwrap();
+    let pending = provider.next_request().await.unwrap();
+    let system = pending.request().system.clone();
+    pending.finish();
+    collect(events).await;
+    Started { system, warnings }
+}
+
+/// A config selecting the fake model and loading `fake` and then `plugin_ids`.
+fn config(tree: &Tree, plugin_ids: &[&str]) -> Config {
+    let mut source = String::from("model = \"fake/fake-1\"\n[[plugin]]\nid = \"fake\"\n");
+    for id in plugin_ids {
+        writeln!(source, "[[plugin]]\nid = \"{id}\"").unwrap();
+    }
+    let path = tree.dir.path().join("config.toml");
+    fs::write(&path, source).unwrap();
+    Config::load(&path).unwrap()
+}
+
+/// The names in the `<available_skills>` block, in order.
+fn skill_names(system: &str) -> Vec<&str> {
+    system
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("<name>")?.strip_suffix("</name>"))
+        .collect()
+}
+
+/// The paths of the `<project_instructions>` blocks, in order.
+fn context_paths(system: &str) -> Vec<&str> {
+    system
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("<project_instructions path=\"")?
+                .strip_suffix("\">")
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn nothing_to_find_leaves_the_prompt_as_it_was() {
+    let tree = Tree::new();
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert!(
+        started.system.ends_with("\n\nSECTION"),
+        "{}",
+        started.system
+    );
+    assert_eq!(started.warnings, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn skills_and_context_files_follow_the_plugin_sections_in_that_order() {
+    let tree = Tree::new();
+    tree.skill(
+        "project/.agents/skills/review/SKILL.md",
+        "review",
+        "Reviews code.",
+    );
+    tree.write("project/AGENTS.md", "Be kind.");
+
+    let started = start(&tree, Tools::Read).await;
+
+    let expected = format!(
+        "\n\nSECTION\n\n\
+         The following skills provide specialized instructions for specific tasks.\n\
+         Use the read tool to load a skill's file when the task matches its description.\n\
+         When a skill file references a relative path, resolve it against the skill directory \
+         (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.\n\
+         \n\
+         <available_skills>\n  \
+         <skill>\n    \
+         <name>review</name>\n    \
+         <description>Reviews code.</description>\n    \
+         <location>{}</location>\n  \
+         </skill>\n\
+         </available_skills>\n\n\
+         Project-specific instructions and guidelines:\n\n\
+         <project_instructions path=\"{}\">\nBe kind.\n</project_instructions>",
+        tree.path("project/.agents/skills/review/SKILL.md"),
+        tree.path("project/AGENTS.md"),
+    );
+    let (_, after_base) = started
+        .system
+        .split_once("Current date: 2026-10-17")
+        .unwrap();
+    assert_eq!(after_base, expected);
+}
+
+#[tokio::test]
+async fn skill_roots_rank_project_velox_then_agents_then_global_then_home_agents() {
+    let tree = Tree::new();
+    tree.skill(
+        "project/crates/app/.velox/skills/dup/SKILL.md",
+        "dup",
+        "from velox",
+    );
+    tree.skill("project/.agents/skills/dup/SKILL.md", "dup", "from agents");
+    tree.skill(
+        "home/.config/velox/skills/dup/SKILL.md",
+        "dup",
+        "from global",
+    );
+    tree.skill(
+        "home/.agents/skills/dup/SKILL.md",
+        "dup",
+        "from home agents",
+    );
+    tree.skill("home/.agents/skills/only-home/SKILL.md", "only-home", "x");
+    tree.skill(
+        "home/.config/velox/skills/only-global/SKILL.md",
+        "only-global",
+        "x",
+    );
+    tree.skill(
+        "project/crates/.agents/skills/only-crates/SKILL.md",
+        "only-crates",
+        "x",
+    );
+    tree.skill(
+        "project/.agents/skills/only-root/SKILL.md",
+        "only-root",
+        "x",
+    );
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert_eq!(
+        skill_names(&started.system),
+        [
+            "dup",
+            "only-crates",
+            "only-root",
+            "only-global",
+            "only-home"
+        ]
+    );
+    assert!(
+        started
+            .system
+            .contains("<description>from velox</description>")
+    );
+    assert_eq!(
+        started.warnings,
+        [
+            format!(
+                "skill `dup` at {} ignored: {} already provides it",
+                tree.path("project/.agents/skills/dup/SKILL.md"),
+                tree.path("project/crates/app/.velox/skills/dup/SKILL.md"),
+            ),
+            format!(
+                "skill `dup` at {} ignored: {} already provides it",
+                tree.path("home/.config/velox/skills/dup/SKILL.md"),
+                tree.path("project/crates/app/.velox/skills/dup/SKILL.md"),
+            ),
+            format!(
+                "skill `dup` at {} ignored: {} already provides it",
+                tree.path("home/.agents/skills/dup/SKILL.md"),
+                tree.path("project/crates/app/.velox/skills/dup/SKILL.md"),
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_agents_walk_stops_at_the_git_root() {
+    let tree = Tree::new();
+    tree.skill("project/.agents/skills/inside/SKILL.md", "inside", "x");
+    tree.skill(".agents/skills/outside/SKILL.md", "outside", "x");
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert_eq!(skill_names(&started.system), ["inside"]);
+}
+
+#[tokio::test]
+async fn a_skill_directory_is_not_searched_further_but_other_directories_are() {
+    let tree = Tree::new();
+    let skills = "project/.agents/skills";
+    tree.skill(&format!("{skills}/outer/SKILL.md"), "outer", "x");
+    tree.skill(&format!("{skills}/outer/inner/SKILL.md"), "inner", "x");
+    tree.skill(&format!("{skills}/group/nested/SKILL.md"), "nested", "x");
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert_eq!(skill_names(&started.system), ["nested", "outer"]);
+}
+
+#[tokio::test]
+async fn loose_markdown_files_count_only_directly_in_a_root_and_only_with_a_description() {
+    let tree = Tree::new();
+    let skills = "project/.agents/skills";
+    tree.write(
+        &format!("{skills}/quick.md"),
+        "---\ndescription: A loose one.\n---\n",
+    );
+    tree.write(&format!("{skills}/notes.md"), "just notes\n");
+    tree.write(
+        &format!("{skills}/group/deep.md"),
+        "---\ndescription: Too deep.\n---\n",
+    );
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert_eq!(skill_names(&started.system), ["quick"]);
+    assert_eq!(started.warnings, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn hidden_entries_and_ignored_paths_are_skipped() {
+    let tree = Tree::new();
+    let skills = "project/.agents/skills";
+    tree.skill(&format!("{skills}/kept/SKILL.md"), "kept", "x");
+    tree.skill(&format!("{skills}/.hidden/SKILL.md"), "hidden", "x");
+    tree.skill(&format!("{skills}/drafts/wip/SKILL.md"), "wip", "x");
+    tree.skill(&format!("{skills}/scratch/SKILL.md"), "scratch", "x");
+    tree.write(&format!("{skills}/.gitignore"), "drafts/\n");
+    tree.write(&format!("{skills}/.fdignore"), "scratch\n");
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert_eq!(skill_names(&started.system), ["kept"]);
+}
+
+#[tokio::test]
+async fn a_symlinked_skill_is_followed_and_listed_once() {
+    let tree = Tree::new();
+    tree.skill("elsewhere/linked/SKILL.md", "linked", "x");
+    fs::create_dir_all(tree.project().join(".agents/skills")).unwrap();
+    for root in [
+        tree.project().join(".agents/skills/a"),
+        tree.project().join(".agents/skills/b"),
+    ] {
+        std::os::unix::fs::symlink(tree.dir.path().join("elsewhere/linked"), root).unwrap();
+    }
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert_eq!(skill_names(&started.system), ["linked"]);
+    assert_eq!(started.warnings, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_skill_reserved_for_the_user_stays_out_of_the_prompt() {
+    let tree = Tree::new();
+    tree.write(
+        "project/.agents/skills/manual/SKILL.md",
+        "---\nname: manual\ndescription: x\ndisable-model-invocation: true\n---\n",
+    );
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert!(!started.system.contains("<available_skills>"));
+    assert_eq!(started.warnings, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn the_directory_names_a_skill_without_a_name() {
+    let tree = Tree::new();
+    tree.write(
+        "project/.agents/skills/from-dir/SKILL.md",
+        "---\ndescription: x\n---\n",
+    );
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert_eq!(skill_names(&started.system), ["from-dir"]);
+}
+
+#[tokio::test]
+async fn a_skill_with_a_bad_name_still_loads_with_a_warning() {
+    let tree = Tree::new();
+    tree.skill("project/.agents/skills/odd/SKILL.md", "Odd--Name-", "x");
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert_eq!(skill_names(&started.system), ["Odd--Name-"]);
+    let path = tree.path("project/.agents/skills/odd/SKILL.md");
+    assert_eq!(
+        started.warnings,
+        [
+            format!("skill {path}: name must be lowercase a-z, 0-9 and hyphens only"),
+            format!("skill {path}: name must not start or end with a hyphen"),
+            format!("skill {path}: name must not contain consecutive hyphens"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_skill_without_a_description_is_skipped_with_a_warning() {
+    let tree = Tree::new();
+    tree.write(
+        "project/.agents/skills/empty/SKILL.md",
+        "---\nname: empty\n---\n",
+    );
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert!(!started.system.contains("<available_skills>"));
+    assert_eq!(
+        started.warnings,
+        [format!(
+            "skill {}: description is required, skill skipped",
+            tree.path("project/.agents/skills/empty/SKILL.md")
+        )]
+    );
+}
+
+#[tokio::test]
+async fn broken_frontmatter_skips_the_skill_with_a_warning() {
+    let tree = Tree::new();
+    tree.write(
+        "project/.agents/skills/broken/SKILL.md",
+        "---\ndescription: [unclosed\n---\n",
+    );
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert_eq!(started.warnings.len(), 1, "{:?}", started.warnings);
+    assert!(
+        started.warnings[0].contains("invalid frontmatter"),
+        "{:?}",
+        started.warnings
+    );
+}
+
+#[tokio::test]
+async fn skill_text_is_escaped_for_the_xml_block() {
+    let tree = Tree::new();
+    tree.skill(
+        "project/.agents/skills/tags/SKILL.md",
+        "tags",
+        "Use \"x\" when <b> & it's",
+    );
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert!(
+        started.system.contains(
+            "<description>Use &quot;x&quot; when &lt;b&gt; &amp; it&apos;s</description>"
+        ),
+        "{}",
+        started.system
+    );
+}
+
+#[tokio::test]
+async fn context_files_run_from_global_through_the_root_down_to_the_working_directory() {
+    let tree = Tree::new();
+    tree.write("home/.config/velox/AGENTS.md", "global");
+    tree.write("project/AGENTS.md", "root");
+    tree.write("project/crates/AGENTS.md", "middle");
+    tree.write("project/crates/app/AGENTS.md", "here");
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert_eq!(
+        context_paths(&started.system),
+        [
+            tree.path("home/.config/velox/AGENTS.md"),
+            tree.path("project/AGENTS.md"),
+            tree.path("project/crates/AGENTS.md"),
+            tree.path("project/crates/app/AGENTS.md"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn one_context_file_per_directory_override_then_agents_then_claude() {
+    let tree = Tree::new();
+    tree.write("project/crates/app/AGENTS.override.md", "override");
+    tree.write("project/crates/app/AGENTS.md", "agents");
+    tree.write("project/crates/CLAUDE.md", "claude");
+    tree.write("project/AGENTS.md", "\u{feff}agents root");
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert_eq!(
+        context_paths(&started.system),
+        [
+            tree.path("project/AGENTS.md"),
+            tree.path("project/crates/CLAUDE.md"),
+            tree.path("project/crates/app/AGENTS.override.md"),
+        ]
+    );
+    assert!(started.system.contains("\nagents root\n"));
+    assert!(!started.system.contains("\nagents\n"));
+}
+
+#[tokio::test]
+async fn without_a_read_tool_skills_are_left_out_and_the_user_is_warned() {
+    let tree = Tree::new();
+    tree.skill("project/.agents/skills/a/SKILL.md", "a", "x");
+    tree.skill("project/.agents/skills/b/SKILL.md", "b", "x");
+    tree.write("project/AGENTS.md", "still here");
+
+    let started = start(&tree, Tools::Neither).await;
+
+    assert!(!started.system.contains("<available_skills>"));
+    assert!(started.system.contains("still here"));
+    assert_eq!(
+        started.warnings,
+        [
+            "2 skill(s) found but no plugin supplies a `read` or `bash` tool to load them with, \
+             so they are left out of the system prompt"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn bash_alone_can_load_skills_and_the_hint_says_so() {
+    let tree = Tree::new();
+    tree.skill("project/.agents/skills/a/SKILL.md", "a", "x");
+
+    let started = start(&tree, Tools::Bash).await;
+
+    assert!(
+        started
+            .system
+            .contains("Use bash to load a skill's file when the task matches its description.")
+    );
+    assert_eq!(started.warnings, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn read_is_preferred_over_bash_whatever_the_config_order() {
+    let tree = Tree::new();
+    tree.skill("project/.agents/skills/a/SKILL.md", "a", "x");
+
+    let started = start(&tree, Tools::Both).await;
+
+    assert!(
+        started
+            .system
+            .contains("Use the read tool to load a skill's file")
+    );
+    assert!(!started.system.contains("Use bash"));
+}
+
+#[tokio::test]
+async fn frontmatter_fields_of_the_wrong_type_count_as_absent() {
+    let tree = Tree::new();
+    tree.write(
+        "project/.agents/skills/typed/SKILL.md",
+        "---\nname: 2024\ndescription: x\ndisable-model-invocation: \"true\"\n---\n",
+    );
+
+    let started = start(&tree, Tools::Read).await;
+
+    assert_eq!(skill_names(&started.system), ["typed"]);
+    assert_eq!(started.warnings, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn no_skills_and_no_read_tool_is_not_worth_a_warning() {
+    let tree = Tree::new();
+
+    let started = start(&tree, Tools::Neither).await;
+
+    assert_eq!(started.warnings, Vec::<String>::new());
+}

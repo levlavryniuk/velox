@@ -13,6 +13,7 @@ use velox_protocol::{
 use crate::config::{Config, ModelRef, PluginEntry};
 use crate::error::{StartError, SubmitError};
 use crate::event::Events;
+use crate::instructions::Instructions;
 use crate::prompt::{Environment, PromptHook, PromptPipeline};
 use crate::run;
 use crate::session::Session;
@@ -250,6 +251,9 @@ impl Core {
             contributions.load(entry, plugin).await?;
         }
         let active = contributions.select(selected)?;
+        let (instructions, instruction_warnings) =
+            Instructions::discover(&environment, &contributions.tools);
+        contributions.warnings.extend(instruction_warnings);
         contributions
             .warnings
             .extend(session.warnings().iter().cloned());
@@ -258,7 +262,7 @@ impl Core {
             inner: Arc::new(Inner {
                 active,
                 tools: contributions.tools,
-                prompt: PromptPipeline::new(environment, contributions.prompt_hooks),
+                prompt: PromptPipeline::new(environment, contributions.prompt_hooks, instructions),
                 session: Mutex::new(session),
                 busy: AtomicBool::new(false),
             }),

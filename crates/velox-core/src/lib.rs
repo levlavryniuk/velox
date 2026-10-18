@@ -9,6 +9,7 @@ mod config;
 mod core;
 mod error;
 mod event;
+mod instructions;
 mod prompt;
 mod run;
 mod session;
