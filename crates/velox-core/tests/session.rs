@@ -183,7 +183,7 @@ proptest! {
 
         prop_assert_eq!(reloaded.messages(), written.as_slice());
         prop_assert_eq!(reloaded.model(), last_model.as_ref());
-        prop_assert!(reloaded.warnings().is_empty());
+        prop_assert_eq!(reloaded.warnings(), Vec::<String>::new());
     }
 
     #[test]
@@ -230,7 +230,7 @@ fn a_complete_last_line_without_its_newline_is_kept() {
 
     let mut reloaded = store(&dir).open_latest(&cwd()).unwrap().unwrap();
     assert_eq!(reloaded.messages().len(), 2);
-    assert!(reloaded.warnings().is_empty());
+    assert_eq!(reloaded.warnings(), Vec::<String>::new());
     reloaded.append_message(Message::user("three")).unwrap();
     drop(reloaded);
 
@@ -398,7 +398,8 @@ fn listing_describes_the_sessions_of_one_working_directory_newest_first() {
 #[test]
 fn listing_skips_files_that_are_not_sessions_and_an_empty_store_lists_nothing() {
     let dir = TempDir::new().unwrap();
-    assert!(store(&dir).list_sessions(&cwd()).unwrap().is_empty());
+    let listed = store(&dir).list_sessions(&cwd()).unwrap();
+    assert_eq!(listed, Vec::new());
 
     session_with(&store(&dir), &cwd(), &["real"]);
     let cwd_dir = std::fs::read_dir(dir.path())

@@ -140,13 +140,20 @@ fn sessions_live_under_the_data_dir_which_the_env_var_beats_the_config_beats_the
         sessions(&configured, host(None, None, Some("/home/u"))),
         Some(PathBuf::from("/configured/sessions"))
     );
+    let (xdg, relative_xdg) = if cfg!(target_os = "macos") {
+        // macOS ignores XDG_DATA_HOME.
+        let default = "/home/u/Library/Application Support/velox/sessions";
+        (default, default)
+    } else {
+        ("/xdg/velox/sessions", "/home/u/.local/share/velox/sessions")
+    };
     assert_eq!(
         sessions(&bare, host(None, Some("/xdg"), Some("/home/u"))),
-        Some(PathBuf::from("/xdg/velox/sessions"))
+        Some(PathBuf::from(xdg))
     );
     assert_eq!(
         sessions(&bare, host(None, Some("relative"), Some("/home/u"))),
-        Some(PathBuf::from("/home/u/.local/share/velox/sessions"))
+        Some(PathBuf::from(relative_xdg))
     );
     assert_eq!(sessions(&bare, host(None, None, None)), None);
 }
