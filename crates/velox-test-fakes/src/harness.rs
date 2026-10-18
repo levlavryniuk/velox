@@ -26,7 +26,7 @@ id = "tools"
 "#;
 
 /// A Core wired to the fake provider and the [`tools_plugin`], with its config, session files
-/// and credentials in a tempdir. Failed requests are retried up to 3 times, waiting 1s, then 2s.
+/// and credentials in a tempdir. A request is tried up to 3 times, waiting 1s, then 2s between tries.
 pub struct Harness {
     /// Holds the config, the session files and the credential store.
     dir: TempDir,

@@ -10,7 +10,8 @@ use velox_core::{
 };
 use velox_protocol::{Credential, ProviderError, ProviderErrorKind};
 use velox_test_fakes::{
-    Harness, RENEWED_API_KEY, collect, environment, keyed_fake_plugin, no_credentials,
+    Harness, RENEWED_API_KEY, UNRENEWABLE_API_KEY, collect, environment, keyed_fake_plugin,
+    no_credentials,
 };
 
 fn key(key: &str) -> Credential {
@@ -193,5 +194,30 @@ async fn a_credential_rejected_after_renewal_ends_the_run() {
         Some(&Event::RunEnd(RunOutcome::Failed(RunError::Provider(
             rejected()
         ))))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_credential_that_cannot_be_renewed_ends_the_run_saying_both_things() {
+    let mut harness = Harness::keyed(key(UNRENEWABLE_API_KEY)).await;
+
+    let events = harness.submit("hi").unwrap();
+    harness
+        .provider
+        .next_request()
+        .await
+        .unwrap()
+        .fail(rejected());
+    let events = collect(events).await;
+
+    assert_eq!(harness.provider.recorded().await.len(), 1);
+    let Some(Event::RunEnd(RunOutcome::Failed(RunError::Credential(message)))) = events.last()
+    else {
+        panic!("expected a credential failure, got {events:?}");
+    };
+    assert!(message.contains("bad key"), "{message}");
+    assert!(
+        message.contains("could not renew the credential for fake"),
+        "{message}"
     );
 }

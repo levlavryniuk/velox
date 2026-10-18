@@ -20,6 +20,9 @@ pub(crate) const ID: &str = "fake";
 /// The API key a keyed fake provider's `refresh` hands back.
 pub const RENEWED_API_KEY: &str = "renewed";
 
+/// The API key of a credential a keyed fake provider's `refresh` refuses to renew.
+pub const UNRENEWABLE_API_KEY: &str = "unrenewable";
+
 /// The one model every fake provider offers.
 pub(crate) fn fake_model() -> Model {
     Model {
@@ -81,7 +84,7 @@ fn fake_provider_with(auth: Vec<AuthMethod>) -> (FakeProvider, FakeProviderHandl
 }
 
 /// Like [`fake_plugin`], but the provider needs an API key. Its `refresh` answers
-/// [`RENEWED_API_KEY`].
+/// [`RENEWED_API_KEY`], except for [`UNRENEWABLE_API_KEY`], which it refuses.
 #[must_use]
 pub fn keyed_fake_plugin() -> (Arc<dyn Plugin>, FakeProviderHandle) {
     let (provider, handle) = fake_provider_with(vec![AuthMethod::ApiKey]);
@@ -192,9 +195,16 @@ impl Provider for FakeProvider {
 
     fn refresh(
         &self,
-        _credential: Credential,
+        credential: Credential,
     ) -> impl Future<Output = Result<Credential, ProviderError>> + Send {
-        std::future::ready(Ok(Credential::api_key(RENEWED_API_KEY)))
+        std::future::ready(if credential.as_api_key() == Some(UNRENEWABLE_API_KEY) {
+            Err(ProviderError::new(
+                ProviderErrorKind::Auth,
+                "the key cannot be renewed",
+            ))
+        } else {
+            Ok(Credential::api_key(RENEWED_API_KEY))
+        })
     }
 
     fn models(

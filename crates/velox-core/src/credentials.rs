@@ -105,20 +105,19 @@ impl CredentialStore {
             }
             Err(error) => return Err(CredentialError::io(&self.path)(error)),
         };
-        serde_json::from_slice(&bytes).map_err(|error| CredentialError::Corrupt {
+        serde_json::from_slice(&bytes).map_err(|error| self.corrupt(&error))
+    }
+
+    fn corrupt(&self, error: &serde_json::Error) -> CredentialError {
+        CredentialError::Corrupt {
             path: self.path.clone(),
             message: error.to_string(),
-        })
+        }
     }
 
     fn write_all(&self, all: &BTreeMap<String, Credential>) -> Result<(), CredentialError> {
-        let json = serde_json::to_vec_pretty(all).map_err(|error| CredentialError::Corrupt {
-            path: self.path.clone(),
-            message: error.to_string(),
-        })?;
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(CredentialError::io(parent))?;
-        }
+        let json = serde_json::to_vec_pretty(all).map_err(|error| self.corrupt(&error))?;
+        ensure_parent_dir(&self.path)?;
         // Written beside the store and renamed over it, so a crash never leaves half a file.
         let scratch = self.path.with_extension("json.tmp");
         let write = || -> std::io::Result<()> {
@@ -141,13 +140,12 @@ impl CredentialStore {
     /// holds it. Dropping the returned file releases it.
     async fn lock_renewals(&self) -> Result<File, CredentialError> {
         let path = self.path.with_extension("lock");
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(CredentialError::io(parent))?;
-        }
+        ensure_parent_dir(&path)?;
         let file = OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(false)
+            .mode(FILE_MODE)
             .open(&path)
             .map_err(CredentialError::io(&path))?;
         loop {
@@ -157,6 +155,13 @@ impl CredentialStore {
                 Err(TryLockError::Error(error)) => return Err(CredentialError::io(&path)(error)),
             }
         }
+    }
+}
+
+fn ensure_parent_dir(path: &Path) -> Result<(), CredentialError> {
+    match path.parent() {
+        Some(parent) => std::fs::create_dir_all(parent).map_err(CredentialError::io(parent)),
+        None => Ok(()),
     }
 }
 

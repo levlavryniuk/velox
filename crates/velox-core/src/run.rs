@@ -12,6 +12,7 @@ use velox_protocol::{
 };
 
 use crate::core::{BusyGuard, Inner};
+use crate::credentials::CredentialError;
 use crate::error::RunError;
 use crate::event::{Event, RunOutcome, send};
 use crate::retry::{Next, Retries, wait};
@@ -151,11 +152,15 @@ async fn request_answer(
                 cancelled_while_waiting()
             }
             Next::RenewCredential => match renewed(inner, credential.as_ref()).await {
-                Some(fresh) => {
+                Ok(fresh) => {
                     credential = Some(fresh);
                     continue;
                 }
-                None => error,
+                Err(Some(renewal)) => {
+                    let failure = format!("{error}; {renewal}");
+                    break (assembler.fail(), RunError::Credential(failure));
+                }
+                Err(None) => error,
             },
             Next::GiveUp => error,
         };
@@ -181,14 +186,18 @@ async fn stream_once(
         .await
 }
 
-/// A fresh credential to replace the `rejected` one, or `None` when there is nothing to renew or
-/// the provider could not.
-async fn renewed(inner: &Inner, rejected: Option<&Credential>) -> Option<Credential> {
+/// A fresh credential to replace the `rejected` one. Fails with `None` when there was no
+/// credential to renew, and with the reason when renewing it failed.
+async fn renewed(
+    inner: &Inner,
+    rejected: Option<&Credential>,
+) -> Result<Credential, Option<CredentialError>> {
+    let rejected = rejected.ok_or(None)?;
     inner
         .credentials
-        .renew(&inner.active.provider, rejected?.clone())
+        .renew(&inner.active.provider, rejected.clone())
         .await
-        .ok()
+        .map_err(Some)
 }
 
 fn cancelled_while_waiting() -> ProviderError {

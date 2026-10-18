@@ -22,10 +22,13 @@ pub struct RetryPolicy {
     pub max_delay: Duration,
 }
 
+/// One try and three retries.
+const DEFAULT_ATTEMPTS: NonZeroU32 = NonZeroU32::MIN.saturating_add(3);
+
 impl Default for RetryPolicy {
     fn default() -> Self {
         Self {
-            attempts: NonZeroU32::MIN.saturating_add(3),
+            attempts: DEFAULT_ATTEMPTS,
             base_delay: Duration::from_secs(2),
             max_delay: Duration::from_secs(60),
         }

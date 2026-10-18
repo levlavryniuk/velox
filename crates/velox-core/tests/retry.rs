@@ -1,7 +1,7 @@
 //! The Core's retry policy and failure handling, through the Front-end seam, on a paused clock.
 //!
-//! The harness config retries a request up to 3 times, waiting 1s, then 2s, and never more than
-//! 10s.
+//! The harness config tries a request up to 3 times, waiting 1s, then 2s between tries, and never
+//! more than 10s.
 
 #![cfg(test)]
 

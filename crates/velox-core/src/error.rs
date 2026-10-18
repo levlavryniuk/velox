@@ -104,7 +104,7 @@ pub enum RunError {
         .0.message
     )]
     ContextOverflow(ProviderError),
-    /// The provider's credential could not be read or renewed.
+    /// The provider's credential is missing, could not be read, or could not be renewed.
     #[error("{0}")]
     Credential(String),
     /// The provider's stream ended without a `done` event.
