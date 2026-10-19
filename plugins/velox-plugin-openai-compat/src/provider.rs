@@ -9,12 +9,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use velox_sdk::{
     AssistantMessage, AuthMethod, Credential, EventSink, Message, Model, Provider, ProviderCx,
-    ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason, ToolCall,
+    ProviderError, ProviderErrorKind, ProviderEvent, Request, SseParser, StopReason, ToolCall,
     ToolDeclaration, Usage,
 };
 
 use crate::config::ProviderConfig;
-use crate::sse::SseParser;
 
 /// How much of an error body is kept in an error message.
 const ERROR_BODY_LIMIT: usize = 500;

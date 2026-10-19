@@ -1,18 +1,18 @@
-//! An incremental Server-Sent Events parser.
+//! An incremental Server-Sent Events parser for provider streams.
 //!
-//! Only the `data` field matters for Chat Completions; `event`, `id`, `retry` and comments are
-//! ignored.
+//! Only the `data` field is kept; `event`, `id`, `retry` and comments are ignored. Provider
+//! payloads name their own type, so the `event` line adds nothing.
 
 /// Feeds bytes in arbitrary chunks and yields the `data` payload of each completed event.
 #[derive(Debug, Default)]
-pub(crate) struct SseParser {
+pub struct SseParser {
     buffer: Vec<u8>,
     data: Vec<String>,
 }
 
 impl SseParser {
     /// Consumes a chunk and returns the payloads of every event it completed.
-    pub(crate) fn push(&mut self, chunk: &[u8]) -> Vec<String> {
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<String> {
         self.buffer.extend_from_slice(chunk);
         let mut events = Vec::new();
         while let Some(newline) = self.buffer.iter().position(|&byte| byte == b'\n') {
@@ -30,7 +30,7 @@ impl SseParser {
 
     /// Ends the stream; an event the server never terminated with a blank line is still
     /// delivered.
-    pub(crate) fn finish(&mut self) -> Vec<String> {
+    pub fn finish(&mut self) -> Vec<String> {
         let mut events = Vec::new();
         if !self.buffer.is_empty() {
             let rest = std::mem::take(&mut self.buffer);
