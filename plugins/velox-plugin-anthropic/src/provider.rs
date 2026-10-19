@@ -1,7 +1,6 @@
 //! The provider: requests to the API, and the model catalog they depend on.
 
-use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -10,10 +9,8 @@ use velox_sdk::{
     ProviderError, ProviderErrorKind, Request, SseParser,
 };
 
-use std::collections::BTreeMap;
-
 use crate::auth::Authenticate;
-use crate::catalog::{Entry, Page};
+use crate::catalog::{Catalog, Entry, Lookup, Page};
 use crate::config::{CacheRetention, Config};
 use crate::error::http_error;
 use crate::request::{self, Settings};
@@ -36,9 +33,7 @@ pub struct Anthropic<A> {
     cache: CacheRetention,
     prices: BTreeMap<String, ModelCost>,
     client: reqwest::Client,
-    /// What the models API listed, once it has been asked. A request needs it to know how the
-    /// model takes thinking and what its tokens cost, and the Core's request names only the id.
-    catalog: Mutex<Option<HashMap<String, Entry>>>,
+    catalog: Catalog,
 }
 
 impl<A: Authenticate> Anthropic<A> {
@@ -54,13 +49,13 @@ impl<A: Authenticate> Anthropic<A> {
             auth,
             cache: config.cache_retention(),
             prices: config.prices().clone(),
-            // Building only fails when the TLS backend cannot initialise; the default client
-            // then fails the same way on the first request, with a proper `ProviderError`.
             client: reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(30))
                 .build()
-                .unwrap_or_default(),
-            catalog: Mutex::new(None),
+                .map_err(|error| {
+                    PluginError::new(format!("cannot start the HTTP client: {error}"))
+                })?,
+            catalog: Catalog::default(),
         })
     }
 
@@ -104,34 +99,22 @@ impl<A: Authenticate> Anthropic<A> {
                 break;
             }
         }
-        *self.lock_catalog() = Some(
-            entries
-                .iter()
-                .map(|entry| (entry.model.id.clone(), entry.clone()))
-                .collect(),
-        );
+        self.catalog.remember(&entries);
         Ok(entries)
     }
 
     /// What the models API said about `model`; `None` when it did not list it. Asks the API
     /// the first time, in case the Core never listed the models.
     async fn entry(&self, model: &str, cx: &ProviderCx) -> Result<Option<Entry>, ProviderError> {
-        let known = self
-            .lock_catalog()
-            .as_ref()
-            .map(|catalog| catalog.get(model).cloned());
-        match known {
-            Some(entry) => Ok(entry),
-            None => Ok(self
+        match self.catalog.lookup(model) {
+            Lookup::Listed(entry) => Ok(Some(*entry)),
+            Lookup::Unlisted => Ok(None),
+            Lookup::NotFetched => Ok(self
                 .fetch_catalog(cx)
                 .await?
                 .into_iter()
                 .find(|entry| entry.model.id == model)),
         }
-    }
-
-    fn lock_catalog(&self) -> std::sync::MutexGuard<'_, Option<HashMap<String, Entry>>> {
-        self.catalog.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn request(

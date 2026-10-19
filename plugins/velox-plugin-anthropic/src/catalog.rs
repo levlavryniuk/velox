@@ -1,6 +1,7 @@
 //! The models API's list of models, mapped to velox's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::Deserialize;
 use velox_sdk::{Modality, Model, ModelCost, ThinkingLevel};
@@ -41,6 +42,48 @@ impl Page {
     }
 }
 
+/// What the models API listed, once it has been asked.
+///
+/// A request needs it to know how its model takes thinking and what its tokens cost, and the
+/// Core's request names only the id.
+#[derive(Debug, Default)]
+pub(crate) struct Catalog(Mutex<Option<HashMap<String, Entry>>>);
+
+/// What a [`Catalog`] knows about a model.
+pub(crate) enum Lookup {
+    /// The API has not been asked yet.
+    NotFetched,
+    /// The API has been asked, and does not list the model.
+    Unlisted,
+    /// The API lists the model.
+    Listed(Box<Entry>),
+}
+
+impl Catalog {
+    pub(crate) fn lookup(&self, model: &str) -> Lookup {
+        match self.lock().as_ref() {
+            None => Lookup::NotFetched,
+            Some(listed) => listed.get(model).map_or(Lookup::Unlisted, |entry| {
+                Lookup::Listed(Box::new(entry.clone()))
+            }),
+        }
+    }
+
+    /// Replaces what is known with `entries`.
+    pub(crate) fn remember(&self, entries: &[Entry]) {
+        *self.lock() = Some(
+            entries
+                .iter()
+                .map(|entry| (entry.model.id.clone(), entry.clone()))
+                .collect(),
+        );
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<HashMap<String, Entry>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// A model, and what the provider needs to know about it to build a request.
 #[derive(Debug, Clone)]
 pub(crate) struct Entry {
@@ -59,15 +102,15 @@ struct ModelInfo {
     capabilities: Option<Capabilities>,
 }
 
+/// Whether a model can still be called. Only a retired one cannot; a deprecated one is still
+/// served to those who have it.
 #[derive(Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Lifecycle {
-    #[default]
-    Active,
-    Deprecated,
     Retired,
+    #[default]
     #[serde(other)]
-    Unknown,
+    Callable,
 }
 
 /// The capabilities the provider reads; the API reports many more.

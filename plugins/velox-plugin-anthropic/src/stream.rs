@@ -145,7 +145,8 @@ enum Block {
     Ignored,
 }
 
-/// Turns the events of one response into provider events, ending with exactly one `Done`.
+/// Turns the events of one response into provider events. A response that completes ends with
+/// one `Done`; one that fails ends in an error instead.
 pub(crate) struct Decoder<'a> {
     /// The model, for the cost of the usage it reports.
     model: Option<&'a Model>,

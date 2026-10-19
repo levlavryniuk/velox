@@ -18,12 +18,7 @@ impl SseParser {
         while let Some(newline) = self.buffer.iter().position(|&byte| byte == b'\n') {
             let mut line: Vec<u8> = self.buffer.drain(..=newline).collect();
             line.pop();
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
-            if let Some(event) = self.line(&String::from_utf8_lossy(&line)) {
-                events.push(event);
-            }
+            events.extend(self.feed_line(line));
         }
         events
     }
@@ -34,9 +29,7 @@ impl SseParser {
         let mut events = Vec::new();
         if !self.buffer.is_empty() {
             let rest = std::mem::take(&mut self.buffer);
-            if let Some(event) = self.line(&String::from_utf8_lossy(&rest)) {
-                events.push(event);
-            }
+            events.extend(self.feed_line(rest));
         }
         if let Some(event) = self.dispatch() {
             events.push(event);
@@ -44,7 +37,15 @@ impl SseParser {
         events
     }
 
-    fn line(&mut self, line: &str) -> Option<String> {
+    /// Handles one line, whose `\n` is already gone; a `\r` before it goes too.
+    fn feed_line(&mut self, mut line: Vec<u8>) -> Option<String> {
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        self.handle_line(&String::from_utf8_lossy(&line))
+    }
+
+    fn handle_line(&mut self, line: &str) -> Option<String> {
         if line.is_empty() {
             return self.dispatch();
         }
@@ -109,6 +110,11 @@ mod tests {
     fn an_unterminated_final_event_is_still_delivered() {
         assert_eq!(parse(&["data: last"]), ["last"]);
         assert_eq!(parse(&["data: last\n"]), ["last"]);
+    }
+
+    #[test]
+    fn a_carriage_return_ends_the_unterminated_final_line_too() {
+        assert_eq!(parse(&["data: last\r"]), ["last"]);
     }
 
     #[test]

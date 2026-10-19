@@ -14,8 +14,8 @@ const MIN_ANSWER: u32 = 1024;
 pub(crate) enum ThinkingSupport {
     /// The model does not think.
     Unsupported,
-    /// The model decides whether and how much to think (`thinking.type: adaptive`) and takes an
-    /// effort level that steers it.
+    /// The model decides whether and how much to think (`thinking.type: adaptive`), steered by
+    /// the API's `effort` setting, which the thinking levels map onto.
     Adaptive {
         /// Whether `thinking.type: disabled` is accepted. A model that cannot be told not to
         /// think always does.

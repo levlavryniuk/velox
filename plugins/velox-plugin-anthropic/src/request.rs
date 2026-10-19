@@ -67,6 +67,7 @@ fn max_tokens(request: &Request, entry: Option<&Entry>) -> u32 {
 }
 
 /// A tool-call id the API accepts: `[a-zA-Z0-9_-]{1,64}`. Ids it produced itself pass through.
+/// Two ids that differ only after their 64th character come out the same.
 fn normalize_id(id: &str) -> String {
     let id: String = id
         .chars()

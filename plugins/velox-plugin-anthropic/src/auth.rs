@@ -11,8 +11,8 @@ pub trait Authenticate: Send + Sync + 'static {
     fn methods(&self) -> Vec<AuthMethod>;
 
     /// The headers, as name and value pairs, that authenticate a request made with
-    /// `credential`. They are added after `anthropic-version` and `content-type`, so a pair here
-    /// replaces either.
+    /// `credential`. They are sent in addition to the ones the provider sets itself
+    /// (`anthropic-version`, `content-type`, `accept`).
     ///
     /// # Errors
     ///
