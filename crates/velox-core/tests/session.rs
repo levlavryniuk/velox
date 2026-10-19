@@ -143,16 +143,25 @@ fn arb_call() -> impl Strategy<Value = ToolCall> {
 fn arb_turn() -> impl Strategy<Value = Vec<Message>> {
     let user = text().prop_map(|text| vec![Message::user(text)]);
     let plain = text().prop_map(|text| vec![answer(&text)]);
-    let tools = (text(), prop::collection::vec(arb_call(), 1..4)).prop_map(|(thought, calls)| {
-        let mut blocks = vec![AssistantBlock::Thinking { text: thought }];
-        blocks.extend(calls.iter().cloned().map(AssistantBlock::ToolCall));
-        let mut turn = vec![assistant(blocks, StopReason::ToolUse)];
-        turn.extend(calls.into_iter().map(|call| Message::ToolResult {
-            call_id: call.id,
-            result: ToolResult::error("boom"),
-        }));
-        turn
-    });
+    let tools = (
+        text(),
+        prop::option::of(text()),
+        prop::collection::vec(arb_call(), 1..4),
+    )
+        .prop_map(|(thought, signature, calls)| {
+            let mut blocks = vec![AssistantBlock::Thinking {
+                text: thought,
+                provider_data: signature
+                    .map(|signature| serde_json::json!({ "signature": signature })),
+            }];
+            blocks.extend(calls.iter().cloned().map(AssistantBlock::ToolCall));
+            let mut turn = vec![assistant(blocks, StopReason::ToolUse)];
+            turn.extend(calls.into_iter().map(|call| Message::ToolResult {
+                call_id: call.id,
+                result: ToolResult::error("boom"),
+            }));
+            turn
+        });
     prop_oneof![user, plain, tools]
 }
 

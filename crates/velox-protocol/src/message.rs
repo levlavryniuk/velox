@@ -80,8 +80,12 @@ pub enum AssistantBlock {
     },
     /// Reasoning the model exposed.
     Thinking {
-        /// The reasoning text.
+        /// The reasoning text; empty for a redacted block.
         text: String,
+        /// What the provider that produced the block needs back to accept it in a later request
+        /// (Anthropic's signature, a redacted payload). Opaque to everyone else.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider_data: Option<serde_json::Value>,
     },
     /// A call to one of the tools.
     ToolCall(ToolCall),

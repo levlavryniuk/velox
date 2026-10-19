@@ -144,6 +144,20 @@ impl PendingRequest {
         });
     }
 
+    /// Streams a thinking delta.
+    pub fn thinking(&self, text: &str) {
+        self.push(ProviderEvent::ThinkingDelta {
+            text: text.to_owned(),
+        });
+    }
+
+    /// Ends the thinking block being streamed, with the data its provider needs back.
+    pub fn thinking_end(&self, provider_data: serde_json::Value) {
+        self.push(ProviderEvent::ThinkingEnd {
+            provider_data: Some(provider_data),
+        });
+    }
+
     /// Streams a complete tool call.
     pub fn tool_call(&self, id: &str, name: &str, args: serde_json::Value) {
         self.push(ProviderEvent::ToolCall(ToolCall {

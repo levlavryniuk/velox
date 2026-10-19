@@ -133,6 +133,7 @@ velox_test_fakes::over_both_transports! {
             content: vec![
                 AssistantBlock::Thinking {
                     text: "pondering".to_owned(),
+                    provider_data: None,
                 },
                 AssistantBlock::Text {
                     text: "Hello!".to_owned(),

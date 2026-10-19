@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use serde_json::Value;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::UnboundedSender;
 use velox_plugin::{Cancel, EventSink, ProviderCx};
@@ -217,6 +218,8 @@ fn cancelled_while_waiting() -> ProviderError {
 struct MessageAssembler {
     origin: Origin,
     content: Vec<AssistantBlock>,
+    /// Whether the last block is a thinking block the provider has not closed yet.
+    thinking_open: bool,
     usage: Option<Usage>,
     stop_reason: Option<StopReason>,
 }
@@ -226,6 +229,7 @@ impl MessageAssembler {
         Self {
             origin,
             content: Vec::new(),
+            thinking_open: false,
             usage: None,
             stop_reason: None,
         }
@@ -234,28 +238,68 @@ impl MessageAssembler {
     fn handle(&mut self, event: ProviderEvent, events: &UnboundedSender<Event>) {
         match event {
             ProviderEvent::TextDelta { text } => {
-                self.push_block(AssistantBlock::Text { text: text.clone() });
+                self.push_text(&text);
                 send(events, Event::TextDelta { text });
             }
             ProviderEvent::ThinkingDelta { text } => {
-                self.push_block(AssistantBlock::Thinking { text: text.clone() });
+                self.push_thinking(&text);
                 send(events, Event::ThinkingDelta { text });
             }
-            ProviderEvent::ToolCall(call) => self.content.push(AssistantBlock::ToolCall(call)),
+            ProviderEvent::ThinkingEnd { provider_data } => self.end_thinking(provider_data),
+            ProviderEvent::ToolCall(call) => self.push_block(AssistantBlock::ToolCall(call)),
             ProviderEvent::Usage(usage) => self.usage = Some(usage),
             ProviderEvent::Done { stop_reason } => self.stop_reason = Some(stop_reason),
         }
     }
 
-    /// Appends `block`, merging it into the last block when they are the same kind.
+    /// Appends `block`; whatever thinking came before it is over.
     fn push_block(&mut self, block: AssistantBlock) {
-        match (self.content.last_mut(), block) {
-            (Some(AssistantBlock::Text { text: last }), AssistantBlock::Text { text })
-            | (Some(AssistantBlock::Thinking { text: last }), AssistantBlock::Thinking { text }) => {
-                last.push_str(&text);
-            }
-            (_, block) => self.content.push(block),
+        self.thinking_open = false;
+        self.content.push(block);
+    }
+
+    /// Appends to the last block when it is text, otherwise starts one.
+    fn push_text(&mut self, text: &str) {
+        match self.content.last_mut() {
+            Some(AssistantBlock::Text { text: last }) => last.push_str(text),
+            _ => self.push_block(AssistantBlock::Text {
+                text: text.to_owned(),
+            }),
         }
+    }
+
+    /// Appends to the open thinking block, otherwise starts one.
+    fn push_thinking(&mut self, text: &str) {
+        match self.content.last_mut() {
+            Some(AssistantBlock::Thinking { text: last, .. }) if self.thinking_open => {
+                last.push_str(text);
+            }
+            _ => {
+                self.push_block(AssistantBlock::Thinking {
+                    text: text.to_owned(),
+                    provider_data: None,
+                });
+                self.thinking_open = true;
+            }
+        }
+    }
+
+    /// Closes the open thinking block with `provider_data`. With none open, the data belongs to
+    /// a block that has no text, such as a redacted one; with no data either there is nothing to
+    /// keep.
+    fn end_thinking(&mut self, provider_data: Option<Value>) {
+        match self.content.last_mut() {
+            Some(AssistantBlock::Thinking {
+                provider_data: slot,
+                ..
+            }) if self.thinking_open => *slot = provider_data,
+            _ if provider_data.is_some() => self.push_block(AssistantBlock::Thinking {
+                text: String::new(),
+                provider_data,
+            }),
+            _ => {}
+        }
+        self.thinking_open = false;
     }
 
     /// Whether the model has started answering; a request is only retried before it has.

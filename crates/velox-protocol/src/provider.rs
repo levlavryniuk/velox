@@ -41,6 +41,14 @@ pub enum ProviderEvent {
         /// The text.
         text: String,
     },
+    /// The thinking block being streamed is complete. `provider_data` is attached to it; see
+    /// [`AssistantBlock::Thinking`](crate::AssistantBlock::Thinking). Without a preceding
+    /// `ThinkingDelta` it is a block of its own with no text, which is how a redacted block
+    /// arrives (and carrying no data either, it is ignored). The next `ThinkingDelta` starts a new block.
+    ThinkingEnd {
+        /// What the provider needs back with this block.
+        provider_data: Option<serde_json::Value>,
+    },
     /// A complete tool call. A provider assembles it from the model's streamed fragments and
     /// sends it only once its arguments are complete.
     ToolCall(ToolCall),

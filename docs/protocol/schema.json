@@ -24,8 +24,11 @@
         {
           "description": "Reasoning the model exposed.",
           "properties": {
+            "provider_data": {
+              "description": "What the provider that produced the block needs back to accept it in a later request\n(Anthropic's signature, a redacted payload). Opaque to everyone else."
+            },
             "text": {
-              "description": "The reasoning text.",
+              "description": "The reasoning text; empty for a redacted block.",
               "type": "string"
             },
             "type": {
@@ -633,6 +636,22 @@
           "required": [
             "type",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The thinking block being streamed is complete. `provider_data` is attached to it; see\n[`AssistantBlock::Thinking`](crate::AssistantBlock::Thinking). Without a preceding\n`ThinkingDelta` it is a block of its own with no text, which is how a redacted block\narrives (and carrying no data either, it is ignored). The next `ThinkingDelta` starts a new block.",
+          "properties": {
+            "provider_data": {
+              "description": "What the provider needs back with this block."
+            },
+            "type": {
+              "const": "thinking_end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
           ],
           "type": "object"
         },
