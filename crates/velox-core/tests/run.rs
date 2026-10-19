@@ -95,7 +95,8 @@ async fn deltas_merge_into_ordered_blocks_and_the_last_usage_wins() {
         answer.content,
         vec![
             AssistantBlock::Thinking {
-                text: "hmm".to_owned()
+                text: "hmm".to_owned(),
+                provider_data: None
             },
             AssistantBlock::Text {
                 text: "ab".to_owned()

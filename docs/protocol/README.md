@@ -32,8 +32,8 @@ All six are requests from the Core to the plugin. Type names refer to `$defs` in
 
 | | |
 |---|---|
-| params | `InitializeParams`: `{ "protocol": "1.0", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.0", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "hooks": ["system_prompt"], "config_schema": null }` |
+| params | `InitializeParams`: `{ "protocol": "1.1", "config": { ... } }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.1", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "hooks": ["system_prompt"], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start |
 
 Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; `[{ "type": "api_key" }]` makes the Core refuse to run the provider until it has a stored credential for it.

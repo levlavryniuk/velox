@@ -51,3 +51,49 @@ fn a_result_without_details_reads_them_as_null() {
 
     assert_eq!(result.details, serde_json::Value::Null);
 }
+
+#[test]
+fn thinking_provider_data_rides_on_blocks_and_on_the_event_that_ends_them() {
+    let data = json!({ "signature": "sig" });
+    let block = AssistantBlock::Thinking {
+        text: "hm".to_owned(),
+        provider_data: Some(data.clone()),
+    };
+    let event = ProviderEvent::ThinkingEnd {
+        provider_data: Some(data.clone()),
+    };
+
+    let block_wire = serde_json::to_value(&block).unwrap();
+    let event_wire = serde_json::to_value(&event).unwrap();
+
+    assert_eq!(
+        block_wire,
+        json!({ "type": "thinking", "text": "hm", "provider_data": data })
+    );
+    assert_eq!(
+        event_wire,
+        json!({ "type": "thinking_end", "provider_data": data })
+    );
+    assert_eq!(
+        serde_json::from_value::<AssistantBlock>(block_wire).unwrap(),
+        block
+    );
+    assert_eq!(
+        serde_json::from_value::<ProviderEvent>(event_wire).unwrap(),
+        event
+    );
+}
+
+#[test]
+fn a_thinking_block_stored_before_provider_data_existed_still_loads() {
+    let block: AssistantBlock =
+        serde_json::from_value(json!({ "type": "thinking", "text": "old" })).unwrap();
+
+    assert_eq!(
+        block,
+        AssistantBlock::Thinking {
+            text: "old".to_owned(),
+            provider_data: None
+        }
+    );
+}
