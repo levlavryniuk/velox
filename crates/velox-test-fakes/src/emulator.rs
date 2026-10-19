@@ -20,7 +20,12 @@ pub struct Emulator {
 struct State {
     parser: vt100::Parser,
     bytes_written: usize,
+    /// Whether erasing the whole screen first moves it into scrollback.
+    scrolls_on_clear: bool,
 }
+
+/// Erase the whole screen.
+const CLEAR_SCREEN: &[u8] = b"\x1b[2J";
 
 fn non_zero(n: u16) -> NonZeroU16 {
     NonZeroU16::MIN.max(NonZeroU16::new(n).unwrap_or(NonZeroU16::MIN))
@@ -30,11 +35,24 @@ impl Emulator {
     /// A blank terminal of `rows` by `cols`.
     #[must_use]
     pub fn new(rows: u16, cols: u16) -> Self {
+        Self::with(rows, cols, false)
+    }
+
+    /// A blank terminal of `rows` by `cols` that, like tmux with `scroll-on-clear` (its
+    /// default), moves the screen into scrollback before erasing all of it (`CSI 2J`). Only a
+    /// `CSI 2J` inside a single write is seen.
+    #[must_use]
+    pub fn scrolling_on_clear(rows: u16, cols: u16) -> Self {
+        Self::with(rows, cols, true)
+    }
+
+    fn with(rows: u16, cols: u16, scrolls_on_clear: bool) -> Self {
         let parser = vt100::Parser::new(non_zero(rows), non_zero(cols), SCROLLBACK_ROWS);
         Self {
             state: Rc::new(RefCell::new(State {
                 parser,
                 bytes_written: 0,
+                scrolls_on_clear,
             })),
         }
     }
@@ -133,13 +151,43 @@ impl Emulator {
 impl io::Write for Emulator {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let mut state = self.state.borrow_mut();
-        state.parser.process(bytes);
+        if state.scrolls_on_clear {
+            state.process_scrolling_on_clear(bytes);
+        } else {
+            state.parser.process(bytes);
+        }
         state.bytes_written += bytes.len();
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+impl State {
+    /// Processes `bytes`, scrolling the screen into scrollback before each `CSI 2J`.
+    fn process_scrolling_on_clear(&mut self, mut bytes: &[u8]) {
+        while let Some(at) = bytes
+            .windows(CLEAR_SCREEN.len())
+            .position(|window| window == CLEAR_SCREEN)
+        {
+            let (before, clear) = bytes.split_at(at);
+            self.parser.process(before);
+            self.scroll_screen_away();
+            self.parser.process(CLEAR_SCREEN);
+            bytes = clear.get(CLEAR_SCREEN.len()..).unwrap_or_default();
+        }
+        self.parser.process(bytes);
+    }
+
+    /// Moves every row of the screen into scrollback, leaving the cursor where it was.
+    fn scroll_screen_away(&mut self) {
+        let rows = self.parser.screen().size().0.get();
+        let mut scroll = format!("\x1b7\x1b[{rows};1H");
+        scroll.push_str(&"\n".repeat(usize::from(rows)));
+        scroll.push_str("\x1b8");
+        self.parser.process(scroll.as_bytes());
     }
 }
 

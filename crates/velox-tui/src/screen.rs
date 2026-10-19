@@ -44,8 +44,8 @@ struct Drawn {
     cursor_row: usize,
 }
 
-/// How many committed lines are kept for a re-render after a width change. Only the rows a
-/// screen can show are ever redrawn, so this is far more than enough.
+/// How many committed lines are kept to replay after a width change. Older lines are dropped
+/// from scrollback by the first width change after they fall out.
 const KEPT_LINES: usize = 10_000;
 
 /// Draws finished lines and the live area to `out`.
@@ -53,11 +53,11 @@ pub(crate) struct Screen<W> {
     out: W,
     size: Size,
     drawn: Drawn,
-    /// The width changed, so the screen is cleared and redrawn on the next
+    /// The width changed, so the screen and scrollback are wiped and redrawn on the next
     /// [`present`](Self::present).
     stale: bool,
-    /// Every line written into scrollback, kept so a width change can re-render the tail of
-    /// the conversation wrapped at the new width.
+    /// Every line written into scrollback, kept so a width change can replay the conversation
+    /// wrapped at the new width.
     committed: std::collections::VecDeque<Line>,
 }
 
@@ -76,9 +76,9 @@ impl<W: Write> Screen<W> {
         self.size
     }
 
-    /// Takes a new terminal size. A new width has the terminal re-wrap everything on screen and
-    /// move the cursor, so the next [`present`](Self::present) clears the screen and redraws
-    /// the committed tail at the new width; scrollback keeps everything that scrolled away.
+    /// Takes a new terminal size. A new width has the terminal re-wrap what it holds and move
+    /// the cursor, so the next [`present`](Self::present) wipes the screen and scrollback and
+    /// replays the conversation at the new width.
     pub(crate) fn resize(&mut self, size: Size) {
         self.stale |= size.width != self.size.width;
         self.size = size;
@@ -101,11 +101,7 @@ impl<W: Write> Screen<W> {
             // New commits go above the live area, erasing it as they pass, so the live area is
             // drawn from scratch; without them only the rows that changed are rewritten.
             let fresh = !commit.is_empty();
-            let committed: Vec<String> = commit
-                .iter()
-                .flat_map(|line| wrap(line, width))
-                .map(|row| row.to_ansi())
-                .collect();
+            let committed = wrap_rows(commit, width);
             let mut frame = Frame::over(&self.drawn);
             frame.begin();
             if fresh {
@@ -125,25 +121,19 @@ impl<W: Write> Screen<W> {
         Ok(())
     }
 
-    /// The screen after a width change: cleared, the newest committed rows that still fit
-    /// written above the live area, both wrapped at the new width.
+    /// The terminal after a width change: screen and scrollback wiped, then every committed
+    /// line and the live area drawn again, wrapped at the new width.
+    ///
+    /// Scrollback has to go too. Rows the terminal's re-wrap pushed off the screen are already
+    /// in it, and tmux (`scroll-on-clear`, on by default) moves the whole screen into it on a
+    /// clear, so anything redrawn on top would show twice.
     fn full_redraw(&self, rows: &[String], cursor: Option<Cursor>) -> Frame {
-        let height = usize::from(self.size.height).max(1);
-        let budget = height.saturating_sub(rows.len());
-        let mut tail: Vec<String> = Vec::new();
-        for line in self.committed.iter().rev() {
-            let wrapped = wrap(line, usize::from(self.size.width));
-            if tail.len() + wrapped.len() > budget {
-                break;
-            }
-            tail.extend(wrapped.iter().rev().map(super::style::Line::to_ansi));
-        }
-        tail.reverse();
+        let committed = wrap_rows(&self.committed, usize::from(self.size.width));
 
         let mut frame = Frame::fresh();
         frame.begin();
-        frame.clear_screen();
-        frame.commit(&tail);
+        frame.wipe();
+        frame.commit(&committed);
         frame.draw(&[], rows);
         frame.place(cursor);
         frame
@@ -188,6 +178,15 @@ impl<W: Write> Screen<W> {
         });
         (rows, cursor)
     }
+}
+
+/// `lines` as terminal rows, wrapped at `width`.
+fn wrap_rows<'a>(lines: impl IntoIterator<Item = &'a Line>, width: usize) -> Vec<String> {
+    lines
+        .into_iter()
+        .flat_map(|line| wrap(line, width))
+        .map(|row| row.to_ansi())
+        .collect()
 }
 
 /// `line` as terminal text of at most `width` columns, cut if it is wider.
@@ -243,9 +242,10 @@ impl Frame {
         self.buf.push_str("\x1b[?2026l");
     }
 
-    /// Erases the whole screen, leaving scrollback alone, with the cursor at the top left.
-    fn clear_screen(&mut self) {
-        self.buf.push_str("\x1b[H\x1b[2J");
+    /// Erases the screen and then scrollback, with the cursor at the top left. In that order:
+    /// a terminal that saves the screen into scrollback as it clears it has it wiped as well.
+    fn wipe(&mut self) {
+        self.buf.push_str("\x1b[H\x1b[2J\x1b[3J");
         self.row = 0;
         self.height = 1;
     }
@@ -454,57 +454,39 @@ mod tests {
     }
 
     #[test]
-    fn a_width_change_while_streaming_redraws_without_duplicates() {
+    fn width_changes_while_streaming_leave_each_line_in_scrollback_once() {
+        // tmux saves the screen into scrollback on every clear: each resize used to leave a
+        // copy of the conversation there.
         let size = Size {
-            width: 20,
-            height: 10,
+            width: 30,
+            height: 8,
         };
-        let (mut screen, terminal) = screen(size);
-        screen.present(&[], &live(&["editor", "footer"])).unwrap();
+        let terminal = Emulator::scrolling_on_clear(size.height, size.width);
+        terminal.feed("$ velox\r\n");
+        let mut screen = Screen::new(terminal.clone(), size);
+        let working = live(&["working", "editor", "footer"]);
+        screen.present(&[], &working).unwrap();
 
-        let long = "the quick brown fox jumps over the lazy dog";
-        screen
-            .present(&[Line::plain(long)], &live(&["tail", "editor", "footer"]))
-            .unwrap();
-        screen
-            .present(
-                &[Line::plain("second")],
-                &live(&["tail", "editor", "footer"]),
-            )
-            .unwrap();
+        let lines: Vec<String> = (1..=12)
+            .map(|n| format!("line {n} of the answer"))
+            .collect();
+        for (chunk, width) in lines.chunks(3).zip([18, 30, 12, 24]) {
+            let chunk: Vec<Line> = chunk.iter().map(|line| Line::plain(line)).collect();
+            screen.present(&chunk, &working).unwrap();
+            terminal.resize(size.height, width);
+            screen.resize(Size { width, ..size });
+            screen.present(&[], &working).unwrap();
+        }
 
-        terminal.resize(size.height, 12);
-        screen.resize(Size { width: 12, ..size });
-        screen
-            .present(&[], &live(&["tail", "editor", "footer"]))
-            .unwrap();
-
-        let shown = terminal.screen_text();
-        // The committed tail is on screen once, wrapped at the new width, with the live area
-        // below it and nothing drawn twice.
-        assert_eq!(
-            shown.lines().filter(|row| row.contains("second")).count(),
-            1,
-            "{shown}"
-        );
-        assert_eq!(
-            shown.lines().filter(|row| row.contains("tail")).count(),
-            1,
-            "{shown}"
-        );
-        assert!(shown.contains("the quick"), "{shown}");
-        assert!(shown.contains("brown fox"), "{shown}");
-        // What scrolled off is in scrollback exactly once.
-        assert_eq!(
-            terminal
-                .scrollback_text()
-                .lines()
-                .filter(|row| row.contains("second"))
-                .count(),
-            0,
-            "{}",
-            terminal.scrollback_text()
-        );
+        let transcript = terminal.transcript();
+        for line in ["line 1 ", "line 12 ", "working", "footer"] {
+            assert_eq!(
+                transcript.matches(line).count(),
+                1,
+                "{line:?} in\n{transcript}"
+            );
+        }
+        assert!(!transcript.contains("$ velox"), "{transcript}");
     }
 
     #[test]
@@ -525,45 +507,91 @@ mod tests {
     enum Step {
         Commit(Vec<String>),
         Live(Vec<String>),
+        Width(u16),
     }
 
-    /// A size tall enough that the steps below never scroll the screen: scrolling is what a
-    /// terminal does with history, and a scrolled screen is rightly not equal to a fresh one.
+    /// A size tall enough that steps without a width change never scroll the screen: scrolling
+    /// is what a terminal does with history, and a scrolled screen is rightly not equal to a
+    /// fresh one. A width change replays everything, so it is equal either way.
     const TALL: Size = Size {
         width: 20,
         height: 30,
     };
 
+    fn text() -> impl Strategy<Value = Vec<String>> {
+        prop::collection::vec("[a-z ]{0,12}", 0..3)
+    }
+
     fn step() -> impl Strategy<Value = Step> {
-        let text = prop::collection::vec("[a-z ]{0,12}", 0..3);
-        prop_oneof![
-            text.clone().prop_map(Step::Commit),
-            text.prop_map(Step::Live)
-        ]
+        prop_oneof![text().prop_map(Step::Commit), text().prop_map(Step::Live)]
+    }
+
+    fn step_or_resize() -> impl Strategy<Value = Step> {
+        prop_oneof![3 => step(), 1 => (8..40u16).prop_map(Step::Width)]
+    }
+
+    fn lines(texts: &[String]) -> Vec<Line> {
+        texts.iter().map(|text| Line::plain(text)).collect()
+    }
+
+    fn live_of(rows: &[String]) -> Live {
+        Live {
+            rows: lines(rows),
+            cursor: None,
+        }
+    }
+
+    /// Plays `steps` on a screen drawing to `terminal`, presenting after each one, and returns
+    /// every line committed, the last live area and the last size.
+    fn play(steps: Vec<Step>, size: Size, terminal: &Emulator) -> (Vec<String>, Vec<String>, Size) {
+        let mut screen = Screen::new(terminal.clone(), size);
+        let mut committed = Vec::new();
+        let mut last = Vec::new();
+        for step in steps {
+            let commit = match step {
+                Step::Commit(commit) => commit,
+                Step::Live(rows) => {
+                    last = rows;
+                    Vec::new()
+                }
+                Step::Width(width) => {
+                    terminal.resize(size.height, width);
+                    screen.resize(Size { width, ..size });
+                    Vec::new()
+                }
+            };
+            screen.present(&lines(&commit), &live_of(&last)).unwrap();
+            committed.extend(commit);
+        }
+        (committed, last, screen.size())
+    }
+
+    /// What a terminal of `size` shows after `committed` and then `live` are drawn at once.
+    fn drawn_at_once(committed: &[String], live: &[String], size: Size) -> String {
+        let (mut screen, terminal) = screen(size);
+        screen.present(&lines(committed), &live_of(live)).unwrap();
+        terminal.transcript()
     }
 
     proptest! {
         #[test]
         fn a_diffed_redraw_looks_like_a_full_redraw(steps in prop::collection::vec(step(), 1..8)) {
-            let (mut incremental, terminal) = screen(TALL);
-            let mut committed = Vec::new();
-            let mut last = Vec::new();
-            for step in steps {
-                let (commit, rows) = match step {
-                    Step::Commit(lines) => (lines, last.clone()),
-                    Step::Live(rows) => (Vec::new(), rows),
-                };
-                let to_lines = |texts: &[String]| texts.iter().map(|t| Line::plain(t)).collect::<Vec<_>>();
-                incremental.present(&to_lines(&commit), &Live { rows: to_lines(&rows), cursor: None }).unwrap();
-                committed.extend(commit);
-                last = rows;
-            }
+            let terminal = Emulator::new(TALL.height, TALL.width);
 
-            let (mut fresh, expected) = screen(TALL);
-            let to_lines = |texts: &[String]| texts.iter().map(|t| Line::plain(t)).collect::<Vec<_>>();
-            fresh.present(&to_lines(&committed), &Live { rows: to_lines(&last), cursor: None }).unwrap();
+            let (committed, last, size) = play(steps, TALL, &terminal);
 
-            prop_assert_eq!(terminal.transcript(), expected.transcript());
+            prop_assert_eq!(terminal.transcript(), drawn_at_once(&committed, &last, size));
+        }
+
+        #[test]
+        fn after_width_changes_scrollback_holds_the_conversation_once(
+            steps in prop::collection::vec(step_or_resize(), 1..12)
+        ) {
+            let terminal = Emulator::scrolling_on_clear(TALL.height, TALL.width);
+
+            let (committed, last, size) = play(steps, TALL, &terminal);
+
+            prop_assert_eq!(terminal.transcript(), drawn_at_once(&committed, &last, size));
         }
 
         #[test]

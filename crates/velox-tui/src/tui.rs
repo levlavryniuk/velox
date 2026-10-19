@@ -207,6 +207,13 @@ async fn next_event(events: &mut Option<Events>) -> Option<Event> {
     }
 }
 
+/// Asks for xterm's modifyOtherKeys at level 1: keys that otherwise send the same bytes, such as
+/// Shift+Enter and Enter, are reported apart.
+const MODIFY_OTHER_KEYS: &[u8] = b"\x1b[>4;1m";
+
+/// Turns modifyOtherKeys off again.
+const NO_MODIFY_OTHER_KEYS: &[u8] = b"\x1b[>4;0m";
+
 /// The terminal in the mode the TUI needs; put back as it was on drop.
 struct RawTerminal {
     /// Whether the terminal reports modified keys such as Shift+Enter.
@@ -218,6 +225,10 @@ impl RawTerminal {
         enable_raw_mode()?;
         let mut out = io::stdout();
         execute!(out, EnableBracketedPaste)?;
+        // tmux ignores the Kitty keyboard protocol below and passes Shift+Enter on as a plain
+        // Enter, unless the program asks for modifyOtherKeys. A terminal that speaks the Kitty
+        // protocol lets it take precedence.
+        out.write_all(MODIFY_OTHER_KEYS)?;
         // Pushed unconditionally: a terminal without the Kitty keyboard protocol ignores the
         // sequence, and asking first (`supports_keyboard_enhancement`) races with the
         // terminal's answer — Ghostty was reported as unsupported and Shift+Enter submitted.
@@ -237,6 +248,7 @@ impl Drop for RawTerminal {
         if self.enhanced_keys {
             execute!(out, PopKeyboardEnhancementFlags).ok();
         }
+        out.write_all(NO_MODIFY_OTHER_KEYS).ok();
         execute!(out, DisableBracketedPaste, cursor::Show).ok();
         disable_raw_mode().ok();
     }
