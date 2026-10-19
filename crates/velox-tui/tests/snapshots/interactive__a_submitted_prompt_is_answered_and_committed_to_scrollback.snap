@@ -1,0 +1,7 @@
+---
+source: crates/velox-tui/tests/interactive.rs
+expression: terminal.transcript()
+---
+> hello
+
+Hi there

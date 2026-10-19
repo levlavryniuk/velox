@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ce209024441b0246313d2a500418aaec3e495bf0b88dbcb88bb19a94c15c129f # shrinks to steps = [Commit(["", "a aa aaaaaaaa    aa  "]), Live(["", "", "", ""]), Live([])]

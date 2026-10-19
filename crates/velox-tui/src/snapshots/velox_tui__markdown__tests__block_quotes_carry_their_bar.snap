@@ -1,0 +1,8 @@
+---
+source: crates/velox-tui/src/markdown.rs
+expression: "rendered(\"> quoted\\n> text\\n\\nafter\")"
+---
+‹muted: │ ›quoted  ⟵ hang "│ "
+‹muted: │ ›text  ⟵ hang "│ "
+
+after

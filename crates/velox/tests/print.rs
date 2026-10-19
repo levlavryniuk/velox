@@ -284,13 +284,33 @@ async fn no_prompt_is_a_usage_error() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn without_the_print_flag_it_is_a_usage_error() {
+async fn without_a_terminal_interactive_mode_fails_cleanly() {
     let env = Env::answering().await;
+    env.write_config("local/llama3.2");
 
-    let output = env.velox(&["hi"], "").await;
+    let output = tokio::task::spawn_blocking({
+        let home = env.dir.path().to_path_buf();
+        let data = home.join("data");
+        let config = env.config_path();
+        move || {
+            Command::cargo_bin("velox")
+                .unwrap()
+                .args(["hi"])
+                .env_clear()
+                .env("HOME", home)
+                .env("VELOX_CONFIG", config)
+                .env("VELOX_DATA_DIR", data)
+                .output()
+                .unwrap()
+        }
+    })
+    .await
+    .unwrap();
 
-    assert_eq!(output.status.code(), Some(2));
-    assert!(stderr(&output).contains("-p"), "{}", stderr(&output));
+    // There is no terminal to run the TUI on, so it gives up with a message instead of
+    // drawing on a pipe.
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("terminal"), "{}", stderr(&output));
 }
 
 #[tokio::test(flavor = "multi_thread")]

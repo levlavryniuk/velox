@@ -178,6 +178,18 @@ impl Harness {
             .collect()
     }
 
+    /// The Core under test, for a Front-end that drives it itself.
+    #[must_use]
+    pub fn core(&self) -> &Core {
+        &self.core
+    }
+
+    /// The Core and the provider handle together, so a test can run a Front-end on the Core
+    /// while answering the provider's requests.
+    pub fn parts(&mut self) -> (&Core, &mut FakeProviderHandle) {
+        (&self.core, &mut self.provider)
+    }
+
     /// Submits input to the Core.
     ///
     /// # Errors

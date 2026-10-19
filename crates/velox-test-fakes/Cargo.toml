@@ -15,6 +15,7 @@ tokio = { version = "1.53.3", features = ["sync", "macros", "time"] }
 velox-core = { version = "0.1.0", path = "../velox-core" }
 velox-protocol = { version = "0.1.0", path = "../velox-protocol" }
 velox-sdk = { version = "0.1.0", path = "../velox-sdk" }
+vt100 = "0.18.1"
 
 [lints]
 workspace = true
