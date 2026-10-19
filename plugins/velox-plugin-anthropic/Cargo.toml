@@ -1,0 +1,25 @@
+[package]
+name = "velox-plugin-anthropic"
+description = "First-party provider plugin for Claude through the Anthropic Messages API."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures-util = "0.3.34"
+reqwest = { version = "0.13.5", default-features = false, features = ["stream", "json", "query", "rustls"] }
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.53.3", features = ["macros", "time", "rt"] }
+velox-sdk = { version = "0.1.0", path = "../../crates/velox-sdk" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+velox-test-fakes = { path = "../../crates/velox-test-fakes" }
+insta = { version = "1.49.0", features = ["json"] }
+tokio = { version = "1.53.3", features = ["rt-multi-thread"] }
+wiremock = "0.6.5"
