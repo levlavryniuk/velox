@@ -97,6 +97,33 @@ fn answer_with_text(request: &PendingRequest) {
     request.finish();
 }
 
+fn resize(width: u16, height: u16) -> Event {
+    Event::Resize(width, height)
+}
+
+#[tokio::test]
+async fn a_resize_while_streaming_leaves_the_scrollback_clean() {
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(24, 60);
+
+    let keys = vec![
+        (Event::Paste("hello".to_owned()), 50),
+        (resize(60, 24), 50),
+        (enter(), 0),
+        (ctrl_c(), 400),
+        (ctrl_c(), 50),
+    ];
+    driven(&mut harness, &terminal, answer_with_text, keys)
+        .await
+        .unwrap();
+
+    // The answer ran across the resize; nothing it drew may have been pushed into scrollback,
+    // and the answer is on screen once, not twice.
+    assert_eq!(terminal.scrollback_text(), "", "{}", terminal.transcript());
+    let transcript = terminal.transcript();
+    assert_eq!(transcript.matches("Hi there").count(), 1, "{transcript}");
+}
+
 #[tokio::test]
 async fn a_submitted_prompt_is_answered_and_committed_to_scrollback() {
     let mut harness = Harness::new().await;

@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{
     DisableBracketedPaste, EnableBracketedPaste, Event as Input, EventStream,
@@ -55,9 +55,12 @@ impl<W: Write> Tui<W> {
         Ok(tui)
     }
 
-    fn input(&mut self, input: Input) -> io::Result<Option<Action>> {
+    /// Applies an input. `false` for a redraw means one is deferred: a resize is debounced,
+    /// because the terminal repaints what it holds as it re-wraps, and drawing before it has
+    /// finished paints from an anchor that no longer exists.
+    fn input(&mut self, input: Input) -> Option<Action> {
         let width = usize::from(self.screen.size().width);
-        let action = match input {
+        match input {
             Input::Key(key) => self.app.on_key(key, width),
             Input::Paste(text) => {
                 self.app.on_paste(&text);
@@ -68,24 +71,19 @@ impl<W: Write> Tui<W> {
                 None
             }
             Input::FocusGained | Input::FocusLost | Input::Mouse(_) => None,
-        };
-        self.present()?;
-        Ok(action)
+        }
     }
 
-    fn event(&mut self, event: Event) -> io::Result<()> {
+    fn event(&mut self, event: Event) {
         self.app.on_event(event);
-        self.present()
     }
 
-    fn tick(&mut self) -> io::Result<()> {
+    fn tick(&mut self) {
         self.app.tick();
-        self.present()
     }
 
-    fn submit_failed(&mut self, reason: &str) -> io::Result<()> {
+    fn submit_failed(&mut self, reason: &str) {
         self.app.submit_failed(reason);
-        self.present()
     }
 
     /// Writes what is new into scrollback and brings the live area up to date.
@@ -142,27 +140,63 @@ where
     let mut events: Option<Events> = None;
     let mut spinner = interval(SPINNER_INTERVAL);
     spinner.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut resize_due: Option<Instant> = None;
     loop {
+        let redraw = resize_due.is_none();
         tokio::select! {
             next = input.next() => {
                 let Some(next) = next else { break };
-                match tui.input(next?)? {
-                    Some(Action::Quit) => break,
-                    Some(Action::Submit(text)) => match core.submit(text) {
-                        Ok(started) => events = Some(started),
-                        Err(error) => tui.submit_failed(&error.to_string())?,
-                    },
-                    None => {}
+                let next = next?;
+                if let Input::Resize(..) = next {
+                    tui.input(next);
+                    resize_due = Some(Instant::now() + RESIZE_DEBOUNCE);
+                } else {
+                    match tui.input(next) {
+                        Some(Action::Quit) => break,
+                        Some(Action::Submit(text)) => match core.submit(text) {
+                            Ok(started) => events = Some(started),
+                            Err(error) => tui.submit_failed(&error.to_string()),
+                        },
+                        None => {}
+                    }
+                    if resize_due.is_none() {
+                        tui.present()?;
+                    }
                 }
             }
             next = next_event(&mut events) => match next {
-                Some(event) => tui.event(event)?,
+                Some(event) => {
+                    tui.event(event);
+                    if redraw {
+                        tui.present()?;
+                    }
+                }
                 None => events = None,
             },
-            _ = spinner.tick(), if tui.app.is_running() => tui.tick()?,
+            _ = spinner.tick(), if tui.app.is_running() => {
+                tui.tick();
+                if redraw {
+                    tui.present()?;
+                }
+            }
+            () = sleep_until(resize_due), if !redraw => {
+                resize_due = None;
+                tui.present()?;
+            }
         }
     }
     tui.finish()
+}
+
+/// How long to let the terminal finish re-wrapping after a resize before drawing again.
+const RESIZE_DEBOUNCE: Duration = Duration::from_millis(150);
+
+/// Waits out the resize debounce, or never when there is none pending.
+async fn sleep_until(due: Option<Instant>) {
+    match due {
+        Some(at) => tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await,
+        None => std::future::pending().await,
+    }
 }
 
 /// The next event of the run in progress; never, when there is none.
