@@ -157,11 +157,7 @@ mod tests {
 
         assert_eq!(cost.tiers.len(), 1);
         assert_eq!(cost.tiers[0].above_input_tokens, 100_000);
-        assert!(
-            lookup(&BTreeMap::new(), "claude-haiku-4-5")
-                .unwrap()
-                .tiers
-                .is_empty()
-        );
+        let flat = lookup(&BTreeMap::new(), "claude-haiku-4-5").unwrap();
+        assert_eq!(flat.tiers, []);
     }
 }
