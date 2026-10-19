@@ -16,10 +16,11 @@ use velox_core::{
 };
 use velox_plugin::{Cancel, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
-    Hook, InitializeParams, Manifest, Message, PROTOCOL_VERSION, PluginError, ProviderError,
-    ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolOutput, ToolResult,
+    AuthMethod, Credential, Hook, InitializeParams, Manifest, Message, PROTOCOL_VERSION,
+    PluginError, ProviderDeclaration, ProviderError, ProviderErrorKind, ProviderEvent, Request,
+    StopReason, ThinkingLevel, ToolOutput, ToolResult,
 };
-use velox_test_fakes::{collect, environment, example_binary};
+use velox_test_fakes::{RENEWED_API_KEY, collect, environment, example_binary, no_credentials};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -94,7 +95,7 @@ async fn the_handshake_reports_what_the_plugin_contributes() {
     let manifest = initialize(&plugin, json!({})).await.unwrap();
 
     assert_eq!(manifest.id, "fake");
-    assert_eq!(manifest.providers, ["fake"]);
+    assert_eq!(manifest.providers, [ProviderDeclaration::keyless("fake")]);
     let tools: Vec<_> = manifest
         .tools
         .iter()
@@ -113,6 +114,56 @@ async fn the_handshake_reports_what_the_plugin_contributes() {
     );
     let sections = within(plugin.system_prompt()).await.unwrap();
     assert_eq!(sections.len(), 1);
+}
+
+/// A fake plugin whose provider needs an API key, with its handshake done.
+async fn keyed_fake(turns: Value) -> SubprocessPlugin {
+    let plugin = spawn("fake-plugin");
+    let config = json!({ "turns": turns, "needs_key": true });
+    initialize(&plugin, config).await.unwrap();
+    plugin
+}
+
+#[tokio::test]
+async fn the_handshake_declares_how_a_provider_logs_in() {
+    let plugin = spawn("fake-plugin");
+
+    let manifest = initialize(&plugin, json!({ "needs_key": true }))
+        .await
+        .unwrap();
+
+    let [provider] = manifest.providers.as_slice() else {
+        panic!("one provider expected, got {:?}", manifest.providers);
+    };
+    assert_eq!(provider.auth, [AuthMethod::ApiKey]);
+    assert!(provider.needs_credential());
+}
+
+#[tokio::test]
+async fn the_credential_travels_with_stream_and_models_and_a_renewal_comes_back() {
+    let plugin = keyed_fake(json!([{ "echo_key": null }])).await;
+    let cx = ProviderCx::new(Cancel::new()).with_credential(Some(Credential::api_key("sk-1")));
+
+    let models = within(plugin.models("fake", &cx)).await.unwrap();
+    let (sink, mut events) = EventSink::channel();
+    within(plugin.stream("fake", request(), &cx, sink))
+        .await
+        .unwrap();
+    let renewed = within(plugin.refresh("fake", Credential::api_key("sk-1")))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        models.first().map(|model| model.name.as_str()),
+        Some("sk-1")
+    );
+    assert_eq!(
+        events.try_recv(),
+        Some(ProviderEvent::TextDelta {
+            text: "sk-1".to_owned()
+        })
+    );
+    assert_eq!(renewed, Credential::api_key(RENEWED_API_KEY));
 }
 
 #[tokio::test]
@@ -375,6 +426,7 @@ async fn the_core_runs_a_third_party_plugin_installed_in_the_data_directory() {
         registry,
         environment(),
         Session::ephemeral(),
+        no_credentials(),
     )
     .await
     .unwrap();
@@ -405,6 +457,7 @@ async fn a_third_party_plugin_that_is_not_installed_names_where_it_looked() {
         registry,
         environment(),
         Session::ephemeral(),
+        no_credentials(),
     )
     .await
     .err()
@@ -430,6 +483,7 @@ async fn a_plugin_that_reports_another_id_than_its_entry_is_refused() {
         registry,
         environment(),
         Session::ephemeral(),
+        no_credentials(),
     )
     .await
     .err()
@@ -450,6 +504,7 @@ async fn a_third_party_entry_without_a_data_directory_is_a_usage_error() {
         Registry::new(),
         environment(),
         Session::ephemeral(),
+        no_credentials(),
     )
     .await
     .err()

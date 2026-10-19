@@ -66,7 +66,7 @@ fn unknown_top_level_keys_are_errors_with_file_and_line() {
     let error = load("model = \"a/b\"\n\nbogus = 1\n").unwrap_err();
     assert_eq!(
         message(&error),
-        "config.toml:3:1: unknown field `bogus`, expected one of `model`, `data_dir`, `sessions_dir`, `plugin`"
+        "config.toml:3:1: unknown field `bogus`, expected one of `model`, `data_dir`, `sessions_dir`, `retry`, `plugin`"
     );
 }
 

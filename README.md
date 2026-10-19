@@ -43,7 +43,30 @@ velox -p -c "Now add a test for it"                    # -c: continue the latest
 
 stdout is only the final answer; stderr stays empty unless something is wrong, or `-v` asks for the tool calls. Exit codes: `0` ok, `1` the run or a plugin failed (stdout empty), `2` usage or config error (config errors name the file and line). Unknown config keys are errors.
 
+An endpoint that wants an API key says so with `requires_api_key = true` in its provider table; velox then sends the stored key as a bearer token (see [Credentials](#credentials-and-retries)).
+
 A model can also be given as a table to set its limits: `models = [{ id = "llama3.2", context_window = 131072, max_output = 8192 }]`.
+
+## Credentials and retries
+
+A provider that needs a key gets it from velox's credential store, `<data dir>/credentials.json` (the data dir is described under Sessions). Plugins never read the file; velox hands each provider its credential with every request. There is no login yet (the setup wizard and `/login` come later), so write the file by hand, owner-readable only (`chmod 600`):
+
+```json
+{ "openrouter": { "api_key": "sk-or-..." } }
+```
+
+The keys are provider ids. Without a stored credential, `velox -p` exits `2` with `no credential for <provider>: run velox setup or /login in the TUI`. There is no environment-variable fallback at run time.
+
+velox, not the provider, retries a request that fails with a rate limit, overload or network error. It does so only before the model has started answering, waiting the delay the service asked for or else doubling `base_delay`, never longer than `max_delay`. A key the provider rejects is renewed once, if the provider can renew it. Tune it with the optional top-level `[retry]` section (these are the defaults):
+
+```toml
+[retry]
+attempts = 4        # tries per request, the first included; 1 never retries
+base_delay = "2s"
+max_delay = "60s"
+```
+
+When a request fails for good, the part of the answer that arrived is kept in the session as a message that ended in error, and the run fails. A conversation that no longer fits the model's context window ends the run with a hint to start a new session.
 
 ## Third-party plugins
 

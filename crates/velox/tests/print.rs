@@ -95,9 +95,15 @@ impl Env {
 
     /// Writes the standard config, with `model` as the active model.
     fn write_config(&self, model: &str) {
+        self.write_config_with(model, "", "");
+    }
+
+    /// Like [`write_config`](Self::write_config), with `top` added to the top level of the file
+    /// and `provider` to the `local` provider's table.
+    fn write_config_with(&self, model: &str, top: &str, provider: &str) {
         let config = format!(
             r#"model = "{model}"
-
+{top}
 [[plugin]]
 id = "files"
 
@@ -110,6 +116,7 @@ id = "openai-compat"
 [[plugin.config.providers]]
 id = "local"
 base_url = "{}/v1"
+{provider}
 models = ["llama3.2", "other"]
 "#,
             self.server.uri()
@@ -353,7 +360,7 @@ async fn a_malformed_model_flag_exits_two() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_provider_failure_exits_one_with_empty_stdout() {
-    let env = Env::new(ResponseTemplate::new(500).set_body_string("boom")).await;
+    let env = Env::new(ResponseTemplate::new(400).set_body_string("boom")).await;
     env.write_config("local/llama3.2");
 
     let output = env
@@ -363,7 +370,7 @@ async fn a_provider_failure_exits_one_with_empty_stdout() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(stdout(&output), "");
     assert!(
-        stderr(&output).contains("HTTP 500: boom"),
+        stderr(&output).contains("HTTP 400: boom"),
         "{}",
         stderr(&output)
     );
@@ -780,4 +787,83 @@ async fn a_half_written_last_line_is_dropped_with_a_warning_and_the_run_goes_on(
         env.conversation(1).await,
         ["user: first", "assistant: Hello", "user: second"]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_provider_without_a_stored_credential_exits_two_before_any_request() {
+    let env = Env::answering().await;
+    env.write_config_with("local/llama3.2", "", "requires_api_key = true");
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        "velox: no credential for local: run velox setup or /login in the TUI\n"
+    );
+    assert_eq!(env.bodies().await, Vec::<Value>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_stored_credential_is_sent_to_the_endpoint() {
+    let env = Env::answering().await;
+    env.write_config_with("local/llama3.2", "", "requires_api_key = true");
+    let data = env.dir.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(
+        data.join("credentials.json"),
+        r#"{"local": {"api_key": "sk-1"}}"#,
+    )
+    .unwrap();
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let requests = env.server.received_requests().await.unwrap();
+    let authorization = requests[0].headers.get("authorization").unwrap();
+    assert_eq!(authorization.to_str().unwrap(), "Bearer sk-1");
+}
+
+const QUICK_RETRIES: &str = "\n[retry]\nattempts = 3\nbase_delay = \"10ms\"\n";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transient_failure_is_retried_and_the_run_succeeds() {
+    let env = Env::scripted(vec![
+        ResponseTemplate::new(503).set_body_string("busy"),
+        answer(),
+    ])
+    .await;
+    env.write_config_with("local/llama3.2", QUICK_RETRIES, "");
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Hello\n");
+    assert_eq!(env.bodies().await.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_that_outlasts_the_retries_exits_one() {
+    let env = Env::new(ResponseTemplate::new(503).set_body_string("busy")).await;
+    env.write_config_with("local/llama3.2", QUICK_RETRIES, "");
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains("HTTP 503: busy"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(env.bodies().await.len(), 3, "one try and two retries");
 }

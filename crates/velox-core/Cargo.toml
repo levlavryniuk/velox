@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
+humantime = "2.4.0"
 ignore = "0.4.33"
 jiff = { version = "0.2.38", default-features = false, features = ["serde", "std", "tz-system"] }
 jsonschema = { version = "0.59.0", default-features = false }

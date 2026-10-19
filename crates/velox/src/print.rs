@@ -11,6 +11,7 @@ use velox_core::{
 use velox_protocol::{Message, ToolCall};
 
 use crate::cli::Cli;
+use crate::credentials;
 use crate::plugins;
 use crate::session;
 
@@ -72,7 +73,8 @@ async fn start_core(cli: Cli) -> Result<Core, (String, u8)> {
         .map_err(|message| (message, EXIT_USAGE))?;
     config.model = chosen_model(model_flag, &session, config.model);
     let registry = plugins::registry(&config);
-    Core::start(config, registry, environment, session)
+    let credentials = credentials::store(&config).map_err(|message| (message, EXIT_USAGE))?;
+    Core::start(config, registry, environment, session, credentials)
         .await
         .map_err(|error| (error.to_string(), start_exit_code(&error)))
 }
@@ -150,6 +152,7 @@ fn read_prompt(argument: Option<&str>) -> std::io::Result<Option<String>> {
 fn start_exit_code(error: &StartError) -> u8 {
     match error {
         StartError::Config(_)
+        | StartError::Credentials(_)
         | StartError::NoModel
         | StartError::UnknownModel { .. }
         | StartError::DuplicatePlugin { .. }

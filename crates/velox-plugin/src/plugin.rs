@@ -4,8 +4,8 @@ use std::future::Future;
 use std::pin::Pin;
 
 use velox_protocol::{
-    InitializeParams, Manifest, Model, PluginError, PromptSection, ProviderError, Request,
-    ToolResult,
+    Credential, InitializeParams, Manifest, Model, PluginError, PromptSection, ProviderError,
+    Request, ToolResult,
 };
 
 use crate::cx::{ProviderCx, ToolCx};
@@ -25,14 +25,22 @@ pub trait Plugin: Send + Sync {
     /// Contributions are fixed until the next `initialize` (a reload).
     fn initialize(&self, params: InitializeParams) -> BoxFuture<'_, Result<Manifest, PluginError>>;
 
-    /// The models one of this plugin's providers offers.
+    /// The models one of this plugin's providers offers. `cx` carries its credential.
     fn models<'a>(
         &'a self,
         provider: &'a str,
         cx: &'a ProviderCx,
     ) -> BoxFuture<'a, Result<Vec<Model>, ProviderError>>;
 
-    /// Runs one request through one of this plugin's providers.
+    /// Renews `credential` of one of this plugin's providers, which the Core calls shortly
+    /// before it expires and once after the provider answered `Auth`. The Core stores the result.
+    fn refresh<'a>(
+        &'a self,
+        provider: &'a str,
+        credential: Credential,
+    ) -> BoxFuture<'a, Result<Credential, ProviderError>>;
+
+    /// Runs one request through one of this plugin's providers. `cx` carries its credential.
     fn stream<'a>(
         &'a self,
         provider: &'a str,

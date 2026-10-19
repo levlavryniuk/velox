@@ -20,6 +20,10 @@ pub(crate) struct Config {
 pub(crate) struct ProviderConfig {
     pub(crate) id: String,
     pub(crate) base_url: String,
+    /// Whether the endpoint wants an API key, sent as a bearer token. Endpoints that run
+    /// locally usually do not.
+    #[serde(default)]
+    pub(crate) requires_api_key: bool,
     models: Vec<ModelConfig>,
 }
 

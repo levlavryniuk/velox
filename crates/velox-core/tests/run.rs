@@ -7,7 +7,7 @@ use velox_protocol::{
     AssistantBlock, Message, ProviderError, ProviderErrorKind, ProviderEvent, StopReason,
     ThinkingLevel, Usage,
 };
-use velox_test_fakes::{Harness, collect, describe};
+use velox_test_fakes::{Harness, assistant_messages, collect, describe};
 
 #[tokio::test]
 async fn a_submitted_prompt_reaches_the_provider_and_the_answer_streams_back() {
@@ -119,7 +119,7 @@ async fn a_provider_failure_ends_the_run_in_error() {
     let events = harness.submit("hi").unwrap();
     let pending = harness.provider.next_request().await.unwrap();
     pending.text("partial");
-    let error = ProviderError::new(ProviderErrorKind::Overloaded, "try later");
+    let error = ProviderError::new(ProviderErrorKind::InvalidRequest, "bad");
     pending.fail(error.clone());
     let events = collect(events).await;
 
@@ -129,12 +129,11 @@ async fn a_provider_failure_ends_the_run_in_error() {
             error
         ))))
     );
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event, Event::MessageEnd(Message::Assistant(_)))),
-        "a failed run produces no assistant message: {events:?}"
-    );
+    let [kept] = assistant_messages(&events)[..] else {
+        panic!("the partial answer is kept, got {events:?}");
+    };
+    assert_eq!(kept.text(), "partial");
+    assert_eq!(kept.stop_reason, StopReason::Error);
 }
 
 #[tokio::test]

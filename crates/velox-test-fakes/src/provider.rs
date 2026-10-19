@@ -9,12 +9,19 @@ use std::sync::Arc;
 
 use tokio::sync::{Mutex, mpsc};
 use velox_sdk::{
-    EventSink, Modality, Model, Plugin, PluginBuilder, Provider, ProviderCx, ProviderError,
-    ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolCall,
+    AuthMethod, Credential, EventSink, Modality, Model, Plugin, PluginBuilder, Provider,
+    ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason,
+    ThinkingLevel, ToolCall,
 };
 
 /// The id the fake provider, its plugin and its single model share.
 pub(crate) const ID: &str = "fake";
+
+/// The API key a keyed fake provider's `refresh` hands back.
+pub const RENEWED_API_KEY: &str = "renewed";
+
+/// The API key of a credential a keyed fake provider's `refresh` refuses to renew.
+pub const UNRENEWABLE_API_KEY: &str = "unrenewable";
 
 /// The one model every fake provider offers.
 pub(crate) fn fake_model() -> Model {
@@ -38,6 +45,7 @@ enum Step {
 pub struct FakeProvider {
     pending: mpsc::UnboundedSender<PendingRequest>,
     recorded: Arc<Mutex<Vec<Request>>>,
+    auth: Vec<AuthMethod>,
 }
 
 /// The test's side of a [`FakeProvider`].
@@ -49,24 +57,38 @@ pub struct FakeProviderHandle {
 /// A request the provider received and is waiting on the test to answer.
 pub struct PendingRequest {
     request: Request,
+    credential: Option<Credential>,
     steps: mpsc::UnboundedSender<Step>,
 }
 
 /// A fake provider and the handle that drives it.
 #[must_use]
 pub fn fake_provider() -> (FakeProvider, FakeProviderHandle) {
+    fake_provider_with(Vec::new())
+}
+
+fn fake_provider_with(auth: Vec<AuthMethod>) -> (FakeProvider, FakeProviderHandle) {
     let (pending_sender, pending_receiver) = mpsc::unbounded_channel();
     let recorded = Arc::new(Mutex::new(Vec::new()));
     (
         FakeProvider {
             pending: pending_sender,
             recorded: Arc::clone(&recorded),
+            auth,
         },
         FakeProviderHandle {
             pending: pending_receiver,
             recorded,
         },
     )
+}
+
+/// Like [`fake_plugin`], but the provider needs an API key. Its `refresh` answers
+/// [`RENEWED_API_KEY`], except for [`UNRENEWABLE_API_KEY`], which it refuses.
+#[must_use]
+pub fn keyed_fake_plugin() -> (Arc<dyn Plugin>, FakeProviderHandle) {
+    let (provider, handle) = fake_provider_with(vec![AuthMethod::ApiKey]);
+    (PluginBuilder::new(ID).provider(provider).build(), handle)
 }
 
 /// A plugin `fake` contributing one fake provider `fake` with one model `fake-1`.
@@ -102,6 +124,12 @@ impl PendingRequest {
     #[must_use]
     pub fn request(&self) -> &Request {
         &self.request
+    }
+
+    /// The credential the Core sent with the request.
+    #[must_use]
+    pub fn credential(&self) -> Option<&Credential> {
+        self.credential.as_ref()
     }
 
     /// Streams one event to the Core.
@@ -161,6 +189,24 @@ impl Provider for FakeProvider {
         ID
     }
 
+    fn auth(&self) -> Vec<AuthMethod> {
+        self.auth.clone()
+    }
+
+    fn refresh(
+        &self,
+        credential: Credential,
+    ) -> impl Future<Output = Result<Credential, ProviderError>> + Send {
+        std::future::ready(if credential.as_api_key() == Some(UNRENEWABLE_API_KEY) {
+            Err(ProviderError::new(
+                ProviderErrorKind::Auth,
+                "the key cannot be renewed",
+            ))
+        } else {
+            Ok(Credential::api_key(RENEWED_API_KEY))
+        })
+    }
+
     fn models(
         &self,
         _cx: &ProviderCx,
@@ -178,7 +224,11 @@ impl Provider for FakeProvider {
         let (steps, mut script) = mpsc::unbounded_channel();
         if self
             .pending
-            .send(PendingRequest { request, steps })
+            .send(PendingRequest {
+                request,
+                credential: cx.credential().cloned(),
+                steps,
+            })
             .is_err()
         {
             return Err(ProviderError::new(

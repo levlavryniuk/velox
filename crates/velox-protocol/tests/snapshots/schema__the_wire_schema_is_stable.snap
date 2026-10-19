@@ -96,6 +96,24 @@ expression: "velox_protocol::schema()"
       ],
       "type": "object"
     },
+    "AuthMethod": {
+      "description": "A way to log in to a provider. A provider that declares none needs no credential.",
+      "oneOf": [
+        {
+          "description": "A static API key.",
+          "properties": {
+            "type": {
+              "const": "api_key",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "CallToolParams": {
       "description": "Params of `call_tool`.",
       "properties": {
@@ -150,6 +168,22 @@ expression: "velox_protocol::schema()"
           "type": "object"
         }
       ]
+    },
+    "Credential": {
+      "additionalProperties": true,
+      "description": "What a provider needs to authenticate: an API key or OAuth tokens.\n\nThe Core stores it per provider id and hands it to the provider with every `models` and\n`stream` call, so providers hold no auth state. Apart from `expires_at` it is opaque to the\nCore: the provider that wrote it reads it back.",
+      "properties": {
+        "expires_at": {
+          "description": "When the credential stops working, in Unix seconds. The Core asks the provider to\n[`refresh`](crate::method::REFRESH) it shortly before; `None` never expires.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "Duration": {
       "properties": {
@@ -236,9 +270,9 @@ expression: "velox_protocol::schema()"
           "type": "string"
         },
         "providers": {
-          "description": "Ids of the providers it contributes.",
+          "description": "The providers it contributes.",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/ProviderDeclaration"
           },
           "type": "array"
         },
@@ -396,6 +430,18 @@ expression: "velox_protocol::schema()"
     "ModelsParams": {
       "description": "Params of `models`.",
       "properties": {
+        "credential": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Credential"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The provider's stored credential, if the Core has one."
+        },
         "provider": {
           "description": "The provider whose models are wanted.",
           "type": "string"
@@ -452,6 +498,27 @@ expression: "velox_protocol::schema()"
       "required": [
         "id",
         "text"
+      ],
+      "type": "object"
+    },
+    "ProviderDeclaration": {
+      "description": "A provider a plugin contributes, as reported in the handshake.",
+      "properties": {
+        "auth": {
+          "default": [],
+          "description": "The ways to log in. Empty for a provider that needs no credential.",
+          "items": {
+            "$ref": "#/$defs/AuthMethod"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "The provider id; models are addressed as `provider_id/model_id`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
       ],
       "type": "object"
     },
@@ -708,6 +775,11 @@ expression: "velox_protocol::schema()"
           "const": "tool_use",
           "description": "The model wants to call tools.",
           "type": "string"
+        },
+        {
+          "const": "error",
+          "description": "The request failed part-way. Only the Core sets it, on the partial message it keeps;\na provider ends a failed stream with a `ProviderError` instead.",
+          "type": "string"
         }
       ]
     },
@@ -734,6 +806,18 @@ expression: "velox_protocol::schema()"
     "StreamParams": {
       "description": "Params of `stream`.",
       "properties": {
+        "credential": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Credential"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The provider's stored credential, if the Core has one."
+        },
         "provider": {
           "description": "The provider to run the request through.",
           "type": "string"

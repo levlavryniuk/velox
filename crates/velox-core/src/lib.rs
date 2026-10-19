@@ -7,10 +7,12 @@
 
 mod config;
 mod core;
+mod credentials;
 mod error;
 mod event;
 mod instructions;
 mod prompt;
+mod retry;
 mod run;
 mod session;
 mod subprocess;
@@ -21,8 +23,10 @@ pub use config::{
     Config, ConfigError, HostDirs, ModelRef, PluginEntry, PluginSource, resolve_config_path,
 };
 pub use core::{Core, Registry};
+pub use credentials::{CredentialError, CredentialStore};
 pub use error::{RunError, StartError, SubmitError};
 pub use event::{Event, Events, RunOutcome};
 pub use prompt::Environment;
+pub use retry::RetryPolicy;
 pub use session::{Session, SessionError, SessionInfo, SessionStore};
 pub use subprocess::SubprocessPlugin;

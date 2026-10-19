@@ -4,17 +4,23 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::UnboundedSender;
-use velox_plugin::{EventSink, ProviderCx};
+use velox_plugin::{Cancel, EventSink, ProviderCx};
 use velox_protocol::{
-    AssistantBlock, AssistantMessage, Message, Origin, ProviderEvent, Request, StopReason,
-    ThinkingLevel, ToolCall, Usage,
+    AssistantBlock, AssistantMessage, Credential, Message, Origin, ProviderError,
+    ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolCall, ToolResult,
+    Usage,
 };
 
 use crate::core::{BusyGuard, Inner};
+use crate::credentials::CredentialError;
 use crate::error::RunError;
 use crate::event::{Event, RunOutcome, send};
+use crate::retry::{Next, Retries, wait};
 use crate::session::Session;
 use crate::tool_exec;
+
+/// The result of a tool call the model made in a response that failed before the call ran.
+const FAILED_BEFORE_RUNNING: &str = "The request failed before this tool call could run.";
 
 pub(crate) async fn run(
     inner: Arc<Inner>,
@@ -52,6 +58,21 @@ impl Context<'_> {
     async fn messages(&self) -> Vec<Message> {
         self.session.lock().await.messages().to_vec()
     }
+
+    /// Saves the partial answer of a request that failed, and answers its tool calls, which
+    /// will never run, so the transcript stays valid for every provider.
+    async fn push_failed(&self, partial: AssistantMessage) -> Result<(), RunError> {
+        let call_ids: Vec<String> = partial.tool_calls().map(|call| call.id.clone()).collect();
+        self.push(Message::Assistant(partial)).await?;
+        for call_id in call_ids {
+            self.push(Message::ToolResult {
+                call_id,
+                result: ToolResult::error(FAILED_BEFORE_RUNNING),
+            })
+            .await?;
+        }
+        Ok(())
+    }
 }
 
 /// Takes turns until the model answers without calling a tool.
@@ -85,44 +106,122 @@ async fn run_turns(
     }
 }
 
-/// One provider request, streamed and assembled into an assistant message.
+/// One model request, streamed and assembled into an assistant message.
+///
+/// The Core owns the retry policy: a failure before the first content event is retried as the
+/// policy says, a rejected credential is renewed once. Any other failure ends the request, and
+/// the partial answer is saved as an `error` message.
 async fn request_answer(
     inner: &Inner,
     context: &Context<'_>,
 ) -> Result<AssistantMessage, RunError> {
-    let active = &inner.active;
-    let events = context.events;
+    let provider = &inner.active.provider;
     let request = Request {
-        model: active.model.id.clone(),
+        model: inner.active.model.id.clone(),
         system: context.system.clone(),
         messages: context.messages().await,
         tools: inner.tools.declarations(),
         thinking: ThinkingLevel::Off,
         max_output: None,
     };
-    let cx = ProviderCx::default();
-    let (sink, mut stream) = EventSink::channel();
-    let mut assembler = Assembler::new(Origin {
-        provider: active.provider.clone(),
-        model: active.model.id.clone(),
-    });
+    let origin = Origin {
+        provider: provider.id().to_owned(),
+        model: inner.active.model.id.clone(),
+    };
+    let cancel = Cancel::new();
+    let mut retries = Retries::new(&inner.retry);
+    let mut credential = inner.credentials.required(provider).await?;
 
-    let call = active.plugin.stream(&active.provider, request, &cx, sink);
+    let (partial, error) = loop {
+        let cx = ProviderCx::new(cancel.clone()).with_credential(credential.clone());
+        let mut message_assembler = MessageAssembler::new(origin.clone());
+        let outcome = stream_once(
+            inner,
+            request.clone(),
+            &cx,
+            &mut message_assembler,
+            context.events,
+        )
+        .await;
+        let error = match outcome {
+            Ok(()) => match message_assembler.finish() {
+                Ok(message) => return Ok(message),
+                Err(partial) => break (partial, RunError::IncompleteStream),
+            },
+            Err(error) => error,
+        };
+        let error = match retries.after(&error, message_assembler.has_content()) {
+            Next::Retry(delay) => {
+                if wait(delay, &cancel).await {
+                    continue;
+                }
+                cancelled_while_waiting()
+            }
+            Next::RenewCredential => match renewed(inner, credential.as_ref()).await {
+                Ok(fresh) => {
+                    credential = Some(fresh);
+                    continue;
+                }
+                Err(Some(renewal)) => {
+                    let failure = format!("{error}; {renewal}");
+                    break (message_assembler.fail(), RunError::Credential(failure));
+                }
+                Err(None) => error,
+            },
+            Next::GiveUp => error,
+        };
+        break (message_assembler.fail(), error.into());
+    };
+    context.push_failed(partial).await?;
+    Err(error)
+}
+
+/// One attempt: the request, streamed into `message_assembler`.
+async fn stream_once(
+    inner: &Inner,
+    request: Request,
+    cx: &ProviderCx,
+    message_assembler: &mut MessageAssembler,
+    events: &UnboundedSender<Event>,
+) -> Result<(), ProviderError> {
+    let (sink, mut stream) = EventSink::channel();
+    let provider = &inner.active.provider;
+    let call = provider.plugin.stream(provider.id(), request, cx, sink);
     stream
-        .during(call, |event| assembler.handle(event, events))
-        .await?;
-    assembler.finish().ok_or(RunError::IncompleteStream)
+        .during(call, |event| message_assembler.handle(event, events))
+        .await
+}
+
+/// A fresh credential to replace the `rejected` one. Fails with `None` when there was no
+/// credential to renew, and with the reason when renewing it failed.
+async fn renewed(
+    inner: &Inner,
+    rejected: Option<&Credential>,
+) -> Result<Credential, Option<CredentialError>> {
+    let rejected = rejected.ok_or(None)?;
+    inner
+        .credentials
+        .renew(&inner.active.provider, rejected.clone())
+        .await
+        .map_err(Some)
+}
+
+fn cancelled_while_waiting() -> ProviderError {
+    ProviderError::new(
+        ProviderErrorKind::Cancelled,
+        "cancelled while waiting to retry",
+    )
 }
 
 /// Builds an assistant message from provider events, forwarding deltas as they arrive.
-struct Assembler {
+struct MessageAssembler {
     origin: Origin,
     content: Vec<AssistantBlock>,
     usage: Option<Usage>,
     stop_reason: Option<StopReason>,
 }
 
-impl Assembler {
+impl MessageAssembler {
     fn new(origin: Origin) -> Self {
         Self {
             origin,
@@ -159,13 +258,30 @@ impl Assembler {
         }
     }
 
-    /// The finished message, or `None` when the provider never said it was done.
-    fn finish(self) -> Option<AssistantMessage> {
-        Some(AssistantMessage {
+    /// Whether the model has started answering; a request is only retried before it has.
+    fn has_content(&self) -> bool {
+        !self.content.is_empty()
+    }
+
+    /// The finished message, or, when the provider never said it was done, the partial one.
+    fn finish(self) -> Result<AssistantMessage, AssistantMessage> {
+        match self.stop_reason {
+            Some(stop_reason) => Ok(self.into_message(stop_reason)),
+            None => Err(self.fail()),
+        }
+    }
+
+    /// What was received of a request that failed, marked as such.
+    fn fail(self) -> AssistantMessage {
+        self.into_message(StopReason::Error)
+    }
+
+    fn into_message(self, stop_reason: StopReason) -> AssistantMessage {
+        AssistantMessage {
             content: self.content,
             origin: self.origin,
             usage: self.usage,
-            stop_reason: self.stop_reason?,
-        })
+            stop_reason,
+        }
     }
 }

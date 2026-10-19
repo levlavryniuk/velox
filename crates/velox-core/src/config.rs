@@ -1,10 +1,14 @@
 //! The TOML config file: strict, with file and line in every error.
 
 use std::fmt;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::Duration;
 
 use serde::Deserialize;
+
+use crate::retry::RetryPolicy;
 
 /// velox's global directory, relative to the home directory.
 pub(crate) const GLOBAL_DIR: &str = ".config/velox";
@@ -18,6 +22,8 @@ pub struct Config {
     pub data_dir: Option<PathBuf>,
     /// Where sessions are stored; overrides the `sessions` folder of the data directory.
     pub sessions_dir: Option<PathBuf>,
+    /// How failed provider requests are retried.
+    pub retry: RetryPolicy,
     /// The plugin entries, in file order. File order is config order.
     pub plugins: Vec<PluginEntry>,
 }
@@ -180,7 +186,44 @@ struct RawConfig {
     data_dir: Option<PathBuf>,
     sessions_dir: Option<PathBuf>,
     #[serde(default)]
+    retry: RawRetry,
+    #[serde(default)]
     plugin: Vec<RawPlugin>,
+}
+
+/// The `[retry]` section; what it leaves out keeps the [`RetryPolicy`] default.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRetry {
+    attempts: Option<NonZeroU32>,
+    base_delay: Option<HumanDuration>,
+    max_delay: Option<HumanDuration>,
+}
+
+impl RawRetry {
+    fn into_policy(self) -> RetryPolicy {
+        let default = RetryPolicy::default();
+        RetryPolicy {
+            attempts: self.attempts.unwrap_or(default.attempts),
+            base_delay: self.base_delay.map_or(default.base_delay, |delay| delay.0),
+            max_delay: self.max_delay.map_or(default.max_delay, |delay| delay.0),
+        }
+    }
+}
+
+/// A duration written as text, such as `"500ms"` or `"2s"`.
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+struct HumanDuration(Duration);
+
+impl TryFrom<String> for HumanDuration {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        humantime::parse_duration(&value)
+            .map(Self)
+            .map_err(|error| format!("invalid duration `{value}`: {error}"))
+    }
 }
 
 #[derive(Deserialize)]
@@ -255,6 +298,7 @@ impl Config {
             model: raw.model,
             data_dir: raw.data_dir,
             sessions_dir: raw.sessions_dir,
+            retry: raw.retry.into_policy(),
             plugins,
         })
     }
@@ -274,6 +318,12 @@ impl Config {
     #[must_use]
     pub fn plugins_dir(&self, host: &HostDirs) -> Option<PathBuf> {
         Some(self.data_dir(host)?.join("plugins"))
+    }
+
+    /// The credential store: `credentials.json` inside the data directory.
+    #[must_use]
+    pub fn credentials_path(&self, host: &HostDirs) -> Option<PathBuf> {
+        Some(self.data_dir(host)?.join("credentials.json"))
     }
 
     /// The data directory: `VELOX_DATA_DIR`, then `data_dir` from the file, then the platform

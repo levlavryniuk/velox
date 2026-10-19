@@ -21,8 +21,9 @@ use tokio::task::JoinHandle;
 use velox_plugin::stdio::{FrameReader, write_frames};
 use velox_plugin::{BoxFuture, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
-    CallToolParams, InitializeParams, Manifest, Model, ModelsParams, PROTOCOL_VERSION, PluginError,
-    PromptSection, ProviderError, Request, StreamParams, ToolResult, is_compatible, method,
+    CallToolParams, Credential, InitializeParams, Manifest, Model, ModelsParams, PROTOCOL_VERSION,
+    PluginError, PromptSection, ProviderError, RefreshParams, Request, StreamParams, ToolResult,
+    is_compatible, method,
 };
 
 use self::connection::{CallError, Connection, Listener};
@@ -112,9 +113,27 @@ impl Plugin for SubprocessPlugin {
         Box::pin(async move {
             let params = ModelsParams {
                 provider: provider.to_owned(),
+                credential: cx.credential().cloned(),
             };
             self.connection
                 .call(method::MODELS, &params, Listener::Silent, Some(cx.cancel()))
+                .await
+                .map_err(CallError::into_provider_error)
+        })
+    }
+
+    fn refresh<'a>(
+        &'a self,
+        provider: &'a str,
+        credential: Credential,
+    ) -> BoxFuture<'a, Result<Credential, ProviderError>> {
+        Box::pin(async move {
+            let params = RefreshParams {
+                provider: provider.to_owned(),
+                credential,
+            };
+            self.connection
+                .call(method::REFRESH, &params, Listener::Silent, None)
                 .await
                 .map_err(CallError::into_provider_error)
         })
@@ -131,6 +150,7 @@ impl Plugin for SubprocessPlugin {
             let params = StreamParams {
                 provider: provider.to_owned(),
                 request,
+                credential: cx.credential().cloned(),
             };
             self.connection
                 .call(

@@ -9,12 +9,13 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use velox_plugin_openai_compat::plugin;
 use velox_sdk::{
-    AssistantBlock, AssistantMessage, Cancel, EventSink, ExecutionMode, InitializeParams, Message,
-    Origin, PROTOCOL_VERSION, Plugin, ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent,
-    Request, StopReason, ThinkingLevel, ToolCall, ToolDeclaration, ToolOutput, ToolResult, Usage,
+    AssistantBlock, AssistantMessage, AuthMethod, Cancel, Credential, EventSink, ExecutionMode,
+    InitializeParams, Message, Origin, PROTOCOL_VERSION, Plugin, ProviderCx, ProviderError,
+    ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolCall,
+    ToolDeclaration, ToolOutput, ToolResult, Usage,
 };
 use velox_test_fakes::Transport;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 struct Endpoint {
@@ -164,6 +165,39 @@ velox_test_fakes::over_both_transports! {
         };
         let body: Value = serde_json::from_slice(&received.body).unwrap();
         insta::assert_json_snapshot!("the_request_body_is_stable", body);
+    }
+
+    async fn an_empty_answer_left_by_a_failed_request_is_not_replayed(transport) {
+        let endpoint = endpoint(transport, sse(include_str!("fixtures/text.sse"))).await;
+        let failed = AssistantMessage {
+            content: Vec::new(),
+            origin: Origin {
+                provider: "local".to_owned(),
+                model: "llama3.2".to_owned(),
+            },
+            usage: None,
+            stop_reason: StopReason::Error,
+        };
+        let request = Request {
+            messages: vec![
+                Message::user("hi"),
+                Message::Assistant(failed),
+                Message::user("again"),
+            ],
+            ..request()
+        };
+
+        stream_request(&endpoint, request).await.1.unwrap();
+
+        let received = endpoint.server.received_requests().await.unwrap();
+        let body: Value = serde_json::from_slice(&received[0].body).unwrap();
+        let roles: Vec<_> = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| message["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(roles, ["user", "user"]);
     }
 
     async fn requests_are_keyless(transport) {
@@ -324,6 +358,30 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(result.unwrap_err().kind, ProviderErrorKind::Cancelled);
     }
 
+    async fn the_api_key_is_sent_as_a_bearer_token(transport) {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(header("authorization", "Bearer sk-1"))
+            .respond_with(sse(include_str!("fixtures/text.sse")))
+            .mount(&server)
+            .await;
+        let plugin = initialize(transport, json!({
+            "providers": [{
+                "id": "local",
+                "base_url": format!("{}/v1", server.uri()),
+                "requires_api_key": true,
+                "models": ["llama3.2"],
+            }]
+        }))
+        .await
+        .unwrap();
+        let cx = ProviderCx::default().with_credential(Some(Credential::api_key("sk-1")));
+        let (sink, _events) = EventSink::channel();
+
+        plugin.stream("local", request(), &cx, sink).await.unwrap();
+    }
+
     async fn the_handshake_lists_providers_and_their_models(transport) {
         let plugin = load(transport);
         let manifest = plugin
@@ -332,7 +390,7 @@ velox_test_fakes::over_both_transports! {
                 config: json!({
                     "providers": [
                         {"id": "a", "base_url": "http://localhost:1/v1", "models": ["m1"]},
-                        {"id": "b", "base_url": "http://localhost:2/v1", "models": [
+                        {"id": "b", "base_url": "http://localhost:2/v1", "requires_api_key": true, "models": [
                             {"id": "big", "name": "Big", "context_window": 1_000_000, "max_output": 64_000}
                         ]},
                     ]
@@ -344,7 +402,10 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(manifest.id, "openai-compat");
         let schema = manifest.config_schema.unwrap();
         assert!(schema["properties"]["providers"].is_object(), "{schema}");
-        assert_eq!(manifest.providers, ["a", "b"]);
+        let ids: Vec<_> = manifest.providers.iter().map(|provider| provider.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        let auth: Vec<_> = manifest.providers.iter().map(|provider| provider.auth.clone()).collect();
+        assert_eq!(auth, [vec![], vec![AuthMethod::ApiKey]]);
         let cx = ProviderCx::default();
         let m1 = plugin.models("a", &cx).await.unwrap();
         assert_eq!((m1[0].id.as_str(), m1[0].name.as_str()), ("m1", "m1"));

@@ -1,6 +1,7 @@
 //! The `velox` binary: CLI arguments, first-party plugin wiring, and the Front-ends.
 
 mod cli;
+mod credentials;
 mod plugins;
 mod print;
 mod session;

@@ -106,6 +106,9 @@ pub enum StopReason {
     Length,
     /// The model wants to call tools.
     ToolUse,
+    /// The request failed part-way. Only the Core sets it, on the partial message it keeps;
+    /// a provider ends a failed stream with a `ProviderError` instead.
+    Error,
 }
 
 /// Raw token counts for one request.

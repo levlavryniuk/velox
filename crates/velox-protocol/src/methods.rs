@@ -7,6 +7,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::credential::Credential;
 use crate::provider::{ProviderEvent, Request};
 use crate::tool::ToolOutput;
 
@@ -16,6 +17,9 @@ pub mod method {
     pub const INITIALIZE: &str = "initialize";
     /// Request, Core to plugin. Params: [`ModelsParams`](super::ModelsParams); result: `Model[]`.
     pub const MODELS: &str = "models";
+    /// Request, Core to plugin. Params: [`RefreshParams`](super::RefreshParams); result:
+    /// `Credential`.
+    pub const REFRESH: &str = "refresh";
     /// Request, Core to plugin. Params: [`StreamParams`](super::StreamParams); result: `null`.
     pub const STREAM: &str = "stream";
     /// Request, Core to plugin. Params: [`CallToolParams`](super::CallToolParams); result:
@@ -36,6 +40,18 @@ pub mod method {
 pub struct ModelsParams {
     /// The provider whose models are wanted.
     pub provider: String,
+    /// The provider's stored credential, if the Core has one.
+    #[serde(default)]
+    pub credential: Option<Credential>,
+}
+
+/// Params of `refresh`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RefreshParams {
+    /// The provider the credential belongs to.
+    pub provider: String,
+    /// The credential to renew.
+    pub credential: Credential,
 }
 
 /// Params of `stream`.
@@ -45,6 +61,9 @@ pub struct StreamParams {
     pub provider: String,
     /// The request.
     pub request: Request,
+    /// The provider's stored credential, if the Core has one.
+    #[serde(default)]
+    pub credential: Option<Credential>,
 }
 
 /// Params of `call_tool`.

@@ -10,11 +10,11 @@ use std::sync::{Mutex, PoisonError};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use velox_sdk::{
-    EventSink, Model, PluginBuilder, PluginError, Provider, ProviderCx, ProviderError,
-    ProviderErrorKind, ProviderEvent, Request,
+    AuthMethod, Credential, EventSink, Model, PluginBuilder, PluginError, Provider, ProviderCx,
+    ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason,
 };
 
-use crate::provider::{ID, fake_model};
+use crate::provider::{ID, RENEWED_API_KEY, fake_model};
 use crate::tools::{Chatty, Crash, Echo, Panic, Wait};
 
 /// The plugin's `[plugin.config]`: what each successive request to the provider does.
@@ -23,6 +23,9 @@ use crate::tools::{Chatty, Crash, Echo, Panic, Wait};
 struct Script {
     #[serde(default)]
     turns: Vec<Turn>,
+    /// Whether the provider needs an API key.
+    #[serde(default)]
+    needs_key: bool,
 }
 
 /// What the provider does with one request.
@@ -35,10 +38,13 @@ enum Turn {
     Error(ProviderError),
     /// Streams nothing until the request is cancelled.
     Hang,
+    /// Streams the API key of the credential it was sent, or `none`, and finishes.
+    EchoKey,
 }
 
 struct Scripted {
     turns: Mutex<VecDeque<Turn>>,
+    needs_key: bool,
 }
 
 impl Scripted {
@@ -55,11 +61,30 @@ impl Provider for Scripted {
         ID
     }
 
+    fn auth(&self) -> Vec<AuthMethod> {
+        if self.needs_key {
+            vec![AuthMethod::ApiKey]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn refresh(
+        &self,
+        _credential: Credential,
+    ) -> impl Future<Output = Result<Credential, ProviderError>> + Send {
+        std::future::ready(Ok(Credential::api_key(RENEWED_API_KEY)))
+    }
+
     fn models(
         &self,
-        _cx: &ProviderCx,
+        cx: &ProviderCx,
     ) -> impl Future<Output = Result<Vec<Model>, ProviderError>> + Send {
-        std::future::ready(Ok(vec![fake_model()]))
+        // The catalog says which credential it was listed with, so a test can see it arrive.
+        let mut model = fake_model();
+        let key = cx.credential().and_then(Credential::as_api_key);
+        key.unwrap_or("none").clone_into(&mut model.name);
+        std::future::ready(Ok(vec![model]))
     }
 
     async fn stream(
@@ -76,6 +101,16 @@ impl Provider for Scripted {
                 Ok(())
             }
             Some(Turn::Error(error)) => Err(error),
+            Some(Turn::EchoKey) => {
+                let key = cx.credential().and_then(Credential::as_api_key);
+                sink.push(ProviderEvent::TextDelta {
+                    text: key.unwrap_or("none").to_owned(),
+                });
+                sink.push(ProviderEvent::Done {
+                    stop_reason: StopReason::Stop,
+                });
+                Ok(())
+            }
             Some(Turn::Hang) => {
                 cx.cancel().cancelled().await;
                 Err(ProviderError::new(
@@ -100,6 +135,7 @@ pub fn run_fake_plugin() -> ExitCode {
             .providers(|script| {
                 Ok::<_, PluginError>(vec![Scripted {
                     turns: Mutex::new(script.turns.iter().cloned().collect()),
+                    needs_key: script.needs_key,
                 }])
             })
             .tool(Echo)

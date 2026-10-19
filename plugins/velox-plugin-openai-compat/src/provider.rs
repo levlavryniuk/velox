@@ -8,8 +8,9 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use velox_sdk::{
-    AssistantMessage, EventSink, Message, Model, Provider, ProviderCx, ProviderError,
-    ProviderErrorKind, ProviderEvent, Request, StopReason, ToolCall, ToolDeclaration, Usage,
+    AssistantMessage, AuthMethod, Credential, EventSink, Message, Model, Provider, ProviderCx,
+    ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason, ToolCall,
+    ToolDeclaration, Usage,
 };
 
 use crate::config::ProviderConfig;
@@ -21,6 +22,7 @@ const ERROR_BODY_LIMIT: usize = 500;
 pub(crate) struct OpenAiCompat {
     id: String,
     url: String,
+    requires_api_key: bool,
     models: Vec<Model>,
     client: reqwest::Client,
 }
@@ -30,6 +32,7 @@ impl OpenAiCompat {
         Self {
             id: config.id.clone(),
             url: format!("{}/chat/completions", config.base_url.trim_end_matches('/')),
+            requires_api_key: config.requires_api_key,
             models: config.models(),
             // Building only fails when the TLS backend cannot initialise; the default client
             // then fails the same way on the first request, with a proper `ProviderError`.
@@ -40,14 +43,17 @@ impl OpenAiCompat {
         }
     }
 
-    async fn request(&self, request: &Request, sink: &EventSink) -> Result<(), ProviderError> {
-        let response = self
-            .client
-            .post(&self.url)
-            .json(&body(request))
-            .send()
-            .await
-            .map_err(|error| network_error(&error))?;
+    async fn request(
+        &self,
+        request: &Request,
+        api_key: Option<&str>,
+        sink: &EventSink,
+    ) -> Result<(), ProviderError> {
+        let mut call = self.client.post(&self.url).json(&body(request));
+        if let Some(key) = api_key {
+            call = call.bearer_auth(key);
+        }
+        let response = call.send().await.map_err(|error| network_error(&error))?;
         let status = response.status();
         if !status.is_success() {
             let retry_after = response
@@ -85,6 +91,14 @@ impl Provider for OpenAiCompat {
         &self.id
     }
 
+    fn auth(&self) -> Vec<AuthMethod> {
+        if self.requires_api_key {
+            vec![AuthMethod::ApiKey]
+        } else {
+            Vec::new()
+        }
+    }
+
     fn models(
         &self,
         _cx: &ProviderCx,
@@ -98,11 +112,12 @@ impl Provider for OpenAiCompat {
         cx: &ProviderCx,
         sink: EventSink,
     ) -> Result<(), ProviderError> {
+        let api_key = cx.credential().and_then(Credential::as_api_key);
         tokio::select! {
             () = cx.cancel().cancelled() => {
                 Err(ProviderError::new(ProviderErrorKind::Cancelled, "cancelled"))
             }
-            result = self.request(&request, &sink) => result,
+            result = self.request(&request, api_key, &sink) => result,
         }
     }
 }
@@ -115,7 +130,14 @@ fn body(request: &Request) -> Value {
     if !request.system.is_empty() {
         messages.push(json!({ "role": "system", "content": request.system }));
     }
-    messages.extend(request.messages.iter().map(wire_message));
+    // A request that failed before the model said anything leaves an empty message behind.
+    messages.extend(
+        request
+            .messages
+            .iter()
+            .filter(|message| !matches!(message, Message::Assistant(answer) if answer.content.is_empty()))
+            .map(wire_message),
+    );
     let mut body = json!({
         "model": request.model,
         "messages": messages,
