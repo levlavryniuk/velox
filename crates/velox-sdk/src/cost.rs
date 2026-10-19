@@ -1,10 +1,10 @@
-//! Pricing a request from the token counts a provider reports.
+//! Costing a request from the token counts a provider reports.
 
 use velox_protocol::{Cost, CostRates, Model, Usage};
 
-const TOKENS_PER_RATE_UNIT: f64 = 1_000_000.0;
+const TOKENS_PER_MILLION: f64 = 1_000_000.0;
 
-/// What `usage` cost on `model`, or `None` when the model has no prices.
+/// What `usage` cost on `model`, or `None` when the model has no cost rates.
 ///
 /// Providers call this to fill [`Usage::cost`]; the Core never prices anything. When the request
 /// read more input than one of the model's tiers starts at, the tier's rates price all of it.
@@ -36,7 +36,7 @@ fn price(rates: &CostRates, usage: &Usage) -> Cost {
     reason = "token counts stay far below 2^53, where f64 is exact"
 )]
 fn dollars(tokens: u64, rate_per_million: f64) -> f64 {
-    tokens as f64 * rate_per_million / TOKENS_PER_RATE_UNIT
+    tokens as f64 * rate_per_million / TOKENS_PER_MILLION
 }
 
 #[cfg(test)]
@@ -137,19 +137,37 @@ mod tests {
     }
 
     #[test]
-    fn a_tier_applies_only_above_its_threshold_and_counts_cached_input() {
+    fn a_tier_applies_only_above_its_threshold_whichever_kind_of_input_crosses_it() {
         let model = priced(vec![long_input_tier(200_000, 6.0)]);
-        let at = |input, cache_read| Usage {
-            input,
-            cache_read,
+        let input_cost = |usage: Usage| calculate(&model, &usage).unwrap().input;
+        let base = Usage {
+            input: 100_000,
             ..Usage::default()
         };
 
-        let at_threshold = calculate(&model, &at(150_000, 50_000)).unwrap();
-        let above_with_cache = calculate(&model, &at(100_000, 100_001)).unwrap();
-
-        close(at_threshold.input, 0.45);
-        close(above_with_cache.input, 0.6);
+        let at_threshold = Usage {
+            cache_read: 50_000,
+            cache_write: 25_000,
+            cache_write_1h: Some(25_000),
+            ..base
+        };
+        close(input_cost(at_threshold), 0.3);
+        for above in [
+            Usage {
+                cache_read: 100_001,
+                ..base
+            },
+            Usage {
+                cache_write: 100_001,
+                ..base
+            },
+            Usage {
+                cache_write_1h: Some(100_001),
+                ..base
+            },
+        ] {
+            close(input_cost(above), 0.6);
+        }
     }
 
     #[test]

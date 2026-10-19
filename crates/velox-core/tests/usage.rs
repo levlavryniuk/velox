@@ -5,7 +5,7 @@
 
 use serde_json::json;
 use velox_core::Event;
-use velox_protocol::{Cost, Message, Usage};
+use velox_protocol::{Cost, Message, ProviderEvent, Usage};
 use velox_test_fakes::{Harness, collect};
 
 fn usage() -> Usage {
@@ -70,7 +70,7 @@ async fn the_core_does_not_price_usage_the_provider_left_unpriced() {
 
     let events = harness.submit("hi").unwrap();
     let pending = harness.provider.next_request().await.unwrap();
-    pending.push(velox_protocol::ProviderEvent::Usage(usage()));
+    pending.push(ProviderEvent::Usage(usage()));
     pending.finish();
     collect(events).await;
 

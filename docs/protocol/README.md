@@ -128,6 +128,10 @@ The Core sends the notification `cancel` with `{ "id": <id of the request> }` (`
 {"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"rate limited","data":{"kind":"rate_limit","retryable":true,"retry_after":{"secs":2,"nanos":0},"message":"rate limited"}}}
 ```
 
+## Usage and cost
+
+A `usage` event reports raw counts: `input` (tokens neither read from nor written to the cache), `output` (reasoning included; `reasoning` says how much of it, when known), `cache_read`, `cache_write` and `cache_write_1h`. The last two are disjoint: 1h writes are not also counted in `cache_write`. The Core stores the event as sent and prices nothing: the provider fills `cost` (dollars) from the `cost` rates of the `Model` it listed, which are dollars per million tokens. When a request's total input, cached tokens included, exceeds a tier's `above_input_tokens`, that tier's rates price the whole request; of several exceeded tiers the highest wins. A model with no `cost` has none to fill. `velox-sdk` has `cost::calculate` for this.
+
 ## Tool calls in a stream
 
 A provider reports a tool call as one complete `tool_call` event, `{"type":"tool_call","id":"call_1","name":"read","args":{...}}`, once the model has finished producing its arguments; the Core never sees argument fragments. If the model's arguments are not valid JSON, the provider sends the raw text as a JSON string in `args`; it fails schema validation and the model gets an error result. The stream then ends with `done` and `stop_reason: "tool_use"`. The Core replays the call to the provider on the next request as a `tool_call` block of the assistant message, followed by a `Message` with `role: "tool_result"` for it.

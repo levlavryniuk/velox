@@ -20,7 +20,7 @@ pub struct Model {
     pub input: Vec<Modality>,
     /// The thinking levels the model supports; empty for a non-reasoning model.
     pub thinking_levels: Vec<ThinkingLevel>,
-    /// What its tokens cost; `None` when the provider has no prices for it.
+    /// What its tokens cost; `None` when the provider has no cost rates for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<ModelCost>,
 }

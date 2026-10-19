@@ -182,7 +182,7 @@
           "type": "number"
         },
         "input": {
-          "description": "Input tokens that were not read from the cache.",
+          "description": "Input tokens that were not read from or written to the cache.",
           "format": "double",
           "type": "number"
         },
@@ -222,7 +222,7 @@
           "type": "number"
         },
         "input": {
-          "description": "Input tokens that were not read from the cache.",
+          "description": "Input tokens that were not read from or written to the cache.",
           "format": "double",
           "type": "number"
         },
@@ -486,7 +486,7 @@
               "type": "null"
             }
           ],
-          "description": "What its tokens cost; `None` when the provider has no prices for it."
+          "description": "What its tokens cost; `None` when the provider has no cost rates for it."
         },
         "id": {
           "description": "The id the provider knows the model by; the Core addresses it as `provider_id/model_id`.",
@@ -528,7 +528,7 @@
       "type": "object"
     },
     "ModelCost": {
-      "description": "A model's price list.",
+      "description": "A model's cost rates.",
       "properties": {
         "rates": {
           "$ref": "#/$defs/CostRates",
