@@ -116,7 +116,7 @@ async fn the_run_fails_when_the_attempts_run_out_and_the_failure_is_kept_as_an_e
     );
     assert_eq!(answers.len(), 1);
     assert_eq!(answers[0].stop_reason, StopReason::Error);
-    assert!(answers[0].content.is_empty());
+    assert_eq!(answers[0].content, Vec::new());
 }
 
 #[tokio::test(start_paused = true)]
@@ -154,7 +154,11 @@ async fn tool_calls_of_a_failed_response_are_answered_so_the_transcript_stays_va
     assert_eq!(result["message"]["role"], "tool_result");
     assert_eq!(result["message"]["call_id"], "c1");
     assert_eq!(result["message"]["is_error"], true);
-    assert!(harness.tool_log.entries().is_empty(), "the call never ran");
+    assert_eq!(
+        harness.tool_log.entries(),
+        Vec::<String>::new(),
+        "the call never ran"
+    );
 }
 
 #[tokio::test(start_paused = true)]

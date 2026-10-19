@@ -134,17 +134,23 @@ async fn request_answer(
 
     let (partial, error) = loop {
         let cx = ProviderCx::new(cancel.clone()).with_credential(credential.clone());
-        let mut assembler = Assembler::new(origin.clone());
-        let outcome =
-            stream_once(inner, request.clone(), &cx, &mut assembler, context.events).await;
+        let mut message_assembler = MessageAssembler::new(origin.clone());
+        let outcome = stream_once(
+            inner,
+            request.clone(),
+            &cx,
+            &mut message_assembler,
+            context.events,
+        )
+        .await;
         let error = match outcome {
-            Ok(()) => match assembler.finish() {
+            Ok(()) => match message_assembler.finish() {
                 Ok(message) => return Ok(message),
                 Err(partial) => break (partial, RunError::IncompleteStream),
             },
             Err(error) => error,
         };
-        let error = match retries.after(&error, assembler.has_content()) {
+        let error = match retries.after(&error, message_assembler.has_content()) {
             Next::Retry(delay) => {
                 if wait(delay, &cancel).await {
                     continue;
@@ -158,31 +164,31 @@ async fn request_answer(
                 }
                 Err(Some(renewal)) => {
                     let failure = format!("{error}; {renewal}");
-                    break (assembler.fail(), RunError::Credential(failure));
+                    break (message_assembler.fail(), RunError::Credential(failure));
                 }
                 Err(None) => error,
             },
             Next::GiveUp => error,
         };
-        break (assembler.fail(), error.into());
+        break (message_assembler.fail(), error.into());
     };
     context.push_failed(partial).await?;
     Err(error)
 }
 
-/// One attempt: the request, streamed into `assembler`.
+/// One attempt: the request, streamed into `message_assembler`.
 async fn stream_once(
     inner: &Inner,
     request: Request,
     cx: &ProviderCx,
-    assembler: &mut Assembler,
+    message_assembler: &mut MessageAssembler,
     events: &UnboundedSender<Event>,
 ) -> Result<(), ProviderError> {
     let (sink, mut stream) = EventSink::channel();
     let provider = &inner.active.provider;
     let call = provider.plugin.stream(provider.id(), request, cx, sink);
     stream
-        .during(call, |event| assembler.handle(event, events))
+        .during(call, |event| message_assembler.handle(event, events))
         .await
 }
 
@@ -208,14 +214,14 @@ fn cancelled_while_waiting() -> ProviderError {
 }
 
 /// Builds an assistant message from provider events, forwarding deltas as they arrive.
-struct Assembler {
+struct MessageAssembler {
     origin: Origin,
     content: Vec<AssistantBlock>,
     usage: Option<Usage>,
     stop_reason: Option<StopReason>,
 }
 
-impl Assembler {
+impl MessageAssembler {
     fn new(origin: Origin) -> Self {
         Self {
             origin,

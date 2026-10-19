@@ -804,7 +804,7 @@ async fn a_provider_without_a_stored_credential_exits_two_before_any_request() {
         stderr(&output),
         "velox: no credential for local: run velox setup or /login in the TUI\n"
     );
-    assert!(env.bodies().await.is_empty());
+    assert_eq!(env.bodies().await, Vec::<Value>::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]
