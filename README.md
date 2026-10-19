@@ -6,7 +6,7 @@ Planning lives in the `wayfinder:map` issue. Vocabulary: [CONTEXT.md](CONTEXT.md
 
 ## Try it (work in progress)
 
-velox is being built slice by slice. Today `velox -p` sends a prompt to a keyless OpenAI-compatible endpoint, lets the model read, write and edit files with the `files` plugin and run commands with the `shell` plugin, and prints the final answer. There is no setup wizard yet, so the config is hand-written.
+velox is being built slice by slice. Today `velox -p` sends a prompt to an OpenAI-compatible endpoint or to Claude, lets the model read, write and edit files with the `files` plugin and run commands with the `shell` plugin, and prints the final answer. There is no setup wizard yet, so the config is hand-written.
 
 `~/.config/velox/config.toml` (override with `VELOX_CONFIG` or `--config`), here for a local [Ollama](https://ollama.com):
 
@@ -46,6 +46,38 @@ stdout is only the final answer; stderr stays empty unless something is wrong, o
 An endpoint that wants an API key says so with `requires_api_key = true` in its provider table; velox then sends the stored key as a bearer token (see [Credentials](#credentials-and-retries)).
 
 A model can also be given as a table to set its limits: `models = [{ id = "llama3.2", context_window = 131072, max_output = 8192 }]`.
+
+## Claude
+
+The `anthropic` plugin talks to Claude through the Messages API with an API key. Enable it and pick a model:
+
+```toml
+model = "anthropic/claude-sonnet-4-6"
+
+[[plugin]]
+id = "anthropic"
+```
+
+and store the key under the provider id in the credential store described below: `{ "anthropic": { "api_key": "sk-ant-..." } }`.
+
+The model list is fetched from the API when velox starts, so new Claude models need no velox release; `anthropic/<id>` is any id the API lists. The API reports no prices, so velox ships a table of them, which the optional `[plugin.config]` keys can adjust (these are the defaults):
+
+```toml
+[plugin.config]
+base_url = "https://api.anthropic.com"   # a proxy or gateway
+cache_retention = "short"                 # "short" (5 minutes), "long" (1 hour) or "none"
+
+# Cost rates in dollars per million tokens, replacing the built-in ones for a model and its
+# dated snapshots. A model in neither table has no cost.
+[plugin.config.prices.claude-sonnet-4-6.rates]
+input = 3.0
+output = 15.0
+cache_read = 0.3
+cache_write = 3.75
+cache_write_1h = 6.0
+```
+
+Prompt caching is on by default. Thinking follows what the API says each model accepts (an effort level where it takes one, a token budget otherwise); there is no way to pick a level yet.
 
 ## Credentials and retries
 

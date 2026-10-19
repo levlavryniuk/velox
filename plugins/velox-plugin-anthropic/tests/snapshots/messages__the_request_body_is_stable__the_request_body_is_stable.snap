@@ -1,0 +1,136 @@
+---
+source: plugins/velox-plugin-anthropic/tests/messages.rs
+expression: sent_body(&endpoint).await
+---
+{
+  "cache_control": {
+    "type": "ephemeral"
+  },
+  "max_tokens": 32000,
+  "messages": [
+    {
+      "content": [
+        {
+          "text": "hi",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "content": [
+        {
+          "text": "their reasoning",
+          "type": "text"
+        },
+        {
+          "text": "Sure.",
+          "type": "text"
+        },
+        {
+          "id": "call_9_x",
+          "input": {
+            "path": "c.txt"
+          },
+          "name": "read",
+          "type": "tool_use"
+        }
+      ],
+      "role": "assistant"
+    },
+    {
+      "content": [
+        {
+          "content": "c",
+          "is_error": false,
+          "tool_use_id": "call_9_x",
+          "type": "tool_result"
+        },
+        {
+          "text": "now the others",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "content": [
+        {
+          "signature": "EuYB",
+          "thinking": "pondering",
+          "type": "thinking"
+        },
+        {
+          "data": "cmVk",
+          "type": "redacted_thinking"
+        },
+        {
+          "text": "Reading both.",
+          "type": "text"
+        },
+        {
+          "id": "toolu_01A",
+          "input": {
+            "path": "a.txt"
+          },
+          "name": "read",
+          "type": "tool_use"
+        },
+        {
+          "id": "toolu_01B",
+          "input": {},
+          "name": "read",
+          "type": "tool_use"
+        }
+      ],
+      "role": "assistant"
+    },
+    {
+      "content": [
+        {
+          "content": "a",
+          "is_error": false,
+          "tool_use_id": "toolu_01A",
+          "type": "tool_result"
+        },
+        {
+          "content": "bad arguments",
+          "is_error": true,
+          "tool_use_id": "toolu_01B",
+          "type": "tool_result"
+        },
+        {
+          "text": "carry on",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    }
+  ],
+  "model": "claude-sonnet-4-6",
+  "output_config": {
+    "effort": "high"
+  },
+  "stream": true,
+  "system": "You are terse.",
+  "thinking": {
+    "type": "adaptive"
+  },
+  "tools": [
+    {
+      "description": "Read a file.",
+      "input_schema": {
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "read"
+    }
+  ]
+}

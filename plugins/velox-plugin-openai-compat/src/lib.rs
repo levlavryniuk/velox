@@ -6,7 +6,6 @@
 
 mod config;
 mod provider;
-mod sse;
 
 use std::process::ExitCode;
 use std::sync::Arc;

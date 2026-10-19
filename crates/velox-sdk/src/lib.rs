@@ -13,13 +13,16 @@ mod builder;
 pub mod cost;
 mod hooks;
 mod provider;
+pub mod replay;
 mod serve;
+pub mod sse;
 mod tool;
 
 pub use builder::PluginBuilder;
 pub use hooks::SystemPrompt;
 pub use provider::Provider;
 pub use serve::run;
+pub use sse::SseParser;
 pub use tool::{Tool, ToolError};
 pub use velox_plugin::{BoxFuture, Cancel, EventSink, EventStream, Plugin, ProviderCx, ToolCx};
 pub use velox_protocol::{
