@@ -9,7 +9,8 @@ use proptest::prelude::*;
 use tempfile::TempDir;
 use velox_core::{ModelRef, Session, SessionError, SessionStore};
 use velox_protocol::{
-    AssistantBlock, AssistantMessage, Message, Origin, StopReason, ToolCall, ToolResult, Usage,
+    AssistantBlock, AssistantMessage, Cost, Message, Origin, StopReason, ToolCall, ToolResult,
+    Usage,
 };
 
 const CWD: &str = "/work/project";
@@ -51,6 +52,16 @@ fn assistant(blocks: Vec<AssistantBlock>, stop_reason: StopReason) -> Message {
         usage: Some(Usage {
             input: 3,
             output: 4,
+            cache_read: 5,
+            cache_write: 6,
+            cache_write_1h: Some(7),
+            reasoning: Some(2),
+            cost: Some(Cost {
+                input: 0.1,
+                output: 0.000_002_5,
+                cache_read: 0.3,
+                cache_write: 1.0 / 3.0,
+            }),
         }),
         stop_reason,
     })

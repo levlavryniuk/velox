@@ -3,10 +3,11 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::cost::Cost;
 use crate::tool::{ToolCall, ToolResult};
 
 /// One message of the conversation, as sent to and received from providers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "role", rename_all = "snake_case")]
 pub enum Message {
     /// Text the user typed.
@@ -35,7 +36,7 @@ impl Message {
 }
 
 /// A complete assistant message, assembled by the Core from provider events.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct AssistantMessage {
     /// The content blocks, in the order the model produced them.
     pub content: Vec<AssistantBlock>,
@@ -115,11 +116,36 @@ pub enum StopReason {
     Error,
 }
 
-/// Raw token counts for one request.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// Token counts for one request, and what they cost.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Usage {
-    /// Input tokens.
+    /// Input tokens that were not read from or written to the cache.
     pub input: u64,
-    /// Output tokens.
+    /// Output tokens, reasoning included.
     pub output: u64,
+    /// Input tokens read from the cache.
+    #[serde(default)]
+    pub cache_read: u64,
+    /// Input tokens written to the cache, with the default retention.
+    #[serde(default)]
+    pub cache_write: u64,
+    /// Input tokens written to the cache with the one-hour retention; counted apart from
+    /// `cache_write`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_1h: Option<u64>,
+    /// The part of `output` spent on reasoning, when the provider says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<u64>,
+    /// What the request cost; the provider fills it from the model's rates, and leaves it empty
+    /// when the model has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<Cost>,
+}
+
+impl Usage {
+    /// Every token the model read, cached or not.
+    #[must_use]
+    pub fn total_input(&self) -> u64 {
+        self.input + self.cache_read + self.cache_write + self.cache_write_1h.unwrap_or(0)
+    }
 }

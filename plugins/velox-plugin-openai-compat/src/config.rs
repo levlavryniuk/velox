@@ -95,6 +95,7 @@ impl ModelConfig {
             max_output: max_output.unwrap_or(DEFAULT_MAX_OUTPUT),
             input: vec![Modality::Text],
             thinking_levels: Vec::<ThinkingLevel>::new(),
+            cost: None,
         }
     }
 }

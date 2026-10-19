@@ -350,6 +350,7 @@ impl Decoder {
             sink.push(ProviderEvent::Usage(Usage {
                 input: usage.prompt_tokens,
                 output: usage.completion_tokens,
+                ..Usage::default()
             }));
         }
         Ok(false)

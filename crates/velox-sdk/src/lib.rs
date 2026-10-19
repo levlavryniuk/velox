@@ -10,6 +10,7 @@
 #![deny(missing_docs)]
 
 mod builder;
+pub mod cost;
 mod hooks;
 mod provider;
 mod serve;
@@ -22,8 +23,9 @@ pub use serve::run;
 pub use tool::{Tool, ToolError};
 pub use velox_plugin::{BoxFuture, Cancel, EventSink, EventStream, Plugin, ProviderCx, ToolCx};
 pub use velox_protocol::{
-    AssistantBlock, AssistantMessage, AuthMethod, ContentBlock, Credential, ExecutionMode, Hook,
-    InitializeParams, Manifest, Message, Modality, Model, Origin, PROTOCOL_VERSION, PluginError,
-    PromptSection, ProviderDeclaration, ProviderError, ProviderErrorKind, ProviderEvent, Request,
-    StopReason, ThinkingLevel, ToolCall, ToolDeclaration, ToolOutput, ToolResult, Usage,
+    AssistantBlock, AssistantMessage, AuthMethod, ContentBlock, Cost, CostRates, CostTier,
+    Credential, ExecutionMode, Hook, InitializeParams, Manifest, Message, Modality, Model,
+    ModelCost, Origin, PROTOCOL_VERSION, PluginError, PromptSection, ProviderDeclaration,
+    ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolCall,
+    ToolDeclaration, ToolOutput, ToolResult, Usage,
 };

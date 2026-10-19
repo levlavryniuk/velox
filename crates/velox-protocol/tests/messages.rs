@@ -3,7 +3,10 @@
 #![cfg(test)]
 
 use serde_json::json;
-use velox_protocol::{AssistantBlock, Message, ProviderEvent, ToolCall, ToolOutput, ToolResult};
+use velox_protocol::{
+    AssistantBlock, CostRates, CostTier, Message, Modality, Model, ModelCost, ProviderEvent,
+    ToolCall, ToolOutput, ToolResult, Usage,
+};
 
 #[test]
 fn a_tool_result_message_is_flat_and_round_trips() {
@@ -96,4 +99,51 @@ fn a_thinking_block_stored_before_provider_data_existed_still_loads() {
             provider_data: None
         }
     );
+}
+
+#[test]
+fn usage_stored_before_cache_counts_and_cost_existed_still_loads() {
+    let usage: Usage = serde_json::from_value(json!({ "input": 3, "output": 4 })).unwrap();
+
+    assert_eq!(
+        usage,
+        Usage {
+            input: 3,
+            output: 4,
+            ..Usage::default()
+        }
+    );
+}
+
+#[test]
+fn a_model_without_prices_serializes_without_the_field_and_one_with_prices_round_trips() {
+    let model = |cost| Model {
+        id: "m".to_owned(),
+        name: "M".to_owned(),
+        context_window: 1,
+        max_output: 1,
+        input: vec![Modality::Text],
+        thinking_levels: Vec::new(),
+        cost,
+    };
+    let priced = model(Some(ModelCost {
+        rates: CostRates {
+            input: 3.0,
+            output: 15.0,
+            ..CostRates::default()
+        },
+        tiers: vec![CostTier {
+            above_input_tokens: 200_000,
+            rates: CostRates {
+                input: 6.0,
+                output: 22.5,
+                ..CostRates::default()
+            },
+        }],
+    }));
+
+    assert_eq!(serde_json::to_value(model(None)).unwrap().get("cost"), None);
+    let wire = serde_json::to_value(&priced).unwrap();
+    assert_eq!(wire["cost"]["tiers"][0]["above_input_tokens"], 200_000);
+    assert_eq!(serde_json::from_value::<Model>(wire).unwrap(), priced);
 }

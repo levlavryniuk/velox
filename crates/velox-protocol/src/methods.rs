@@ -55,7 +55,7 @@ pub struct RefreshParams {
 }
 
 /// Params of `stream`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StreamParams {
     /// The provider to run the request through.
     pub provider: String,
@@ -83,7 +83,7 @@ pub struct CancelParams {
 }
 
 /// Params of `stream/event`: one event of the stream of request `id`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StreamEventParams {
     /// The id of the `stream` request.
     pub id: u64,

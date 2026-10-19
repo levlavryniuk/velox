@@ -10,7 +10,7 @@ use crate::model::ThinkingLevel;
 use crate::tool::{ToolCall, ToolDeclaration};
 
 /// What the Core sends a provider for one model request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Request {
     /// The model id, as the provider knows it.
     pub model: String,
@@ -28,7 +28,7 @@ pub struct Request {
 }
 
 /// One event of a streamed response. The Core assembles these into the assistant message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProviderEvent {
     /// A piece of answer text.

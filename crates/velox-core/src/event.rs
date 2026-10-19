@@ -6,7 +6,7 @@ use velox_protocol::{Message, ToolCall, ToolOutput, ToolResult};
 use crate::error::RunError;
 
 /// Something that happened during a run.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// Input was accepted and the run began.
     RunStart,
