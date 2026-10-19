@@ -3,8 +3,10 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::cost::ModelCost;
+
 /// A selectable LLM offered by a provider.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Model {
     /// The id the provider knows the model by; the Core addresses it as `provider_id/model_id`.
     pub id: String,
@@ -18,6 +20,9 @@ pub struct Model {
     pub input: Vec<Modality>,
     /// The thinking levels the model supports; empty for a non-reasoning model.
     pub thinking_levels: Vec<ThinkingLevel>,
+    /// What its tokens cost; `None` when the provider has no cost rates for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<ModelCost>,
 }
 
 /// A kind of input a model accepts.

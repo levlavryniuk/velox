@@ -120,7 +120,8 @@ velox_test_fakes::over_both_transports! {
                 text("lo"),
                 ProviderEvent::Usage(Usage {
                     input: 9,
-                    output: 2
+                    output: 2,
+                    ..Usage::default()
                 }),
                 done(StopReason::Stop),
             ]

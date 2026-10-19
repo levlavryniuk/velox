@@ -64,11 +64,13 @@ async fn deltas_merge_into_ordered_blocks_and_the_last_usage_wins() {
     pending.push(ProviderEvent::Usage(Usage {
         input: 1,
         output: 1,
+        ..Usage::default()
     }));
     pending.text("b");
     pending.push(ProviderEvent::Usage(Usage {
         input: 7,
         output: 9,
+        ..Usage::default()
     }));
     pending.push(ProviderEvent::Done {
         stop_reason: StopReason::Length,
@@ -107,7 +109,8 @@ async fn deltas_merge_into_ordered_blocks_and_the_last_usage_wins() {
         answer.usage,
         Some(Usage {
             input: 7,
-            output: 9
+            output: 9,
+            ..Usage::default()
         })
     );
     assert_eq!(answer.stop_reason, StopReason::Length);

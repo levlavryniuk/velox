@@ -32,8 +32,8 @@ All six are requests from the Core to the plugin. Type names refer to `$defs` in
 
 | | |
 |---|---|
-| params | `InitializeParams`: `{ "protocol": "1.1", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.1", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "hooks": ["system_prompt"], "config_schema": null }` |
+| params | `InitializeParams`: `{ "protocol": "1.2", "config": { ... } }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.2", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "hooks": ["system_prompt"], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start |
 
 Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; `[{ "type": "api_key" }]` makes the Core refuse to run the provider until it has a stored credential for it.
@@ -127,6 +127,10 @@ The Core sends the notification `cancel` with `{ "id": <id of the request> }` (`
 ```json
 {"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"rate limited","data":{"kind":"rate_limit","retryable":true,"retry_after":{"secs":2,"nanos":0},"message":"rate limited"}}}
 ```
+
+## Usage and cost
+
+A `usage` event reports raw counts: `input` (tokens neither read from nor written to the cache), `output` (reasoning included; `reasoning` says how much of it, when known), `cache_read`, `cache_write` and `cache_write_1h`. The last two are disjoint: 1h writes are not also counted in `cache_write`. The Core stores the event as sent and prices nothing: the provider fills `cost` (dollars) from the `cost` rates of the `Model` it listed, which are dollars per million tokens. When a request's total input, cached tokens included, exceeds a tier's `above_input_tokens`, that tier's rates price the whole request; of several exceeded tiers the highest wins. A model with no `cost` has none to fill. `velox-sdk` has `cost::calculate` for this.
 
 ## Tool calls in a stream
 

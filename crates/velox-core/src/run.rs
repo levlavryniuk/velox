@@ -145,10 +145,8 @@ async fn request_answer(
         )
         .await;
         let error = match outcome {
-            Ok(()) => match message_assembler.finish() {
-                Ok(message) => return Ok(message),
-                Err(partial) => break (partial, RunError::IncompleteStream),
-            },
+            Ok(()) if message_assembler.is_complete() => return Ok(message_assembler.finish()),
+            Ok(()) => break (message_assembler.fail(), RunError::IncompleteStream),
             Err(error) => error,
         };
         let error = match retries.after(&error, message_assembler.has_content()) {
@@ -307,12 +305,15 @@ impl MessageAssembler {
         !self.content.is_empty()
     }
 
-    /// The finished message, or, when the provider never said it was done, the partial one.
-    fn finish(self) -> Result<AssistantMessage, AssistantMessage> {
-        match self.stop_reason {
-            Some(stop_reason) => Ok(self.into_message(stop_reason)),
-            None => Err(self.fail()),
-        }
+    /// Whether the provider said it was done.
+    fn is_complete(&self) -> bool {
+        self.stop_reason.is_some()
+    }
+
+    /// The message of a request that completed; one that did not counts as failed.
+    fn finish(self) -> AssistantMessage {
+        let stop_reason = self.stop_reason.unwrap_or(StopReason::Error);
+        self.into_message(stop_reason)
     }
 
     /// What was received of a request that failed, marked as such.

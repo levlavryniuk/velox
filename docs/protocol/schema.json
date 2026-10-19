@@ -168,6 +168,96 @@
         }
       ]
     },
+    "Cost": {
+      "description": "What one request cost, in dollars.",
+      "properties": {
+        "cache_read": {
+          "description": "Input tokens read from the cache.",
+          "format": "double",
+          "type": "number"
+        },
+        "cache_write": {
+          "description": "Input tokens written to the cache, whatever the retention.",
+          "format": "double",
+          "type": "number"
+        },
+        "input": {
+          "description": "Input tokens that were not read from or written to the cache.",
+          "format": "double",
+          "type": "number"
+        },
+        "output": {
+          "description": "Output tokens.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "input",
+        "output",
+        "cache_read",
+        "cache_write"
+      ],
+      "type": "object"
+    },
+    "CostRates": {
+      "description": "Dollars per million tokens of each kind.",
+      "properties": {
+        "cache_read": {
+          "default": 0.0,
+          "description": "Input tokens read from the cache.",
+          "format": "double",
+          "type": "number"
+        },
+        "cache_write": {
+          "default": 0.0,
+          "description": "Input tokens written to the cache, with the default retention.",
+          "format": "double",
+          "type": "number"
+        },
+        "cache_write_1h": {
+          "default": 0.0,
+          "description": "Input tokens written to the cache with the one-hour retention.",
+          "format": "double",
+          "type": "number"
+        },
+        "input": {
+          "description": "Input tokens that were not read from or written to the cache.",
+          "format": "double",
+          "type": "number"
+        },
+        "output": {
+          "description": "Output tokens, reasoning included.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "input",
+        "output"
+      ],
+      "type": "object"
+    },
+    "CostTier": {
+      "description": "Rates that replace the base ones for requests with a long input.",
+      "properties": {
+        "above_input_tokens": {
+          "description": "The tier applies to a request reading more input tokens than this, cached ones included.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rates": {
+          "$ref": "#/$defs/CostRates",
+          "description": "The rates for the whole request."
+        }
+      },
+      "required": [
+        "above_input_tokens",
+        "rates"
+      ],
+      "type": "object"
+    },
     "Credential": {
       "additionalProperties": true,
       "description": "What a provider needs to authenticate: an API key or OAuth tokens.\n\nThe Core stores it per provider id and hands it to the provider with every `models` and\n`stream` call, so providers hold no auth state. Apart from `expires_at` it is opaque to the\nCore: the provider that wrote it reads it back.",
@@ -387,6 +477,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "cost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelCost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What its tokens cost; `None` when the provider has no cost rates for it."
+        },
         "id": {
           "description": "The id the provider knows the model by; the Core addresses it as `provider_id/model_id`.",
           "type": "string"
@@ -423,6 +524,26 @@
         "max_output",
         "input",
         "thinking_levels"
+      ],
+      "type": "object"
+    },
+    "ModelCost": {
+      "description": "A model's cost rates.",
+      "properties": {
+        "rates": {
+          "$ref": "#/$defs/CostRates",
+          "description": "The rates of a request that falls in no tier."
+        },
+        "tiers": {
+          "description": "Rates for long inputs. Of the tiers a request exceeds, the one with the highest\nthreshold applies.",
+          "items": {
+            "$ref": "#/$defs/CostTier"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rates"
       ],
       "type": "object"
     },
@@ -998,19 +1119,62 @@
       "type": "object"
     },
     "Usage": {
-      "description": "Raw token counts for one request.",
+      "description": "Token counts for one request, and what they cost.",
       "properties": {
+        "cache_read": {
+          "default": 0,
+          "description": "Input tokens read from the cache.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cache_write": {
+          "default": 0,
+          "description": "Input tokens written to the cache, with the default retention.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cache_write_1h": {
+          "description": "Input tokens written to the cache with the one-hour retention; counted apart from\n`cache_write`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the request cost; the provider fills it from the model's rates, and leaves it empty\nwhen the model has none."
+        },
         "input": {
-          "description": "Input tokens.",
+          "description": "Input tokens that were not read from or written to the cache.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "output": {
-          "description": "Output tokens.",
+          "description": "Output tokens, reasoning included.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "reasoning": {
+          "description": "The part of `output` spent on reasoning, when the provider says.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [

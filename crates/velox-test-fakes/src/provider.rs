@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use tokio::sync::{Mutex, mpsc};
 use velox_sdk::{
-    AuthMethod, Credential, EventSink, Modality, Model, Plugin, PluginBuilder, Provider,
-    ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason,
-    ThinkingLevel, ToolCall,
+    AuthMethod, CostRates, Credential, EventSink, Modality, Model, ModelCost, Plugin,
+    PluginBuilder, Provider, ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent, Request,
+    StopReason, ThinkingLevel, ToolCall, Usage, cost,
 };
 
 /// The id the fake provider, its plugin and its single model share.
@@ -23,7 +23,8 @@ pub const RENEWED_API_KEY: &str = "renewed";
 /// The API key of a credential a keyed fake provider's `refresh` refuses to renew.
 pub const UNRENEWABLE_API_KEY: &str = "unrenewable";
 
-/// The one model every fake provider offers.
+/// The one model every fake provider offers. Its tokens cost $1 per million in, $2 out and
+/// $0.125 read from the cache.
 pub(crate) fn fake_model() -> Model {
     Model {
         id: "fake-1".to_owned(),
@@ -32,6 +33,15 @@ pub(crate) fn fake_model() -> Model {
         max_output: 8_192,
         input: vec![Modality::Text],
         thinking_levels: vec![ThinkingLevel::Off],
+        cost: Some(ModelCost {
+            rates: CostRates {
+                input: 1.0,
+                output: 2.0,
+                cache_read: 0.125,
+                ..CostRates::default()
+            },
+            tiers: Vec::new(),
+        }),
     }
 }
 
@@ -156,6 +166,13 @@ impl PendingRequest {
         self.push(ProviderEvent::ThinkingEnd {
             provider_data: Some(provider_data),
         });
+    }
+
+    /// Streams `usage` with its cost filled in from the fake model's rates, as a real provider
+    /// does.
+    pub fn usage(&self, usage: Usage) {
+        let cost = cost::calculate(&fake_model(), &usage);
+        self.push(ProviderEvent::Usage(Usage { cost, ..usage }));
     }
 
     /// Streams a complete tool call.

@@ -5,6 +5,7 @@
 //! authors in other languages read. The Rust-only call plumbing is in `velox-plugin`.
 #![deny(missing_docs)]
 
+mod cost;
 mod credential;
 mod handshake;
 mod hook;
@@ -16,6 +17,7 @@ mod rpc;
 mod schema;
 mod tool;
 
+pub use cost::{Cost, CostRates, CostTier, ModelCost};
 pub use credential::{AuthMethod, Credential};
 pub use handshake::{
     InitializeParams, Manifest, PROTOCOL_VERSION, PluginError, ProviderDeclaration, is_compatible,
