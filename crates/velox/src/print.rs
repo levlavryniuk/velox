@@ -182,7 +182,7 @@ fn write_answer(answer: &str) -> std::io::Result<()> {
     stdout.flush()
 }
 
-pub(crate) fn warn(message: &str) {
+fn warn(message: &str) {
     // Nowhere left to report a failure to write to stderr.
     writeln!(std::io::stderr(), "{message}").ok();
 }

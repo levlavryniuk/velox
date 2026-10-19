@@ -13,9 +13,6 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         Ok(started) => started,
         Err((message, code)) => return print::fail(&message, code),
     };
-    for warning in started.core.warnings() {
-        print::warn(&format!("warning: {warning}"));
-    }
     let options = Options {
         cwd: started.environment.cwd.clone(),
         home: started.environment.home.clone(),
