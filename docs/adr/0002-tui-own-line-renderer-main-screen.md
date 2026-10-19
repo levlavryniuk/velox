@@ -17,7 +17,7 @@ The TUI renders with a renderer of our own, modelled on pi-tui and built on cros
 
 ## Consequences
 
-- **Committed scrollback is immutable.** Long tool output is committed as a preview, and the full text opens in `$PAGER`. On resize only the live area is redrawn.
+- **Committed scrollback is immutable.** Long tool output is committed as a preview, and the full text opens in `$PAGER`. A width change has the terminal re-wrap the screen and move the cursor out from under the renderer, so velox clears the screen (`CSI 2J`, scrollback preserved) and redraws the newest committed rows, re-wrapped, above the live area. A height change redraws only the live area.
 - **Amend, `/new` and `/resume` clear the screen and scrollback** (`CSI 2J` + `CSI 3J`) and replay the session from memory. This also wipes the shell output from before velox started, and multiplexers (tmux, zellij) may keep their own history anyway. We accept both.
 - **We own diffing, wrapping, image protocols (Kitty/iTerm2, with a placeholder fallback) and per-terminal quirks.** The renderer needs its own tests.
 

@@ -149,36 +149,36 @@ impl Prose {
         }
     }
 
-    /// Adds `line` and returns the lines it made.
+    /// Adds `line` and returns the lines it completed.
     ///
-    /// A line with a `|` may be a table header, which only the next line says; it is held back
-    /// until that arrives, so the table is not shown with a plain first row.
+    /// A line holding a `|` is held back one line, because it may be a table header, which
+    /// only the delimiter row after it reveals. A table that has formed emits nothing until
+    /// its last row arrives, because only then can its columns be aligned.
     fn push(&mut self, line: &str) -> Vec<Line> {
         if std::mem::take(&mut self.blank_pending) {
             self.source.push('\n');
         }
         self.source.push_str(line);
         self.source.push('\n');
-        let lines = render(&self.source);
+        let all = render(&self.source).len();
         let ready = if line.contains('|') {
-            lines.len().saturating_sub(1)
+            all.saturating_sub(1)
         } else {
-            lines.len()
+            all
         };
-        self.take(lines, ready)
+        self.take(ready)
     }
 
     /// The lines that were held back.
     fn finish(&mut self) -> Vec<Line> {
-        let lines = render(&self.source);
-        let all = lines.len();
-        self.take(lines, all)
+        self.take(render(&self.source).len())
     }
 
-    /// The not yet emitted lines among the first `ready` of `lines`.
-    fn take(&mut self, mut lines: Vec<Line>, ready: usize) -> Vec<Line> {
-        let from = self.emitted.min(ready);
-        let new: Vec<Line> = lines.drain(from..ready.min(lines.len())).collect();
+    /// The not yet emitted `all` lines of a fresh render of the source.
+    fn take(&mut self, all: usize) -> Vec<Line> {
+        let mut lines = render(&self.source);
+        let from = self.emitted.min(all);
+        let new: Vec<Line> = lines.drain(from..all.min(lines.len())).collect();
         self.emitted = from + new.len();
         new
     }
@@ -248,6 +248,18 @@ fn render(source: &str) -> Vec<Line> {
     renderer.finish()
 }
 
+/// Joins `cells` with `separator` as one run of spans.
+fn join_cells(cells: impl IntoIterator<Item = Vec<Span>>, separator: &Span) -> Vec<Span> {
+    let mut joined: Vec<Span> = Vec::new();
+    for cell in cells {
+        if !joined.is_empty() {
+            joined.push(separator.clone());
+        }
+        joined.extend(cell);
+    }
+    joined
+}
+
 const BULLET: &str = "• ";
 const QUOTE_BAR: &str = "│ ";
 const RULE: &str = "───";
@@ -266,7 +278,15 @@ struct Renderer {
     links: Vec<Link>,
     /// Whether the next block starts with a blank line.
     gap: bool,
-    cell: usize,
+    /// The table being read, kept until it is complete so its columns can be aligned.
+    table: Option<Table>,
+}
+
+/// A table's rows, each a list of cells, each cell a list of spans.
+struct Table {
+    rows: Vec<Vec<Vec<Span>>>,
+    row: Vec<Vec<Span>>,
+    cell: Vec<Span>,
 }
 
 struct List {
@@ -276,6 +296,16 @@ struct List {
     marker: Option<String>,
     /// How far the current item's text is indented: the width of its marker.
     indent: usize,
+}
+
+impl Table {
+    fn empty() -> Self {
+        Self {
+            rows: Vec::new(),
+            row: Vec::new(),
+            cell: Vec::new(),
+        }
+    }
 }
 
 struct CodeBlock {
@@ -370,7 +400,11 @@ impl Renderer {
             }
             Tag::Item => self.start_item(),
             Tag::Emphasis => self.push_style(Style::italic),
-            Tag::Strong | Tag::TableHead => self.push_style(Style::bold),
+            Tag::Strong => self.push_style(Style::bold),
+            Tag::TableHead => {
+                self.begin_row();
+                self.push_style(Style::bold);
+            }
             Tag::Strikethrough => self.push_style(Style::strikethrough),
             Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
                 self.push_style(Style::underline);
@@ -379,14 +413,8 @@ impl Renderer {
                     text_from: self.spans.len(),
                 });
             }
-            Tag::TableRow => self.cell = 0,
-            Tag::TableCell => {
-                if self.cell > 0 {
-                    self.spans
-                        .push(Span::new(CELL_SEPARATOR, Style::of(Role::Muted)));
-                }
-                self.cell += 1;
-            }
+            Tag::TableRow => self.begin_row(),
+            Tag::TableCell => self.begin_cell(),
             Tag::HtmlBlock
             | Tag::FootnoteDefinition(_)
             | Tag::DefinitionList
@@ -418,22 +446,27 @@ impl Renderer {
                 self.lists.pop();
                 self.gap = self.lists.is_empty();
             }
-            TagEnd::Item | TagEnd::TableRow => self.flush(),
+            TagEnd::Item => self.flush(),
+            TagEnd::TableRow => self.end_row(),
             TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough => {
                 self.styles.pop();
             }
             TagEnd::Link | TagEnd::Image => self.end_link(),
-            TagEnd::TableHead => {
-                self.flush();
-                self.styles.pop();
+            TagEnd::TableCell => {
+                if let Some(table) = &mut self.table {
+                    table.row.push(std::mem::take(&mut table.cell));
+                }
             }
-            TagEnd::Table => self.gap = true,
+            TagEnd::TableHead => {
+                self.styles.pop();
+                self.end_row();
+            }
+            TagEnd::Table => self.end_table(),
             TagEnd::HtmlBlock
             | TagEnd::FootnoteDefinition
             | TagEnd::DefinitionList
             | TagEnd::DefinitionListTitle
             | TagEnd::DefinitionListDefinition
-            | TagEnd::TableCell
             | TagEnd::Superscript
             | TagEnd::Subscript
             | TagEnd::MetadataBlock(_) => {}
@@ -450,10 +483,84 @@ impl Renderer {
     }
 
     fn text(&mut self, text: &str) {
+        // Inline text only arrives inside a cell while a table is open.
+        if self.table.is_some() {
+            let span = Span::new(text, self.style());
+            if let Some(table) = &mut self.table {
+                table.cell.push(span);
+            }
+            return;
+        }
         match &mut self.code {
             Some(code) => code.text.push_str(text),
             None => self.spans.push(Span::new(text, self.style())),
         }
+    }
+
+    fn begin_row(&mut self) {
+        self.table.get_or_insert_with(Table::empty).row = Vec::new();
+    }
+
+    fn begin_cell(&mut self) {
+        if let Some(table) = &mut self.table {
+            table.cell = Vec::new();
+        }
+    }
+
+    fn end_row(&mut self) {
+        if let Some(table) = &mut self.table {
+            table.rows.push(std::mem::take(&mut table.row));
+        }
+    }
+
+    /// Lays the table out once it is complete: every cell padded to its column's width, a
+    /// divider under the header. An incomplete table (a stream that has not seen its last row
+    /// yet) emits nothing, so it is never shown half-laid-out.
+    fn end_table(&mut self) {
+        let Some(table) = self.table.take() else {
+            return;
+        };
+        // A table with a header but no body row yet is still forming.
+        if table.rows.len() < 2 {
+            return;
+        }
+        let columns = table.rows.iter().map(std::vec::Vec::len).max().unwrap_or(0);
+        let widths: Vec<usize> = (0..columns)
+            .map(|column| {
+                table
+                    .rows
+                    .iter()
+                    .filter_map(|row| row.get(column))
+                    .map(|cell| cell.iter().map(Span::width).sum::<usize>())
+                    .max()
+                    .unwrap_or(0)
+            })
+            .collect();
+        for (index, row) in table.rows.into_iter().enumerate() {
+            if index == 1 {
+                let divider: Vec<Span> = join_cells(
+                    widths
+                        .iter()
+                        .map(|width| vec![Span::new(&"─".repeat(*width), Style::PLAIN)]),
+                    &Span::new("─┼─", Style::of(Role::Muted)),
+                );
+                self.emit(Line::new(divider));
+            }
+            let line = Line::new(join_cells(
+                row.into_iter().enumerate().map(|(column, cell)| {
+                    let width = widths.get(column).copied().unwrap_or(0);
+                    let mut padded = cell;
+                    let used: usize = padded.iter().map(Span::width).sum();
+                    if used < width {
+                        padded.push(Span::new(&" ".repeat(width - used), Style::PLAIN));
+                    }
+                    padded
+                }),
+                &Span::new(CELL_SEPARATOR, Style::of(Role::Muted)),
+            ));
+            self.emit(line);
+        }
+        self.gap = true;
     }
 
     fn start_item(&mut self) {
@@ -589,22 +696,29 @@ mod tests {
     }
 
     #[test]
-    fn tables_join_their_cells() {
+    fn tables_are_aligned_with_a_divider_under_the_header() {
         insta::assert_snapshot!(rendered("| a | b |\n|---|---|\n| 1 | 2 |\n\nafter"));
     }
 
     #[test]
-    fn a_table_header_is_held_until_the_next_line_confirms_it() {
+    fn a_table_is_emitted_aligned_once_its_last_row_arrives() {
         let mut stream = MarkdownStream::new();
 
-        assert_eq!(stream.push("| a | b |\n"), []);
-        let after_delimiter = stream.push("|---|---|\n");
-        assert_eq!(after_delimiter, []);
-        let rows = stream.push("| 1 | 2 |\n");
+        assert_eq!(stream.push("| a | bb |\n"), []);
+        assert_eq!(stream.push("|---|----|\n"), []);
+        let laid_out = stream.push("| 1 | 2 |\n");
 
         assert_eq!(
-            rows.iter().map(Line::annotated).collect::<Vec<_>>(),
-            ["‹bold: a›‹muted:  │ ›‹bold: b›"]
+            laid_out.iter().map(Line::annotated).collect::<Vec<_>>(),
+            ["‹bold: a›‹muted:  │ ›‹bold: bb›", "─‹muted: ─┼─›──"]
+        );
+        assert_eq!(
+            stream
+                .finish()
+                .iter()
+                .map(Line::annotated)
+                .collect::<Vec<_>>(),
+            ["1‹muted:  │ ›2 "]
         );
     }
 
@@ -619,6 +733,7 @@ mod tests {
             next.iter().map(Line::text).collect::<Vec<_>>(),
             ["use a | b", "then c"]
         );
+        assert_eq!(stream.finish(), []);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use crossterm::event::{
     DisableBracketedPaste, EnableBracketedPaste, Event as Input, EventStream,
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
-use crossterm::terminal::{disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement};
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use crossterm::{cursor, execute};
 use futures_util::{Stream, StreamExt};
 use tokio::time::{MissedTickBehavior, interval};
@@ -182,15 +182,16 @@ struct RawTerminal {
 impl RawTerminal {
     fn enter() -> io::Result<Self> {
         enable_raw_mode()?;
-        let enhanced_keys = supports_keyboard_enhancement().unwrap_or(false);
         let mut out = io::stdout();
         execute!(out, EnableBracketedPaste)?;
-        if enhanced_keys {
-            execute!(
-                out,
-                PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-            )?;
-        }
+        // Pushed unconditionally: a terminal without the Kitty keyboard protocol ignores the
+        // sequence, and asking first (`supports_keyboard_enhancement`) races with the
+        // terminal's answer — Ghostty was reported as unsupported and Shift+Enter submitted.
+        let enhanced_keys = execute!(
+            out,
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        )
+        .is_ok();
         Ok(Self { enhanced_keys })
     }
 }

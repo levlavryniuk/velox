@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc ce209024441b0246313d2a500418aaec3e495bf0b88dbcb88bb19a94c15c129f # shrinks to steps = [Commit(["", "a aa aaaaaaaa    aa  "]), Live(["", "", "", ""]), Live([])]
+cc 6a11819674fa59aa09c1a626b642e91ffa66fbe0bccc993ca7166911b108d250 # shrinks to steps = [Live(["a"]), Commit([""])]

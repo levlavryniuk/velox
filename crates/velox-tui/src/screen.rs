@@ -44,13 +44,21 @@ struct Drawn {
     cursor_row: usize,
 }
 
+/// How many committed lines are kept for a re-render after a width change. Only the rows a
+/// screen can show are ever redrawn, so this is far more than enough.
+const KEPT_LINES: usize = 10_000;
+
 /// Draws finished lines and the live area to `out`.
 pub(crate) struct Screen<W> {
     out: W,
     size: Size,
     drawn: Drawn,
-    /// The width changed, so the terminal may have re-wrapped the rows drawn at the old one.
+    /// The width changed, so the screen is cleared and redrawn on the next
+    /// [`present`](Self::present).
     stale: bool,
+    /// Every line written into scrollback, kept so a width change can re-render the tail of
+    /// the conversation wrapped at the new width.
+    committed: std::collections::VecDeque<Line>,
 }
 
 impl<W: Write> Screen<W> {
@@ -60,6 +68,7 @@ impl<W: Write> Screen<W> {
             size,
             drawn: Drawn::default(),
             stale: false,
+            committed: std::collections::VecDeque::new(),
         }
     }
 
@@ -67,8 +76,9 @@ impl<W: Write> Screen<W> {
         self.size
     }
 
-    /// Takes a new terminal size. A new width has the live area redrawn from scratch on the next
-    /// [`present`](Self::present); what is already in scrollback is left as the terminal has it.
+    /// Takes a new terminal size. A new width has the terminal re-wrap everything on screen and
+    /// move the cursor, so the next [`present`](Self::present) clears the screen and redraws
+    /// the committed tail at the new width; scrollback keeps everything that scrolled away.
     pub(crate) fn resize(&mut self, size: Size) {
         self.stale |= size.width != self.size.width;
         self.size = size;
@@ -77,32 +87,66 @@ impl<W: Write> Screen<W> {
     /// Writes `commit` into scrollback, then brings the live area up to date with `live`.
     pub(crate) fn present(&mut self, commit: &[Line], live: &Live) -> io::Result<()> {
         let width = usize::from(self.size.width);
-        let committed: Vec<String> = commit
-            .iter()
-            .flat_map(|line| wrap(line, width))
-            .map(|row| row.to_ansi())
-            .collect();
+        for line in commit {
+            self.committed.push_back(line.clone());
+        }
+        while self.committed.len() > KEPT_LINES {
+            self.committed.pop_front();
+        }
         let (rows, cursor) = self.fit(live);
 
-        let mut frame = Frame::over(&self.drawn);
-        frame.begin();
-        let redraw = !committed.is_empty() || std::mem::take(&mut self.stale);
-        if redraw {
-            frame.rewind();
-            frame.commit(&committed);
-        }
-        let prior = if redraw {
-            &[]
+        let frame = if std::mem::take(&mut self.stale) {
+            self.full_redraw(&rows, cursor)
         } else {
-            self.drawn.rows.as_slice()
+            // New commits go above the live area, erasing it as they pass, so the live area is
+            // drawn from scratch; without them only the rows that changed are rewritten.
+            let fresh = !commit.is_empty();
+            let committed: Vec<String> = commit
+                .iter()
+                .flat_map(|line| wrap(line, width))
+                .map(|row| row.to_ansi())
+                .collect();
+            let mut frame = Frame::over(&self.drawn);
+            frame.begin();
+            if fresh {
+                frame.rewind();
+                frame.commit(&committed);
+                frame.draw(&[], &rows);
+            } else {
+                frame.draw(self.drawn.rows.as_slice(), &rows);
+            }
+            frame.place(cursor);
+            frame
         };
-        frame.draw(prior, &rows);
-        frame.place(cursor);
         let cursor_row = frame.row;
         self.write(&frame)?;
 
         self.drawn = Drawn { rows, cursor_row };
         Ok(())
+    }
+
+    /// The screen after a width change: cleared, the newest committed rows that still fit
+    /// written above the live area, both wrapped at the new width.
+    fn full_redraw(&self, rows: &[String], cursor: Option<Cursor>) -> Frame {
+        let height = usize::from(self.size.height).max(1);
+        let budget = height.saturating_sub(rows.len());
+        let mut tail: Vec<String> = Vec::new();
+        for line in self.committed.iter().rev() {
+            let wrapped = wrap(line, usize::from(self.size.width));
+            if tail.len() + wrapped.len() > budget {
+                break;
+            }
+            tail.extend(wrapped.iter().rev().map(super::style::Line::to_ansi));
+        }
+        tail.reverse();
+
+        let mut frame = Frame::fresh();
+        frame.begin();
+        frame.clear_screen();
+        frame.commit(&tail);
+        frame.draw(&[], rows);
+        frame.place(cursor);
+        frame
     }
 
     /// Erases the live area and leaves the cursor where it began, for the shell to continue.
@@ -114,6 +158,7 @@ impl<W: Write> Screen<W> {
         frame.end(true);
         self.write(&frame)?;
         self.drawn = Drawn::default();
+        self.committed.clear();
         Ok(())
     }
 
@@ -167,6 +212,15 @@ struct Frame {
 }
 
 impl Frame {
+    /// A frame that starts from a blank screen: the cursor is at the top left.
+    fn fresh() -> Self {
+        Self {
+            buf: String::new(),
+            row: 0,
+            height: 1,
+        }
+    }
+
     /// A frame that starts with the cursor where `drawn` left it.
     fn over(drawn: &Drawn) -> Self {
         Self {
@@ -187,6 +241,13 @@ impl Frame {
             self.buf.push_str("\x1b[?25h");
         }
         self.buf.push_str("\x1b[?2026l");
+    }
+
+    /// Erases the whole screen, leaving scrollback alone, with the cursor at the top left.
+    fn clear_screen(&mut self) {
+        self.buf.push_str("\x1b[H\x1b[2J");
+        self.row = 0;
+        self.height = 1;
     }
 
     /// Moves to the top of the live area and erases it and everything below.
@@ -390,6 +451,60 @@ mod tests {
         screen.present(&[], &live(&["editor", "footer"])).unwrap();
 
         assert_eq!(terminal.transcript(), "editor\nfooter");
+    }
+
+    #[test]
+    fn a_width_change_while_streaming_redraws_without_duplicates() {
+        let size = Size {
+            width: 20,
+            height: 10,
+        };
+        let (mut screen, terminal) = screen(size);
+        screen.present(&[], &live(&["editor", "footer"])).unwrap();
+
+        let long = "the quick brown fox jumps over the lazy dog";
+        screen
+            .present(&[Line::plain(long)], &live(&["tail", "editor", "footer"]))
+            .unwrap();
+        screen
+            .present(
+                &[Line::plain("second")],
+                &live(&["tail", "editor", "footer"]),
+            )
+            .unwrap();
+
+        terminal.resize(size.height, 12);
+        screen.resize(Size { width: 12, ..size });
+        screen
+            .present(&[], &live(&["tail", "editor", "footer"]))
+            .unwrap();
+
+        let shown = terminal.screen_text();
+        // The committed tail is on screen once, wrapped at the new width, with the live area
+        // below it and nothing drawn twice.
+        assert_eq!(
+            shown.lines().filter(|row| row.contains("second")).count(),
+            1,
+            "{shown}"
+        );
+        assert_eq!(
+            shown.lines().filter(|row| row.contains("tail")).count(),
+            1,
+            "{shown}"
+        );
+        assert!(shown.contains("the quick"), "{shown}");
+        assert!(shown.contains("brown fox"), "{shown}");
+        // What scrolled off is in scrollback exactly once.
+        assert_eq!(
+            terminal
+                .scrollback_text()
+                .lines()
+                .filter(|row| row.contains("second"))
+                .count(),
+            0,
+            "{}",
+            terminal.scrollback_text()
+        );
     }
 
     #[test]
