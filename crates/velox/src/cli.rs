@@ -40,6 +40,10 @@ pub(crate) struct SessionArgs {
     #[arg(short = 'c', long = "continue", conflicts_with_all = ["session", "no_session"])]
     continue_latest: bool,
 
+    /// Choose a session of this working directory to continue.
+    #[arg(short = 'r', long = "resume", conflicts_with_all = ["continue_latest", "session", "no_session"])]
+    resume: bool,
+
     /// Continue the session with this id.
     #[arg(long, value_name = "ID", conflicts_with = "no_session")]
     session: Option<String>,
@@ -50,6 +54,7 @@ pub(crate) struct SessionArgs {
 }
 
 /// Which session a run belongs to.
+#[derive(Clone)]
 pub(crate) enum SessionChoice {
     /// Start a new session.
     New,
@@ -59,15 +64,23 @@ pub(crate) enum SessionChoice {
     Id(String),
     /// Keep the run out of any session file.
     Ephemeral,
+    /// Let the user choose among the sessions of the working directory.
+    Pick,
 }
 
 impl SessionArgs {
     pub(crate) fn choice(&self) -> SessionChoice {
-        match (&self.session, self.continue_latest, self.no_session) {
-            (Some(id), _, _) => SessionChoice::Id(id.clone()),
-            (None, true, _) => SessionChoice::Latest,
-            (None, false, true) => SessionChoice::Ephemeral,
-            (None, false, false) => SessionChoice::New,
+        match (
+            &self.session,
+            self.continue_latest,
+            self.resume,
+            self.no_session,
+        ) {
+            (Some(id), ..) => SessionChoice::Id(id.clone()),
+            (None, true, ..) => SessionChoice::Latest,
+            (None, false, true, _) => SessionChoice::Pick,
+            (None, false, false, true) => SessionChoice::Ephemeral,
+            (None, false, false, false) => SessionChoice::New,
         }
     }
 }

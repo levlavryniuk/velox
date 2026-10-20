@@ -29,7 +29,7 @@ impl ToolLog {
             .clone()
     }
 
-    fn record(&self, entry: String) {
+    pub(crate) fn record(&self, entry: String) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

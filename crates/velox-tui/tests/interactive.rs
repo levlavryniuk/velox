@@ -89,6 +89,7 @@ fn options() -> Options {
         home: None,
         history: Vec::new(),
         displays: HashMap::new(),
+        config_path: None,
     }
 }
 

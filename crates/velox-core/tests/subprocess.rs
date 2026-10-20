@@ -14,9 +14,9 @@ use tempfile::TempDir;
 use velox_core::{
     Config, Core, Event, Registry, RunOutcome, Session, StartError, SubprocessPlugin,
 };
-use velox_plugin::{Cancel, EventSink, Plugin, ProviderCx, ToolCx};
+use velox_plugin::{Cancel, CommandCx, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
-    AuthMethod, Credential, DisplayRequest, Hook, InitializeParams, Manifest, Message,
+    AuthMethod, Completion, Credential, DisplayRequest, Hook, InitializeParams, Manifest, Message,
     PROTOCOL_VERSION, PluginError, ProviderDeclaration, ProviderError, ProviderErrorKind,
     ProviderEvent, Request, StopReason, ThinkingLevel, ToolOutput, ToolResult,
 };
@@ -104,6 +104,12 @@ async fn the_handshake_reports_what_the_plugin_contributes() {
         .map(|tool| tool.name.as_str())
         .collect();
     assert_eq!(tools, ["echo", "chatty", "wait", "crash", "panic"]);
+    let commands: Vec<_> = manifest
+        .commands
+        .iter()
+        .map(|command| (command.name.as_str(), command.completes))
+        .collect();
+    assert_eq!(commands, [("echo", true), ("fail", false), ("hang", false)]);
     assert_eq!(manifest.hooks, [Hook::SystemPrompt]);
     let schema = manifest.config_schema.unwrap();
     assert!(schema["properties"]["turns"].is_object(), "{schema}");
@@ -440,6 +446,63 @@ async fn cancelling_a_tool_call_stops_it_in_the_plugin() {
 
     assert!(result.is_error);
     assert_eq!(result.text(), "cancelled");
+}
+
+#[tokio::test]
+async fn a_command_runs_and_its_failure_arrives_as_the_message() {
+    let plugin = fake(json!([])).await;
+    let cx = CommandCx::default();
+
+    let ran = within(plugin.run_command("echo", "hi", &cx)).await;
+    let failed = within(plugin.run_command("fail", "", &cx)).await;
+    let unknown = within(plugin.run_command("nope", "", &cx)).await;
+
+    assert_eq!(ran, Ok(()));
+    assert_eq!(failed, Err(PluginError::new("it broke")));
+    assert_eq!(
+        unknown,
+        Err(PluginError::new("plugin `fake` has no command `nope`"))
+    );
+}
+
+#[tokio::test]
+async fn arguments_are_completed_over_the_pipe() {
+    let plugin = fake(json!([])).await;
+
+    let completions = within(plugin.complete("echo", "ab", &CommandCx::default())).await;
+
+    assert_eq!(
+        completions,
+        [
+            Completion::new("ab-a").described("the first"),
+            Completion::new("ab-b")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_command_stops_it_in_the_plugin() {
+    let plugin = fake(json!([])).await;
+    let cancel = Cancel::new();
+    let cx = CommandCx::new(cancel.clone());
+
+    let running = plugin.run_command("hang", "", &cx);
+    cancel.cancel();
+    let result = within(running).await;
+
+    assert_eq!(result, Err(PluginError::new("cancelled")));
+}
+
+#[tokio::test]
+async fn a_plugin_that_has_died_completes_nothing_and_fails_its_commands() {
+    let plugin = fake(json!([])).await;
+    call(&plugin, "crash").await;
+
+    let completions = within(plugin.complete("echo", "a", &CommandCx::default())).await;
+    let ran = within(plugin.run_command("echo", "", &CommandCx::default())).await;
+
+    assert_eq!(completions, []);
+    assert!(ran.unwrap_err().message.contains("disabled"));
 }
 
 #[tokio::test]

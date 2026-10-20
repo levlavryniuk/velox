@@ -1,0 +1,10 @@
+---
+source: crates/velox-tui/tests/commands.rs
+expression: "pictures.of(\"switched\")"
+---
+
+Model: fake/fake-2 (high)
+────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────
+/work/project · fake/fake-2 (high) · 0/100k · $0.000

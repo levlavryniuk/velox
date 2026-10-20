@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 use crossterm::event::Event as Input;
 use futures_util::{Stream, StreamExt};
 use tokio::time::{MissedTickBehavior, interval};
-use velox_core::{Core, Event, Events, ToolDisplay};
+use velox_core::{CommandError, Core, Event, Events, SteerError, ToolDisplay};
 use velox_protocol::Message;
 
 use crate::app::{Action, App};
+use crate::background::{Commands, Completing};
 use crate::footer::Footer;
 use crate::screen::{Screen, Size};
 use crate::style::Line;
@@ -33,6 +34,8 @@ pub struct Options {
     /// How the plugins render the tool calls of `history`, by call id; see
     /// [`Core::tool_displays`].
     pub displays: HashMap<String, ToolDisplay>,
+    /// The config file `/reload` reads again; `None` when there is none to read.
+    pub config_path: Option<PathBuf>,
 }
 
 /// What the TUI needs of the terminal besides drawing on it: what the user does, and a way to
@@ -44,9 +47,9 @@ pub trait Terminal: Stream<Item = io::Result<Input>> + Unpin {
 }
 
 /// The app and the screen it draws on.
-struct Tui<W> {
-    app: App,
-    screen: Screen<W>,
+pub(crate) struct Tui<W> {
+    pub(crate) app: App,
+    pub(crate) screen: Screen<W>,
 }
 
 impl<W: Write> Tui<W> {
@@ -54,11 +57,18 @@ impl<W: Write> Tui<W> {
         let footer = Footer::new(
             &options.cwd,
             options.home.as_deref(),
-            &core.model_ref(),
-            core.model(),
+            &core.selection(),
+            &core.model(),
+        );
+        let app = App::new(
+            footer,
+            &options.history,
+            &options.displays,
+            core.warnings(),
+            core.commands(),
         );
         let mut tui = Self {
-            app: App::new(footer, &options.history, &options.displays, core.warnings()),
+            app,
             screen: Screen::new(out, size),
         };
         tui.present()?;
@@ -96,6 +106,12 @@ impl<W: Write> Tui<W> {
         self.app.submit_failed(reason);
     }
 
+    /// A plugin command ended: the user is told if it failed.
+    fn command_finished(&mut self, result: Result<(), CommandError>) {
+        self.app
+            .command_finished(result.err().map(|error| error.to_string()));
+    }
+
     /// Shows `lines` in the pager, with the live area out of the way, and brings it back after.
     async fn page(&mut self, terminal: &mut impl Terminal, lines: &[Line]) -> io::Result<()> {
         self.screen.erase_live()?;
@@ -107,10 +123,24 @@ impl<W: Write> Tui<W> {
     }
 
     /// Writes what is new into scrollback and brings the live area up to date.
-    fn present(&mut self) -> io::Result<()> {
+    pub(crate) fn present(&mut self) -> io::Result<()> {
         let commits = self.app.take_commits();
-        let width = usize::from(self.screen.size().width);
-        self.screen.present(&commits, &self.app.live(width))
+        let size = self.screen.size();
+        let live = self
+            .app
+            .live(usize::from(size.width), usize::from(size.height));
+        self.screen.present(&commits, &live)
+    }
+
+    /// Starts the plugin command `name`, or says one is already running.
+    fn start_command(&mut self, commands: &mut Commands<'_>, name: String, args: String) {
+        let started = name.clone();
+        if commands.start(name, args) {
+            self.app.command_started(&started);
+        } else {
+            self.app
+                .fail("a command is already running: Esc cancels it");
+        }
     }
 
     /// Erases the live area, leaving the terminal to the shell.
@@ -158,6 +188,8 @@ where
 {
     let mut tui = Tui::start(out, size, core, &options)?;
     let mut events: Option<Events> = None;
+    let mut completing = Completing::new(core);
+    let mut commands = Commands::new(core);
     let mut spinner = interval(SPINNER_INTERVAL);
     spinner.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut resize_due: Option<Instant> = None;
@@ -181,11 +213,19 @@ where
                         // A steer that finds the run over stays queued, and returns to the
                         // editor with the rest when the run's end is shown.
                         Some(Action::Steer(text)) => {
-                            core.steer(text).ok();
+                            if let Err(SteerError::Skill(error)) = core.steer(&text) {
+                                tui.app.steer_refused(&text, &error.to_string());
+                            }
                         }
                         Some(Action::Abort) => core.abort(),
+                        Some(Action::CancelCommand) => commands.cancel(),
+                        Some(Action::Command { name, args }) => {
+                            tui.start_command(&mut commands, name, args);
+                        }
+                        Some(action) => tui.carry_out(core, options.config_path.as_deref(), action).await?,
                         None => {}
                     }
+                    completing.want(tui.app.wanted_completion());
                     if resize_due.is_none() {
                         tui.present()?;
                     }
@@ -200,7 +240,19 @@ where
                 }
                 None => events = None,
             },
-            _ = spinner.tick(), if tui.app.is_running() => {
+            (wanted, answers) = completing.next() => {
+                tui.app.completed(&wanted, answers);
+                if redraw {
+                    tui.present()?;
+                }
+            }
+            result = commands.finished() => {
+                tui.command_finished(result);
+                if redraw {
+                    tui.present()?;
+                }
+            }
+            _ = spinner.tick(), if tui.app.needs_spinner() => {
                 tui.tick();
                 if redraw {
                     tui.present()?;

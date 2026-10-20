@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use velox_protocol::Message;
 
-use crate::config::ModelRef;
+use crate::config::{ModelRef, Selection};
 use format::{Entry, Header, Loaded, Tail};
 pub use store::{SessionInfo, SessionStore};
 
@@ -87,7 +87,7 @@ impl SessionError {
 /// persisted and an ephemeral session.
 pub struct Session {
     messages: Vec<Message>,
-    model: Option<ModelRef>,
+    model: Option<Selection>,
     /// Where the session is stored; `None` for an ephemeral session.
     location: Option<Location>,
     /// The locked file; `None` until the first write creates it.
@@ -155,8 +155,15 @@ impl Session {
         for entry in entries {
             match entry {
                 Entry::Message { message } => messages.push(message),
-                Entry::ModelChange { provider, model } => {
-                    self.model = Some(ModelRef { provider, model });
+                Entry::ModelChange {
+                    provider,
+                    model,
+                    level,
+                } => {
+                    self.model = Some(Selection {
+                        model: ModelRef { provider, model },
+                        level,
+                    });
                 }
             }
         }
@@ -177,9 +184,9 @@ impl Session {
         &self.messages
     }
 
-    /// The model the session last used, which resuming restores.
+    /// The model and thinking level the session last used, which resuming restores.
     #[must_use]
-    pub fn model(&self) -> Option<&ModelRef> {
+    pub fn model(&self) -> Option<&Selection> {
         self.model.as_ref()
     }
 
@@ -203,20 +210,22 @@ impl Session {
         Ok(())
     }
 
-    /// Notes that `model` is now in use, writing a `model_change` when it differs from the last.
+    /// Notes that `selection` is now in use, writing a `model_change` when it differs from the
+    /// last.
     ///
     /// # Errors
     ///
     /// Returns [`SessionError`] when the file cannot be created or written.
-    pub fn record_model(&mut self, model: &ModelRef) -> Result<(), SessionError> {
-        if self.model.as_ref() == Some(model) {
+    pub fn record_model(&mut self, selection: &Selection) -> Result<(), SessionError> {
+        if self.model.as_ref() == Some(selection) {
             return Ok(());
         }
         self.write(&Entry::ModelChange {
-            provider: model.provider.clone(),
-            model: model.model.clone(),
+            provider: selection.model.provider.clone(),
+            model: selection.model.model.clone(),
+            level: selection.level,
         })?;
-        self.model = Some(model.clone());
+        self.model = Some(selection.clone());
         Ok(())
     }
 

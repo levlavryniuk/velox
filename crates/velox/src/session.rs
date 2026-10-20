@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use velox_core::{Config, HostDirs, Session, SessionStore};
+use velox_core::{Config, HostDirs, Session, SessionInfo, SessionStore};
 
 use crate::cli::SessionChoice;
 
@@ -10,6 +10,9 @@ use crate::cli::SessionChoice;
 pub(crate) fn open(choice: SessionChoice, config: &Config, cwd: &Path) -> Result<Session, String> {
     let session = match choice {
         SessionChoice::Ephemeral => return Ok(Session::ephemeral()),
+        SessionChoice::Pick => {
+            return Err("choosing a session needs the interactive mode".to_owned());
+        }
         SessionChoice::New => Ok(store(config)?.create(cwd)),
         SessionChoice::Latest => {
             let store = store(config)?;
@@ -22,7 +25,15 @@ pub(crate) fn open(choice: SessionChoice, config: &Config, cwd: &Path) -> Result
     session.map_err(|error| error.to_string())
 }
 
-fn store(config: &Config) -> Result<SessionStore, String> {
+/// The sessions of `cwd`, most recently written first, for the user to choose among.
+pub(crate) fn list(config: &Config, cwd: &Path) -> Result<Vec<SessionInfo>, String> {
+    store(config)?
+        .list_sessions(cwd)
+        .map_err(|error| error.to_string())
+}
+
+/// Where the sessions are kept.
+pub(crate) fn store(config: &Config) -> Result<SessionStore, String> {
     config
         .sessions_dir(&HostDirs::from_process())
         .map(SessionStore::new)

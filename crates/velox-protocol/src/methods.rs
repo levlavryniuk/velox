@@ -26,6 +26,12 @@ pub mod method {
     /// Request, Core to plugin. Params: [`CallToolParams`](super::CallToolParams); result:
     /// `ToolResult`.
     pub const CALL_TOOL: &str = "call_tool";
+    /// Request, Core to plugin. Params: [`RunCommandParams`](super::RunCommandParams); result:
+    /// `null`. The error is a `PluginError`: why the command failed.
+    pub const RUN_COMMAND: &str = "run_command";
+    /// Request, Core to plugin. Params: [`CompleteParams`](super::CompleteParams); result:
+    /// `Completion[]`.
+    pub const COMPLETE: &str = "complete";
     /// Request, Core to plugin. No params; result: `PromptSection[]`.
     pub const SYSTEM_PROMPT: &str = "system_prompt";
     /// Request, Core to plugin. Params: [`DisplayParams`](super::DisplayParams); result:
@@ -77,6 +83,24 @@ pub struct CallToolParams {
     pub tool: String,
     /// Its arguments, already validated against the declared schema.
     pub args: serde_json::Value,
+}
+
+/// Params of `run_command`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RunCommandParams {
+    /// The command to run, without the slash.
+    pub command: String,
+    /// What the user typed after its name, trimmed.
+    pub args: String,
+}
+
+/// Params of `complete`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CompleteParams {
+    /// The command whose arguments are being completed, without the slash.
+    pub command: String,
+    /// What the user has typed after its name so far.
+    pub prefix: String,
 }
 
 /// Params of `cancel`.

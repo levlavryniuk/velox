@@ -1,4 +1,4 @@
-//! Per-call context: cancellation, and progress for tools.
+//! Per-call context: cancellation, a credential for providers, and progress for tools.
 
 use std::fmt;
 use std::sync::Arc;
@@ -78,6 +78,26 @@ impl ToolCx {
     /// Reports partial output while the call is still running.
     pub fn progress(&self, output: ToolOutput) {
         (self.progress)(output);
+    }
+}
+
+/// Per-call context handed to a command, whether it runs or completes.
+#[derive(Debug, Clone, Default)]
+pub struct CommandCx {
+    cancel: Cancel,
+}
+
+impl CommandCx {
+    /// A context whose calls are cancelled through `cancel`.
+    #[must_use]
+    pub fn new(cancel: Cancel) -> Self {
+        Self { cancel }
+    }
+
+    /// The token signalling that the Core wants the call to stop.
+    #[must_use]
+    pub fn cancel(&self) -> &Cancel {
+        &self.cancel
     }
 }
 

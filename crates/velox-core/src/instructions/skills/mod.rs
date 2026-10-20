@@ -35,6 +35,46 @@ impl Skill {
     pub(super) fn is_model_invocable(&self) -> bool {
         !self.model_invocation_disabled
     }
+
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(super) fn description(&self) -> &str {
+        &self.description
+    }
+
+    /// The message the user sends by typing `/name args`: the skill's instructions in a tag, as
+    /// pi sends them, then what the user added.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error from reading the skill file, which may have changed since discovery.
+    pub(super) fn expand(&self, args: &str) -> std::io::Result<String> {
+        let source = std::fs::read_to_string(&self.path)?;
+        let directory = self.path.parent().unwrap_or(&self.path);
+        let mut message = format!(
+            "<skill name=\"{}\" location=\"{}\">\nReferences are relative to {}.\n\n{}\n</skill>",
+            self.name,
+            self.path.display(),
+            directory.display(),
+            frontmatter::body(&source).trim(),
+        );
+        if !args.is_empty() {
+            message.push_str("\n\n");
+            message.push_str(args);
+        }
+        Ok(message)
+    }
+}
+
+/// The skill name and the user's own text in a message [`Skill::expand`] made; `None` for any
+/// other message.
+pub(super) fn split_expansion(message: &str) -> Option<(&str, &str)> {
+    let rest = message.strip_prefix("<skill name=\"")?;
+    let (name, rest) = rest.split_once('"')?;
+    let (_, after) = rest.split_once("\n</skill>")?;
+    Some((name, after.strip_prefix("\n\n").unwrap_or(after)))
 }
 
 /// The tool the model loads skill files with.
@@ -226,7 +266,7 @@ fn is_inside_skill(path: &Path, depth: usize) -> bool {
 }
 
 /// The skills list for the system prompt, as the Agent Skills standard formats it.
-pub(super) fn render(skills: &[Skill], reader: SkillReader) -> String {
+pub(super) fn render(skills: &[&Skill], reader: SkillReader) -> String {
     let mut lines = vec![
         "The following skills provide specialized instructions for specific tasks.".to_owned(),
         reader.hint().to_owned(),
@@ -261,4 +301,33 @@ fn escape_xml(text: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_expansion_splits_into_the_name_and_what_the_user_added() {
+        let skill = Skill {
+            name: "review".to_owned(),
+            description: "x".to_owned(),
+            path: std::env::temp_dir().join("velox-skill-split/SKILL.md"),
+            model_invocation_disabled: false,
+        };
+        std::fs::create_dir_all(skill.path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &skill.path,
+            "---\nname: review\ndescription: x\n---\nBody\n",
+        )
+        .unwrap();
+
+        let with_args = skill.expand("src/lib.rs").unwrap();
+        let alone = skill.expand("").unwrap();
+
+        assert_eq!(split_expansion(&with_args), Some(("review", "src/lib.rs")));
+        assert_eq!(split_expansion(&alone), Some(("review", "")));
+        assert_eq!(split_expansion("<skill name=\"x\"> no end"), None);
+        assert_eq!(split_expansion("hello"), None);
+    }
 }

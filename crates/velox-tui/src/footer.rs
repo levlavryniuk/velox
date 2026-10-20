@@ -4,7 +4,7 @@ use std::path::Path;
 
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
-use velox_core::ModelRef;
+use velox_core::Selection;
 use velox_protocol::{Model, ThinkingLevel, Usage};
 
 use crate::style::{Line, Role, Style};
@@ -21,32 +21,52 @@ pub(crate) struct Footer {
     context_window: u32,
     /// Tokens the last request held, which is what the next one starts from.
     context_used: u64,
-    /// Dollars spent this session; `None` when the model has no cost rates.
-    cost: Option<f64>,
+    /// Dollars spent this session.
+    cost: f64,
+    /// Whether the model has cost rates; a session on one that has none shows no cost until
+    /// something it used was priced.
+    priced: bool,
 }
 
 impl Footer {
     pub(crate) fn new(
         cwd: &Path,
         home: Option<&Path>,
-        reference: &ModelRef,
+        selection: &Selection,
         model: &Model,
     ) -> Self {
-        Self {
+        let mut footer = Self {
             cwd: display_path(cwd, home),
-            model: reference.to_string(),
-            thinking: (!model.thinking_levels.is_empty()).then(ThinkingLevel::default),
-            context_window: model.context_window,
+            model: String::new(),
+            thinking: None,
+            context_window: 0,
             context_used: 0,
-            cost: model.cost.as_ref().map(|_| 0.0),
-        }
+            cost: 0.0,
+            priced: false,
+        };
+        footer.select(selection, model);
+        footer
+    }
+
+    /// Shows that requests now go to `model` at `selection`'s level. What was spent stays spent.
+    pub(crate) fn select(&mut self, selection: &Selection, model: &Model) {
+        self.model = selection.model.to_string();
+        self.thinking = (!model.thinking_levels.is_empty()).then_some(selection.level);
+        self.context_window = model.context_window;
+        self.priced = model.cost.is_some();
+    }
+
+    /// Starts counting from nothing, for a session that has just begun.
+    pub(crate) fn reset_usage(&mut self) {
+        self.context_used = 0;
+        self.cost = 0.0;
     }
 
     /// Counts what a request used.
     pub(crate) fn record(&mut self, usage: &Usage) {
         self.context_used = usage.total_input() + usage.output;
-        if let (Some(total), Some(cost)) = (&mut self.cost, &usage.cost) {
-            *total += cost.total();
+        if let Some(cost) = &usage.cost {
+            self.cost += cost.total();
         }
     }
 
@@ -62,7 +82,9 @@ impl Footer {
             tokens(u64::from(self.context_window))
         );
         let mut segments = vec![self.cwd.clone(), model, context];
-        segments.extend(self.cost.map(|cost| format!("${cost:.3}")));
+        if self.priced || self.cost > 0.0 {
+            segments.push(format!("${:.3}", self.cost));
+        }
         muted(&truncate(&segments.join(SEPARATOR), width))
     }
 }
@@ -85,7 +107,7 @@ fn display_path(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
-fn level_name(level: ThinkingLevel) -> &'static str {
+pub(crate) fn level_name(level: ThinkingLevel) -> &'static str {
     match level {
         ThinkingLevel::Off => "off",
         ThinkingLevel::Minimal => "minimal",
@@ -101,7 +123,7 @@ fn level_name(level: ThinkingLevel) -> &'static str {
     clippy::cast_precision_loss,
     reason = "a count shown to three digits does not need every bit"
 )]
-fn tokens(count: u64) -> String {
+pub(crate) fn tokens(count: u64) -> String {
     match count {
         0..1_000 => count.to_string(),
         1_000..100_000 => format!("{:.1}k", count as f64 / 1_000.0),
@@ -130,6 +152,7 @@ fn truncate(text: &str, width: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use velox_core::ModelRef;
     use velox_protocol::{Cost, CostRates, Modality, ModelCost};
 
     use super::*;
@@ -153,15 +176,21 @@ mod tests {
         }
     }
 
+    fn selection(level: ThinkingLevel) -> Selection {
+        Selection {
+            model: ModelRef {
+                provider: "p".to_owned(),
+                model: "m".to_owned(),
+            },
+            level,
+        }
+    }
+
     fn footer(model: &Model) -> Footer {
-        let reference = ModelRef {
-            provider: "p".to_owned(),
-            model: "m".to_owned(),
-        };
         Footer::new(
             Path::new("/home/me/work/velox"),
             Some(Path::new("/home/me")),
-            &reference,
+            &selection(ThinkingLevel::Off),
             model,
         )
     }
@@ -204,6 +233,34 @@ mod tests {
             footer.line(80).text(),
             "~/work/velox · p/m · 12.3k/200k · $0.025"
         );
+    }
+
+    #[test]
+    fn switching_model_changes_what_is_shown_and_keeps_what_was_spent() {
+        let mut footer = footer(&model(false, true));
+        footer.record(&Usage {
+            input: 1_000,
+            output: 0,
+            cache_read: 0,
+            cache_write: 0,
+            cache_write_1h: None,
+            reasoning: None,
+            cost: Some(Cost {
+                input: 0.5,
+                output: 0.0,
+                cache_read: 0.0,
+                cache_write: 0.0,
+            }),
+        });
+
+        footer.select(&selection(ThinkingLevel::Low), &model(true, false));
+
+        assert_eq!(
+            footer.line(80).text(),
+            "~/work/velox · p/m (low) · 1.0k/200k · $0.500"
+        );
+        footer.reset_usage();
+        assert_eq!(footer.line(80).text(), "~/work/velox · p/m (low) · 0/200k");
     }
 
     #[test]

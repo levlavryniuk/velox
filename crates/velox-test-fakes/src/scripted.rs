@@ -14,8 +14,9 @@ use velox_sdk::{
     ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason,
 };
 
+use crate::commands::{Echo as EchoCommand, Fail, Hang};
 use crate::provider::{ID, RENEWED_API_KEY, fake_model};
-use crate::tools::{Chatty, Crash, Echo, Panic, Wait};
+use crate::tools::{Chatty, Crash, Echo, Panic, ToolLog, Wait};
 
 /// The plugin's `[plugin.config]`: what each successive request to the provider does.
 #[derive(Deserialize, JsonSchema)]
@@ -127,7 +128,8 @@ impl Provider for Scripted {
 }
 
 /// The body of the fake plugin binary: plugin `fake` with provider `fake` playing the `turns` of
-/// its config, the tools `echo`, `chatty`, `wait`, `crash` and `panic`, and a prompt section.
+/// its config, the tools `echo`, `chatty`, `wait`, `crash` and `panic`, the commands of
+/// [`commands_plugin`](crate::commands_plugin) and a prompt section.
 #[must_use]
 pub fn run_fake_plugin() -> ExitCode {
     velox_sdk::run(
@@ -143,6 +145,15 @@ pub fn run_fake_plugin() -> ExitCode {
             .tool(Wait)
             .tool(Crash)
             .tool(Panic)
+            .command(EchoCommand {
+                owner: ID.to_owned(),
+                log: ToolLog::default(),
+            })
+            .command(Fail)
+            .command(Hang {
+                owner: ID.to_owned(),
+                log: ToolLog::default(),
+            })
             .prompt_section(ID, "The fake plugin speaks over a pipe."),
     )
 }

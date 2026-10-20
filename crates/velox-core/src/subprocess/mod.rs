@@ -19,11 +19,12 @@ use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::task::JoinHandle;
 use velox_plugin::stdio::{FrameReader, write_frames};
-use velox_plugin::{BoxFuture, EventSink, Plugin, ProviderCx, ToolCx};
+use velox_plugin::{BoxFuture, CommandCx, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
-    CallToolParams, Credential, DisplayLines, DisplayParams, DisplayRequest, InitializeParams,
-    Manifest, Model, ModelsParams, PROTOCOL_VERSION, PluginError, PromptSection, ProviderError,
-    RefreshParams, Request, StreamParams, ToolResult, is_compatible, method,
+    CallToolParams, CompleteParams, Completion, Credential, DisplayLines, DisplayParams,
+    DisplayRequest, InitializeParams, Manifest, Model, ModelsParams, PROTOCOL_VERSION, PluginError,
+    PromptSection, ProviderError, RefreshParams, Request, RunCommandParams, StreamParams,
+    ToolResult, is_compatible, method,
 };
 
 use self::connection::{CallError, Connection, Listener};
@@ -205,6 +206,54 @@ impl Plugin for SubprocessPlugin {
                 Ok(answers) if answers.len() == count => answers,
                 Ok(_) | Err(_) => vec![None; count],
             }
+        })
+    }
+
+    fn run_command<'a>(
+        &'a self,
+        command: &'a str,
+        args: &'a str,
+        cx: &'a CommandCx,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        Box::pin(async move {
+            let params = RunCommandParams {
+                command: command.to_owned(),
+                args: args.to_owned(),
+            };
+            self.connection
+                .call::<serde_json::Value>(
+                    method::RUN_COMMAND,
+                    &params,
+                    Listener::Silent,
+                    Some(cx.cancel()),
+                )
+                .await
+                .map(drop)
+                .map_err(CallError::into_plugin_error)
+        })
+    }
+
+    fn complete<'a>(
+        &'a self,
+        command: &'a str,
+        prefix: &'a str,
+        cx: &'a CommandCx,
+    ) -> BoxFuture<'a, Vec<Completion>> {
+        Box::pin(async move {
+            let params = CompleteParams {
+                command: command.to_owned(),
+                prefix: prefix.to_owned(),
+            };
+            // Completion is a convenience: a plugin that cannot answer offers nothing.
+            self.connection
+                .call(
+                    method::COMPLETE,
+                    &params,
+                    Listener::Silent,
+                    Some(cx.cancel()),
+                )
+                .await
+                .unwrap_or_default()
         })
     }
 

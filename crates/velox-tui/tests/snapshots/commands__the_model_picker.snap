@@ -1,0 +1,15 @@
+---
+source: crates/velox-tui/tests/commands.rs
+expression: "pictures.of(\"models\")"
+---
+ Model  2 of 2
+ >
+ ▸ fake/fake-1                                      100k
+   fake/fake-2                                      100k
+ ──────────────────────────────────────────────────────
+   Fake 1
+   context 100k · output up to 8.2k
+   $1 in · $2 out · $0.125 cached, per 1M tokens
+   text only · thinking: off
+ ↑↓ move · type to filter · enter choose · esc cancel
+/work/project · fake/fake-1 (off) · 0/100k · $0.000

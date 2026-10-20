@@ -1,0 +1,156 @@
+//! What the user's reserved commands do: ask the Core to change the model, the thinking level or
+//! the session, or to reload, and show the result.
+
+use std::io::{self, Write};
+use std::path::Path;
+
+use velox_core::{Config, Core, ModelRef, Selection};
+use velox_protocol::ThinkingLevel;
+
+use crate::app::Action;
+use crate::dialog::Dialog;
+use crate::footer::level_name;
+use crate::tui::Tui;
+
+impl<W: Write> Tui<W> {
+    /// Carries out `action`, which needs the Core to answer.
+    pub(crate) async fn carry_out(
+        &mut self,
+        core: &Core,
+        config_path: Option<&Path>,
+        action: Action,
+    ) -> io::Result<()> {
+        match action {
+            Action::OpenModels => self.open_models(core),
+            Action::OpenThinking => self.open_thinking(core),
+            Action::OpenSessions => self.open_sessions(core).await,
+            Action::NewSession => {
+                let started = core.new_session().await;
+                self.start_over(core, started.map(|()| Vec::new())).await?;
+            }
+            Action::Resume(id) => {
+                let resumed = core.resume(&id).await;
+                self.start_over(core, resumed).await?;
+            }
+            Action::Reload => self.reload(core, config_path).await,
+            Action::SetModel { model, level } => self.set_model(core, &model, level).await,
+            Action::SetThinking(level) => {
+                core.set_thinking(level);
+                self.show_selection(core, "Thinking");
+            }
+            Action::Submit(_)
+            | Action::Steer(_)
+            | Action::Abort
+            | Action::Page(_)
+            | Action::Quit
+            | Action::Command { .. }
+            | Action::CancelCommand => {}
+        }
+        self.present()
+    }
+
+    fn open_models(&mut self, core: &Core) {
+        match Dialog::models(core.models(), &core.selection()) {
+            Some(dialog) => self.app.open(dialog),
+            None => self.app.fail("no provider offers any model"),
+        }
+    }
+
+    fn open_thinking(&mut self, core: &Core) {
+        let model = core.model();
+        if model.thinking_levels.len() > 1 {
+            let current = core.selection().level;
+            self.app
+                .open(Dialog::levels(&model.thinking_levels, current, None));
+        } else {
+            self.app.notice(&format!(
+                "{} has no thinking levels to choose from",
+                model.name
+            ));
+        }
+    }
+
+    async fn open_sessions(&mut self, core: &Core) {
+        match core.sessions().await {
+            Ok(sessions) if sessions.is_empty() => {
+                self.app
+                    .notice("there is no earlier session in this directory");
+            }
+            Ok(sessions) => self.app.open(Dialog::sessions(&sessions)),
+            Err(error) => self.app.fail(&error.to_string()),
+        }
+    }
+
+    async fn set_model(&mut self, core: &Core, model: &ModelRef, level: Option<ThinkingLevel>) {
+        match core.set_model(model, level).await {
+            Ok(()) => self.show_selection(core, "Model"),
+            Err(error) => self.app.fail(&error.to_string()),
+        }
+    }
+
+    /// Shows the footer and a line saying what requests are made with now.
+    fn show_selection(&mut self, core: &Core, what: &str) {
+        let Selection { model, level } = core.selection();
+        let chosen = core.model();
+        self.app.select(&core.selection(), &chosen);
+        let level = if chosen.thinking_levels.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", level_name(level))
+        };
+        self.app.notice(&format!("{what}: {model}{level}"));
+    }
+
+    /// The Core changed sessions, or could not: on success the screen is wiped and the new
+    /// session's conversation is shown in place of the old.
+    async fn start_over(
+        &mut self,
+        core: &Core,
+        switched: Result<Vec<String>, impl std::fmt::Display>,
+    ) -> io::Result<()> {
+        let warnings = match switched {
+            Ok(warnings) => warnings,
+            Err(error) => {
+                self.app.fail(&error.to_string());
+                return Ok(());
+            }
+        };
+        let history = core.history().await;
+        let displays = core.tool_displays(&history).await;
+        self.screen.wipe();
+        self.app.restart(&history, &displays);
+        for warning in &warnings {
+            self.app.warn(warning);
+        }
+        self.app.select(&core.selection(), &core.model());
+        self.present()
+    }
+
+    async fn reload(&mut self, core: &Core, config_path: Option<&Path>) {
+        let Some(path) = config_path else {
+            self.app.fail("there is no config file to reload");
+            return;
+        };
+        let config = match Config::load(path) {
+            Ok(config) => config,
+            Err(error) => {
+                self.app
+                    .fail(&format!("not reloaded, the old config is kept: {error}"));
+                return;
+            }
+        };
+        match core.reload(config).await {
+            Ok(warnings) => {
+                for warning in &warnings {
+                    self.app.warn(warning);
+                }
+                self.app.set_commands(core.commands());
+                self.app.select(&core.selection(), &core.model());
+                self.app.notice("Reloaded the config and the plugins");
+            }
+            Err(error) => self
+                .app
+                .fail(&format!("not reloaded, the old plugins are kept: {error}")),
+        }
+    }
+}

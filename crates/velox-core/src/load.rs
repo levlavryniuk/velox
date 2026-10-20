@@ -1,0 +1,361 @@
+//! Loading the plugins a config names: the handshakes, and what the plugins contribute.
+//!
+//! Starting the Core and reloading it both do this, so the result is one value, [`Loaded`], that
+//! a reload can build aside and swap in whole.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use velox_plugin::{Plugin, ProviderCx};
+use velox_protocol::{
+    Hook, InitializeParams, Model, PROTOCOL_VERSION, ProviderDeclaration, ProviderError,
+    ProviderErrorKind, ToolDeclaration,
+};
+
+use crate::commands::Commands;
+use crate::config::{ModelRef, PluginEntry, PluginSource};
+use crate::credentials::Credentials;
+use crate::error::{SelectError, StartError};
+use crate::instructions::Instructions;
+use crate::prompt::{Environment, PromptHook, PromptPipeline};
+use crate::retry::RetryPolicy;
+use crate::subprocess::SubprocessPlugin;
+use crate::tools::ToolRegistry;
+
+/// Where the Core finds the plugins a config names: the first-party plugins a binary was built
+/// with, by id, and the directory third-party plugins are installed in.
+///
+/// A `[[plugin]]` entry without a `source` is looked up among the first-party plugins. One with
+/// a `source` is started as a subprocess from `<installed dir>/<id>/bin/`.
+#[derive(Default)]
+pub struct Registry {
+    plugins: HashMap<String, Arc<dyn Plugin>>,
+    installed_in: Option<PathBuf>,
+}
+
+impl Registry {
+    /// An empty registry.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a plugin under the id its config entry uses.
+    #[must_use]
+    pub fn with(mut self, id: impl Into<String>, plugin: Arc<dyn Plugin>) -> Self {
+        self.plugins.insert(id.into(), plugin);
+        self
+    }
+
+    /// Sets the directory third-party plugins are installed in.
+    #[must_use]
+    pub fn installed_in(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.installed_in = Some(dir.into());
+        self
+    }
+
+    /// The plugin `entry` names: started if it is third-party, taken from the first-party ones
+    /// otherwise. A reload asks again, so a third-party plugin gets a fresh process and a
+    /// first-party one is handshaken a second time.
+    fn load(&self, entry: &PluginEntry) -> Result<Arc<dyn Plugin>, StartError> {
+        match &entry.source {
+            Some(source) => self.start_installed(&entry.id, source),
+            None => self
+                .plugins
+                .get(&entry.id)
+                .cloned()
+                .ok_or_else(|| StartError::UnknownPlugin {
+                    id: entry.id.clone(),
+                }),
+        }
+    }
+
+    fn start_installed(
+        &self,
+        id: &str,
+        source: &PluginSource,
+    ) -> Result<Arc<dyn Plugin>, StartError> {
+        let root = self
+            .installed_in
+            .as_ref()
+            .ok_or_else(|| StartError::NoPluginsDir { id: id.to_owned() })?;
+        let program = root.join(id).join("bin").join(&source.bin);
+        match SubprocessPlugin::spawn(id, &program) {
+            Ok(plugin) => Ok(Arc::new(plugin)),
+            Err(error) => Err(StartError::PluginSpawn {
+                id: id.to_owned(),
+                program,
+                source: error,
+            }),
+        }
+    }
+}
+
+/// One provider of a loaded plugin: the plugin that serves it and what it declared.
+pub(crate) struct ProviderHandle {
+    pub(crate) plugin: Arc<dyn Plugin>,
+    pub(crate) declaration: ProviderDeclaration,
+}
+
+impl ProviderHandle {
+    pub(crate) fn id(&self) -> &str {
+        &self.declaration.id
+    }
+}
+
+/// A provider and the models it listed, or why it could not.
+struct LoadedProvider {
+    owner: String,
+    handle: Arc<ProviderHandle>,
+    models: Result<Vec<Model>, ProviderError>,
+}
+
+/// A model and the provider that serves it.
+pub(crate) struct Offered {
+    pub(crate) provider: Arc<ProviderHandle>,
+    pub(crate) model: Model,
+}
+
+impl Offered {
+    pub(crate) fn reference(&self) -> ModelRef {
+        ModelRef {
+            provider: self.provider.id().to_owned(),
+            model: self.model.id.clone(),
+        }
+    }
+}
+
+/// What the loaded plugins contribute, which a run reads and a reload replaces.
+pub(crate) struct Loaded {
+    pub(crate) retry: RetryPolicy,
+    pub(crate) tools: ToolRegistry,
+    pub(crate) prompt: PromptPipeline,
+    pub(crate) commands: Commands,
+    providers: Vec<LoadedProvider>,
+}
+
+impl Loaded {
+    /// Runs the handshake of every enabled entry of `plugins`, in order, and registers what they
+    /// contribute. The warnings say what was dropped or skipped.
+    pub(crate) async fn load(
+        plugins: Vec<PluginEntry>,
+        retry: RetryPolicy,
+        registry: &Registry,
+        environment: &Environment,
+        credentials: &Credentials,
+    ) -> Result<(Self, Vec<String>), StartError> {
+        let entries: Vec<PluginEntry> = plugins.into_iter().filter(|e| e.enabled).collect();
+        reject_repeated_ids(&entries)?;
+
+        let mut contributions = Contributions::default();
+        for entry in entries {
+            let plugin = registry.load(&entry)?;
+            contributions.load(entry, plugin, credentials).await?;
+        }
+        let (instructions, instruction_warnings) =
+            Instructions::discover(environment, &contributions.tools);
+        let mut warnings = contributions.warnings;
+        warnings.extend(instruction_warnings);
+        warnings.extend(shadowed_skills(&instructions, &contributions.commands));
+        let loaded = Self {
+            retry,
+            tools: contributions.tools,
+            prompt: PromptPipeline::new(
+                environment.clone(),
+                contributions.prompt_hooks,
+                instructions,
+            ),
+            commands: contributions.commands,
+            providers: contributions.providers,
+        };
+        Ok((loaded, warnings))
+    }
+
+    /// The model `selected` names, when a loaded provider lists it.
+    pub(crate) fn find(&self, selected: &ModelRef) -> Result<Offered, SelectError> {
+        let unknown = || SelectError::Unknown {
+            model: selected.clone(),
+        };
+        let provider = self
+            .providers
+            .iter()
+            .find(|provider| provider.handle.id() == selected.provider)
+            .ok_or_else(unknown)?;
+        let models = provider
+            .models
+            .as_ref()
+            .map_err(|source| SelectError::ModelList {
+                provider: selected.provider.clone(),
+                source: source.clone(),
+            })?;
+        let model = models
+            .iter()
+            .find(|model| model.id == selected.model)
+            .ok_or_else(unknown)?;
+        Ok(Offered {
+            provider: Arc::clone(&provider.handle),
+            model: model.clone(),
+        })
+    }
+
+    /// Every model the loaded providers list, in config order.
+    pub(crate) fn offered(&self) -> impl Iterator<Item = Offered> {
+        self.providers.iter().flat_map(|provider| {
+            provider.models.iter().flatten().map(|model| Offered {
+                provider: Arc::clone(&provider.handle),
+                model: model.clone(),
+            })
+        })
+    }
+}
+
+/// A warning for each skill that a command of the same name hides.
+fn shadowed_skills(instructions: &Instructions, commands: &Commands) -> Vec<String> {
+    instructions
+        .skills()
+        .filter(|(name, _)| commands.shadows_skill(name))
+        .map(|(name, _)| {
+            format!("skill `{name}` cannot be typed as `/{name}`, a command has the name")
+        })
+        .collect()
+}
+
+/// A repeated id is a config error, so it is reported before any plugin runs.
+fn reject_repeated_ids(entries: &[PluginEntry]) -> Result<(), StartError> {
+    let mut seen = HashSet::new();
+    match entries.iter().find(|entry| !seen.insert(entry.id.as_str())) {
+        Some(entry) => Err(StartError::DuplicatePlugin {
+            id: entry.id.clone(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// The warning for a contribution dropped because an earlier plugin already offers the name.
+pub(crate) fn collision_warning(owner: &str, kind: &str, name: &str, first: &str) -> String {
+    format!("plugin `{owner}`: {kind} `{name}` dropped, plugin `{first}` already contributes it")
+}
+
+/// What the plugins loaded so far contribute, first in config order winning.
+#[derive(Default)]
+struct Contributions {
+    providers: Vec<LoadedProvider>,
+    tools: ToolRegistry,
+    commands: Commands,
+    prompt_hooks: Vec<PromptHook>,
+    warnings: Vec<String>,
+}
+
+impl Contributions {
+    /// Runs the handshake for `entry` and registers what it contributes.
+    async fn load(
+        &mut self,
+        entry: PluginEntry,
+        plugin: Arc<dyn Plugin>,
+        credentials: &Credentials,
+    ) -> Result<(), StartError> {
+        let manifest = plugin
+            .initialize(InitializeParams {
+                protocol: PROTOCOL_VERSION.to_owned(),
+                config: entry.config,
+            })
+            .await
+            .map_err(|source| StartError::PluginLoad {
+                id: entry.id.clone(),
+                source,
+            })?;
+        if manifest.id != entry.id {
+            return Err(StartError::PluginIdMismatch {
+                entry: entry.id,
+                reported: manifest.id,
+            });
+        }
+        self.add_tools(&entry.id, &plugin, manifest.tools)?;
+        for declaration in manifest.commands {
+            let dropped = self.commands.register(&entry.id, &plugin, declaration);
+            self.warnings.extend(dropped);
+        }
+        if manifest.hooks.contains(&Hook::SystemPrompt) {
+            self.prompt_hooks.push(PromptHook {
+                owner: entry.id.clone(),
+                plugin: Arc::clone(&plugin),
+            });
+        }
+        self.add_providers(&entry.id, &plugin, manifest.providers, credentials)
+            .await;
+        Ok(())
+    }
+
+    fn add_tools(
+        &mut self,
+        owner: &str,
+        plugin: &Arc<dyn Plugin>,
+        declarations: Vec<ToolDeclaration>,
+    ) -> Result<(), StartError> {
+        for declaration in declarations {
+            let dropped = self
+                .tools
+                .register(owner, plugin, declaration)
+                .map_err(|source| StartError::PluginLoad {
+                    id: owner.to_owned(),
+                    source,
+                })?;
+            self.warnings.extend(dropped);
+        }
+        Ok(())
+    }
+
+    async fn add_providers(
+        &mut self,
+        owner: &str,
+        plugin: &Arc<dyn Plugin>,
+        declarations: Vec<ProviderDeclaration>,
+        credentials: &Credentials,
+    ) {
+        for declaration in declarations {
+            if let Some(first) = self
+                .providers
+                .iter()
+                .find(|loaded| loaded.handle.id() == declaration.id)
+            {
+                self.warnings.push(collision_warning(
+                    owner,
+                    "provider",
+                    &declaration.id,
+                    &first.owner,
+                ));
+                continue;
+            }
+            let handle = Arc::new(ProviderHandle {
+                plugin: Arc::clone(plugin),
+                declaration,
+            });
+            let models = list_models(&handle, credentials).await;
+            if let Err(error) = &models {
+                self.warnings.push(format!(
+                    "provider `{}`: could not list models: {error}",
+                    handle.id()
+                ));
+            }
+            self.providers.push(LoadedProvider {
+                owner: owner.to_owned(),
+                handle,
+                models,
+            });
+        }
+    }
+}
+
+/// The models `provider` offers, called with its credential when one is stored.
+async fn list_models(
+    provider: &ProviderHandle,
+    credentials: &Credentials,
+) -> Result<Vec<Model>, ProviderError> {
+    let credential = credentials
+        .current(provider)
+        .await
+        .map_err(|error| ProviderError::new(ProviderErrorKind::Auth, error.to_string()))?;
+    let cx = ProviderCx::default().with_credential(credential);
+    provider.plugin.models(provider.id(), &cx).await
+}

@@ -3,13 +3,14 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::command::CommandDeclaration;
 use crate::credential::AuthMethod;
 use crate::hook::Hook;
 use crate::tool::ToolDeclaration;
 
 /// The protocol version spoken across the seam, as `major.minor`. A plugin whose major version
 /// differs is refused; see [`is_compatible`].
-pub const PROTOCOL_VERSION: &str = "1.3";
+pub const PROTOCOL_VERSION: &str = "1.4";
 
 /// Whether a plugin speaking protocol `version` can be loaded by a Core speaking
 /// [`PROTOCOL_VERSION`]: the major versions must match. Minor versions only add optional
@@ -43,6 +44,9 @@ pub struct Manifest {
     /// The tools it contributes; names are unique within the plugin.
     #[serde(default)]
     pub tools: Vec<ToolDeclaration>,
+    /// The commands it contributes; names are unique within the plugin.
+    #[serde(default)]
+    pub commands: Vec<CommandDeclaration>,
     /// The hooks it subscribes to.
     #[serde(default)]
     pub hooks: Vec<Hook>,

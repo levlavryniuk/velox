@@ -1,0 +1,14 @@
+---
+source: crates/velox-tui/tests/commands.rs
+expression: "pictures.of(\"all\")"
+---
+────────────────────────────────────────────────────────
+ /
+────────────────────────────────────────────────────────
+ /model     Switch the model and its thinking level
+ /thinking  Set the thinking level
+ /new       Start a new session
+ /resume    Resume an earlier session
+ /reload    Reload the config and the plugins
+ /quit      Leave velox
+/work/project · fake/fake-1 (off) · 0/100k · $0.000

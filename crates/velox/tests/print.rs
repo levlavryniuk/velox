@@ -996,3 +996,51 @@ async fn sigterm_stops_a_running_tool_and_leaves_a_valid_session() {
     );
     assert_eq!(env.bodies().await.len(), 1, "the run did not ask for more");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_naming_a_skill_sends_its_instructions_and_the_rest() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let skill_dir = env.dir.path().join(".agents/skills/review");
+    std::fs::create_dir_all(&skill_dir).unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: review\ndescription: Reviews code\n---\n\nLook closely.\n",
+    )
+    .unwrap();
+
+    let output = env
+        .velox(
+            &["-p", "/review src/lib.rs", "--config", &config_arg(&env)],
+            "",
+        )
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let sent = env.conversation(0).await;
+    let [user] = &sent[..] else {
+        panic!("one message: {sent:?}");
+    };
+    assert!(user.starts_with("user: <skill name=\"review\""), "{user}");
+    assert!(
+        user.ends_with("Look closely.\n</skill>\n\nsrc/lib.rs"),
+        "{user}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn choosing_a_session_needs_the_interactive_mode() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(&["-p", "-r", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("choosing a session needs the interactive mode"),
+        "{}",
+        stderr(&output)
+    );
+}

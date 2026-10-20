@@ -6,13 +6,14 @@ use std::sync::{Arc, PoisonError, RwLock};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 
-use velox_plugin::{BoxFuture, EventSink, Plugin, ProviderCx, ToolCx};
+use velox_plugin::{BoxFuture, CommandCx, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
-    AuthMethod, Credential, DisplayLines, DisplayRequest, Hook, InitializeParams, Manifest, Model,
-    PROTOCOL_VERSION, PluginError, PromptSection, ProviderDeclaration, ProviderError,
-    ProviderErrorKind, Request, ToolDeclaration, ToolResult,
+    AuthMethod, CommandDeclaration, Completion, Credential, DisplayLines, DisplayRequest, Hook,
+    InitializeParams, Manifest, Model, PROTOCOL_VERSION, PluginError, PromptSection,
+    ProviderDeclaration, ProviderError, ProviderErrorKind, Request, ToolDeclaration, ToolResult,
 };
 
+use crate::command::Command;
 use crate::hooks::{StaticSection, SystemPrompt};
 use crate::provider::Provider;
 use crate::tool::Tool;
@@ -32,6 +33,7 @@ pub struct PluginBuilder<C = ()> {
     config_schema: Option<serde_json::Value>,
     provider_sources: Vec<ProviderSource<C>>,
     tools: Vec<Arc<dyn DynTool>>,
+    commands: Vec<Arc<dyn DynCommand>>,
     system_prompts: Vec<Arc<dyn DynSystemPrompt>>,
 }
 
@@ -75,6 +77,7 @@ impl PluginBuilder<()> {
             config_schema: None,
             provider_sources: Vec::new(),
             tools: Vec::new(),
+            commands: Vec::new(),
             system_prompts: Vec::new(),
         }
     }
@@ -95,6 +98,7 @@ impl<C: DeserializeOwned + JsonSchema + 'static> PluginBuilder<C> {
             config_schema: Some(schemars::schema_for!(C).to_value()),
             provider_sources: Vec::new(),
             tools: Vec::new(),
+            commands: Vec::new(),
             system_prompts: Vec::new(),
         }
     }
@@ -129,6 +133,12 @@ impl<C: 'static> PluginBuilder<C> {
         self
     }
 
+    /// Contributes a command. Its name must be unique within the plugin, or the handshake fails.
+    pub fn command(mut self, command: impl Command) -> Self {
+        self.commands.push(Arc::new(command));
+        self
+    }
+
     /// Subscribes to the `system_prompt` hook. Handlers added more than once all contribute, in
     /// the order they were added.
     pub fn system_prompt(mut self, hook: impl SystemPrompt) -> Self {
@@ -151,6 +161,7 @@ impl<C: 'static> PluginBuilder<C> {
             provider_sources: self.provider_sources,
             providers: RwLock::new(Vec::new()),
             tools: self.tools,
+            commands: self.commands,
             system_prompts: self.system_prompts,
         })
     }
@@ -163,6 +174,7 @@ struct Built<C> {
     provider_sources: Vec<ProviderSource<C>>,
     providers: RwLock<Providers>,
     tools: Vec<Arc<dyn DynTool>>,
+    commands: Vec<Arc<dyn DynCommand>>,
     system_prompts: Vec<Arc<dyn DynSystemPrompt>>,
 }
 
@@ -193,6 +205,15 @@ impl<C> Built<C> {
             return Box::pin(std::future::ready(ToolResult::error(message)));
         };
         found.call(args, cx)
+    }
+
+    fn command(&self, name: &str) -> Result<&Arc<dyn DynCommand>, PluginError> {
+        self.commands
+            .iter()
+            .find(|candidate| candidate.name() == name)
+            .ok_or_else(|| {
+                PluginError::new(format!("plugin `{}` has no command `{name}`", self.id))
+            })
     }
 
     fn display_now(&self, request: &DisplayRequest) -> DisplayLines {
@@ -227,6 +248,10 @@ impl<C> Built<C> {
         }
         reject_repeats("provider", providers.iter().map(|provider| provider.id()))?;
         reject_repeats("tool", self.tools.iter().map(|tool| tool.name()))?;
+        reject_repeats(
+            "command",
+            self.commands.iter().map(|command| command.name()),
+        )?;
         let declarations = providers
             .iter()
             .map(|provider| ProviderDeclaration {
@@ -243,6 +268,11 @@ impl<C> Built<C> {
             protocol: PROTOCOL_VERSION.to_owned(),
             providers: declarations,
             tools: self.tools.iter().map(|tool| tool.declaration()).collect(),
+            commands: self
+                .commands
+                .iter()
+                .map(|command| command.declaration())
+                .collect(),
             hooks: self.subscribed_hooks(),
             config_schema: self.config_schema.clone(),
         })
@@ -304,6 +334,27 @@ impl<C: 'static> Plugin for Built<C> {
             .map(|request| self.display_now(request))
             .collect();
         Box::pin(std::future::ready(lines))
+    }
+
+    fn run_command<'a>(
+        &'a self,
+        command: &'a str,
+        args: &'a str,
+        cx: &'a CommandCx,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        Box::pin(async move { self.command(command)?.run(args, cx).await })
+    }
+
+    fn complete<'a>(
+        &'a self,
+        command: &'a str,
+        prefix: &'a str,
+        cx: &'a CommandCx,
+    ) -> BoxFuture<'a, Vec<Completion>> {
+        match self.command(command) {
+            Ok(found) => found.complete(prefix, cx),
+            Err(_) => Box::pin(std::future::ready(Vec::new())),
+        }
     }
 
     fn system_prompt(&self) -> BoxFuture<'_, Result<Vec<PromptSection>, PluginError>> {
@@ -408,6 +459,53 @@ impl<T: Tool> DynTool for T {
                 *partial,
             ),
         }
+    }
+}
+
+/// Object-safe twin of [`Command`].
+trait DynCommand: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn declaration(&self) -> CommandDeclaration;
+    fn run<'a>(
+        &'a self,
+        args: &'a str,
+        cx: &'a CommandCx,
+    ) -> BoxFuture<'a, Result<(), PluginError>>;
+    fn complete<'a>(&'a self, prefix: &'a str, cx: &'a CommandCx)
+    -> BoxFuture<'a, Vec<Completion>>;
+}
+
+impl<T: Command> DynCommand for T {
+    fn name(&self) -> &'static str {
+        T::NAME
+    }
+
+    fn declaration(&self) -> CommandDeclaration {
+        CommandDeclaration {
+            name: T::NAME.to_owned(),
+            description: T::DESCRIPTION.to_owned(),
+            completes: T::COMPLETES,
+        }
+    }
+
+    fn run<'a>(
+        &'a self,
+        args: &'a str,
+        cx: &'a CommandCx,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        Box::pin(async move {
+            Command::run(self, args, cx)
+                .await
+                .map_err(|error| PluginError::new(error.message()))
+        })
+    }
+
+    fn complete<'a>(
+        &'a self,
+        prefix: &'a str,
+        cx: &'a CommandCx,
+    ) -> BoxFuture<'a, Vec<Completion>> {
+        Box::pin(Command::complete(self, prefix, cx))
     }
 }
 

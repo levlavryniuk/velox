@@ -1,12 +1,15 @@
 //! The test Front-end: drives a real Core against the fake provider and the fake tools.
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
+use std::sync::Arc;
 use tempfile::TempDir;
 use velox_core::{
     Config, Core, CredentialStore, Environment, Event, Events, Registry, RunOutcome, Session,
     SessionStore, SubmitError,
 };
 use velox_protocol::{AssistantMessage, Credential, Message, StyledLine};
+use velox_sdk::Plugin;
 
 use crate::provider::{FakeProviderHandle, fake_plugin, keyed_fake_plugin};
 use crate::tools::{ToolLog, tools_plugin};
@@ -33,6 +36,8 @@ pub struct Harness {
     dir: TempDir,
     /// Whether the fake provider needs an API key.
     keyed: bool,
+    /// The plugins started after the fake provider and the tools, as `(id, plugin)`.
+    extra: Vec<(String, Arc<dyn Plugin>)>,
     /// Drives the fake provider.
     pub provider: FakeProviderHandle,
     /// What the timed fake tools logged.
@@ -53,7 +58,27 @@ impl Harness {
     pub async fn new() -> Self {
         let dir = TempDir::new().expect("create tempdir");
         let session = Self::store_in(&dir).create(&environment().cwd);
-        Self::start(dir, session, false).await
+        Self::start(dir, session, false, Vec::new()).await
+    }
+
+    /// Like [`new`](Self::new), with `plugins` loaded after the fake provider and the tools, in
+    /// the order given.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the tempdir or the Core cannot be set up; this is test support.
+    #[expect(
+        clippy::expect_used,
+        reason = "test support: a broken harness should fail the test loudly"
+    )]
+    pub async fn with_plugins(plugins: Vec<(&str, Arc<dyn Plugin>)>) -> Self {
+        let dir = TempDir::new().expect("create tempdir");
+        let session = Self::store_in(&dir).create(&environment().cwd);
+        let extra = plugins
+            .into_iter()
+            .map(|(id, plugin)| (id.to_owned(), plugin))
+            .collect();
+        Self::start(dir, session, false, extra).await
     }
 
     /// Like [`new`](Self::new), but the fake provider needs an API key, and `stored` is the one
@@ -72,7 +97,7 @@ impl Harness {
             .put("fake", stored)
             .expect("store the credential");
         let session = Self::store_in(&dir).create(&environment().cwd);
-        Self::start(dir, session, true).await
+        Self::start(dir, session, true, Vec::new()).await
     }
 
     /// A fresh Core on the latest session of this one, which is shut down first. The new Core
@@ -87,14 +112,18 @@ impl Harness {
     )]
     pub async fn resumed(self) -> Self {
         let Self {
-            dir, core, keyed, ..
+            dir,
+            core,
+            keyed,
+            extra,
+            ..
         } = self;
         drop(core);
         let session = Self::store_in(&dir)
             .open_latest(&environment().cwd)
             .expect("open the latest session")
             .expect("a session to resume");
-        Self::start(dir, session, keyed).await
+        Self::start(dir, session, keyed, extra).await
     }
 
     fn credential_store_in(dir: &TempDir) -> CredentialStore {
@@ -109,9 +138,18 @@ impl Harness {
         clippy::expect_used,
         reason = "test support: a broken harness should fail the test loudly"
     )]
-    async fn start(dir: TempDir, session: Session, keyed: bool) -> Self {
+    async fn start(
+        dir: TempDir,
+        session: Session,
+        keyed: bool,
+        extra: Vec<(String, Arc<dyn Plugin>)>,
+    ) -> Self {
         let path = dir.path().join("config.toml");
-        std::fs::write(&path, CONFIG).expect("write config");
+        let mut source = CONFIG.to_owned();
+        for (id, _) in &extra {
+            writeln!(source, "\n[[plugin]]\nid = \"{id}\"").expect("write to a string");
+        }
+        std::fs::write(&path, source).expect("write config");
         let config = Config::load(&path).expect("load config");
         let (plugin, provider) = if keyed {
             keyed_fake_plugin()
@@ -119,14 +157,19 @@ impl Harness {
             fake_plugin()
         };
         let (tools, tool_log) = tools_plugin("tools");
-        let registry = Registry::new().with("fake", plugin).with("tools", tools);
+        let registry = extra.iter().fold(
+            Registry::new().with("fake", plugin).with("tools", tools),
+            |registry, (id, plugin)| registry.with(id.as_str(), Arc::clone(plugin)),
+        );
         let credentials = Self::credential_store_in(&dir);
         let core = Core::start(config, registry, environment(), session, credentials)
             .await
-            .expect("start core");
+            .expect("start core")
+            .with_session_store(Self::store_in(&dir));
         Self {
             dir,
             keyed,
+            extra,
             provider,
             tool_log,
             core,
@@ -197,6 +240,12 @@ impl Harness {
                 Some(serde_json::from_value(message).expect("a message line is a Message"))
             })
             .collect()
+    }
+
+    /// The store the session files are in, for a test that opens or lists them itself.
+    #[must_use]
+    pub fn session_store(&self) -> SessionStore {
+        Self::store_in(&self.dir)
     }
 
     /// The Core under test, for a Front-end that drives it itself.

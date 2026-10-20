@@ -5,18 +5,26 @@
 //! streaming tail, running tool calls, the editor and the footer) is redrawn.
 #![deny(missing_docs)]
 
+mod actions;
 mod app;
+mod background;
 mod blocks;
 mod card;
+mod completion;
+mod dialog;
 mod editor;
 mod footer;
+mod fuzzy;
 mod highlight;
 mod markdown;
+mod pick;
+mod picker;
 mod screen;
 mod style;
 mod terminal;
 mod tui;
 mod wrap;
 
+pub use pick::{pick_session, pick_session_with};
 pub use screen::Size;
 pub use tui::{Options, Terminal, run, run_with};

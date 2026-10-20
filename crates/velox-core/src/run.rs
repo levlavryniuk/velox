@@ -8,15 +8,15 @@ use tokio::sync::mpsc::UnboundedSender;
 use velox_plugin::{EventSink, ProviderCx};
 use velox_protocol::{
     AssistantBlock, AssistantMessage, Credential, Message, Origin, ProviderError,
-    ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolCall, ToolResult,
-    Usage,
+    ProviderErrorKind, ProviderEvent, Request, StopReason, ToolCall, ToolResult, Usage,
 };
 
 use crate::control::{RunHandle, Skip, within_grace};
-use crate::core::{BusyGuard, Inner};
+use crate::core::{Active, BusyGuard, Inner};
 use crate::credentials::CredentialError;
 use crate::error::RunError;
 use crate::event::{Event, RunOutcome, send};
+use crate::load::{Loaded, ProviderHandle};
 use crate::retry::{Next, Retries, wait};
 use crate::session::Session;
 use crate::tool_exec;
@@ -110,25 +110,24 @@ async fn run_turns(
     events: &UnboundedSender<Event>,
 ) -> Result<(), Halt> {
     send(events, Event::RunStart);
+    // What the plugins contribute is fixed for the run; the model is not, and is read for each
+    // request.
+    let loaded = inner.loaded();
     let context = Context {
-        system: inner.prompt.build(events).await,
+        system: loaded.prompt.build(events).await,
         session: &inner.session,
         events,
     };
-    inner
-        .session
-        .lock()
-        .await
-        .record_model(&inner.active.model_ref())?;
+    record_selection(inner, &inner.active()).await?;
     context.push(Message::user(text)).await?;
     loop {
         checkpoint(run)?;
-        let answer = request_answer(inner, run, &context).await?;
+        let answer = request_answer(inner, &loaded, run, &context).await?;
         let calls: Vec<ToolCall> = answer.tool_calls().cloned().collect();
         let answered_without_tools = calls.is_empty();
         context.push(Message::Assistant(answer)).await?;
         if !answered_without_tools {
-            for result in tool_exec::execute(&inner.tools, calls, events, run).await {
+            for result in tool_exec::execute(&loaded.tools, calls, events, run).await {
                 context.push(result).await?;
             }
         }
@@ -142,6 +141,18 @@ async fn run_turns(
             context.push(Message::user(steer)).await?;
         }
     }
+}
+
+/// Notes in the session which model and level the next request is made with, when that changed:
+/// at the start of a run, so a model change comes before the messages it applies to, and again
+/// before each request, to catch a change made during the run.
+async fn record_selection(inner: &Inner, active: &Active) -> Result<(), RunError> {
+    inner
+        .session
+        .lock()
+        .await
+        .record_model(&active.selection())?;
+    Ok(())
 }
 
 fn checkpoint(run: &RunHandle) -> Result<(), Halt> {
@@ -160,31 +171,34 @@ fn checkpoint(run: &RunHandle) -> Result<(), Halt> {
 /// partial answer as an `aborted` one.
 async fn request_answer(
     inner: &Inner,
+    loaded: &Loaded,
     run: &RunHandle,
     context: &Context<'_>,
 ) -> Result<AssistantMessage, Halt> {
-    let provider = &inner.active.provider;
+    let active = inner.active();
+    let provider = &active.provider;
+    record_selection(inner, &active).await?;
     let request = Request {
-        model: inner.active.model.id.clone(),
+        model: active.model.id.clone(),
         system: context.system.clone(),
         messages: context.messages().await,
-        tools: inner.tools.declarations(),
-        thinking: ThinkingLevel::Off,
+        tools: loaded.tools.declarations(),
+        thinking: active.level,
         max_output: None,
     };
     let origin = Origin {
         provider: provider.id().to_owned(),
-        model: inner.active.model.id.clone(),
+        model: active.model.id.clone(),
     };
     let cancel = run.cancel();
-    let mut retries = Retries::new(&inner.retry);
+    let mut retries = Retries::new(&loaded.retry);
     let mut credential = inner.credentials.required(provider).await?;
 
     let (partial, error) = loop {
         let cx = ProviderCx::new(cancel.clone()).with_credential(credential.clone());
         let mut message_assembler = MessageAssembler::new(origin.clone());
         let outcome = stream_once(
-            inner,
+            &active,
             request.clone(),
             &cx,
             &mut message_assembler,
@@ -206,7 +220,7 @@ async fn request_answer(
                 }
                 return Err(save_aborted(context, message_assembler).await);
             }
-            Next::RenewCredential => match renewed(inner, credential.as_ref()).await {
+            Next::RenewCredential => match renewed(inner, provider, credential.as_ref()).await {
                 Ok(fresh) => {
                     credential = Some(fresh);
                     continue;
@@ -241,14 +255,14 @@ async fn save_aborted(context: &Context<'_>, message_assembler: MessageAssembler
 /// One attempt: the request, streamed into `message_assembler`. After an abort the provider has
 /// a moment to return; one that does not is given up on.
 async fn stream_once(
-    inner: &Inner,
+    active: &Active,
     request: Request,
     cx: &ProviderCx,
     message_assembler: &mut MessageAssembler,
     events: &UnboundedSender<Event>,
 ) -> Result<(), ProviderError> {
     let (sink, mut stream) = EventSink::channel();
-    let provider = &inner.active.provider;
+    let provider = &active.provider;
     let call = provider.plugin.stream(provider.id(), request, cx, sink);
     // Once the run is aborted what the provider still sends is not shown: the stream stops at
     // once, and the grace is only for the call to return.
@@ -266,12 +280,13 @@ async fn stream_once(
 /// credential to renew, and with the reason when renewing it failed.
 async fn renewed(
     inner: &Inner,
+    provider: &ProviderHandle,
     rejected: Option<&Credential>,
 ) -> Result<Credential, Option<CredentialError>> {
     let rejected = rejected.ok_or(None)?;
     inner
         .credentials
-        .renew(&inner.active.provider, rejected.clone())
+        .renew(provider, rejected.clone())
         .await
         .map_err(Some)
 }

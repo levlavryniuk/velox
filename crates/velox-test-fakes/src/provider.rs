@@ -23,8 +23,8 @@ pub const RENEWED_API_KEY: &str = "renewed";
 /// The API key of a credential a keyed fake provider's `refresh` refuses to renew.
 pub const UNRENEWABLE_API_KEY: &str = "unrenewable";
 
-/// The one model every fake provider offers. Its tokens cost $1 per million in, $2 out and
-/// $0.125 read from the cache.
+/// The model every fake provider offers first. It does not reason. Its tokens cost $1 per
+/// million in, $2 out and $0.125 read from the cache.
 pub(crate) fn fake_model() -> Model {
     Model {
         id: "fake-1".to_owned(),
@@ -42,6 +42,16 @@ pub(crate) fn fake_model() -> Model {
             },
             tiers: Vec::new(),
         }),
+    }
+}
+
+/// The model every fake provider offers second: it reasons, at `off`, `low` and `high`.
+pub(crate) fn reasoning_model() -> Model {
+    Model {
+        id: "fake-2".to_owned(),
+        name: "Fake 2".to_owned(),
+        thinking_levels: vec![ThinkingLevel::Off, ThinkingLevel::Low, ThinkingLevel::High],
+        ..fake_model()
     }
 }
 
@@ -101,7 +111,7 @@ pub fn keyed_fake_plugin() -> (Arc<dyn Plugin>, FakeProviderHandle) {
     (PluginBuilder::new(ID).provider(provider).build(), handle)
 }
 
-/// A plugin `fake` contributing one fake provider `fake` with one model `fake-1`.
+/// A plugin `fake` contributing one fake provider `fake` with the models `fake-1` and `fake-2`.
 #[must_use]
 pub fn fake_plugin() -> (Arc<dyn Plugin>, FakeProviderHandle) {
     fake_plugin_named(ID)
@@ -242,7 +252,7 @@ impl Provider for FakeProvider {
         &self,
         _cx: &ProviderCx,
     ) -> impl Future<Output = Result<Vec<Model>, ProviderError>> + Send {
-        std::future::ready(Ok(vec![fake_model()]))
+        std::future::ready(Ok(vec![fake_model(), reasoning_model()]))
     }
 
     async fn stream(

@@ -70,6 +70,11 @@ pub(crate) fn warning(text: &str) -> Line {
     Line::styled(&format!("warning: {text}"), Style::of(Role::Warning))
 }
 
+/// Something the user asked for was done.
+pub(crate) fn notice(text: &str) -> Line {
+    Line::styled(text, Style::of(Role::Muted))
+}
+
 /// The run was aborted.
 pub(crate) fn aborted() -> Line {
     Line::styled("aborted", Style::of(Role::Muted))

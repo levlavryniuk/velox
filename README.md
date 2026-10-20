@@ -118,8 +118,8 @@ The `id` must be the one the plugin reports. A plugin that exits or breaks the p
 
 Every run is saved as a session, one JSONL file per session, so a later run can pick up the conversation:
 
-- `-c` continues the latest session of the current directory (a new one if there is none), `--session <id>` continues a specific one (the id is in the file name), and `--no-session` keeps a run out of any file.
-- A resumed session uses the model it last used; `--model` overrides it.
+- `-c` continues the latest session of the current directory (a new one if there is none), `-r` lets you choose one of them, `--session <id>` continues a specific one (the id is in the file name), and `--no-session` keeps a run out of any file.
+- A resumed session uses the model and thinking level it last used; `--model` overrides the model.
 - A session is open in one velox process at a time; a second one is refused.
 - A last line cut short by a crash is dropped with a warning on stderr.
 
@@ -133,3 +133,20 @@ velox reads both the way [pi](https://github.com/earendil-works/pi) does, and pu
 - **Skills** (`SKILL.md`, [Agent Skills format](https://agentskills.io)): `<cwd>/.velox/skills`, `.agents/skills` in the working directory and its ancestors up to the git root, `~/.config/velox/skills`, then `~/.agents/skills`. When two skills share a name, the earlier location wins and a warning names both.
 
 Only each skill's name, description and path go into the prompt; the model loads the file with a plugin's `read` tool (or `bash`). Without either, skills are left out and velox warns. A skill with `disable-model-invocation: true` is not listed.
+
+You can invoke a skill yourself by typing `/skill-name` and what you want done: velox sends the skill's instructions, then your text, as your message. This works for every skill, including the ones the model may not pick, and in print mode.
+
+## Commands
+
+Typing `/` in the interactive mode completes the commands: velox's own, the ones plugins add, and the skills. Completion is fuzzy, and Tab takes the highlighted one.
+
+| Command | What it does |
+|---|---|
+| `/model` | Pick a model from every loaded provider, with its details beside the list, then its thinking level. Applies from the next request and is saved in the session. |
+| `/thinking` | Pick the thinking level of the model in use. |
+| `/new` | Start a new session; the screen is cleared and the old session stays in its file. |
+| `/resume` | Pick an earlier session of this directory (one open in another velox is marked) and replace the screen with it. |
+| `/reload` | Read the config again and run every plugin's handshake again: new tools, commands, models and skills apply from the next run. If anything fails, the old config and plugins are kept. |
+| `/quit` | Leave velox. |
+
+`/model` and `/thinking` work while the agent is running and apply to its next request; `/new`, `/resume` and `/reload` wait for it to finish. A plugin cannot take these names, nor `/amend`, `/login` and `/logout`, which are reserved for later. When two plugins offer the same command, the one first in the config keeps it and a warning names both. A command that matches nothing is sent to the model as text, and print mode, which has no editor to complete in, takes only skills this way.
