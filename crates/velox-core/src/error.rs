@@ -151,6 +151,18 @@ pub struct ExpandError {
     pub source: std::io::Error,
 }
 
+/// Why an amend did not happen.
+#[derive(Debug, thiserror::Error)]
+pub enum AmendError {
+    /// The edited message is a skill whose file could not be read. Nothing was aborted or cut.
+    #[error(transparent)]
+    Skill(#[from] ExpandError),
+    /// The session has no such message, or its file could not be cut. A run that was in progress
+    /// has been aborted nonetheless.
+    #[error(transparent)]
+    Session(#[from] SessionError),
+}
+
 /// Why input was not accepted.
 #[derive(Debug, thiserror::Error)]
 pub enum SubmitError {

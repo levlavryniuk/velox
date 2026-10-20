@@ -7,6 +7,7 @@ use crossterm::event::KeyEvent;
 use velox_core::{ModelChoice, ModelRef, Selection, SessionInfo};
 use velox_protocol::{Modality, Model, ThinkingLevel};
 
+use crate::amend::Candidate;
 use crate::app::Action;
 use crate::footer::{level_name, tokens};
 use crate::picker::{Entry, Pick, Picker, View};
@@ -20,6 +21,8 @@ pub(crate) enum Outcome {
     Closed,
     /// The user chose; the dialog is done and this is what it asked for.
     Chose(Action),
+    /// The user chose a message to amend: its number and the text the session holds.
+    Amend { index: usize, text: String },
     /// The user chose a model that has thinking levels to choose among, which this dialog asks
     /// next.
     Next(Dialog),
@@ -39,6 +42,8 @@ pub(crate) enum Dialog {
         picker: Picker<ThinkingLevel>,
     },
     Session(Picker<String>),
+    /// A user message to amend, as its number and stored text.
+    Amend(Picker<(usize, String)>),
 }
 
 impl Dialog {
@@ -111,6 +116,26 @@ impl Dialog {
         Self::Session(Picker::new("Resume a session", entries, 0))
     }
 
+    /// The user messages to amend, in the order given.
+    pub(crate) fn messages(candidates: Vec<Candidate>) -> Self {
+        let entries = candidates
+            .into_iter()
+            .map(|candidate| {
+                let lines = candidate
+                    .shown
+                    .lines()
+                    .filter(|line| !line.trim().is_empty());
+                Entry {
+                    label: lines.clone().next().unwrap_or_default().trim().to_owned(),
+                    note: message_note(candidate.index, lines.count()),
+                    detail: Vec::new(),
+                    value: (candidate.index, candidate.stored),
+                }
+            })
+            .collect();
+        Self::Amend(Picker::new("Amend a message", entries, 0))
+    }
+
     pub(crate) fn handle(&mut self, key: KeyEvent) -> Outcome {
         match self {
             Self::Model { picker, level } => match picker.handle(key) {
@@ -134,6 +159,11 @@ impl Dialog {
                 Pick::Cancelled => Outcome::Closed,
                 Pick::Chosen(id) => Outcome::Chose(Action::Resume(id)),
             },
+            Self::Amend(picker) => match picker.handle(key) {
+                Pick::Open => Outcome::Open,
+                Pick::Cancelled => Outcome::Closed,
+                Pick::Chosen((index, text)) => Outcome::Amend { index, text },
+            },
         }
     }
 
@@ -143,6 +173,7 @@ impl Dialog {
             Self::Model { picker, .. } => picker.paste(text),
             Self::Level { picker, .. } => picker.paste(text),
             Self::Session(picker) => picker.paste(text),
+            Self::Amend(picker) => picker.paste(text),
         }
     }
 
@@ -166,6 +197,7 @@ impl Dialog {
             Self::Model { picker, .. } => picker.view(width, height),
             Self::Level { picker, .. } => picker.view(width, height),
             Self::Session(picker) => picker.view(width, height),
+            Self::Amend(picker) => picker.view(width, height),
         }
     }
 }
@@ -212,6 +244,14 @@ fn model_detail(model: &Model) -> Vec<Line> {
 fn money(dollars: f64) -> String {
     let text = format!("{dollars:.3}");
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// `#3`, and how many more lines the message has when it has several.
+fn message_note(index: usize, lines: usize) -> String {
+    match lines {
+        0 | 1 => format!("#{}", index + 1),
+        lines => format!("#{} · {lines} lines", index + 1),
+    }
 }
 
 /// `3 messages · 2h ago`, or that the session is open in another velox.

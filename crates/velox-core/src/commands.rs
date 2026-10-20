@@ -29,6 +29,8 @@ pub enum Builtin {
     New,
     /// Resume an earlier session.
     Resume,
+    /// Edit an earlier user message and run again from it.
+    Amend,
     /// Reload the config and the plugins.
     Reload,
     /// Leave velox.
@@ -36,11 +38,12 @@ pub enum Builtin {
 }
 
 impl Builtin {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Model,
         Self::Thinking,
         Self::New,
         Self::Resume,
+        Self::Amend,
         Self::Reload,
         Self::Quit,
     ];
@@ -53,6 +56,7 @@ impl Builtin {
             Self::Thinking => "thinking",
             Self::New => "new",
             Self::Resume => "resume",
+            Self::Amend => "amend",
             Self::Reload => "reload",
             Self::Quit => "quit",
         }
@@ -66,6 +70,7 @@ impl Builtin {
             Self::Thinking => "Set the thinking level",
             Self::New => "Start a new session",
             Self::Resume => "Resume an earlier session",
+            Self::Amend => "Edit an earlier message",
             Self::Reload => "Reload the config and the plugins",
             Self::Quit => "Leave velox",
         }

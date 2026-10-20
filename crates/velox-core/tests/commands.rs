@@ -28,25 +28,26 @@ async fn the_reserved_commands_come_first_then_the_plugins_in_config_order() {
     assert_eq!(
         names(&harness),
         [
-            "model", "thinking", "new", "resume", "reload", "quit", "echo", "fail", "hang",
-            "dawdle"
+            "model", "thinking", "new", "resume", "amend", "reload", "quit", "echo", "fail",
+            "hang", "dawdle"
         ]
     );
     assert_eq!(
-        kinds[..6],
+        kinds[..7],
         [
             CommandKind::Reserved(Builtin::Model),
             CommandKind::Reserved(Builtin::Thinking),
             CommandKind::Reserved(Builtin::New),
             CommandKind::Reserved(Builtin::Resume),
+            CommandKind::Reserved(Builtin::Amend),
             CommandKind::Reserved(Builtin::Reload),
             CommandKind::Reserved(Builtin::Quit),
         ]
     );
-    assert_eq!(kinds[6..], [CommandKind::Plugin; 4]);
-    let echo = &commands[6];
+    assert_eq!(kinds[7..], [CommandKind::Plugin; 4]);
+    let echo = &commands[7];
     assert_eq!(echo.description, "Repeats its arguments");
-    assert!(echo.completes && !commands[7].completes);
+    assert!(echo.completes && !commands[8].completes);
 }
 
 #[tokio::test]

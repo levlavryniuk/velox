@@ -252,6 +252,231 @@ proptest! {
     }
 }
 
+/// A conversation of `turns`, each optionally preceded by a model switch, written to a fresh
+/// session in `dir`. Returns the session, still open.
+fn converse(dir: &TempDir, turns: Vec<(Vec<Message>, Option<String>)>) -> Session {
+    let mut session = store(dir).create(&cwd());
+    for (turn, switched_to) in turns {
+        if let Some(name) = switched_to {
+            session.record_model(&model(&name)).unwrap();
+        }
+        append_all(&mut session, &turn);
+    }
+    session
+}
+
+fn user_texts(messages: &[Message]) -> Vec<String> {
+    messages
+        .iter()
+        .filter_map(|message| match message {
+            Message::User { text } => Some(text.clone()),
+            Message::Assistant(_) | Message::ToolResult { .. } => None,
+        })
+        .collect()
+}
+
+/// The position of the `n`th user message of `messages`.
+fn nth_user_message(messages: &[Message], n: usize) -> usize {
+    messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| matches!(message, Message::User { .. }))
+        .nth(n)
+        .map(|(position, _)| position)
+        .unwrap()
+}
+
+proptest! {
+    #[test]
+    fn amending_at_any_user_message_leaves_exactly_the_prefix(
+        turns in prop::collection::vec((arb_turn(), prop::option::of("[a-z0-9-]{1,8}")), 1..8),
+        at in any::<prop::sample::Index>(),
+        persisted in any::<bool>(),
+    ) {
+        let dir = TempDir::new().unwrap();
+        let mut session = if persisted {
+            converse(&dir, turns.clone())
+        } else {
+            let mut ephemeral = Session::ephemeral();
+            for (turn, _) in &turns {
+                append_all(&mut ephemeral, turn);
+            }
+            ephemeral
+        };
+        let all = session.messages().to_vec();
+        let users = user_texts(&all).len();
+        prop_assume!(users > 0);
+        let n = at.index(users);
+        let kept = all[..nth_user_message(&all, n)].to_vec();
+
+        session.amend(n).unwrap();
+
+        prop_assert_eq!(session.messages(), kept.as_slice());
+        if persisted {
+            let id = session.id().unwrap().to_owned();
+            // What the session says it holds is what the file holds.
+            drop(session);
+            let reopened = store(&dir).open(&id).unwrap();
+            prop_assert_eq!(reopened.messages(), kept.as_slice());
+        }
+    }
+
+    #[test]
+    fn the_amended_session_is_the_file_a_session_that_never_went_further_would_have(
+        turns in prop::collection::vec((arb_turn(), prop::option::of("[a-z0-9-]{1,8}")), 1..8),
+        at in any::<prop::sample::Index>(),
+        edited in text(),
+        later_switch in prop::option::of("[a-z0-9-]{1,8}"),
+    ) {
+        let users = turns.iter().map(|(turn, _)| user_texts(turn).len()).sum::<usize>();
+        prop_assume!(users > 0);
+        let n = at.index(users);
+
+        // The conversation, amended at user message `n` and carried on...
+        let amended_dir = TempDir::new().unwrap();
+        let mut amended = converse(&amended_dir, turns.clone());
+        amended.amend(n).unwrap();
+        if let Some(name) = &later_switch {
+            amended.record_model(&model(name)).unwrap();
+        }
+        amended.append_message(Message::user(edited.clone())).unwrap();
+        let amended_model = amended.model().cloned();
+        drop(amended);
+
+        // ...is what a conversation that stopped just before that message and went on from there
+        // would have written: no trace of what came after remains.
+        let fresh_dir = TempDir::new().unwrap();
+        let mut kept_turns = Vec::new();
+        let mut seen = 0;
+        'collect: for (turn, switched_to) in turns {
+            let mut kept_of_turn = Vec::new();
+            for message in turn {
+                if matches!(message, Message::User { .. }) {
+                    if seen == n {
+                        kept_turns.push((kept_of_turn, switched_to));
+                        break 'collect;
+                    }
+                    seen += 1;
+                }
+                kept_of_turn.push(message);
+            }
+            kept_turns.push((kept_of_turn, switched_to));
+        }
+        let mut fresh = converse(&fresh_dir, kept_turns);
+        if let Some(name) = &later_switch {
+            fresh.record_model(&model(name)).unwrap();
+        }
+        fresh.append_message(Message::user(edited)).unwrap();
+        let fresh_model = fresh.model().cloned();
+        drop(fresh);
+
+        prop_assert_eq!(amended_model, fresh_model);
+        let body = |dir: &TempDir| {
+            let text = std::fs::read_to_string(session_file(dir)).unwrap();
+            // Everything after the header, which names the session.
+            text.split_once('\n').unwrap().1.to_owned()
+        };
+        prop_assert_eq!(body(&amended_dir), body(&fresh_dir));
+    }
+}
+
+#[test]
+fn amending_forgets_a_model_change_that_came_after_the_message() {
+    let dir = TempDir::new().unwrap();
+    let mut session = store(&dir).create(&cwd());
+    session.record_model(&model("a")).unwrap();
+    session.append_message(Message::user("one")).unwrap();
+    session.record_model(&model("b")).unwrap();
+    session.append_message(Message::user("two")).unwrap();
+
+    session.amend(1).unwrap();
+    assert_eq!(
+        session.model(),
+        Some(&model("b")),
+        "b was in force before two"
+    );
+    session.amend(0).unwrap();
+
+    assert_eq!(session.model(), Some(&model("a")));
+    let id = session.id().unwrap().to_owned();
+    drop(session);
+    assert_eq!(store(&dir).open(&id).unwrap().model(), Some(&model("a")));
+}
+
+#[test]
+fn an_amended_session_can_be_amended_again_and_reopened_then_amended() {
+    let dir = TempDir::new().unwrap();
+    let mut session = store(&dir).create(&cwd());
+    append_all(
+        &mut session,
+        &[
+            Message::user("one"),
+            answer("1"),
+            Message::user("two"),
+            answer("2"),
+            Message::user("three"),
+        ],
+    );
+    session.amend(2).unwrap();
+    session
+        .append_message(Message::user("three, edited"))
+        .unwrap();
+    let id = session.id().unwrap().to_owned();
+    drop(session);
+
+    let mut reopened = store(&dir).open(&id).unwrap();
+    reopened.amend(1).unwrap();
+
+    assert_eq!(reopened.messages(), [Message::user("one"), answer("1")]);
+    reopened
+        .append_message(Message::user("two, edited"))
+        .unwrap();
+    drop(reopened);
+    let again = store(&dir).open(&id).unwrap();
+    assert_eq!(
+        user_texts(again.messages()),
+        ["one", "two, edited"],
+        "{:?}",
+        again.messages()
+    );
+}
+
+#[test]
+fn amending_a_message_that_is_not_there_changes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let mut session = store(&dir).create(&cwd());
+    append_all(&mut session, &[Message::user("one"), answer("1")]);
+
+    let error = session.amend(1).unwrap_err();
+
+    assert!(
+        matches!(error, SessionError::NoSuchMessage { index: 1, count: 1 }),
+        "{error}"
+    );
+    assert_eq!(session.messages().len(), 2);
+}
+
+#[test]
+fn amending_after_a_repaired_torn_line_cuts_where_the_file_is() {
+    let dir = TempDir::new().unwrap();
+    let mut session = store(&dir).create(&cwd());
+    append_all(&mut session, &[Message::user("one"), Message::user("two")]);
+    drop(session);
+    let path = session_file(&dir);
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend_from_slice(b"{\"type\":\"mess");
+    std::fs::write(&path, &bytes).unwrap();
+
+    let mut reopened = store(&dir).open_latest(&cwd()).unwrap().unwrap();
+    reopened.amend(1).unwrap();
+    reopened.append_message(Message::user("2")).unwrap();
+    drop(reopened);
+
+    let again = store(&dir).open_latest(&cwd()).unwrap().unwrap();
+    assert_eq!(user_texts(again.messages()), ["one", "2"]);
+    assert_eq!(again.warnings(), Vec::<String>::new());
+}
+
 #[test]
 fn a_complete_last_line_without_its_newline_is_kept() {
     let dir = TempDir::new().unwrap();

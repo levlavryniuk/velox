@@ -7,7 +7,7 @@ use unicode_width::UnicodeWidthStr;
 use velox_core::Selection;
 use velox_protocol::{Model, ThinkingLevel, Usage};
 
-use crate::style::{Line, Role, Style};
+use crate::style::{Line, Role, Span, Style};
 
 const SEPARATOR: &str = " · ";
 const ELLIPSIS: &str = "…";
@@ -86,6 +86,20 @@ impl Footer {
             segments.push(format!("${:.3}", self.cost));
         }
         muted(&truncate(&segments.join(SEPARATOR), width))
+    }
+}
+
+impl Footer {
+    /// The footer as one line of at most `width` columns, led by what is being amended.
+    pub(crate) fn amending_line(&self, message: usize, width: usize) -> Line {
+        let tag = format!("amending message {message} (esc to leave)");
+        let room = width.saturating_sub(tag.width() + SEPARATOR.width());
+        let mut spans = vec![
+            Span::new(&tag, Style::of(Role::Warning).bold()),
+            Span::new(SEPARATOR, Style::of(Role::Muted)),
+        ];
+        spans.extend(self.line(room).spans);
+        Line::new(spans)
     }
 }
 

@@ -1,7 +1,8 @@
 //! Sessions: the conversation, persisted as one JSONL file and resumable.
 //!
 //! The file is created on the first write, appended to as messages complete, and locked for as
-//! long as the [`Session`] is open, so a second process cannot interleave its own entries.
+//! long as the [`Session`] is open, so a second process cannot interleave its own entries. The
+//! only thing that removes entries is [`Session::amend`], which cuts the file back.
 
 mod format;
 mod repair;
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 use velox_protocol::Message;
 
 use crate::config::{ModelRef, Selection};
-use format::{Entry, Header, Loaded, Tail};
+use format::{Entry, Header, Loaded, Located, Tail};
 pub use store::{SessionInfo, SessionStore};
 
 /// Why a session could not be opened or written.
@@ -61,6 +62,14 @@ pub enum SessionError {
         /// What is wrong.
         message: String,
     },
+    /// An amend named a user message the session does not have.
+    #[error("the session has {count} user messages, so there is no message {index} to amend")]
+    NoSuchMessage {
+        /// The message that was asked for, counting from 0.
+        index: usize,
+        /// How many user messages the session has.
+        count: usize,
+    },
     /// The file system failed.
     #[error("{}: {source}", .path.display())]
     Io {
@@ -92,7 +101,20 @@ pub struct Session {
     location: Option<Location>,
     /// The locked file; `None` until the first write creates it.
     file: Option<File>,
+    /// How many bytes the entries take, header included: where the next one starts. An
+    /// ephemeral session counts the bytes it would write.
+    len: usize,
+    /// The user messages, oldest first, so that an amend knows where to cut.
+    user_messages: Vec<UserMessage>,
     warnings: Vec<String>,
+}
+
+/// Where a user message sits in the file, and what the session looked like just before it.
+struct UserMessage {
+    /// Bytes before the message's entry.
+    start: usize,
+    /// The model the session used when the message was written.
+    model: Option<Selection>,
 }
 
 struct Location {
@@ -118,6 +140,8 @@ impl Session {
             model: None,
             location,
             file,
+            len: 0,
+            user_messages: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -136,12 +160,14 @@ impl Session {
             .map_err(SessionError::io(path))?;
         let loaded = format::parse(path, &bytes)?;
         let warning = repair_tail(&file, &loaded).map_err(SessionError::io(path))?;
+        let len = loaded.appendable_len();
 
         let location = Location {
             header: loaded.header,
             path: path.to_owned(),
         };
         let mut session = Self::new(Some(location), Some(file));
+        session.len = len;
         session.restore(loaded.entries);
         session
             .warnings
@@ -150,11 +176,16 @@ impl Session {
     }
 
     /// Replays the entries read from a file.
-    fn restore(&mut self, entries: Vec<Entry>) {
+    fn restore(&mut self, entries: Vec<Located>) {
         let mut messages = Vec::new();
-        for entry in entries {
+        for Located { start, entry } in entries {
             match entry {
-                Entry::Message { message } => messages.push(message),
+                Entry::Message { message } => {
+                    if matches!(message, Message::User { .. }) {
+                        self.note_user_message(start);
+                    }
+                    messages.push(message);
+                }
                 Entry::ModelChange {
                     provider,
                     model,
@@ -203,11 +234,55 @@ impl Session {
     /// Returns [`SessionError`] when the file cannot be created or written; the message is then
     /// not added.
     pub fn append_message(&mut self, message: Message) -> Result<(), SessionError> {
-        self.write(&Entry::Message {
+        let start = self.write(&Entry::Message {
             message: message.clone(),
         })?;
+        if matches!(message, Message::User { .. }) {
+            self.note_user_message(start);
+        }
         self.messages.push(message);
         Ok(())
+    }
+
+    /// Goes back to just before the `n`th user message (counting from 0): it and everything
+    /// after it is discarded, from the file too. The session is then as it was when that message
+    /// was about to be written, so the edited message is appended like any other. This cannot be
+    /// undone.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionError::NoSuchMessage`] when there is no such message, and
+    /// [`SessionError::Io`] when the file cannot be cut; the session is then unchanged.
+    pub fn amend(&mut self, n: usize) -> Result<(), SessionError> {
+        let no_such_message = || SessionError::NoSuchMessage {
+            index: n,
+            count: self.user_messages.len(),
+        };
+        let cut_at = self.user_messages.get(n).ok_or_else(no_such_message)?;
+        let first_discarded = self
+            .messages
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| matches!(message, Message::User { .. }))
+            .nth(n)
+            .map(|(position, _)| position)
+            .ok_or_else(no_such_message)?;
+        if let (Some(file), Some(location)) = (&self.file, &self.location) {
+            file.set_len(cut_at.start as u64)
+                .map_err(SessionError::io(&location.path))?;
+        }
+        self.len = cut_at.start;
+        self.model = cut_at.model.clone();
+        self.messages.truncate(first_discarded);
+        self.user_messages.truncate(n);
+        Ok(())
+    }
+
+    fn note_user_message(&mut self, start: usize) {
+        self.user_messages.push(UserMessage {
+            start,
+            model: self.model.clone(),
+        });
     }
 
     /// Notes that `selection` is now in use, writing a `model_change` when it differs from the
@@ -229,22 +304,24 @@ impl Session {
         Ok(())
     }
 
-    /// Appends `entry` to the file, creating it first if this is the first write. An ephemeral
-    /// session writes nothing.
-    fn write(&mut self, entry: &Entry) -> Result<(), SessionError> {
+    /// Appends `entry` to the file, creating it first if this is the first write, and returns
+    /// where the entry starts. An ephemeral session writes nothing.
+    fn write(&mut self, entry: &Entry) -> Result<usize, SessionError> {
         let line = format::encode(entry)?;
-        let Some(location) = &self.location else {
-            return Ok(());
-        };
-        if self.file.is_none() {
-            self.file = Some(create_file(location)?);
+        if let Some(location) = &self.location {
+            if self.file.is_none() {
+                let (file, header_len) = create_file(location)?;
+                self.file = Some(file);
+                self.len = header_len;
+            }
+            if let Some(file) = &mut self.file {
+                file.write_all(&line)
+                    .map_err(SessionError::io(&location.path))?;
+            }
         }
-        match &mut self.file {
-            Some(file) => file
-                .write_all(&line)
-                .map_err(SessionError::io(&location.path)),
-            None => Ok(()),
-        }
+        let start = self.len;
+        self.len += line.len();
+        Ok(start)
     }
 }
 
@@ -259,8 +336,9 @@ fn lock(file: &File, path: &Path) -> Result<(), SessionError> {
     }
 }
 
-/// Creates the session file, locks it, and writes the header.
-fn create_file(location: &Location) -> Result<File, SessionError> {
+/// Creates the session file, locks it, and writes the header, which takes the returned number of
+/// bytes.
+fn create_file(location: &Location) -> Result<(File, usize), SessionError> {
     let path = &location.path;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(SessionError::io(parent))?;
@@ -271,9 +349,9 @@ fn create_file(location: &Location) -> Result<File, SessionError> {
         .open(path)
         .map_err(SessionError::io(path))?;
     lock(&file, path)?;
-    file.write_all(&format::encode(&location.header)?)
-        .map_err(SessionError::io(path))?;
-    Ok(file)
+    let header = format::encode(&location.header)?;
+    file.write_all(&header).map_err(SessionError::io(path))?;
+    Ok((file, header.len()))
 }
 
 /// Makes the end of the file safe to append to; returns a warning when something was dropped.

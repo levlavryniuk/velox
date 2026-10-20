@@ -1,4 +1,4 @@
-//! What a Front-end can do to a run in progress: steer it, or abort it.
+//! What a Front-end can do to a run in progress: steer it, abort it, or take its place.
 //!
 //! A run is steered by queueing messages, which the run drains at its boundaries, and aborted
 //! by cancelling a token, which the run checks at its checkpoints and hands to the provider and
@@ -9,6 +9,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use tokio::sync::Notify;
 use velox_plugin::Cancel;
 
 use crate::error::SteerError;
@@ -21,6 +22,8 @@ pub(crate) const CANCEL_GRACE: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub(crate) struct Control {
     current: Mutex<Option<RunHandle>>,
+    /// Woken whenever the run in progress ends.
+    ended: Notify,
 }
 
 impl Control {
@@ -35,6 +38,24 @@ impl Control {
         Some(run)
     }
 
+    /// Starts a run in place of the one in progress: aborts it, waits until it has unwound, and
+    /// starts. The steers the old run had not taken are discarded with it.
+    pub(crate) async fn take_over(&self) -> RunHandle {
+        loop {
+            // Listen before looking, so an end that comes in between is not missed.
+            let ended = self.ended.notified();
+            tokio::pin!(ended);
+            ended.as_mut().enable();
+            if let Some(run) = self.begin() {
+                return run;
+            }
+            if let Some(running) = self.current() {
+                running.abort();
+            }
+            ended.await;
+        }
+    }
+
     /// The run in progress.
     pub(crate) fn current(&self) -> Option<RunHandle> {
         lock(&self.current).clone()
@@ -43,6 +64,7 @@ impl Control {
     /// Ends the run in progress, discarding the steers it did not take.
     pub(crate) fn end(&self) {
         lock(&self.current).take();
+        self.ended.notify_waiters();
     }
 }
 
@@ -157,6 +179,41 @@ mod tests {
         assert!(control.begin().is_none());
         control.end();
         assert!(control.begin().is_some());
+    }
+
+    #[tokio::test]
+    async fn taking_over_aborts_the_run_in_progress_and_waits_for_it_to_end() {
+        let control = Arc::new(Control::default());
+        let old = control.begin().unwrap();
+        old.steer("lost".to_owned()).unwrap();
+        let unwinding = {
+            let control = Arc::clone(&control);
+            let old = old.clone();
+            tokio::spawn(async move {
+                old.cancel().cancelled().await;
+                tokio::task::yield_now().await;
+                control.end();
+            })
+        };
+
+        let new = control.take_over().await;
+
+        assert!(old.is_aborted(), "the old run was told to stop");
+        assert_eq!(new.take_steers(false), Vec::<String>::new());
+        assert!(
+            control.begin().is_none(),
+            "the new run is the one in progress"
+        );
+        unwinding.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn taking_over_an_idle_core_just_starts() {
+        let control = Control::default();
+
+        let _run = control.take_over().await;
+
+        assert!(control.current().is_some());
     }
 
     #[test]

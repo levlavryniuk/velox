@@ -13,6 +13,7 @@ use velox_core::{
 };
 use velox_protocol::{Completion, Message, Model, ThinkingLevel, ToolCall, ToolResult};
 
+use crate::amend;
 use crate::blocks;
 use crate::card::{self, Card};
 use crate::completion::{Completions, Wanted};
@@ -60,6 +61,10 @@ pub(crate) enum Action {
     SetThinking(ThinkingLevel),
     /// Open the saved session with this id.
     Resume(String),
+    /// `/amend`: put the user messages to the user.
+    OpenAmend,
+    /// Replace the user message with this number by this text and run again from it.
+    Amend { index: usize, text: String },
 }
 
 /// The kinds of block in scrollback; blocks of different kinds are set apart by a blank line.
@@ -121,6 +126,10 @@ pub(crate) struct App {
     dismissed: Option<String>,
     /// The plugin command that is running, if any.
     commanding: Option<String>,
+    /// The user message the editor is editing, by its number, while the user amends.
+    amending: Option<usize>,
+    /// Esc was pressed on an idle, empty editor and a second one opens the amend picker.
+    escape_armed: bool,
 }
 
 impl App {
@@ -152,6 +161,8 @@ impl App {
             wanted: None,
             dismissed: None,
             commanding: None,
+            amending: None,
+            escape_armed: false,
         };
         app.restart(history, displays);
         for warning in warnings {
@@ -173,6 +184,8 @@ impl App {
         self.run = None;
         self.queued.clear();
         self.dialog = None;
+        self.amending = None;
+        self.escape_armed = false;
         self.editor = Editor::with_history(history.iter().filter_map(|message| match message {
             Message::User { text } => Some(text.clone()),
             Message::Assistant(_) | Message::ToolResult { .. } => None,
@@ -235,6 +248,7 @@ impl App {
             return None;
         }
         let was_armed = std::mem::take(&mut self.quit_armed);
+        let escape_was_armed = std::mem::take(&mut self.escape_armed);
         if self.dialog.is_some() {
             return self.on_dialog_key(key);
         }
@@ -247,7 +261,7 @@ impl App {
             }
         }
         if key.code == KeyCode::Esc {
-            return self.on_escape();
+            return self.on_escape(escape_was_armed);
         }
         if self.on_completion_key(key) {
             return None;
@@ -255,6 +269,11 @@ impl App {
         let submitted = self.editor.handle(key, width);
         self.refresh_completion();
         let text = submitted?;
+        // Whatever it looks like, text submitted while amending is the edited message, not a
+        // command.
+        if let Some(index) = self.amending.take() {
+            return Some(Action::Amend { index, text });
+        }
         if let Some(action) = self.command(&text) {
             return Some(action);
         }
@@ -264,12 +283,17 @@ impl App {
         }
         let shown = self.as_typed(&text);
         self.commit(Kind::User, blocks::user(&shown));
+        self.start_run();
+        Some(Action::Submit(text))
+    }
+
+    /// A run begins whose input is on screen already.
+    fn start_run(&mut self) {
         self.run = Some(Run {
             aborting: false,
             awaiting_input: true,
         });
         self.spinner = 0;
-        Some(Action::Submit(text))
     }
 
     /// `text` as a message shows on screen: a skill is `skill:name text`, whether it is still as
@@ -306,6 +330,7 @@ impl App {
                 Builtin::Model => Action::OpenModels,
                 Builtin::Thinking => Action::OpenThinking,
                 Builtin::Resume => Action::OpenSessions,
+                Builtin::Amend => Action::OpenAmend,
                 Builtin::New => Action::NewSession,
                 Builtin::Reload => Action::Reload,
                 Builtin::Quit => Action::Quit,
@@ -324,35 +349,104 @@ impl App {
                 self.dialog = None;
                 return Some(action);
             }
+            Outcome::Amend { index, text } => {
+                self.dialog = None;
+                self.begin_amending(index, &text);
+            }
         }
         None
     }
 
-    /// Escape dismisses the candidates, else aborts the run; asking twice does not abort it
-    /// twice.
-    fn on_escape(&mut self) -> Option<Action> {
+    /// Escape dismisses the candidates, else leaves amending, else cancels the command that is
+    /// running, else aborts the run (asking twice does not abort it twice). With nothing going
+    /// on, a second Escape right after the first, on an empty editor, opens the amend picker.
+    fn on_escape(&mut self, was_armed: bool) -> Option<Action> {
         if self.completion.take().is_some() {
             self.dismissed = Some(self.editor.text().to_owned());
+            return None;
+        }
+        if self.amending.is_some() {
+            self.leave_amending();
             return None;
         }
         if self.run.is_none() && self.commanding.is_some() {
             return Some(Action::CancelCommand);
         }
-        let run = self.run.as_mut()?;
-        if std::mem::replace(&mut run.aborting, true) {
+        if let Some(run) = &mut self.run {
+            return (!std::mem::replace(&mut run.aborting, true)).then_some(Action::Abort);
+        }
+        if !self.editor.text().is_empty() {
             return None;
         }
-        Some(Action::Abort)
+        if was_armed {
+            return Some(Action::OpenAmend);
+        }
+        self.escape_armed = true;
+        None
     }
 
-    /// The first Ctrl+C clears the editor; a second one right after quits.
+    /// The first Ctrl+C clears the editor, which also leaves amending; a second one right after
+    /// quits.
     fn on_ctrl_c(&mut self, was_armed: bool) -> Option<Action> {
         if was_armed {
             return Some(Action::Quit);
         }
         self.editor.clear();
+        self.leave_amending();
         self.quit_armed = true;
         None
+    }
+
+    /// Puts the user message `index`, which the session holds as `stored`, in the editor to be
+    /// edited; submitting it amends.
+    fn begin_amending(&mut self, index: usize, stored: &str) {
+        self.amending = Some(index);
+        self.editor.replace(&amend::editable(stored));
+        self.refresh_completion();
+    }
+
+    /// Gives up amending, leaving the editor empty. Steers that came back while the user was
+    /// busy amending are put in it.
+    fn leave_amending(&mut self) {
+        if self.amending.take().is_none() {
+            return;
+        }
+        self.editor.clear();
+        self.refresh_completion();
+        if self.run.is_none() {
+            self.restore_queued();
+        }
+    }
+
+    /// Offers the user messages of `history` to amend, newest first.
+    pub(crate) fn open_amend(&mut self, history: &[Message]) {
+        let candidates = amend::candidates(history, |stored| self.as_typed(stored));
+        if candidates.is_empty() {
+            self.notice("there is no message to amend yet");
+        } else {
+            self.open(Dialog::messages(candidates));
+        }
+    }
+
+    /// The Core could not amend message `index`, which the user had edited into `text`: it is
+    /// back in the editor to try again or give up on, and `reason` says why.
+    pub(crate) fn amend_failed(&mut self, index: usize, text: &str, reason: &str) {
+        self.begin_amending(index, text);
+        self.fail(reason);
+    }
+
+    /// The Core amended the session and started a run from `text`. The screen is wiped and the
+    /// `kept` messages replayed, then `text` as the run's input.
+    pub(crate) fn amended(
+        &mut self,
+        kept: &[Message],
+        displays: &HashMap<String, ToolDisplay>,
+        text: &str,
+    ) {
+        let mut history = kept.to_vec();
+        history.push(Message::user(text));
+        self.restart(&history, displays);
+        self.start_run();
     }
 
     pub(crate) fn on_paste(&mut self, text: &str) {
@@ -513,7 +607,11 @@ impl App {
                         self.commit(Kind::Notice, vec![blocks::failure(&error.to_string())]);
                     }
                 }
-                self.restore_queued();
+                // While the user amends, the editor holds a message and is not theirs to
+                // prepend to; the steers wait until they are done.
+                if self.amending.is_none() {
+                    self.restore_queued();
+                }
             }
         }
     }
@@ -789,6 +887,10 @@ impl App {
     fn bottom_line(&self, width: usize) -> Line {
         if self.quit_armed {
             footer::notice("Press Ctrl+C again to quit", width)
+        } else if self.escape_armed {
+            footer::notice("Press Esc again to amend an earlier message", width)
+        } else if let Some(index) = self.amending {
+            self.footer.amending_line(index + 1, width)
         } else {
             self.footer.line(width)
         }

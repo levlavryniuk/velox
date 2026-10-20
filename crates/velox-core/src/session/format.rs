@@ -86,19 +86,38 @@ pub(super) enum Tail {
     Torn { line: usize },
 }
 
+/// An entry and where its line starts in the file.
+pub(super) struct Located {
+    /// Bytes before the line.
+    pub(super) start: usize,
+    pub(super) entry: Entry,
+}
+
 /// A parsed session file.
 pub(super) struct Loaded {
     pub(super) header: Header,
-    pub(super) entries: Vec<Entry>,
+    pub(super) entries: Vec<Located>,
     pub(super) tail: Tail,
     /// Bytes up to the end of the last line that is part of the session, newline included.
     pub(super) intact_len: usize,
+}
+
+impl Loaded {
+    /// How long the file is once [`Tail`] is repaired, which is where the next entry starts.
+    pub(super) fn appendable_len(&self) -> usize {
+        match self.tail {
+            Tail::MissingNewline => self.intact_len + 1,
+            Tail::Intact | Tail::Torn { .. } => self.intact_len,
+        }
+    }
 }
 
 /// One line of the file, located.
 struct RawLine<'a> {
     number: usize,
     text: &'a [u8],
+    /// Offset of the line's first byte.
+    start: usize,
     /// Offset just past the line, newline included.
     end: usize,
     is_last: bool,
@@ -111,12 +130,14 @@ fn lines(bytes: &[u8]) -> impl Iterator<Item = RawLine<'_>> {
         .split_inclusive(|byte| *byte == b'\n')
         .enumerate()
         .map(move |(index, raw)| {
+            let start = offset;
             offset += raw.len();
             let terminated = raw.ends_with(b"\n");
             let text = raw.strip_suffix(b"\n").unwrap_or(raw);
             RawLine {
                 number: index + 1,
                 text,
+                start,
                 end: offset,
                 is_last: offset == bytes.len(),
                 terminated,
@@ -184,10 +205,11 @@ pub(super) fn parse(path: &Path, bytes: &[u8]) -> Result<Loaded, SessionError> {
                 break;
             }
             Err(error) => return Err(corrupt(path, line.number, &error)),
-            Ok(value) => loaded.entries.push(
-                serde_json::from_value(value)
+            Ok(value) => loaded.entries.push(Located {
+                start: line.start,
+                entry: serde_json::from_value(value)
                     .map_err(|error| corrupt(path, line.number, &error))?,
-            ),
+            }),
         }
         loaded.tail = tail_of(&line);
         loaded.intact_len = line.end;
