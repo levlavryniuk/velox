@@ -68,6 +68,15 @@ impl Skill {
     }
 }
 
+/// The skill name and the user's own text in a message [`Skill::expand`] made; `None` for any
+/// other message.
+pub(super) fn split_expansion(message: &str) -> Option<(&str, &str)> {
+    let rest = message.strip_prefix("<skill name=\"")?;
+    let (name, rest) = rest.split_once('"')?;
+    let (_, after) = rest.split_once("\n</skill>")?;
+    Some((name, after.strip_prefix("\n\n").unwrap_or(after)))
+}
+
 /// The tool the model loads skill files with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SkillReader {
@@ -292,4 +301,33 @@ fn escape_xml(text: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_expansion_splits_into_the_name_and_what_the_user_added() {
+        let skill = Skill {
+            name: "review".to_owned(),
+            description: "x".to_owned(),
+            path: std::env::temp_dir().join("velox-skill-split/SKILL.md"),
+            model_invocation_disabled: false,
+        };
+        std::fs::create_dir_all(skill.path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &skill.path,
+            "---\nname: review\ndescription: x\n---\nBody\n",
+        )
+        .unwrap();
+
+        let with_args = skill.expand("src/lib.rs").unwrap();
+        let alone = skill.expand("").unwrap();
+
+        assert_eq!(split_expansion(&with_args), Some(("review", "src/lib.rs")));
+        assert_eq!(split_expansion(&alone), Some(("review", "")));
+        assert_eq!(split_expansion("<skill name=\"x\"> no end"), None);
+        assert_eq!(split_expansion("hello"), None);
+    }
 }

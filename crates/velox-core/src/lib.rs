@@ -36,6 +36,7 @@ pub use error::{
     SwitchError,
 };
 pub use event::{Event, Events, RunOutcome};
+pub use instructions::split_skill_message;
 pub use load::Registry;
 pub use prompt::Environment;
 pub use retry::RetryPolicy;

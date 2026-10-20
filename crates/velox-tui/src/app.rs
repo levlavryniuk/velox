@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use velox_core::{
     Builtin, CommandInfo, CommandKind, Event, ModelRef, RunOutcome, Selection, ToolDisplay,
-    split_command,
+    split_command, split_skill_message,
 };
 use velox_protocol::{Completion, Message, Model, ThinkingLevel, ToolCall, ToolResult};
 
@@ -262,13 +262,33 @@ impl App {
             self.queued.push(text.clone());
             return Some(Action::Steer(text));
         }
-        self.commit(Kind::User, blocks::user(&text));
+        let shown = self.as_typed(&text);
+        self.commit(Kind::User, blocks::user(&shown));
         self.run = Some(Run {
             aborting: false,
             awaiting_input: true,
         });
         self.spinner = 0;
         Some(Action::Submit(text))
+    }
+
+    /// `text` as a message shows on screen: a skill is `skill:name text`, whether it is still as
+    /// typed (`/name text`) or already the instructions the Core expanded it to.
+    fn as_typed(&self, text: &str) -> String {
+        let skill = match (split_command(text), split_skill_message(text)) {
+            (_, Some(expanded)) => Some(expanded),
+            (Some((name, args)), None) => self
+                .commands
+                .iter()
+                .any(|command| command.name == name && command.kind == CommandKind::Skill)
+                .then_some((name, args)),
+            (None, None) => None,
+        };
+        match skill {
+            Some((name, "")) => format!("skill:{name}"),
+            Some((name, args)) => format!("skill:{name} {args}"),
+            None => text.to_owned(),
+        }
     }
 
     /// What the user typed, when it is a command to carry out rather than something to say to
@@ -514,6 +534,7 @@ impl App {
         } else {
             self.queued.remove(0)
         };
+        let shown = self.as_typed(&shown);
         self.commit(Kind::User, blocks::user(&shown));
     }
 
@@ -573,7 +594,10 @@ impl App {
         displays: &HashMap<String, ToolDisplay>,
     ) {
         match message {
-            Message::User { text } => self.commit(Kind::User, blocks::user(text)),
+            Message::User { text } => {
+                let shown = self.as_typed(text);
+                self.commit(Kind::User, blocks::user(&shown));
+            }
             Message::Assistant(answer) => {
                 self.answer_marked = false;
                 self.commit_answer(render_all(&answer.text()));
@@ -735,7 +759,7 @@ impl App {
     fn queue(&self, width: usize) -> Vec<Line> {
         self.queued
             .iter()
-            .flat_map(|steer| blocks::queued(steer))
+            .flat_map(|steer| blocks::queued(&self.as_typed(steer)))
             .flat_map(|line| wrap(&line, width))
             .collect()
     }
@@ -773,4 +797,75 @@ impl App {
 
 fn rule(width: usize) -> Line {
     Line::styled(&"─".repeat(width), Style::of(Role::Muted))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use velox_core::ModelRef;
+    use velox_protocol::{Modality, Model};
+
+    use super::*;
+
+    fn command(name: &str, kind: CommandKind) -> CommandInfo {
+        CommandInfo {
+            name: name.to_owned(),
+            description: String::new(),
+            kind,
+            completes: false,
+        }
+    }
+
+    fn app() -> App {
+        let model = Model {
+            id: "m".to_owned(),
+            name: "M".to_owned(),
+            context_window: 1000,
+            max_output: 100,
+            input: vec![Modality::Text],
+            thinking_levels: Vec::new(),
+            cost: None,
+        };
+        let selection = Selection {
+            model: ModelRef {
+                provider: "p".to_owned(),
+                model: "m".to_owned(),
+            },
+            level: ThinkingLevel::Off,
+        };
+        let footer = Footer::new(Path::new("/w"), None, &selection, &model);
+        let commands = vec![
+            command("review", CommandKind::Skill),
+            command("echo", CommandKind::Plugin),
+        ];
+        App::new(footer, &[], &HashMap::new(), &[], commands)
+    }
+
+    #[test]
+    fn a_skill_shows_as_skill_and_its_name_whether_typed_or_expanded() {
+        let app = app();
+        let expanded = "<skill name=\"review\" location=\"/s/SKILL.md\">\nReferences are \
+                        relative to /s.\n\nBody\n</skill>\n\nsrc/lib.rs";
+
+        assert_eq!(
+            app.as_typed("/review src/lib.rs"),
+            "skill:review src/lib.rs"
+        );
+        assert_eq!(app.as_typed("/review"), "skill:review");
+        assert_eq!(app.as_typed(expanded), "skill:review src/lib.rs");
+        assert_eq!(
+            app.as_typed(&expanded.replace("\n\nsrc/lib.rs", "")),
+            "skill:review"
+        );
+    }
+
+    #[test]
+    fn anything_else_shows_as_typed() {
+        let app = app();
+
+        for text in ["/echo x", "/usr/bin/env", "hello", "/nothing"] {
+            assert_eq!(app.as_typed(text), text);
+        }
+    }
 }

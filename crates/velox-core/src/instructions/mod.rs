@@ -12,6 +12,14 @@ use crate::tools::ToolRegistry;
 use context_files::ContextFile;
 use skills::{Skill, SkillReader};
 
+/// The skill name and the user's own text in a message made by typing `/skill-name text`, as
+/// [`Core::submit`](crate::Core::submit) expands it. `None` for any other message. A Front-end
+/// shows such a message as what the user typed rather than as the skill's instructions.
+#[must_use]
+pub fn split_skill_message(message: &str) -> Option<(&str, &str)> {
+    skills::split_expansion(message)
+}
+
 /// The skills and context files found for this working directory.
 pub(crate) struct Instructions {
     skills: Vec<Skill>,
