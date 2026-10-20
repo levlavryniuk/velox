@@ -8,6 +8,7 @@ expression: calm(&midway.borrow())
  * slow label=a ms=800
 
  ✓ slow label=b ms=100
+
    b
 
  * slow label=c ms=400

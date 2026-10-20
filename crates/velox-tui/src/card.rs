@@ -1,5 +1,5 @@
-//! A tool call as the user sees it: a header saying what was called, a body of what it printed,
-//! and a marker for how it is going.
+//! A tool call as the user sees it: a header saying what was called, a body of what it printed
+//! after a blank line, and a marker for how it is going.
 //!
 //! A plugin may render the header and the body itself; without its lines, the header is the
 //! tool's name and compact arguments and the body is the text of the result. The body is
@@ -83,6 +83,9 @@ impl Card {
     fn shortened(&self, tick: usize) -> Vec<Line> {
         let hidden = self.body.len().saturating_sub(PREVIEW_LINES);
         let mut lines = self.header_lines(tick);
+        if !self.body.is_empty() {
+            lines.push(Line::blank());
+        }
         if hidden > 0 {
             let more = if self.is_finished() {
                 " (Ctrl+O shows all)"
@@ -101,6 +104,9 @@ impl Card {
     /// The whole card, for the pager.
     pub(crate) fn full(&self) -> Vec<Line> {
         let mut lines = self.header_lines(0);
+        if !self.body.is_empty() {
+            lines.push(Line::blank());
+        }
         lines.extend(self.body.iter().map(indented));
         lines
     }
@@ -295,7 +301,10 @@ mod tests {
         );
         card.finish(&output_of(1), &Some(vec![StyledLine::plain("built")]));
 
-        assert_eq!(text(&card.shortened(0)), ["✓ $ make", "    -j4", "  built"]);
+        assert_eq!(
+            text(&card.shortened(0)),
+            ["✓ $ make", "    -j4", "", "  built"]
+        );
     }
 
     #[test]
@@ -306,12 +315,12 @@ mod tests {
         let preview = text(&card.shortened(0));
 
         assert_eq!(
-            preview.get(1).unwrap(),
+            preview.get(2).unwrap(),
             "  … 4 earlier lines (Ctrl+O shows all)"
         );
         assert_eq!(preview.last().unwrap(), "  line 10");
-        assert_eq!(preview.len(), 1 + 1 + PREVIEW_LINES);
-        assert_eq!(text(&card.full()).len(), 1 + 10);
+        assert_eq!(preview.len(), 1 + 1 + 1 + PREVIEW_LINES);
+        assert_eq!(text(&card.full()).len(), 1 + 1 + 10);
     }
 
     #[test]
@@ -321,7 +330,7 @@ mod tests {
 
         let preview = text(&card.shortened(0));
 
-        assert_eq!(preview.get(1).unwrap(), "  … 4 earlier lines");
+        assert_eq!(preview.get(2).unwrap(), "  … 4 earlier lines");
         assert!(!card.is_finished());
     }
 
@@ -332,8 +341,8 @@ mod tests {
 
         let lines = card.shortened(0);
 
-        assert_eq!(text(&lines), ["✗ shell ", "  no such file"]);
-        assert_eq!(lines[1].spans[1].style.role, Role::Error);
+        assert_eq!(text(&lines), ["✗ shell ", "", "  no such file"]);
+        assert_eq!(lines[2].spans[1].style.role, Role::Error);
         assert!(card.is_finished());
     }
 }

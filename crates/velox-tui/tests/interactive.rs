@@ -351,7 +351,7 @@ async fn a_tool_that_renders_itself_shows_its_own_lines_and_the_pager_gets_them_
     assert_eq!(outcome.paged.len(), 1, "Ctrl+O opens the pager once");
     assert_eq!(
         outcome.paged[0].replace('\x1b', "ESC"),
-        "ESC[32m✓ESC[0m ESC[36;1mchattyESC[0m (rendered by the tool)\n  ESC[32mfinal: doneESC[0m",
+        "ESC[32m✓ESC[0m ESC[36;1mchattyESC[0m (rendered by the tool)\n\n  ESC[32mfinal: doneESC[0m",
         "the pager gets the card with its styling"
     );
 }
