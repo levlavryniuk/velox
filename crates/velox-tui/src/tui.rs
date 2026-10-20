@@ -1,24 +1,23 @@
 //! Driving the TUI: the terminal's setup, and the loop between the keyboard, the Core and the
 //! screen.
 
+use std::collections::HashMap;
+use std::future::Future;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{
-    DisableBracketedPaste, EnableBracketedPaste, Event as Input, EventStream,
-    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
-};
-use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
-use crossterm::{cursor, execute};
+use crossterm::event::Event as Input;
 use futures_util::{Stream, StreamExt};
 use tokio::time::{MissedTickBehavior, interval};
-use velox_core::{Core, Event, Events};
+use velox_core::{Core, Event, Events, ToolDisplay};
 use velox_protocol::Message;
 
 use crate::app::{Action, App};
 use crate::footer::Footer;
 use crate::screen::{Screen, Size};
+use crate::style::Line;
+use crate::terminal::{self, StdTerminal};
 
 /// How often the spinner moves while a run is in progress.
 const SPINNER_INTERVAL: Duration = Duration::from_millis(100);
@@ -31,6 +30,17 @@ pub struct Options {
     pub home: Option<PathBuf>,
     /// The messages of the session being resumed, which are shown above the first prompt.
     pub history: Vec<Message>,
+    /// How the plugins render the tool calls of `history`, by call id; see
+    /// [`Core::tool_displays`].
+    pub displays: HashMap<String, ToolDisplay>,
+}
+
+/// What the TUI needs of the terminal besides drawing on it: what the user does, and a way to
+/// hand the terminal to a pager.
+pub trait Terminal: Stream<Item = io::Result<Input>> + Unpin {
+    /// Shows `text` in a pager, which has the terminal until it exits. `text` carries ANSI
+    /// styling and has no line wrapping of its own.
+    fn page(&mut self, text: &str) -> impl Future<Output = io::Result<()>>;
 }
 
 /// The app and the screen it draws on.
@@ -48,7 +58,7 @@ impl<W: Write> Tui<W> {
             core.model(),
         );
         let mut tui = Self {
-            app: App::new(footer, &options.history, core.warnings()),
+            app: App::new(footer, &options.history, &options.displays, core.warnings()),
             screen: Screen::new(out, size),
         };
         tui.present()?;
@@ -86,6 +96,16 @@ impl<W: Write> Tui<W> {
         self.app.submit_failed(reason);
     }
 
+    /// Shows `lines` in the pager, with the live area out of the way, and brings it back after.
+    async fn page(&mut self, terminal: &mut impl Terminal, lines: &[Line]) -> io::Result<()> {
+        self.screen.erase_live()?;
+        let text: Vec<String> = lines.iter().map(Line::to_ansi).collect();
+        if let Err(error) = terminal.page(&text.join("\n")).await {
+            self.app.warn(&format!("could not open the pager: {error}"));
+        }
+        self.present()
+    }
+
     /// Writes what is new into scrollback and brings the live area up to date.
     fn present(&mut self) -> io::Result<()> {
         let commits = self.app.take_commits();
@@ -105,35 +125,35 @@ impl<W: Write> Tui<W> {
 ///
 /// Returns the error when the terminal cannot be set up, read or written.
 pub async fn run(core: &Core, options: Options) -> io::Result<()> {
-    let terminal = RawTerminal::enter()?;
+    let raw_mode = terminal::RawMode::enter()?;
     let (width, height) = crossterm::terminal::size()?;
     let result = run_with(
         core,
         options,
         Size { width, height },
-        EventStream::new(),
+        StdTerminal::new(),
         io::stdout(),
     )
     .await;
-    drop(terminal);
+    drop(raw_mode);
     result
 }
 
-/// Runs the interactive Front-end on any `input` and `out`, for a terminal of `size`. [`run`]
+/// Runs the interactive Front-end on any `terminal` and `out`, for a screen of `size`. [`run`]
 /// is this with the real terminal; tests give it a scripted keyboard and an emulator.
 ///
 /// # Errors
 ///
-/// Returns the error when `input` fails or `out` cannot be written.
-pub async fn run_with<I, W>(
+/// Returns the error when `terminal` fails or `out` cannot be written.
+pub async fn run_with<T, W>(
     core: &Core,
     options: Options,
     size: Size,
-    mut input: I,
+    mut terminal: T,
     out: W,
 ) -> io::Result<()>
 where
-    I: Stream<Item = io::Result<Input>> + Unpin,
+    T: Terminal,
     W: Write,
 {
     let mut tui = Tui::start(out, size, core, &options)?;
@@ -144,7 +164,7 @@ where
     loop {
         let redraw = resize_due.is_none();
         tokio::select! {
-            next = input.next() => {
+            next = terminal.next() => {
                 let Some(next) = next else { break };
                 let next = next?;
                 if let Input::Resize(..) = next {
@@ -153,6 +173,7 @@ where
                 } else {
                     match tui.input(next) {
                         Some(Action::Quit) => break,
+                        Some(Action::Page(lines)) => tui.page(&mut terminal, &lines).await?,
                         Some(Action::Submit(text)) => match core.submit(text) {
                             Ok(started) => events = Some(started),
                             Err(error) => tui.submit_failed(&error.to_string()),
@@ -204,52 +225,5 @@ async fn next_event(events: &mut Option<Events>) -> Option<Event> {
     match events {
         Some(events) => events.recv().await,
         None => std::future::pending().await,
-    }
-}
-
-/// Asks for xterm's modifyOtherKeys at level 1: keys that otherwise send the same bytes, such as
-/// Shift+Enter and Enter, are reported apart.
-const MODIFY_OTHER_KEYS: &[u8] = b"\x1b[>4;1m";
-
-/// Turns modifyOtherKeys off again.
-const NO_MODIFY_OTHER_KEYS: &[u8] = b"\x1b[>4;0m";
-
-/// The terminal in the mode the TUI needs; put back as it was on drop.
-struct RawTerminal {
-    /// Whether the terminal reports modified keys such as Shift+Enter.
-    enhanced_keys: bool,
-}
-
-impl RawTerminal {
-    fn enter() -> io::Result<Self> {
-        enable_raw_mode()?;
-        let mut out = io::stdout();
-        execute!(out, EnableBracketedPaste)?;
-        // tmux ignores the Kitty keyboard protocol below and passes Shift+Enter on as a plain
-        // Enter, unless the program asks for modifyOtherKeys. A terminal that speaks the Kitty
-        // protocol lets it take precedence.
-        out.write_all(MODIFY_OTHER_KEYS)?;
-        // Pushed unconditionally: a terminal without the Kitty keyboard protocol ignores the
-        // sequence, and asking first (`supports_keyboard_enhancement`) races with the
-        // terminal's answer — Ghostty was reported as unsupported and Shift+Enter submitted.
-        let enhanced_keys = execute!(
-            out,
-            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-        )
-        .is_ok();
-        Ok(Self { enhanced_keys })
-    }
-}
-
-impl Drop for RawTerminal {
-    fn drop(&mut self) {
-        let mut out = io::stdout();
-        // Nothing can be done about a terminal that fails while it is being given back.
-        if self.enhanced_keys {
-            execute!(out, PopKeyboardEnhancementFlags).ok();
-        }
-        out.write_all(NO_MODIFY_OTHER_KEYS).ok();
-        execute!(out, DisableBracketedPaste, cursor::Show).ok();
-        disable_raw_mode().ok();
     }
 }

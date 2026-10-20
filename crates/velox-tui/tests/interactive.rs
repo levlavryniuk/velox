@@ -5,16 +5,18 @@
 
 #![cfg(test)]
 
+use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use futures_util::stream::Stream;
+use serde_json::json;
 use tokio::sync::mpsc;
-use velox_test_fakes::PendingRequest;
-use velox_test_fakes::{Emulator, Harness};
-use velox_tui::{Options, Size, run_with};
+use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, PendingRequest};
+use velox_tui::{Options, Size, Terminal, run_with};
 
 /// The size of the test terminal.
 const SIZE: Size = Size {
@@ -22,9 +24,17 @@ const SIZE: Size = Size {
     height: 8,
 };
 
-/// A keyboard that yields the keys a test sends it.
+/// A keyboard that yields the keys a test sends it, and a pager that keeps what it is shown.
 struct Keys {
     receiver: mpsc::UnboundedReceiver<Event>,
+    paged: Arc<Mutex<Vec<String>>>,
+}
+
+impl Terminal for Keys {
+    fn page(&mut self, text: &str) -> impl Future<Output = io::Result<()>> {
+        self.paged.lock().unwrap().push(text.to_owned());
+        std::future::ready(Ok(()))
+    }
 }
 
 impl Stream for Keys {
@@ -53,42 +63,83 @@ fn ctrl_c() -> Event {
     key(KeyCode::Char('c'), KeyModifiers::CONTROL)
 }
 
-/// Runs the Front-end on the harness Core and the virtual `terminal`: `keys` are sent with a
-/// pause after each so the TUI can process what it gets, and the provider's request is answered
-/// by `respond`.
-async fn driven(
+/// What a run of the Front-end left behind besides the screen.
+struct Outcome {
+    result: io::Result<()>,
+    /// What the pager was shown, one entry per time it opened.
+    paged: Vec<String>,
+}
+
+/// Runs the Front-end on the harness Core and the virtual `terminal` of `size`: `keys` are sent
+/// with a pause after each so the TUI can process what it gets, while `script` plays the model.
+async fn drive(
     harness: &mut Harness,
     terminal: &Emulator,
-    respond: fn(&PendingRequest),
+    size: Size,
     keys: Vec<(Event, u64)>,
-) -> io::Result<()> {
-    let options = Options {
+    script: impl AsyncFnOnce(&mut FakeProviderHandle),
+) -> Outcome {
+    drive_from(harness, terminal, size, options(), keys, script).await
+}
+
+/// The options of a session that has not begun.
+fn options() -> Options {
+    Options {
         cwd: PathBuf::from("/work/project"),
         home: None,
         history: Vec::new(),
-    };
+        displays: HashMap::new(),
+    }
+}
+
+/// Like [`drive`], with the TUI starting from `options`.
+async fn drive_from(
+    harness: &mut Harness,
+    terminal: &Emulator,
+    size: Size,
+    options: Options,
+    keys: Vec<(Event, u64)>,
+    script: impl AsyncFnOnce(&mut FakeProviderHandle),
+) -> Outcome {
     let (core, provider) = harness.parts();
     let (sender, receiver) = mpsc::unbounded_channel();
+    let paged = Arc::new(Mutex::new(Vec::new()));
+    let keyboard = Keys {
+        receiver,
+        paged: Arc::clone(&paged),
+    };
     let typing = async {
         for (event, pause) in keys {
             sender.send(event).unwrap();
             tokio::time::sleep(Duration::from_millis(pause)).await;
         }
     };
-    // A scenario may submit nothing, so waiting for a request is bounded.
-    let answering = async {
+    let playing = script(provider);
+    let (result, (), ()) = tokio::join!(
+        run_with(core, options, size, keyboard, terminal.clone()),
+        typing,
+        playing,
+    );
+    let paged = paged.lock().unwrap().clone();
+    Outcome { result, paged }
+}
+
+/// Like [`drive`] on the default terminal, with a model that answers the first request with
+/// `respond`. A scenario may submit nothing, so waiting for the request is bounded.
+async fn driven(
+    harness: &mut Harness,
+    terminal: &Emulator,
+    respond: fn(&PendingRequest),
+    keys: Vec<(Event, u64)>,
+) -> io::Result<()> {
+    let answering = async |provider: &mut FakeProviderHandle| {
         if let Ok(Some(request)) =
             tokio::time::timeout(Duration::from_secs(5), provider.next_request()).await
         {
             respond(&request);
         }
     };
-    let (result, (), ()) = tokio::join!(
-        run_with(core, options, SIZE, Keys { receiver }, terminal.clone()),
-        typing,
-        answering,
-    );
-    result
+    drive(harness, terminal, SIZE, keys, answering).await.result
 }
 
 /// Streams a short answer and ends the run.
@@ -192,4 +243,187 @@ async fn a_failed_run_is_reported_in_the_live_area() {
     let transcript = terminal.transcript().replace('\n', " ");
     assert!(transcript.contains("error:"), "{transcript}");
     assert!(transcript.contains("the roof is on fire"), "{transcript}");
+}
+
+/// A terminal tall enough for several tool cards.
+const TALL: Size = Size {
+    width: 40,
+    height: 40,
+};
+
+fn ctrl_o() -> Event {
+    key(KeyCode::Char('o'), KeyModifiers::CONTROL)
+}
+
+/// `text` with the spinner's frames, which depend on timing, all written as `*`.
+fn calm(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if ('\u{2800}'..='\u{28ff}').contains(&c) {
+                '*'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// Types `prompt` and submits it.
+fn submit(prompt: &str) -> Vec<(Event, u64)> {
+    vec![(Event::Paste(prompt.to_owned()), 50), (enter(), 0)]
+}
+
+/// Answers the next request with `calls`, tool calls of `(id, tool, args)`.
+async fn call_tools(provider: &mut FakeProviderHandle, calls: &[(&str, &str, serde_json::Value)]) {
+    let request = provider.next_request().await.unwrap();
+    for (id, tool, args) in calls {
+        request.tool_call(id, tool, args.clone());
+    }
+    request.finish_tool_use();
+}
+
+/// Answers the next request with `text` and stops.
+async fn say(provider: &mut FakeProviderHandle, text: &str) {
+    let request = provider.next_request().await.unwrap();
+    request.text(text);
+    request.finish();
+}
+
+fn quit() -> Vec<(Event, u64)> {
+    vec![(ctrl_c(), 50), (ctrl_c(), 0)]
+}
+
+#[tokio::test]
+async fn parallel_cards_wait_for_the_ones_before_them_and_commit_in_call_order() {
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(TALL.height, TALL.width);
+    let midway = std::cell::RefCell::new(String::new());
+    let mut keys = submit("go");
+    keys.push((Event::FocusGained, 1500));
+    keys.extend(quit());
+
+    let script = async |provider: &mut FakeProviderHandle| {
+        call_tools(
+            provider,
+            &[
+                ("a", "slow", json!({ "label": "a", "ms": 800 })),
+                ("b", "slow", json!({ "label": "b", "ms": 100 })),
+                ("c", "slow", json!({ "label": "c", "ms": 400 })),
+            ],
+        )
+        .await;
+        // `b` is done and `c` is still running; `a`, which comes first, holds them both back.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        *midway.borrow_mut() = terminal.transcript();
+        say(provider, "all done").await;
+    };
+    let outcome = drive(&mut harness, &terminal, TALL, keys, script).await;
+    outcome.result.unwrap();
+
+    insta::assert_snapshot!("while_a_card_waits", calm(&midway.borrow()));
+    insta::assert_snapshot!("after_all_commit", calm(&terminal.transcript()));
+    let last_column = TALL.width - 1;
+    assert!(!terminal.is_styled(2, 0), "the line before a card has none");
+    assert!(
+        terminal.is_styled(3, last_column),
+        "a card begins with a row of padding, which has the background"
+    );
+    assert!(
+        terminal.is_styled(4, last_column),
+        "and the background runs to the edge"
+    );
+    assert!(!terminal.is_styled(1, last_column), "the prompt has none");
+}
+
+#[tokio::test]
+async fn a_tool_that_renders_itself_shows_its_own_lines_and_the_pager_gets_them_too() {
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(TALL.height, TALL.width);
+    let mut keys = submit("go");
+    keys.push((Event::FocusGained, 700));
+    keys.push((ctrl_o(), 300));
+    keys.extend(quit());
+
+    let script = async |provider: &mut FakeProviderHandle| {
+        call_tools(provider, &[("c", "chatty", json!({}))]).await;
+        say(provider, "ok").await;
+    };
+    let outcome = drive(&mut harness, &terminal, TALL, keys, script).await;
+    outcome.result.unwrap();
+
+    insta::assert_snapshot!(calm(&terminal.transcript()));
+    assert_eq!(outcome.paged.len(), 1, "Ctrl+O opens the pager once");
+    assert_eq!(
+        outcome.paged[0].replace('\x1b', "ESC"),
+        "ESC[32m✓ESC[0m ESC[36;1mchattyESC[0m (rendered by the tool)\n\n  ESC[32mfinal: doneESC[0m",
+        "the pager gets the card with its styling"
+    );
+}
+
+#[tokio::test]
+async fn a_long_result_is_previewed_and_ctrl_o_pages_all_of_it() {
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(TALL.height, TALL.width);
+    let text: Vec<String> = (1..=20).map(|n| format!("line {n}")).collect();
+    let mut keys = submit("go");
+    keys.push((Event::FocusGained, 700));
+    keys.push((ctrl_o(), 300));
+    keys.extend(quit());
+
+    let script = async |provider: &mut FakeProviderHandle| {
+        call_tools(
+            provider,
+            &[("e", "echo", json!({ "text": text.join("\n") }))],
+        )
+        .await;
+        say(provider, "ok").await;
+    };
+    let outcome = drive(&mut harness, &terminal, TALL, keys, script).await;
+    outcome.result.unwrap();
+
+    insta::assert_snapshot!(calm(&terminal.transcript()));
+    let paged = &outcome.paged[0];
+    assert!(
+        paged.contains("line 1\n") || paged.contains("line 1"),
+        "{paged}"
+    );
+    assert!(paged.contains("line 20"), "{paged}");
+    assert!(
+        !paged.contains("earlier lines"),
+        "the pager gets the whole output"
+    );
+    assert!(
+        terminal.cursor_visible(),
+        "the live area is back after the pager"
+    );
+}
+
+#[tokio::test]
+async fn a_resumed_session_shows_its_tool_calls_as_their_plugins_render_them() {
+    let mut harness = Harness::new().await;
+    let events = harness.submit("go").unwrap();
+    call_tools(
+        &mut harness.provider,
+        &[
+            ("c", "chatty", json!({})),
+            ("e", "echo", json!({ "text": "hi" })),
+            ("f", "fail", json!({ "message": "disk on fire" })),
+        ],
+    )
+    .await;
+    say(&mut harness.provider, "all done").await;
+    velox_test_fakes::collect(events).await;
+    let history = harness.provider.recorded().await[1].messages.clone();
+    let displays = harness.core().tool_displays(&history).await;
+    let terminal = Emulator::new(TALL.height, TALL.width);
+    let resumed = Options {
+        history,
+        displays,
+        ..options()
+    };
+
+    let outcome = drive_from(&mut harness, &terminal, TALL, resumed, quit(), async |_| {}).await;
+    outcome.result.unwrap();
+
+    insta::assert_snapshot!(calm(&terminal.transcript()));
 }

@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::credential::Credential;
 use crate::provider::{ProviderEvent, Request};
-use crate::tool::ToolOutput;
+use crate::styled::StyledLine;
+use crate::tool::{ToolOutput, ToolResult};
 
 /// The method names, as they appear in a [`Frame`](crate::Frame).
 pub mod method {
@@ -27,6 +28,9 @@ pub mod method {
     pub const CALL_TOOL: &str = "call_tool";
     /// Request, Core to plugin. No params; result: `PromptSection[]`.
     pub const SYSTEM_PROMPT: &str = "system_prompt";
+    /// Request, Core to plugin. Params: [`DisplayParams`](super::DisplayParams); result:
+    /// `DisplayLines[]`, one per request.
+    pub const DISPLAY: &str = "display";
     /// Notification, Core to plugin. Params: [`CancelParams`](super::CancelParams).
     pub const CANCEL: &str = "cancel";
     /// Notification, plugin to Core. Params: [`StreamEventParams`](super::StreamEventParams).
@@ -99,3 +103,40 @@ pub struct ToolProgressParams {
     /// What the tool has produced so far.
     pub output: ToolOutput,
 }
+
+/// Params of `display`: tool calls and results to render, answered in the same order.
+///
+/// Batched so that replaying a long session costs one round trip, not one per call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DisplayParams {
+    /// What to render.
+    pub requests: Vec<DisplayRequest>,
+}
+
+/// One thing a tool is asked to render.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum DisplayRequest {
+    /// The header of a call, from its arguments.
+    Call {
+        /// The tool that was called.
+        tool: String,
+        /// Its arguments, already validated.
+        args: serde_json::Value,
+    },
+    /// The body of a result, which is partial while the call still runs.
+    Result {
+        /// The tool that was called.
+        tool: String,
+        /// Its arguments.
+        args: serde_json::Value,
+        /// What the call produced so far, or finally.
+        result: ToolResult,
+        /// Whether the call is still running, so the result is progress.
+        partial: bool,
+    },
+}
+
+/// The answer to one [`DisplayRequest`]: the lines to show, or `None` to leave the rendering to
+/// the Front-end's default.
+pub type DisplayLines = Option<Vec<StyledLine>>;

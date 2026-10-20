@@ -2907,6 +2907,7 @@ dependencies = [
  "pulldown-cmark",
  "serde_json",
  "syntect",
+ "tempfile",
  "tokio",
  "unicode-segmentation",
  "unicode-width",

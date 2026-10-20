@@ -1,0 +1,171 @@
+//! The real terminal: raw mode, the keyboard, and the pager.
+
+use std::io::{self, Write};
+use std::pin::Pin;
+use std::process::Stdio;
+use std::task::{Context, Poll};
+
+use crossterm::event::{
+    DisableBracketedPaste, EnableBracketedPaste, Event as Input, EventStream,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+use crossterm::{cursor, execute};
+use futures_util::{Stream, StreamExt};
+use tokio::io::AsyncWriteExt;
+use tokio::process::Command;
+
+use crate::tui::Terminal;
+
+/// The pager when `$PAGER` is not set.
+const DEFAULT_PAGER: &str = "less";
+
+/// What `less` should do when `$LESS` says nothing: pass ANSI styling through.
+const LESS_OPTIONS: &str = "R";
+
+/// Asks for xterm's modifyOtherKeys at level 1: keys that otherwise send the same bytes, such as
+/// Shift+Enter and Enter, are reported apart.
+const MODIFY_OTHER_KEYS: &[u8] = b"\x1b[>4;1m";
+
+/// Turns modifyOtherKeys off again.
+const NO_MODIFY_OTHER_KEYS: &[u8] = b"\x1b[>4;0m";
+
+/// The terminal in the mode the TUI needs, until dropped.
+pub(crate) struct RawMode;
+
+impl RawMode {
+    pub(crate) fn enter() -> io::Result<Self> {
+        enter()?;
+        Ok(Self)
+    }
+}
+
+impl Drop for RawMode {
+    fn drop(&mut self) {
+        leave();
+    }
+}
+
+fn enter() -> io::Result<()> {
+    enable_raw_mode()?;
+    let mut out = io::stdout();
+    execute!(out, EnableBracketedPaste)?;
+    // tmux ignores the Kitty keyboard protocol below and passes Shift+Enter on as a plain
+    // Enter, unless the program asks for modifyOtherKeys. A terminal that speaks the Kitty
+    // protocol lets it take precedence.
+    out.write_all(MODIFY_OTHER_KEYS)?;
+    // Pushed unconditionally: a terminal without the Kitty keyboard protocol ignores the
+    // sequence, and asking first (`supports_keyboard_enhancement`) races with the
+    // terminal's answer — Ghostty was reported as unsupported and Shift+Enter submitted.
+    execute!(
+        out,
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+    )
+}
+
+fn leave() {
+    let mut out = io::stdout();
+    // Nothing can be done about a terminal that fails while it is being given back. A terminal
+    // without the Kitty keyboard protocol ignores the pop.
+    execute!(out, PopKeyboardEnhancementFlags).ok();
+    out.write_all(NO_MODIFY_OTHER_KEYS).ok();
+    execute!(out, DisableBracketedPaste, cursor::Show).ok();
+    disable_raw_mode().ok();
+}
+
+/// The process's terminal: keys from stdin, and a pager run through the shell.
+pub(crate) struct StdTerminal {
+    /// `None` while a pager has the terminal: a reader of stdin would take keys meant for it.
+    events: Option<EventStream>,
+    pager: String,
+}
+
+impl StdTerminal {
+    /// The terminal, with the pager `$PAGER` names.
+    pub(crate) fn new() -> Self {
+        let pager = std::env::var("PAGER")
+            .ok()
+            .filter(|pager| !pager.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_PAGER.to_owned());
+        Self {
+            events: Some(EventStream::new()),
+            pager,
+        }
+    }
+}
+
+impl Stream for StdTerminal {
+    type Item = io::Result<Input>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        match self.get_mut().events.as_mut() {
+            Some(events) => events.poll_next_unpin(cx),
+            None => Poll::Pending,
+        }
+    }
+}
+
+impl Terminal for StdTerminal {
+    async fn page(&mut self, text: &str) -> io::Result<()> {
+        self.events = None;
+        leave();
+        let shown = run_pager(&self.pager, text).await;
+        let entered = enter();
+        self.events = Some(EventStream::new());
+        shown.and(entered)
+    }
+}
+
+/// Runs `pager` through the shell with `text` on its stdin and waits for it to exit. Like git, it
+/// is a shell command, so `$PAGER` may carry options.
+async fn run_pager(pager: &str, text: &str) -> io::Result<()> {
+    let mut command = Command::new("sh");
+    command.arg("-c").arg(pager).stdin(Stdio::piped());
+    if std::env::var_os("LESS").is_none() {
+        command.env("LESS", LESS_OPTIONS);
+    }
+    let mut child = command.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // A pager the user quits before the end closes the pipe; that is not a failure.
+        stdin.write_all(text.as_bytes()).await.ok();
+    }
+    let status = child.wait().await?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("`{pager}` exited with {status}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_pager_is_a_shell_command_that_gets_the_text_on_stdin() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shown");
+        let pager = format!("cat > '{}'", path.display());
+
+        run_pager(&pager, "styled\ntext").await.unwrap();
+
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "styled\ntext");
+    }
+
+    #[tokio::test]
+    async fn leaving_the_pager_before_the_end_is_not_a_failure() {
+        let long = "line\n".repeat(1_000_000);
+
+        run_pager("true", &long).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_pager_that_fails_is_reported() {
+        let error = run_pager("exit 3", "text").await.unwrap_err();
+
+        assert!(
+            error.to_string().contains("`exit 3` exited with"),
+            "{error}"
+        );
+    }
+}

@@ -2,6 +2,7 @@
 
 use std::os::fd::OwnedFd;
 use std::process::{ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
@@ -11,12 +12,16 @@ use serde_json::json;
 use tokio::io::AsyncReadExt;
 use tokio::net::unix::pipe;
 use tokio::process::{Child, Command};
-use velox_sdk::{Cancel, ExecutionMode, Tool, ToolCx, ToolError, ToolOutput};
+use velox_sdk::{
+    ExecutionMode, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput, ToolResult,
+};
 
 use crate::tail::{Limit, MAX_BYTES, MAX_LINES, Shown, Tail};
 
 /// The most bytes read after the command exited: the capacity of a pipe on Linux.
 const DRAIN_LIMIT: usize = 64 * 1024;
+/// The shortest time between two reports of what the command has printed so far.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(crate) struct Bash;
 
@@ -38,7 +43,7 @@ impl Tool for Bash {
     async fn call(&self, args: BashArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
         let running = Running::spawn(&args.command)
             .map_err(|error| ToolError::new(format!("cannot run bash: {error}")))?;
-        let (tail, end) = running.finish(cx.cancel()).await;
+        let (tail, end) = running.finish(cx).await;
         let shown = tail.show();
         match end {
             End::Exited(Ok(status)) if status.success() => Ok(success(&shown)),
@@ -46,6 +51,45 @@ impl Tool for Bash {
             End::Exited(Err(error)) => Err(failure(&shown, &format!("Command failed: {error}"))),
             End::Cancelled => Err(failure(&shown, "Command cancelled")),
         }
+    }
+
+    fn display_call(&self, args: &BashArgs) -> Option<Vec<StyledLine>> {
+        let mut lines = args.command.lines();
+        let first = StyledLine::from(vec![
+            StyledSpan::new("$").role(Role::Accent).bold(),
+            StyledSpan::new(format!(" {}", lines.next().unwrap_or_default())),
+        ]);
+        Some(
+            std::iter::once(first)
+                .chain(lines.map(StyledLine::plain))
+                .collect(),
+        )
+    }
+
+    fn display_result(
+        &self,
+        _args: &BashArgs,
+        result: &ToolResult,
+        _partial: bool,
+    ) -> Option<Vec<StyledLine>> {
+        let text = result.text();
+        let lines: Vec<&str> = text.lines().collect();
+        // A failed command ends with why, after what it printed.
+        let reason = if result.is_error { lines.len() } else { 0 };
+        Some(
+            lines
+                .iter()
+                .enumerate()
+                .map(|(index, line)| {
+                    let role = if index + 1 == reason {
+                        Role::Error
+                    } else {
+                        Role::Muted
+                    };
+                    StyledLine::with_role(role, *line)
+                })
+                .collect(),
+        )
     }
 }
 
@@ -81,17 +125,19 @@ impl Running {
         Ok(Self { child, output })
     }
 
-    /// Collects output until the command exits or `cancel` fires.
+    /// Collects output until the command exits or the call is cancelled, reporting what it has
+    /// printed so far while it runs.
     ///
     /// Stops at the command's exit, not at the end of the pipe, so a background process that
     /// inherited it does not keep the call waiting.
-    async fn finish(mut self, cancel: &Cancel) -> (Tail, End) {
+    async fn finish(mut self, cx: &ToolCx) -> (Tail, End) {
         let mut tail = Tail::default();
         let mut chunk = Vec::with_capacity(8 * 1024);
         let mut open = true;
+        let mut reported: Option<Instant> = None;
         let end = loop {
             tokio::select! {
-                () = cancel.cancelled() => {
+                () = cx.cancel().cancelled() => {
                     self.kill().await;
                     break End::Cancelled;
                 }
@@ -99,6 +145,10 @@ impl Running {
                 read = self.output.read_buf(&mut chunk), if open => {
                     open = matches!(read, Ok(n) if n > 0);
                     flush(&mut chunk, &mut tail);
+                    if reported.is_none_or(|at| at.elapsed() >= PROGRESS_INTERVAL) {
+                        reported = Some(Instant::now());
+                        report(cx, &tail);
+                    }
                 }
             }
         };
@@ -135,6 +185,13 @@ impl Running {
         }
         // Nothing to report if reaping fails: the command is dead either way.
         self.child.wait().await.ok();
+    }
+}
+
+/// Tells the Front-end what the command has printed so far.
+fn report(cx: &ToolCx, tail: &Tail) {
+    if let Some(printed) = printed(&tail.snapshot()) {
+        cx.progress(ToolOutput::text(printed));
     }
 }
 

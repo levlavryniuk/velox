@@ -6,7 +6,7 @@ pub(crate) const MAX_LINES: usize = 2000;
 pub(crate) const MAX_BYTES: usize = 50 * 1024;
 
 /// Collects output, remembering only the end of it.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Tail {
     bytes: Vec<u8>,
     /// Whether earlier output was thrown away.
@@ -52,6 +52,11 @@ impl Tail {
             .unwrap_or(self.bytes.len());
         self.bytes.drain(..start);
         self.cut = true;
+    }
+
+    /// What [`show`](Self::show) would give now, leaving the tail to collect more.
+    pub(crate) fn snapshot(&self) -> Shown {
+        self.clone().show()
     }
 
     /// The text to show: at most [`MAX_BYTES`] and [`MAX_LINES`], without the final newline.

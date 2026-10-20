@@ -15,6 +15,7 @@ mod model;
 mod provider;
 mod rpc;
 mod schema;
+mod styled;
 mod tool;
 
 pub use cost::{Cost, CostRates, CostTier, ModelCost};
@@ -25,11 +26,12 @@ pub use handshake::{
 pub use hook::{Hook, PromptSection};
 pub use message::{AssistantBlock, AssistantMessage, Message, Origin, StopReason, Usage};
 pub use methods::{
-    CallToolParams, CancelParams, ModelsParams, RefreshParams, StreamEventParams, StreamParams,
-    ToolProgressParams, method,
+    CallToolParams, CancelParams, DisplayLines, DisplayParams, DisplayRequest, ModelsParams,
+    RefreshParams, StreamEventParams, StreamParams, ToolProgressParams, method,
 };
 pub use model::{Modality, Model, ThinkingLevel};
 pub use provider::{ProviderError, ProviderErrorKind, ProviderEvent, Request};
 pub use rpc::{Frame, FrameError, RpcError};
 pub use schema::schema;
+pub use styled::{Role, StyledLine, StyledSpan};
 pub use tool::{ContentBlock, ExecutionMode, ToolCall, ToolDeclaration, ToolOutput, ToolResult};

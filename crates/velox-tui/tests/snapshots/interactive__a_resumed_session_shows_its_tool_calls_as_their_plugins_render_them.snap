@@ -1,0 +1,23 @@
+---
+source: crates/velox-tui/tests/interactive.rs
+expression: calm(&terminal.transcript())
+---
+
+> go
+
+
+ ✓ chatty (rendered by the tool)
+
+   final: done
+
+
+
+ ✓ echo hi
+
+   hi
+
+
+
+ ✗ fail disk on fire
+
+   disk on fire

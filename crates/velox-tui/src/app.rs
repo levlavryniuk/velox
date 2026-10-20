@@ -4,11 +4,14 @@
 //! Finished lines queue up in `commits` for the screen to write into scrollback. The rest of
 //! the state is the *live area*, rebuilt on demand by [`App::live`].
 
+use std::collections::HashMap;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use velox_core::{Event, RunOutcome};
-use velox_protocol::Message;
+use velox_core::{Event, RunOutcome, ToolDisplay};
+use velox_protocol::{Message, ToolCall, ToolResult};
 
 use crate::blocks;
+use crate::card::{self, Card};
 use crate::editor::Editor;
 use crate::footer::{self, Footer};
 use crate::markdown::{MarkdownStream, render_all};
@@ -21,6 +24,8 @@ use crate::wrap::wrap;
 pub(crate) enum Action {
     /// Run the agent on this text.
     Submit(String),
+    /// Show these lines in the pager.
+    Page(Vec<Line>),
     /// Leave velox.
     Quit,
 }
@@ -41,12 +46,17 @@ enum Stream {
     Thinking(String),
 }
 
-const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-
 pub(crate) struct App {
     footer: Footer,
     editor: Editor,
     stream: Option<Stream>,
+    /// Whether the answer being committed has had its marker.
+    answer_marked: bool,
+    /// The tool calls of the run that have not been committed, in call order: a finished card
+    /// waits for the ones before it.
+    cards: Vec<Card>,
+    /// The last card committed, whole, for Ctrl+O.
+    last_output: Option<Vec<Line>>,
     /// Lines waiting to go into scrollback.
     commits: Vec<Line>,
     /// The kind of the last block committed.
@@ -58,9 +68,14 @@ pub(crate) struct App {
 }
 
 impl App {
-    /// A TUI that starts by showing the `history` of a resumed session and the Core's
-    /// `warnings`.
-    pub(crate) fn new(footer: Footer, history: &[Message], warnings: &[String]) -> Self {
+    /// A TUI that starts by showing the `history` of a resumed session, its tool calls rendered
+    /// as `displays` say, and the Core's `warnings`.
+    pub(crate) fn new(
+        footer: Footer,
+        history: &[Message],
+        displays: &HashMap<String, ToolDisplay>,
+        warnings: &[String],
+    ) -> Self {
         let editor = Editor::with_history(history.iter().filter_map(|message| match message {
             Message::User { text } => Some(text.clone()),
             Message::Assistant(_) | Message::ToolResult { .. } => None,
@@ -69,14 +84,18 @@ impl App {
             footer,
             editor,
             stream: None,
+            answer_marked: false,
+            cards: Vec::new(),
+            last_output: None,
             commits: Vec::new(),
             last: None,
             running: false,
             spinner: 0,
             quit_armed: false,
         };
+        let mut calls = HashMap::new();
         for message in history {
-            app.replay(message);
+            app.replay(message, &mut calls, displays);
         }
         for warning in warnings {
             app.commit(Kind::Notice, vec![blocks::warning(warning)]);
@@ -105,13 +124,23 @@ impl App {
         self.commit(Kind::Notice, vec![blocks::failure(reason)]);
     }
 
+    /// Tells the user something went wrong that does not stop the run.
+    pub(crate) fn warn(&mut self, text: &str) {
+        self.commit(Kind::Notice, vec![blocks::warning(text)]);
+    }
+
     pub(crate) fn on_key(&mut self, key: KeyEvent, width: usize) -> Option<Action> {
         if key.kind == KeyEventKind::Release {
             return None;
         }
         let was_armed = std::mem::take(&mut self.quit_armed);
-        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            return self.on_ctrl_c(was_armed);
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            if key.code == KeyCode::Char('c') {
+                return self.on_ctrl_c(was_armed);
+            }
+            if key.code == KeyCode::Char('o') {
+                return self.last_output.clone().map(Action::Page);
+            }
         }
         if self.running && Editor::submits(key) {
             return None;
@@ -150,16 +179,29 @@ impl App {
                 }
             }
             Event::RunStart
-            | Event::ToolProgress { .. }
             | Event::MessageEnd(Message::User { .. } | Message::ToolResult { .. }) => {}
-            Event::ToolStart(call) => {
+            Event::ToolStart { call, display } => {
                 self.end_stream();
-                self.commit(Kind::Tool, vec![blocks::tool_call(&call)]);
+                self.cards.push(Card::started(&call, &display));
             }
-            Event::ToolEnd { result, .. } => {
-                if result.is_error {
-                    self.commit(Kind::Tool, vec![blocks::tool_failure(&result)]);
+            Event::ToolProgress {
+                id,
+                output,
+                display,
+            } => {
+                if let Some(card) = self.card(&id) {
+                    card.progress(&ToolResult::success(output), &display);
                 }
+            }
+            Event::ToolEnd {
+                id,
+                result,
+                display,
+            } => {
+                if let Some(card) = self.card(&id) {
+                    card.finish(&result, &display);
+                }
+                self.commit_finished_cards();
             }
             Event::RunEnd(outcome) => {
                 self.end_stream();
@@ -171,23 +213,64 @@ impl App {
         }
     }
 
+    fn card(&mut self, id: &str) -> Option<&mut Card> {
+        self.cards.iter_mut().find(|card| card.id() == id)
+    }
+
+    /// Commits the cards at the front that have finished, so cards reach scrollback in call
+    /// order whatever order the calls finished in.
+    fn commit_finished_cards(&mut self) {
+        let finished = self
+            .cards
+            .iter()
+            .take_while(|card| card.is_finished())
+            .count();
+        let committed: Vec<Card> = self.cards.drain(..finished).collect();
+        for card in committed {
+            self.commit_card(&card);
+        }
+    }
+
+    /// Commits `card` with a blank line before it, as it is in the live area: the surfaces of
+    /// two cards are set apart.
+    fn commit_card(&mut self, card: &Card) {
+        self.last = Some(Kind::Tool);
+        self.commits.push(Line::blank());
+        self.commits.extend(card.preview(0));
+        self.last_output = Some(card.full());
+    }
+
     /// Adds a message of the session's history to scrollback, as the run that made it showed it.
-    fn replay(&mut self, message: &Message) {
+    /// `calls` holds the tool calls seen so far that have not met their result.
+    fn replay(
+        &mut self,
+        message: &Message,
+        calls: &mut HashMap<String, ToolCall>,
+        displays: &HashMap<String, ToolDisplay>,
+    ) {
         match message {
             Message::User { text } => self.commit(Kind::User, blocks::user(text)),
             Message::Assistant(answer) => {
-                self.commit(Kind::Assistant, render_all(&answer.text()));
-                for call in answer.tool_calls() {
-                    self.commit(Kind::Tool, vec![blocks::tool_call(call)]);
-                }
+                self.answer_marked = false;
+                self.commit_answer(render_all(&answer.text()));
+                calls.extend(
+                    answer
+                        .tool_calls()
+                        .map(|call| (call.id.clone(), call.clone())),
+                );
                 if let Some(usage) = &answer.usage {
                     self.footer.record(usage);
                 }
             }
-            Message::ToolResult { result, .. } if result.is_error => {
-                self.commit(Kind::Tool, vec![blocks::tool_failure(result)]);
+            Message::ToolResult { call_id, result } => {
+                let Some(call) = calls.remove(call_id) else {
+                    return;
+                };
+                let display = displays.get(call_id).cloned().unwrap_or_default();
+                let mut card = Card::started(&call, &display.call);
+                card.finish(result, &display.result);
+                self.commit_card(&card);
             }
-            Message::ToolResult { .. } => {}
         }
     }
 
@@ -197,12 +280,13 @@ impl App {
             other => {
                 self.stream = other;
                 self.end_stream();
+                self.answer_marked = false;
                 MarkdownStream::new()
             }
         };
         let lines = markdown.push(delta);
         self.stream = Some(Stream::Answer(markdown));
-        self.commit(Kind::Assistant, lines);
+        self.commit_answer(lines);
     }
 
     fn stream_thinking(&mut self, delta: &str) {
@@ -227,12 +311,17 @@ impl App {
     /// Commits what the current stream still holds.
     fn end_stream(&mut self) {
         match self.stream.take() {
-            Some(Stream::Answer(markdown)) => self.commit(Kind::Assistant, markdown.finish()),
+            Some(Stream::Answer(markdown)) => self.commit_answer(markdown.finish()),
             Some(Stream::Thinking(rest)) if !rest.is_empty() => {
                 self.commit(Kind::Thinking, vec![blocks::thinking(&rest)]);
             }
             Some(Stream::Thinking(_)) | None => {}
         }
+    }
+
+    fn commit_answer(&mut self, lines: Vec<Line>) {
+        let lines = blocks::answer(lines, &mut self.answer_marked);
+        self.commit(Kind::Assistant, lines);
     }
 
     fn commit(&mut self, kind: Kind, lines: Vec<Line>) {
@@ -246,11 +335,19 @@ impl App {
         self.commits.extend(lines);
     }
 
-    /// The live area, top to bottom: the line being streamed, the status, the editor between its
-    /// rules, and the footer.
+    /// The live area, top to bottom: the line being streamed, the running tool calls (or the
+    /// status when there are none), the editor between its rules, and the footer.
     pub(crate) fn live(&self, width: usize) -> Live {
         let mut rows = self.tail(width);
-        if self.running {
+        for card in &self.cards {
+            rows.push(Line::blank());
+            rows.extend(
+                card.preview(self.spinner)
+                    .iter()
+                    .flat_map(|line| wrap(line, width)),
+            );
+        }
+        if self.running && self.cards.is_empty() {
             rows.push(self.status());
         }
         rows.push(rule(width));
@@ -271,7 +368,14 @@ impl App {
     /// The part of the answer that is not markdown yet, as it will be written.
     fn tail(&self, width: usize) -> Vec<Line> {
         let line = match &self.stream {
-            Some(Stream::Answer(markdown)) => Line::plain(markdown.tail()),
+            Some(Stream::Answer(markdown)) => {
+                let mut marked = self.answer_marked;
+                let tail = Line::plain(markdown.tail());
+                // An empty tail has no line to mark, and nothing to show.
+                blocks::answer(vec![tail], &mut marked)
+                    .pop()
+                    .unwrap_or_default()
+            }
             Some(Stream::Thinking(pending)) => blocks::thinking(pending),
             None => return Vec::new(),
         };
@@ -282,12 +386,8 @@ impl App {
     }
 
     fn status(&self) -> Line {
-        let frame = SPINNER
-            .get(self.spinner % SPINNER.len())
-            .copied()
-            .unwrap_or("");
         Line::new(vec![
-            Span::new(frame, Style::of(Role::Accent)),
+            Span::new(card::spinner(self.spinner), Style::of(Role::Accent)),
             Span::new(" Working…", Style::of(Role::Muted)),
         ])
     }

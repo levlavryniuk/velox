@@ -141,6 +141,15 @@ impl<W: Write> Screen<W> {
 
     /// Erases the live area and leaves the cursor where it began, for the shell to continue.
     pub(crate) fn clear_live(&mut self) -> io::Result<()> {
+        self.erase_live()?;
+        self.committed.clear();
+        Ok(())
+    }
+
+    /// Erases the live area, leaving what was committed. The next [`present`](Self::present)
+    /// draws the live area afresh where the cursor is, so the terminal can be given to another
+    /// program meanwhile.
+    pub(crate) fn erase_live(&mut self) -> io::Result<()> {
         let mut frame = Frame::over(&self.drawn);
         frame.begin();
         frame.rewind();
@@ -148,7 +157,6 @@ impl<W: Write> Screen<W> {
         frame.end(true);
         self.write(&frame)?;
         self.drawn = Drawn::default();
-        self.committed.clear();
         Ok(())
     }
 

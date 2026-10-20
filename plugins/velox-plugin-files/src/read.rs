@@ -5,7 +5,7 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
-use velox_sdk::{Tool, ToolCx, ToolError, ToolOutput};
+use velox_sdk::{Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput};
 
 use crate::io_error;
 
@@ -48,6 +48,27 @@ impl Tool for Read {
             "total_lines": slice.total,
             "truncated": slice.end < slice.total,
         })))
+    }
+
+    fn display_call(&self, args: &ReadArgs) -> Option<Vec<StyledLine>> {
+        let range = requested_range(args.offset, args.limit);
+        Some(vec![StyledLine::from(vec![
+            StyledSpan::new("read").role(Role::Accent).bold(),
+            StyledSpan::new(format!(" {}", args.path)),
+            StyledSpan::new(range).role(Role::Muted),
+        ])])
+    }
+}
+
+/// The line range a call asks for, as `:first-last`, `:first-` or nothing.
+fn requested_range(offset: Option<usize>, limit: Option<usize>) -> String {
+    match (offset, limit) {
+        (None, None) => String::new(),
+        (first, None) => format!(":{}-", first.unwrap_or(1)),
+        (first, Some(limit)) => {
+            let first = first.unwrap_or(1);
+            format!(":{first}-{}", (first + limit).saturating_sub(1))
+        }
     }
 }
 

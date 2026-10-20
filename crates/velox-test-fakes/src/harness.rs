@@ -5,7 +5,7 @@ use velox_core::{
     Config, Core, CredentialStore, Environment, Event, Events, Registry, RunOutcome, Session,
     SessionStore, SubmitError,
 };
-use velox_protocol::{AssistantMessage, Credential, Message};
+use velox_protocol::{AssistantMessage, Credential, Message, StyledLine};
 
 use crate::provider::{FakeProviderHandle, fake_plugin, keyed_fake_plugin};
 use crate::tools::{ToolLog, tools_plugin};
@@ -237,7 +237,7 @@ pub fn assistant_messages(events: &[Event]) -> Vec<&AssistantMessage> {
             | Event::TextDelta { .. }
             | Event::ThinkingDelta { .. }
             | Event::MessageEnd(Message::User { .. } | Message::ToolResult { .. })
-            | Event::ToolStart(_)
+            | Event::ToolStart { .. }
             | Event::ToolProgress { .. }
             | Event::ToolEnd { .. }
             | Event::RunEnd(_) => None,
@@ -258,10 +258,19 @@ pub fn describe(event: &Event) -> String {
         Event::MessageEnd(Message::User { .. }) => "user".to_owned(),
         Event::MessageEnd(Message::Assistant(_)) => "assistant".to_owned(),
         Event::MessageEnd(Message::ToolResult { call_id, .. }) => format!("tool_result {call_id}"),
-        Event::ToolStart(call) => format!("tool_start {}", call.id),
+        Event::ToolStart { call, .. } => format!("tool_start {}", call.id),
         Event::ToolProgress { id, .. } => format!("tool_progress {id}"),
         Event::ToolEnd { id, .. } => format!("tool_end {id}"),
         Event::RunEnd(RunOutcome::Completed) => "run_end completed".to_owned(),
         Event::RunEnd(RunOutcome::Failed(_)) => "run_end failed".to_owned(),
     }
+}
+
+/// The text of each line, without its styling.
+#[must_use]
+pub fn plain(lines: &[StyledLine]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|line| line.spans.iter().map(|span| span.text.as_str()).collect())
+        .collect()
 }

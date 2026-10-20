@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use serde_json::json;
 use tokio::time::Instant;
-use velox_core::{Event, RunOutcome};
+use velox_core::{Event, RunOutcome, ToolDisplay};
 use velox_protocol::{
-    AssistantBlock, ContentBlock, ExecutionMode, Message, ToolCall, ToolOutput, ToolResult,
+    AssistantBlock, ContentBlock, ExecutionMode, Message, StyledLine, ToolCall, ToolOutput,
+    ToolResult,
 };
-use velox_test_fakes::{Harness, collect, describe};
+use velox_test_fakes::{Harness, collect, describe, plain};
 
 /// Answers the harness's next provider request with tool calls.
 async fn model_calls(harness: &mut Harness, calls: &[(&str, &str, serde_json::Value)]) {
@@ -113,6 +114,7 @@ async fn the_model_is_offered_every_loaded_tool() {
             ("barrier", ExecutionMode::Sequential),
             ("fail", ExecutionMode::Parallel),
             ("chatty", ExecutionMode::Parallel),
+            ("flood", ExecutionMode::Parallel),
         ]
     );
 }
@@ -286,7 +288,7 @@ async fn tool_progress_is_reported_between_start_and_end() {
     let progress: Vec<_> = events
         .iter()
         .filter_map(|event| {
-            let Event::ToolProgress { id, output } = event else {
+            let Event::ToolProgress { id, output, .. } = event else {
                 return None;
             };
             Some((id.as_str(), output.content.clone()))
@@ -309,4 +311,117 @@ async fn tool_progress_is_reported_between_start_and_end() {
             "tool_end p",
         ]
     );
+}
+
+/// The call, stage and rendered lines of an event about a tool call.
+fn tool_event(event: &Event) -> Option<(&str, &'static str, &Option<Vec<StyledLine>>)> {
+    if let Event::ToolStart { call, display } = event {
+        return Some((&call.id, "start", display));
+    }
+    if let Event::ToolProgress { id, display, .. } = event {
+        return Some((id, "progress", display));
+    }
+    if let Event::ToolEnd { id, display, .. } = event {
+        return Some((id, "end", display));
+    }
+    None
+}
+
+#[tokio::test]
+async fn events_carry_the_lines_the_tools_plugin_renders() {
+    let mut harness = Harness::new().await;
+
+    let events = harness.submit("go").unwrap();
+    model_calls(
+        &mut harness,
+        &[
+            ("c", "chatty", json!({})),
+            ("e", "echo", json!({ "text": "hi" })),
+        ],
+    )
+    .await;
+    model_answers(&mut harness, "ok").await;
+    let events = collect(events).await;
+
+    let rendered = |lines: &Option<Vec<StyledLine>>| lines.as_deref().map(plain);
+    let seen: Vec<_> = events
+        .iter()
+        .filter_map(tool_event)
+        .map(|(id, stage, display)| (id, stage, rendered(display)))
+        .collect();
+    let lines = |text: &str| Some(vec![text.to_owned()]);
+    // The two calls run side by side, so only the order within each is fixed.
+    let of = |call: &str| {
+        seen.iter()
+            .filter(|(id, ..)| *id == call)
+            .map(|(_, stage, display)| (*stage, display.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        of("c"),
+        [
+            ("start", lines("chatty (rendered by the tool)")),
+            ("progress", lines("partial: step 1")),
+            ("progress", lines("partial: step 2")),
+            ("end", lines("final: done")),
+        ]
+    );
+    assert_eq!(of("e"), [("start", None), ("end", None)]);
+}
+
+#[tokio::test]
+async fn a_tool_that_floods_progress_is_reported_at_a_bounded_pace() {
+    let mut harness = Harness::new().await;
+
+    let events = harness.submit("go").unwrap();
+    model_calls(&mut harness, &[("f", "flood", json!({}))]).await;
+    model_answers(&mut harness, "ok").await;
+    let events = collect(events).await;
+
+    let updates: Vec<_> = events
+        .iter()
+        .filter_map(|event| {
+            let Event::ToolProgress { output, .. } = event else {
+                return None;
+            };
+            Some(output.content.clone())
+        })
+        .collect();
+    // The tool reports 30 times in about 300ms; the Core passes on one per 100ms.
+    assert!((2..=5).contains(&updates.len()), "{updates:?}");
+    assert_eq!(
+        updates.first(),
+        Some(&vec![ContentBlock::text("update 1")]),
+        "the first update is not held back"
+    );
+    assert_ne!(
+        updates.last(),
+        Some(&vec![ContentBlock::text("update 2")]),
+        "later updates replace the ones skipped"
+    );
+}
+
+#[tokio::test]
+async fn a_resumed_sessions_tool_calls_are_rendered_in_one_go() {
+    let mut harness = Harness::new().await;
+    let events = harness.submit("go").unwrap();
+    model_calls(
+        &mut harness,
+        &[
+            ("c", "chatty", json!({})),
+            ("e", "echo", json!({ "text": "hi" })),
+            ("gone", "no-such-tool", json!({})),
+        ],
+    )
+    .await;
+    model_answers(&mut harness, "ok").await;
+    collect(events).await;
+    let history = harness.provider.recorded().await[1].messages.clone();
+
+    let displays = harness.core().tool_displays(&history).await;
+
+    let chatty = &displays["c"];
+    assert!(chatty.call.is_some() && chatty.result.is_some());
+    assert_eq!(displays["e"], ToolDisplay::default());
+    assert!(!displays.contains_key("gone"), "a tool that is not loaded");
 }

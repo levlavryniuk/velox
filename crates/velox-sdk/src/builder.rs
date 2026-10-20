@@ -8,9 +8,9 @@ use serde::de::DeserializeOwned;
 
 use velox_plugin::{BoxFuture, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
-    AuthMethod, Credential, Hook, InitializeParams, Manifest, Model, PROTOCOL_VERSION, PluginError,
-    PromptSection, ProviderDeclaration, ProviderError, ProviderErrorKind, Request, ToolDeclaration,
-    ToolResult,
+    AuthMethod, Credential, DisplayLines, DisplayRequest, Hook, InitializeParams, Manifest, Model,
+    PROTOCOL_VERSION, PluginError, PromptSection, ProviderDeclaration, ProviderError,
+    ProviderErrorKind, Request, ToolDeclaration, ToolResult,
 };
 
 use crate::hooks::{StaticSection, SystemPrompt};
@@ -195,6 +195,14 @@ impl<C> Built<C> {
         found.call(args, cx)
     }
 
+    fn display_now(&self, request: &DisplayRequest) -> DisplayLines {
+        let (DisplayRequest::Call { tool, .. } | DisplayRequest::Result { tool, .. }) = request;
+        self.tools
+            .iter()
+            .find(|candidate| candidate.name() == tool)?
+            .display(request)
+    }
+
     fn subscribed_hooks(&self) -> Vec<Hook> {
         let mut hooks = Vec::new();
         if !self.system_prompts.is_empty() {
@@ -290,6 +298,14 @@ impl<C: 'static> Plugin for Built<C> {
         self.call_tool_now(tool, args, cx)
     }
 
+    fn display(&self, requests: Vec<DisplayRequest>) -> BoxFuture<'_, Vec<DisplayLines>> {
+        let lines = requests
+            .iter()
+            .map(|request| self.display_now(request))
+            .collect();
+        Box::pin(std::future::ready(lines))
+    }
+
     fn system_prompt(&self) -> BoxFuture<'_, Result<Vec<PromptSection>, PluginError>> {
         Box::pin(self.system_prompt_now())
     }
@@ -345,6 +361,7 @@ trait DynTool: Send + Sync {
     fn name(&self) -> &'static str;
     fn declaration(&self) -> ToolDeclaration;
     fn call<'a>(&'a self, args: serde_json::Value, cx: &'a ToolCx) -> BoxFuture<'a, ToolResult>;
+    fn display(&self, request: &DisplayRequest) -> DisplayLines;
 }
 
 impl<T: Tool> DynTool for T {
@@ -372,6 +389,25 @@ impl<T: Tool> DynTool for T {
                 Err(error) => ToolResult::error(error.message()),
             }
         })
+    }
+
+    fn display(&self, request: &DisplayRequest) -> DisplayLines {
+        match request {
+            DisplayRequest::Call { args, .. } => {
+                Tool::display_call(self, &serde_json::from_value(args.clone()).ok()?)
+            }
+            DisplayRequest::Result {
+                args,
+                result,
+                partial,
+                ..
+            } => Tool::display_result(
+                self,
+                &serde_json::from_value(args.clone()).ok()?,
+                result,
+                *partial,
+            ),
+        }
     }
 }
 

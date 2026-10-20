@@ -1,11 +1,6 @@
 //! The blocks of the conversation, as styled lines: what each kind of message looks like.
 
-use velox_protocol::{ToolCall, ToolResult};
-
 use crate::style::{Line, Role, Span, Style};
-
-/// How many characters of a tool call's arguments are shown.
-const ARGS_LIMIT: usize = 120;
 
 fn indent() -> Vec<Span> {
     vec![Span::new("  ", Style::PLAIN)]
@@ -26,31 +21,33 @@ pub(crate) fn user(text: &str) -> Vec<Line> {
         .collect()
 }
 
+/// The lines of an assistant answer, set under a marker that tells the answer from the tool
+/// cards and reasoning around it. `marked` says whether the answer's marker has been placed: the
+/// first line with text takes it, and every line is indented under it.
+pub(crate) fn answer(lines: Vec<Line>, marked: &mut bool) -> Vec<Line> {
+    lines
+        .into_iter()
+        .map(|line| {
+            if line.width() == 0 {
+                return line;
+            }
+            let lead = if std::mem::replace(marked, true) {
+                Span::new("  ", Style::PLAIN)
+            } else {
+                Span::new("● ", Style::of(Role::Accent))
+            };
+            let mut spans = vec![lead];
+            spans.extend(line.spans);
+            let mut hang = indent();
+            hang.extend(line.hang);
+            Line::new(spans).with_hang(hang)
+        })
+        .collect()
+}
+
 /// The model's reasoning, which is secondary to its answer.
 pub(crate) fn thinking(text: &str) -> Line {
     Line::styled(text, Style::of(Role::Dim).italic()).with_hang(Vec::new())
-}
-
-/// A tool call: its name and what it was given.
-pub(crate) fn tool_call(call: &ToolCall) -> Line {
-    let args = call.args.to_string();
-    let args = match args.char_indices().nth(ARGS_LIMIT) {
-        Some((cut, _)) => format!("{}…", args.get(..cut).unwrap_or(&args)),
-        None => args,
-    };
-    Line::new(vec![
-        Span::new("▸ ", Style::of(Role::Muted)),
-        Span::new(&call.name, Style::PLAIN.bold()),
-        Span::new(&format!(" {args}"), Style::of(Role::Muted)),
-    ])
-    .with_hang(indent())
-}
-
-/// Why a tool call failed, in the first line of what it said.
-pub(crate) fn tool_failure(result: &ToolResult) -> Line {
-    let text = result.text();
-    let reason = text.lines().next().unwrap_or("failed");
-    Line::styled(&format!("  ✗ {reason}"), Style::of(Role::Error)).with_hang(indent())
 }
 
 /// Something went wrong that did not stop the run.
@@ -65,9 +62,18 @@ pub(crate) fn failure(text: &str) -> Line {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
+
+    #[test]
+    fn an_answer_is_marked_once_and_indented_under_the_marker() {
+        let mut marked = false;
+        let first = answer(vec![Line::plain("one"), Line::blank()], &mut marked);
+        let rest = answer(vec![Line::plain("two")], &mut marked);
+
+        let text = |lines: &[Line]| lines.iter().map(Line::text).collect::<Vec<_>>();
+        assert_eq!(text(&first), ["● one", ""]);
+        assert_eq!(text(&rest), ["  two"]);
+    }
 
     #[test]
     fn a_multiline_message_is_marked_once_and_indented_after() {
@@ -77,27 +83,5 @@ mod tests {
             lines.iter().map(Line::text).collect::<Vec<_>>(),
             ["> first", "  second"]
         );
-    }
-
-    #[test]
-    fn long_tool_arguments_are_cut() {
-        let call = ToolCall {
-            id: "1".to_owned(),
-            name: "shell".to_owned(),
-            args: json!({ "command": "x".repeat(500) }),
-        };
-
-        let line = tool_call(&call);
-
-        assert!(line.text().starts_with("▸ shell {\"command\":\"xxx"));
-        assert!(line.text().ends_with('…'));
-        assert!(line.width() < 140);
-    }
-
-    #[test]
-    fn a_failed_tool_shows_the_first_line_of_why() {
-        let line = tool_failure(&ToolResult::error("no such file\nat line 3"));
-
-        assert_eq!(line.text(), "  ✗ no such file");
     }
 }

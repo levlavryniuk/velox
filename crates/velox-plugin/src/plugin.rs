@@ -4,8 +4,8 @@ use std::future::Future;
 use std::pin::Pin;
 
 use velox_protocol::{
-    Credential, InitializeParams, Manifest, Model, PluginError, PromptSection, ProviderError,
-    Request, ToolResult,
+    Credential, DisplayLines, DisplayRequest, InitializeParams, Manifest, Model, PluginError,
+    PromptSection, ProviderError, Request, ToolResult,
 };
 
 use crate::cx::{ProviderCx, ToolCx};
@@ -58,6 +58,15 @@ pub trait Plugin: Send + Sync {
         args: serde_json::Value,
         cx: &'a ToolCx,
     ) -> BoxFuture<'a, ToolResult>;
+
+    /// Renders tool calls and results for the Front-end: one answer per request, in order. A
+    /// tool that renders nothing, an unknown tool and a failed call all answer `None`, which
+    /// leaves the Front-end's default rendering. Rendering is cosmetic, so it cannot fail.
+    ///
+    /// The default renders nothing, for a plugin that has no tools to display.
+    fn display(&self, requests: Vec<DisplayRequest>) -> BoxFuture<'_, Vec<DisplayLines>> {
+        Box::pin(std::future::ready(vec![None; requests.len()]))
+    }
 
     /// The `system_prompt` hook: the sections this plugin adds to the system prompt. The Core
     /// calls it at the start of every run, and only on plugins that subscribed to

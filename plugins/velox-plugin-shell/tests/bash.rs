@@ -11,10 +11,10 @@ use serde_json::json;
 use tempfile::TempDir;
 use velox_plugin_shell::{ID, plugin};
 use velox_sdk::{
-    Cancel, ExecutionMode, Hook, InitializeParams, Manifest, PROTOCOL_VERSION, Plugin, ToolCx,
-    ToolResult,
+    Cancel, DisplayRequest, ExecutionMode, Hook, InitializeParams, Manifest, PROTOCOL_VERSION,
+    Plugin, Role, StyledLine, ToolCx, ToolOutput, ToolResult,
 };
-use velox_test_fakes::Transport;
+use velox_test_fakes::{Transport, plain};
 
 async fn load(transport: Transport) -> (Arc<dyn Plugin>, Manifest) {
     let plugin = transport.load(plugin(), env!("CARGO_BIN_EXE_velox-plugin-shell"));
@@ -36,11 +36,91 @@ async fn bash_with(transport: Transport, cancel: Cancel, command: String) -> Too
         .await
 }
 
+/// What the plugin renders for `request`.
+async fn rendered(transport: Transport, request: DisplayRequest) -> Vec<StyledLine> {
+    let (plugin, _) = load(transport).await;
+    plugin.display(vec![request]).await.remove(0).unwrap()
+}
+
+fn result_of(args: serde_json::Value, result: ToolResult) -> DisplayRequest {
+    DisplayRequest::Result {
+        tool: "bash".to_owned(),
+        args,
+        result,
+        partial: false,
+    }
+}
+
 async fn bash(transport: Transport, command: &str) -> ToolResult {
     bash_with(transport, Cancel::new(), command.to_owned()).await
 }
 
 velox_test_fakes::over_both_transports! {
+    async fn a_call_shows_the_command_behind_a_prompt(transport) {
+        let one = rendered(
+            transport,
+            DisplayRequest::Call {
+                tool: "bash".to_owned(),
+                args: json!({ "command": "ls -la" }),
+            },
+        )
+        .await;
+        let several = rendered(
+            transport,
+            DisplayRequest::Call {
+                tool: "bash".to_owned(),
+                args: json!({ "command": "cd src\nmake" }),
+            },
+        )
+        .await;
+
+        assert_eq!(plain(&one), ["$ ls -la"]);
+        assert_eq!(plain(&several), ["$ cd src", "make"]);
+        assert_eq!(one[0].spans[0].role, Role::Accent);
+    }
+
+    async fn a_result_shows_the_output_and_marks_why_a_command_failed(transport) {
+        let args = json!({ "command": "make" });
+        let ok = rendered(
+            transport,
+            result_of(args.clone(), ToolResult::success(ToolOutput::text("a\nb"))),
+        )
+        .await;
+        let failed = rendered(
+            transport,
+            result_of(args, ToolResult::error("a\n\nCommand exited with code 2")),
+        )
+        .await;
+
+        assert_eq!(plain(&ok), ["a", "b"]);
+        let roles: Vec<_> = failed.iter().map(|line| line.spans[0].role).collect();
+        assert_eq!(roles, [Role::Muted, Role::Muted, Role::Error]);
+        assert_eq!(plain(&failed)[2], "Command exited with code 2");
+    }
+
+    async fn what_the_command_has_printed_is_reported_while_it_runs(transport) {
+        let (plugin, _) = load(transport).await;
+        let reports = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&reports);
+        let cx = ToolCx::new(Cancel::new(), move |output: ToolOutput| {
+            sink.lock().unwrap().push(output);
+        });
+
+        let result = plugin
+            .call_tool("bash", json!({ "command": "echo first; sleep 0.4; echo second" }), &cx)
+            .await;
+
+        assert_eq!(result.text(), "first\nsecond");
+        let reports = reports.lock().unwrap();
+        let first = reports.first().expect("a report before the command ended");
+        assert_eq!(first, &ToolOutput::text("first"));
+        // The last of the output may only come after the command's exit, which is read without a
+        // report: the result carries it. Every report is the output so far.
+        assert!(reports.iter().all(|report| {
+            report == &ToolOutput::text("first") || report == &ToolOutput::text("first\nsecond")
+        }));
+    }
+
     async fn the_manifest_declares_bash_and_a_prompt_section(transport) {
         let (plugin, manifest) = load(transport).await;
 
