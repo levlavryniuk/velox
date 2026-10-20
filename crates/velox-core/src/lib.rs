@@ -23,7 +23,7 @@ mod subprocess;
 mod tool_exec;
 mod tools;
 
-pub use commands::{CommandError, CommandInfo, CommandKind, split_command};
+pub use commands::{Builtin, CommandError, CommandInfo, CommandKind, split_command};
 pub use config::{
     Config, ConfigError, HostDirs, ModelRef, PluginEntry, PluginSource, Selection,
     resolve_config_path,

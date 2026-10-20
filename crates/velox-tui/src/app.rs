@@ -8,7 +8,8 @@ use std::collections::HashMap;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use velox_core::{
-    CommandInfo, CommandKind, Event, ModelRef, RunOutcome, Selection, ToolDisplay, split_command,
+    Builtin, CommandInfo, CommandKind, Event, ModelRef, RunOutcome, Selection, ToolDisplay,
+    split_command,
 };
 use velox_protocol::{Completion, Message, Model, ThinkingLevel, ToolCall, ToolResult};
 
@@ -113,8 +114,6 @@ pub(crate) struct App {
     dialog: Option<Dialog>,
     /// The candidates for what is being typed after a slash.
     completion: Option<Completions>,
-    /// The arguments the open `completion` was made for, when it completes arguments.
-    completion_for: Option<Wanted>,
     /// What the TUI wants a plugin to complete, which the loop asks for once typing pauses.
     wanted: Option<Wanted>,
     /// The editor text whose completion the user dismissed, which stays dismissed until the
@@ -150,7 +149,6 @@ impl App {
             commands,
             dialog: None,
             completion: None,
-            completion_for: None,
             wanted: None,
             dismissed: None,
             commanding: None,
@@ -284,15 +282,14 @@ impl App {
                 name: name.to_owned(),
                 args: args.to_owned(),
             }),
-            CommandKind::Reserved => match name {
-                "model" => Some(Action::OpenModels),
-                "thinking" => Some(Action::OpenThinking),
-                "resume" => Some(Action::OpenSessions),
-                "new" => Some(Action::NewSession),
-                "reload" => Some(Action::Reload),
-                "quit" => Some(Action::Quit),
-                _ => None,
-            },
+            CommandKind::Reserved(builtin) => Some(match builtin {
+                Builtin::Model => Action::OpenModels,
+                Builtin::Thinking => Action::OpenThinking,
+                Builtin::Resume => Action::OpenSessions,
+                Builtin::New => Action::NewSession,
+                Builtin::Reload => Action::Reload,
+                Builtin::Quit => Action::Quit,
+            }),
         }
     }
 
@@ -397,14 +394,18 @@ impl App {
             self.wanted = None;
             return;
         }
-        self.completion = Completions::names(&self.commands, text);
-        self.wanted = match self.completion {
+        let names = Completions::names(&self.commands, text);
+        self.wanted = match names {
             Some(_) => None,
             None => Completions::wanted(&self.commands, text),
         };
-        if self.completion.is_none() && self.completion_for != self.wanted {
-            self.completion_for = None;
-        }
+        // While a plugin is being asked, its last answer stays up rather than flicker away at
+        // every keystroke; names do not stay, since they no longer apply.
+        self.completion = match (names, &self.wanted) {
+            (Some(names), _) => Some(names),
+            (None, Some(_)) => self.completion.take().filter(|shown| !shown.is_names()),
+            (None, None) => None,
+        };
     }
 
     /// What the TUI wants a plugin to complete now, if anything.
@@ -418,7 +419,6 @@ impl App {
             return;
         }
         self.completion = Completions::arguments(wanted, answers);
-        self.completion_for = Some(wanted.clone());
     }
 
     /// Puts `dialog` in the editor's place.

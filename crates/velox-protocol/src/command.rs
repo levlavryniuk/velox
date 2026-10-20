@@ -1,4 +1,4 @@
-//! Commands: slash-prefixed actions a plugin offers the user.
+//! Commands: what a plugin lets the user run by typing a slash.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

@@ -144,12 +144,24 @@ async fn play(
         }
     };
     let playing = script(provider);
-    let (result, (), ()) = tokio::join!(
-        run_with(core, options, SIZE, Keys { receiver }, terminal.clone()),
-        typing,
-        playing,
-    );
-    result.unwrap();
+    let running = async {
+        let (result, (), ()) = tokio::join!(
+            run_with(core, options, SIZE, Keys { receiver }, terminal.clone()),
+            typing,
+            playing,
+        );
+        result.unwrap();
+    };
+    // A scenario that forgets to quit would wait for a key for ever.
+    if tokio::time::timeout(Duration::from_secs(20), running)
+        .await
+        .is_err()
+    {
+        panic!(
+            "the scenario did not end; the terminal shows:\n{}",
+            terminal.transcript()
+        );
+    }
     (terminal, Pictures(pictures.into_inner()))
 }
 
@@ -229,6 +241,10 @@ async fn a_plugin_completes_arguments_once_typing_pauses() {
         Shot("before the pause"),
         Wait(400),
         Shot("offered"),
+        Type("b"),
+        Shot("typed on"),
+        Wait(400),
+        Shot("offered again"),
         Key(KeyCode::Down),
         Key(KeyCode::Tab),
         Shot("taken"),
@@ -240,7 +256,17 @@ async fn a_plugin_completes_arguments_once_typing_pauses() {
     assert!(!pictures.of("before the pause").contains("a-a"));
     insta::assert_snapshot!("arguments_offered_by_the_plugin", pictures.of("offered"));
     assert!(
-        pictures.of("taken").contains("/echo a-b"),
+        pictures.of("typed on").contains("a-a"),
+        "the last answer stays up while the plugin is asked again: {}",
+        pictures.of("typed on")
+    );
+    assert!(
+        pictures.of("offered again").contains("ab-a"),
+        "{}",
+        pictures.of("offered again")
+    );
+    assert!(
+        pictures.of("taken").contains("/echo ab-b"),
         "{}",
         pictures.of("taken")
     );
@@ -353,6 +379,30 @@ async fn model_opens_a_picker_with_details_then_asks_for_the_level() {
     assert_eq!(
         (request.model.as_str(), request.thinking),
         ("fake-2", velox_protocol::ThinkingLevel::High)
+    );
+}
+
+#[tokio::test]
+async fn the_level_picker_starts_from_the_level_in_use() {
+    let mut harness = Harness::new().await;
+    harness
+        .core()
+        .set_model(
+            &"fake/fake-2".parse().unwrap(),
+            Some(velox_protocol::ThinkingLevel::High),
+        )
+        .await
+        .unwrap();
+    let mut steps = command("/model");
+    steps.extend([enter(), Shot("levels"), Key(KeyCode::Esc)]);
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, options(), steps, silent).await;
+
+    assert!(
+        pictures.of("levels").contains("▸ high"),
+        "{}",
+        pictures.of("levels")
     );
 }
 

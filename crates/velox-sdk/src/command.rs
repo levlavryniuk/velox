@@ -7,7 +7,7 @@ use std::future::Future;
 use velox_plugin::CommandCx;
 use velox_protocol::Completion;
 
-/// An action a plugin offers the user, typed as `/name arguments`.
+/// A command a plugin offers the user, typed as `/name arguments`.
 ///
 /// A command runs as soon as the user asks, even while the agent is working. It returns
 /// [`CommandError`] for a failure the user should see; success is silent. A command that must

@@ -50,7 +50,7 @@ impl<W: Write> Tui<W> {
     }
 
     fn open_models(&mut self, core: &Core) {
-        match Dialog::models(core.models(), &core.selection().model) {
+        match Dialog::models(core.models(), &core.selection()) {
             Some(dialog) => self.app.open(dialog),
             None => self.app.fail("no provider offers any model"),
         }

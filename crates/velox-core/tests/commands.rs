@@ -2,7 +2,7 @@
 
 #![cfg(test)]
 
-use velox_core::{Cancel, CommandError, CommandKind};
+use velox_core::{Builtin, Cancel, CommandError, CommandKind};
 use velox_protocol::Completion;
 use velox_test_fakes::{
     Harness, collect, commands_plugin, describe_all, plugin_taking_a_reserved_name,
@@ -33,12 +33,17 @@ async fn the_reserved_commands_come_first_then_the_plugins_in_config_order() {
         ]
     );
     assert_eq!(
-        kinds,
-        [CommandKind::Reserved; 6]
-            .into_iter()
-            .chain([CommandKind::Plugin; 4])
-            .collect::<Vec<_>>()
+        kinds[..6],
+        [
+            CommandKind::Reserved(Builtin::Model),
+            CommandKind::Reserved(Builtin::Thinking),
+            CommandKind::Reserved(Builtin::New),
+            CommandKind::Reserved(Builtin::Resume),
+            CommandKind::Reserved(Builtin::Reload),
+            CommandKind::Reserved(Builtin::Quit),
+        ]
     );
+    assert_eq!(kinds[6..], [CommandKind::Plugin; 4]);
     let echo = &commands[6];
     assert_eq!(echo.description, "Repeats its arguments");
     assert!(echo.completes && !commands[7].completes);

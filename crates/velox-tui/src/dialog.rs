@@ -4,7 +4,7 @@
 use std::time::SystemTime;
 
 use crossterm::event::KeyEvent;
-use velox_core::{ModelChoice, ModelRef, SessionInfo};
+use velox_core::{ModelChoice, ModelRef, Selection, SessionInfo};
 use velox_protocol::{Modality, Model, ThinkingLevel};
 
 use crate::app::Action;
@@ -27,7 +27,12 @@ pub(crate) enum Outcome {
 
 /// A choice being put to the user.
 pub(crate) enum Dialog {
-    Model(Picker<ModelChoice>),
+    /// A model to switch to. `level` is the thinking level in use, which the level picker that
+    /// may follow starts from.
+    Model {
+        picker: Picker<ModelChoice>,
+        level: ThinkingLevel,
+    },
     /// A thinking level, for `model` when switching to it, else for the model in use.
     Level {
         model: Option<ModelRef>,
@@ -38,10 +43,10 @@ pub(crate) enum Dialog {
 
 impl Dialog {
     /// The models to switch to, with `current` under the cursor. `None` when there are none.
-    pub(crate) fn models(choices: Vec<ModelChoice>, current: &ModelRef) -> Option<Self> {
+    pub(crate) fn models(choices: Vec<ModelChoice>, current: &Selection) -> Option<Self> {
         let selected = choices
             .iter()
-            .position(|choice| &choice.reference == current)
+            .position(|choice| choice.reference == current.model)
             .unwrap_or_default();
         let entries: Vec<_> = choices
             .into_iter()
@@ -52,7 +57,10 @@ impl Dialog {
                 value: choice,
             })
             .collect();
-        (!entries.is_empty()).then(|| Self::Model(Picker::new("Model", entries, selected)))
+        (!entries.is_empty()).then(|| Self::Model {
+            picker: Picker::new("Model", entries, selected),
+            level: current.level,
+        })
     }
 
     /// The thinking levels to pick from, with `current` under the cursor.
@@ -105,10 +113,10 @@ impl Dialog {
 
     pub(crate) fn handle(&mut self, key: KeyEvent) -> Outcome {
         match self {
-            Self::Model(picker) => match picker.handle(key) {
+            Self::Model { picker, level } => match picker.handle(key) {
                 Pick::Open => Outcome::Open,
                 Pick::Cancelled => Outcome::Closed,
-                Pick::Chosen(choice) => Self::after_model(choice),
+                Pick::Chosen(choice) => Self::after_model(choice, *level),
             },
             Self::Level { model, picker } => match picker.handle(key) {
                 Pick::Open => Outcome::Open,
@@ -132,21 +140,19 @@ impl Dialog {
     /// Adds pasted text to the filter.
     pub(crate) fn paste(&mut self, text: &str) {
         match self {
-            Self::Model(picker) => picker.paste(text),
+            Self::Model { picker, .. } => picker.paste(text),
             Self::Level { picker, .. } => picker.paste(text),
             Self::Session(picker) => picker.paste(text),
         }
     }
 
-    /// A model that reasons at several levels asks for one; any other is switched to as it is.
-    fn after_model(choice: ModelChoice) -> Outcome {
+    /// A model that reasons at several levels asks for one, starting from the level in use or
+    /// the nearest the model has; any other is switched to as it is.
+    fn after_model(choice: ModelChoice, in_use: ThinkingLevel) -> Outcome {
         let levels = &choice.model.thinking_levels;
         if levels.len() > 1 {
-            Outcome::Next(Self::levels(
-                levels,
-                ThinkingLevel::default(),
-                Some(choice.reference),
-            ))
+            let start = in_use.clamped_to(levels);
+            Outcome::Next(Self::levels(levels, start, Some(choice.reference)))
         } else {
             Outcome::Chose(Action::SetModel {
                 model: choice.reference,
@@ -157,7 +163,7 @@ impl Dialog {
 
     pub(crate) fn view(&self, width: usize, height: usize) -> View {
         match self {
-            Self::Model(picker) => picker.view(width, height),
+            Self::Model { picker, .. } => picker.view(width, height),
             Self::Level { picker, .. } => picker.view(width, height),
             Self::Session(picker) => picker.view(width, height),
         }

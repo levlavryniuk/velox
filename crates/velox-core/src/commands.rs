@@ -1,4 +1,4 @@
-//! Commands: the slash-prefixed actions of the user.
+//! Commands: what the user runs by typing a slash.
 //!
 //! Three kinds share one namespace. The Core reserves a few names for itself and a Front-end
 //! carries them out, plugins contribute commands the Core runs, and every skill is a command that
@@ -18,15 +18,59 @@ const RESERVED: [&str; 9] = [
     "amend", "login", "logout", "model", "new", "quit", "reload", "resume", "thinking",
 ];
 
-/// The reserved commands a Front-end can carry out today, with what the user is told they do.
-const BUILT_IN: [(&str, &str); 6] = [
-    ("model", "Switch the model and its thinking level"),
-    ("thinking", "Set the thinking level"),
-    ("new", "Start a new session"),
-    ("resume", "Resume an earlier session"),
-    ("reload", "Reload the config and the plugins"),
-    ("quit", "Leave velox"),
-];
+/// The reserved commands a Front-end can carry out today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Builtin {
+    /// Switch the model and its thinking level.
+    Model,
+    /// Set the thinking level.
+    Thinking,
+    /// Start a new session.
+    New,
+    /// Resume an earlier session.
+    Resume,
+    /// Reload the config and the plugins.
+    Reload,
+    /// Leave velox.
+    Quit,
+}
+
+impl Builtin {
+    const ALL: [Self; 6] = [
+        Self::Model,
+        Self::Thinking,
+        Self::New,
+        Self::Resume,
+        Self::Reload,
+        Self::Quit,
+    ];
+
+    /// What the user types after the slash.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::Thinking => "thinking",
+            Self::New => "new",
+            Self::Resume => "resume",
+            Self::Reload => "reload",
+            Self::Quit => "quit",
+        }
+    }
+
+    /// What the user is told it does.
+    #[must_use]
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Model => "Switch the model and its thinking level",
+            Self::Thinking => "Set the thinking level",
+            Self::New => "Start a new session",
+            Self::Resume => "Resume an earlier session",
+            Self::Reload => "Reload the config and the plugins",
+            Self::Quit => "Leave velox",
+        }
+    }
+}
 
 /// How long a plugin gets to complete a command's arguments before the user is shown nothing.
 const COMPLETION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -36,7 +80,7 @@ const COMPLETION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2
 pub enum CommandKind {
     /// Reserved by the Core; the Front-end carries it out with the Core's session and model
     /// methods.
-    Reserved,
+    Reserved(Builtin),
     /// Contributed by a plugin; [`Core::run_command`](crate::Core::run_command) runs it.
     Plugin,
     /// A skill; typing it sends the skill's instructions as a message, which
@@ -143,10 +187,10 @@ impl Commands {
 
     /// The reserved commands, then the plugins', each in its own order.
     pub(crate) fn list(&self) -> impl Iterator<Item = CommandInfo> {
-        let built_in = BUILT_IN.iter().map(|(name, description)| CommandInfo {
-            name: (*name).to_owned(),
-            description: (*description).to_owned(),
-            kind: CommandKind::Reserved,
+        let built_in = Builtin::ALL.into_iter().map(|builtin| CommandInfo {
+            name: builtin.name().to_owned(),
+            description: builtin.description().to_owned(),
+            kind: CommandKind::Reserved(builtin),
             completes: false,
         });
         let plugins = self.registered.iter().map(|command| CommandInfo {
