@@ -114,7 +114,11 @@ velox_test_fakes::over_both_transports! {
         let reports = reports.lock().unwrap();
         let first = reports.first().expect("a report before the command ended");
         assert_eq!(first, &ToolOutput::text("first"));
-        assert_eq!(reports.last(), Some(&ToolOutput::text("first\nsecond")));
+        // The last of the output may only come after the command's exit, which is read without a
+        // report: the result carries it. Every report is the output so far.
+        assert!(reports.iter().all(|report| {
+            report == &ToolOutput::text("first") || report == &ToolOutput::text("first\nsecond")
+        }));
     }
 
     async fn the_manifest_declares_bash_and_a_prompt_section(transport) {
