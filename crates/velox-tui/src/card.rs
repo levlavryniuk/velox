@@ -75,8 +75,12 @@ impl Card {
     }
 
     /// The card as it is shown in the live area and in scrollback: the header and the last lines
-    /// of the body. `tick` moves the spinner of a running call.
+    /// of the body, on a surface of its own. `tick` moves the spinner of a running call.
     pub(crate) fn preview(&self, tick: usize) -> Vec<Line> {
+        self.shortened(tick).iter().map(framed).collect()
+    }
+
+    fn shortened(&self, tick: usize) -> Vec<Line> {
         let hidden = self.body.len().saturating_sub(PREVIEW_LINES);
         let mut lines = self.header_lines(tick);
         if hidden > 0 {
@@ -126,6 +130,16 @@ impl Card {
 
 fn hang() -> Vec<Span> {
     vec![Span::new("  ", Style::PLAIN)]
+}
+
+/// `line` on the card's surface, with a space of padding before it.
+fn framed(line: &Line) -> Line {
+    let pad = || Span::new(" ", Style::PLAIN);
+    let mut spans = vec![pad()];
+    spans.extend(line.spans.iter().cloned());
+    let mut hang = vec![pad()];
+    hang.extend(line.hang.iter().cloned());
+    Line::new(spans).with_hang(hang).on_surface()
 }
 
 /// `line` under the header's text.
@@ -228,7 +242,7 @@ mod tests {
     fn long_tool_arguments_are_cut() {
         let card = Card::started(&call(json!({ "command": "x".repeat(500) })), &None);
 
-        let lines = card.preview(0);
+        let lines = card.shortened(0);
 
         let header = lines.first().unwrap();
         assert!(header.text().starts_with("⠋ shell xxx"));
@@ -237,8 +251,29 @@ mod tests {
     }
 
     #[test]
+    fn a_card_is_drawn_on_a_surface_edge_to_edge_with_a_space_of_padding() {
+        let mut card = Card::started(&call(json!({})), &None);
+        card.finish(&output_of(1), &None);
+
+        let lines = card.preview(0);
+
+        assert!(lines.iter().all(|line| line.fill));
+        assert_eq!(lines[0].text(), " ✓ shell ");
+        assert_eq!(lines[1].spans[0].style, Style::PLAIN.on_surface());
+        assert!(
+            lines[1].to_ansi().contains("100m"),
+            "{}",
+            lines[1].to_ansi()
+        );
+        assert!(
+            card.full().iter().all(|line| !line.fill),
+            "the pager gets no background"
+        );
+    }
+
+    #[test]
     fn arguments_are_shown_as_a_value_or_as_pairs() {
-        let header = |args| Card::started(&call(args), &None).preview(0)[0].text();
+        let header = |args| Card::started(&call(args), &None).shortened(0)[0].text();
 
         assert_eq!(header(json!({ "command": "ls\n-la" })), "⠋ shell ls↵-la");
         assert_eq!(
@@ -260,7 +295,7 @@ mod tests {
         );
         card.finish(&output_of(1), &Some(vec![StyledLine::plain("built")]));
 
-        assert_eq!(text(&card.preview(0)), ["✓ $ make", "    -j4", "  built"]);
+        assert_eq!(text(&card.shortened(0)), ["✓ $ make", "    -j4", "  built"]);
     }
 
     #[test]
@@ -268,7 +303,7 @@ mod tests {
         let mut card = Card::started(&call(json!({})), &None);
         card.finish(&output_of(10), &None);
 
-        let preview = text(&card.preview(0));
+        let preview = text(&card.shortened(0));
 
         assert_eq!(
             preview.get(1).unwrap(),
@@ -284,7 +319,7 @@ mod tests {
         let mut card = Card::started(&call(json!({})), &None);
         card.progress(&output_of(10), &None);
 
-        let preview = text(&card.preview(0));
+        let preview = text(&card.shortened(0));
 
         assert_eq!(preview.get(1).unwrap(), "  … 4 earlier lines");
         assert!(!card.is_finished());
@@ -295,7 +330,7 @@ mod tests {
         let mut card = Card::started(&call(json!({})), &None);
         card.finish(&ToolResult::error("no such file"), &None);
 
-        let lines = card.preview(0);
+        let lines = card.shortened(0);
 
         assert_eq!(text(&lines), ["✗ shell ", "  no such file"]);
         assert_eq!(lines[1].spans[1].style.role, Role::Error);

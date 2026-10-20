@@ -5,11 +5,13 @@ expression: calm(&terminal.transcript())
 
 > go
 
-✓ slow label=a ms=800
-  a
-✓ slow label=b ms=100
-  b
-✓ slow label=c ms=400
-  c
+ ✓ slow label=a ms=800
+   a
+
+ ✓ slow label=b ms=100
+   b
+
+ ✓ slow label=c ms=400
+   c
 
 all done

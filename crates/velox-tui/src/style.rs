@@ -21,6 +21,7 @@ impl Style {
     const ITALIC: u8 = 2;
     const UNDERLINE: u8 = 4;
     const STRIKETHROUGH: u8 = 8;
+    const SURFACE: u8 = 16;
 
     pub(crate) const fn of(role: Role) -> Self {
         Self { role, modifiers: 0 }
@@ -69,6 +70,14 @@ impl Style {
         self.with(Self::STRIKETHROUGH)
     }
 
+    /// The style on the surface of a card: a background of its own, which the terminal's theme
+    /// picks. Muted text, which is the colour of that background in most themes, turns faint
+    /// instead.
+    #[must_use]
+    pub(crate) const fn on_surface(self) -> Self {
+        self.with(Self::SURFACE)
+    }
+
     fn has(self, bit: u8) -> bool {
         self.modifiers & bit != 0
     }
@@ -78,6 +87,7 @@ impl Style {
         let role = match self.role {
             Role::Text => None,
             Role::Accent => Some("36"),
+            Role::Muted if self.has(Self::SURFACE) => Some("2"),
             Role::Muted => Some("90"),
             Role::Dim => Some("2"),
             Role::Success => Some("32"),
@@ -92,7 +102,8 @@ impl Style {
         ]
         .into_iter()
         .filter_map(|(bit, code)| self.has(bit).then_some(code));
-        let codes: Vec<&str> = role.into_iter().chain(modifiers).collect();
+        let surface = self.has(Self::SURFACE).then_some("100");
+        let codes: Vec<&str> = role.into_iter().chain(modifiers).chain(surface).collect();
         (!codes.is_empty()).then(|| codes.join(";"))
     }
 }
@@ -170,6 +181,8 @@ pub(crate) struct Line {
     pub(crate) spans: Vec<Span>,
     /// Starts every row after the first, so a wrapped list item stays under its text.
     pub(crate) hang: Vec<Span>,
+    /// The line's background runs to the edge of the terminal.
+    pub(crate) fill: bool,
 }
 
 impl Line {
@@ -177,6 +190,7 @@ impl Line {
         Self {
             spans,
             hang: Vec::new(),
+            fill: false,
         }
     }
 
@@ -200,6 +214,16 @@ impl Line {
     #[must_use]
     pub(crate) fn with_hang(mut self, hang: Vec<Span>) -> Self {
         self.hang = hang;
+        self
+    }
+
+    /// The line on a card's surface, edge to edge.
+    #[must_use]
+    pub(crate) fn on_surface(mut self) -> Self {
+        for span in self.spans.iter_mut().chain(&mut self.hang) {
+            span.style = span.style.on_surface();
+        }
+        self.fill = true;
         self
     }
 

@@ -123,7 +123,8 @@ impl Emulator {
         !self.state.borrow().parser.screen().hide_cursor()
     }
 
-    /// Whether the cell at `row`, `col` of the screen has a colour or a text attribute.
+    /// Whether the cell at `row`, `col` of the screen has a colour, a background or a text
+    /// attribute.
     #[must_use]
     pub fn is_styled(&self, row: u16, col: u16) -> bool {
         self.state
@@ -133,6 +134,7 @@ impl Emulator {
             .cell(row, col)
             .is_some_and(|cell| {
                 cell.fgcolor() != vt100::Color::Default
+                    || cell.bgcolor() != vt100::Color::Default
                     || cell.bold()
                     || cell.italic()
                     || cell.underline()

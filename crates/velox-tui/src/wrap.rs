@@ -81,7 +81,7 @@ pub(crate) fn wrap(line: &Line, width: usize) -> Vec<Line> {
     for run in runs(&atoms) {
         wrapper.place(run);
     }
-    wrapper.finish()
+    wrapper.finish(line.fill)
 }
 
 /// Splits a line into graphemes, so a wide emoji or a combining mark is never cut.
@@ -161,11 +161,22 @@ impl Wrapper<'_> {
         self.done.push(row);
     }
 
-    fn finish(mut self) -> Vec<Line> {
+    /// The rows, each padded with the surface to the full width when `fill` is set.
+    fn finish(mut self, fill: bool) -> Vec<Line> {
         self.done.push(self.row);
+        let width = self.width;
         self.done
             .into_iter()
-            .map(|row| Line::new(row.spans))
+            .map(|mut row| {
+                if fill {
+                    let padding = " ".repeat(width.saturating_sub(row.width));
+                    row.spans
+                        .push(Span::new(&padding, Style::PLAIN.on_surface()));
+                }
+                let mut line = Line::new(row.spans);
+                line.fill = fill;
+                line
+            })
             .collect()
     }
 }

@@ -228,8 +228,12 @@ impl App {
         }
     }
 
+    /// Commits `card` with a blank line before it, as it is in the live area: the surfaces of
+    /// two cards are set apart.
     fn commit_card(&mut self, card: &Card) {
-        self.commit(Kind::Tool, card.preview(0));
+        self.last = Some(Kind::Tool);
+        self.commits.push(Line::blank());
+        self.commits.extend(card.preview(0));
         self.last_output = Some(card.full());
     }
 
@@ -325,11 +329,8 @@ impl App {
     /// status when there are none), the editor between its rules, and the footer.
     pub(crate) fn live(&self, width: usize) -> Live {
         let mut rows = self.tail(width);
-        if !self.cards.is_empty() && self.last != Some(Kind::Tool) {
-            // The blank line that will set the cards apart once they are committed.
-            rows.push(Line::blank());
-        }
         for card in &self.cards {
+            rows.push(Line::blank());
             rows.extend(
                 card.preview(self.spinner)
                     .iter()
