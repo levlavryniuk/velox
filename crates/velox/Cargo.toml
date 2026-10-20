@@ -15,6 +15,7 @@ velox-plugin-files = { version = "0.1.0", path = "../../plugins/velox-plugin-fil
 velox-plugin-openai-compat = { version = "0.1.0", path = "../../plugins/velox-plugin-openai-compat" }
 velox-plugin-shell = { version = "0.1.0", path = "../../plugins/velox-plugin-shell" }
 velox-protocol = { version = "0.1.0", path = "../velox-protocol" }
+velox-tui = { version = "0.1.0", path = "../velox-tui" }
 
 [dev-dependencies]
 assert_cmd = "2"

@@ -23,12 +23,6 @@ const EXIT_USAGE: u8 = 2;
 const TOOL_LINE_LIMIT: usize = 200;
 
 pub(crate) async fn run(cli: Cli) -> ExitCode {
-    if !cli.print {
-        return fail(
-            "interactive mode is not available yet; use `velox -p \"<prompt>\"`",
-            EXIT_USAGE,
-        );
-    }
     let prompt = match read_prompt(cli.prompt.as_deref()) {
         Ok(Some(prompt)) => prompt,
         Ok(None) => {
@@ -40,15 +34,15 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         Err(error) => return fail(&format!("could not read stdin: {error}"), EXIT_USAGE),
     };
     let verbose = cli.verbose;
-    let core = match start_core(cli).await {
-        Ok(core) => core,
+    let started = match start_core(cli).await {
+        Ok(started) => started,
         Err((message, code)) => return fail(&message, code),
     };
-    for warning in core.warnings() {
+    for warning in started.core.warnings() {
         warn(&format!("warning: {warning}"));
     }
 
-    match answer(&core, prompt, verbose).await {
+    match answer(&started.core, prompt, verbose).await {
         Ok(text) => match write_answer(&text) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => fail(&format!("could not write to stdout: {error}"), EXIT_FAILURE),
@@ -57,9 +51,17 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
     }
 }
 
+/// What starting a Core gives a Front-end to work with.
+pub(crate) struct Started {
+    pub(crate) core: Core,
+    pub(crate) environment: Environment,
+    /// The conversation the session was opened with, which the TUI shows above the prompt.
+    pub(crate) history: Vec<Message>,
+}
+
 /// Starts a Core from the config, the chosen session and the flags; on failure, the message and
 /// exit code to report.
-async fn start_core(cli: Cli) -> Result<Core, (String, u8)> {
+pub(crate) async fn start_core(cli: Cli) -> Result<Started, (String, u8)> {
     let choice = cli.session.choice();
     let model_flag = cli.model;
     let mut config = load_config(cli.config).map_err(|message| (message, EXIT_USAGE))?;
@@ -74,9 +76,15 @@ async fn start_core(cli: Cli) -> Result<Core, (String, u8)> {
     config.model = chosen_model(model_flag, &session, config.model);
     let registry = plugins::registry(&config);
     let credentials = credentials::store(&config).map_err(|message| (message, EXIT_USAGE))?;
-    Core::start(config, registry, environment, session, credentials)
+    let history = session.messages().to_vec();
+    let core = Core::start(config, registry, environment.clone(), session, credentials)
         .await
-        .map_err(|error| (error.to_string(), start_exit_code(&error)))
+        .map_err(|error| (error.to_string(), start_exit_code(&error)))?;
+    Ok(Started {
+        core,
+        environment,
+        history,
+    })
 }
 
 /// The model for this run: `--model`, else the one the resumed session used, else the config's.

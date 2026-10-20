@@ -363,6 +363,18 @@ impl Core {
         &self.warnings
     }
 
+    /// The active model, as the provider described it.
+    #[must_use]
+    pub fn model(&self) -> &Model {
+        &self.inner.active.model
+    }
+
+    /// The active model's address, `provider_id/model_id`.
+    #[must_use]
+    pub fn model_ref(&self) -> ModelRef {
+        self.inner.active.model_ref()
+    }
+
     /// Starts a run from `text` and returns its events.
     ///
     /// # Errors
