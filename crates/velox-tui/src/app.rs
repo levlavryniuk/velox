@@ -397,11 +397,11 @@ impl App {
         None
     }
 
-    /// Puts the user message `index`, which the session holds as `stored`, in the editor to be
-    /// edited; submitting it amends.
-    fn begin_amending(&mut self, index: usize, stored: &str) {
+    /// Puts the user message `index`, whose text is `text` as the session holds it or as the user
+    /// last edited it, in the editor to be edited; submitting it amends.
+    fn begin_amending(&mut self, index: usize, text: &str) {
         self.amending = Some(index);
-        self.editor.replace(&amend::editable(stored));
+        self.editor.replace(&amend::editable(text));
         self.refresh_completion();
     }
 
@@ -890,7 +890,7 @@ impl App {
         } else if self.escape_armed {
             footer::notice("Press Esc again to amend an earlier message", width)
         } else if let Some(index) = self.amending {
-            self.footer.amending_line(index + 1, width)
+            self.footer.amending_line(index, width)
         } else {
             self.footer.line(width)
         }

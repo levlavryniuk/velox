@@ -90,9 +90,10 @@ impl Footer {
 }
 
 impl Footer {
-    /// The footer as one line of at most `width` columns, led by what is being amended.
-    pub(crate) fn amending_line(&self, message: usize, width: usize) -> Line {
-        let tag = format!("amending message {message} (esc to leave)");
+    /// The footer as one line of at most `width` columns, led by the user message being amended,
+    /// numbered from 0 as the Core numbers it.
+    pub(crate) fn amending_line(&self, index: usize, width: usize) -> Line {
+        let tag = format!("amending message {} (esc to leave)", index + 1);
         let room = width.saturating_sub(tag.width() + SEPARATOR.width());
         let mut spans = vec![
             Span::new(&tag, Style::of(Role::Warning).bold()),
