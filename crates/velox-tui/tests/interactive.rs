@@ -248,7 +248,7 @@ async fn a_failed_run_is_reported_in_the_live_area() {
 /// A terminal tall enough for several tool cards.
 const TALL: Size = Size {
     width: 40,
-    height: 24,
+    height: 40,
 };
 
 fn ctrl_o() -> Event {
