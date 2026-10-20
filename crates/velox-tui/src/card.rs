@@ -75,9 +75,14 @@ impl Card {
     }
 
     /// The card as it is shown in the live area and in scrollback: the header and the last lines
-    /// of the body, on a surface of its own. `tick` moves the spinner of a running call.
+    /// of the body, on a surface of its own with a row of padding above and below. `tick` moves the spinner of a running call.
     pub(crate) fn preview(&self, tick: usize) -> Vec<Line> {
-        self.shortened(tick).iter().map(framed).collect()
+        let padding = Line::blank();
+        std::iter::once(&padding)
+            .chain(&self.shortened(tick))
+            .chain(std::iter::once(&padding))
+            .map(framed)
+            .collect()
     }
 
     fn shortened(&self, tick: usize) -> Vec<Line> {
@@ -257,20 +262,23 @@ mod tests {
     }
 
     #[test]
-    fn a_card_is_drawn_on_a_surface_edge_to_edge_with_a_space_of_padding() {
+    fn a_card_is_drawn_on_a_surface_edge_to_edge_with_padding() {
         let mut card = Card::started(&call(json!({})), &None);
         card.finish(&output_of(1), &None);
 
         let lines = card.preview(0);
 
         assert!(lines.iter().all(|line| line.fill));
-        assert_eq!(lines[0].text(), " ✓ shell ");
-        assert_eq!(lines[1].spans[0].style, Style::PLAIN.on_surface());
-        assert!(
-            lines[1].to_ansi().contains("100m"),
-            "{}",
-            lines[1].to_ansi()
+        let shown: Vec<_> = lines.iter().map(Line::text).collect();
+        assert_eq!(
+            shown[..3],
+            [" ", " ✓ shell ", " "],
+            "a row of padding, the header, the gap before the body"
         );
+        assert_eq!(shown.last().unwrap(), " ", "and a row of padding after it");
+        let body = &lines[3];
+        assert_eq!(body.spans[0].style, Style::PLAIN.on_surface());
+        assert!(body.to_ansi().contains("100m"), "{}", body.to_ansi());
         assert!(
             card.full().iter().all(|line| !line.fill),
             "the pager gets no background"

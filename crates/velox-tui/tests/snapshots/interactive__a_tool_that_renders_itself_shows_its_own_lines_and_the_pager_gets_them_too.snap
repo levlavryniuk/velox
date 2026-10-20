@@ -5,8 +5,10 @@ expression: calm(&terminal.transcript())
 
 > go
 
+
  ✓ chatty (rendered by the tool)
 
    final: done
+
 
 ok

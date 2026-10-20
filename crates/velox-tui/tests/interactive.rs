@@ -323,12 +323,16 @@ async fn parallel_cards_wait_for_the_ones_before_them_and_commit_in_call_order()
     insta::assert_snapshot!("while_a_card_waits", calm(&midway.borrow()));
     insta::assert_snapshot!("after_all_commit", calm(&terminal.transcript()));
     let last_column = TALL.width - 1;
+    assert!(!terminal.is_styled(2, 0), "the line before a card has none");
     assert!(
         terminal.is_styled(3, last_column),
-        "a card's background runs to the edge"
+        "a card begins with a row of padding, which has the background"
     );
-    assert!(!terminal.is_styled(2, 0), "the line between cards has none");
-    assert!(!terminal.is_styled(1, last_column), "nor does the prompt");
+    assert!(
+        terminal.is_styled(4, last_column),
+        "and the background runs to the edge"
+    );
+    assert!(!terminal.is_styled(1, last_column), "the prompt has none");
 }
 
 #[tokio::test]
