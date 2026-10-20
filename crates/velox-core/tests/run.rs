@@ -87,7 +87,7 @@ async fn deltas_merge_into_ordered_blocks_and_the_last_usage_wins() {
             | Event::TextDelta { .. }
             | Event::ThinkingDelta { .. }
             | Event::MessageEnd(Message::User { .. } | Message::ToolResult { .. })
-            | Event::ToolStart(_)
+            | Event::ToolStart { .. }
             | Event::ToolProgress { .. }
             | Event::ToolEnd { .. }
             | Event::RunEnd(_) => None,

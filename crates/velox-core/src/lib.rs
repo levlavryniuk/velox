@@ -8,6 +8,7 @@
 mod config;
 mod core;
 mod credentials;
+mod display;
 mod error;
 mod event;
 mod instructions;
@@ -24,6 +25,7 @@ pub use config::{
 };
 pub use core::{Core, Registry};
 pub use credentials::{CredentialError, CredentialStore};
+pub use display::ToolDisplay;
 pub use error::{RunError, StartError, SubmitError};
 pub use event::{Event, Events, RunOutcome};
 pub use prompt::Environment;

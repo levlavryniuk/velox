@@ -1,7 +1,7 @@
 //! The events a Front-end receives from a run.
 
 use tokio::sync::mpsc;
-use velox_protocol::{Message, ToolCall, ToolOutput, ToolResult};
+use velox_protocol::{DisplayLines, Message, ToolCall, ToolOutput, ToolResult};
 
 use crate::error::RunError;
 
@@ -29,13 +29,21 @@ pub enum Event {
     MessageEnd(Message),
     /// A tool call is about to run. Every call of the assistant message gets one, including
     /// calls that are rejected before running.
-    ToolStart(ToolCall),
-    /// A running tool reported partial output.
+    ToolStart {
+        /// The call.
+        call: ToolCall,
+        /// The header its tool renders for it, if the tool renders one.
+        display: DisplayLines,
+    },
+    /// A running tool reported partial output. A tool that reports faster than the Core's
+    /// pace is reported at that pace, and only its latest output is.
     ToolProgress {
         /// The `id` of the [`ToolCall`] reporting.
         id: String,
         /// What the tool passed to `cx.progress()`.
         output: ToolOutput,
+        /// The body its tool renders for that output, if the tool renders one.
+        display: DisplayLines,
     },
     /// A tool call finished; the result is the one the model gets. Calls in a parallel group end
     /// in completion order, not call order.
@@ -44,6 +52,8 @@ pub enum Event {
         id: String,
         /// The result, error or not.
         result: ToolResult,
+        /// The body its tool renders for the result, if the tool renders one.
+        display: DisplayLines,
     },
     /// The run is over. Always the last event.
     RunEnd(RunOutcome),

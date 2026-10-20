@@ -18,7 +18,7 @@ Status: **draft, protocol version `1.0`**. Both adapters exist: first-party plug
 
 1. The Core starts the process and sends `initialize` as its first message. Nothing else is sent before the plugin has answered.
 2. The plugin answers with a [`Manifest`](schema.json). Everything it contributes (provider ids, tool declarations and hook subscriptions) is fixed from then until the next `initialize`.
-3. Only after that may the Core send `models`, `refresh`, `stream` and `call_tool`.
+3. Only after that may the Core send `models`, `refresh`, `stream`, `call_tool`, `display` and `system_prompt`.
 
 ### Version negotiation
 
@@ -26,14 +26,14 @@ Status: **draft, protocol version `1.0`**. Both adapters exist: first-party plug
 
 ## Methods
 
-All six are requests from the Core to the plugin. Type names refer to `$defs` in `schema.json`; the `*Params` types there are the `params` of each method.
+All seven are requests from the Core to the plugin. Type names refer to `$defs` in `schema.json`; the `*Params` types there are the `params` of each method.
 
 ### `initialize`
 
 | | |
 |---|---|
-| params | `InitializeParams`: `{ "protocol": "1.2", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.2", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "hooks": ["system_prompt"], "config_schema": null }` |
+| params | `InitializeParams`: `{ "protocol": "1.3", "config": { ... } }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.3", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "hooks": ["system_prompt"], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start |
 
 Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; `[{ "type": "api_key" }]` makes the Core refuse to run the provider until it has a stored credential for it.
@@ -102,6 +102,21 @@ While the call runs the plugin may send partial output:
 ```
 
 `id` is the `id` of the `call_tool` request; `output` is a `ToolOutput` (`ToolProgressParams`). Calls have no timeout and the plugin must stop on `cancel` (below).
+
+### `display`
+
+| | |
+|---|---|
+| params | `{ "requests": DisplayRequest[] }` |
+| result | an array with one entry per request, in order: `StyledLine[]`, or `null` |
+
+How the user sees a tool call. The Core asks when a call starts (`{"type":"call","tool":"read","args":{...}}`, the header), each time it passes on progress and when the call ends (`{"type":"result","tool":...,"args":{...},"result":ToolResult,"partial":true}`, the body; `partial` is true while the call still runs and `result` then holds the progress), and once for a whole stored session when the user resumes it, which is why requests come in a batch. An answer of `null`, an unknown tool, a call whose `args` the tool cannot read, or an error leaves the Front-end to render its default: the tool's name and compact arguments as the header, and the text of the result as the body. A tool renders nothing unless its author wrote `display_call` or `display_result`, so a plugin that has none may answer `null` for everything. The Core never sends a `display` request to a plugin that has no tools.
+
+A `display` request must be pure: it runs again whenever a session is shown, and never changes anything. The Front-end shows the last few lines of the body and offers all of it in a pager, so send every line.
+
+### Styled lines
+
+A rendered header or body is a list of `StyledLine`, each a list of `StyledSpan`: `{ "text": "...", "role": "accent", "bold": true }`. `role` is one of `text` (the default), `accent`, `muted`, `dim`, `success`, `warning` and `error`; it says what the text *means*, and the Front-end maps it to the terminal's own colours. `bold`, `italic`, `underline` and `strikethrough` default to false, and a default `role` and false flags may be left out. There are no raw colours and no escape sequences: the Front-end strips control characters from the text. A line has no width; the Front-end wraps it. The Core passes on at most about ten progress updates per second of a call, the latest, so a tool may report as often as it likes.
 
 ### `system_prompt`
 

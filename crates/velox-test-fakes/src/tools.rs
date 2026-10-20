@@ -10,7 +10,10 @@ use std::time::Duration;
 
 use schemars::JsonSchema;
 use serde::Deserialize;
-use velox_sdk::{ExecutionMode, Plugin, PluginBuilder, Tool, ToolCx, ToolError, ToolOutput};
+use velox_sdk::{
+    ExecutionMode, Plugin, PluginBuilder, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError,
+    ToolOutput, ToolResult,
+};
 
 /// The order in which the timed fake tools started and ended.
 #[derive(Debug, Clone, Default)]
@@ -47,8 +50,8 @@ pub fn bash_plugin(plugin_id: &str) -> Arc<dyn Plugin> {
     PluginBuilder::new(plugin_id).tool(Bash).build()
 }
 
-/// A plugin offering `echo`, `slow`, `barrier`, `fail` and `chatty`, and the log the timed
-/// tools write to.
+/// A plugin offering `echo`, `slow`, `barrier`, `fail`, `chatty` and `flood`, and the log the
+/// timed tools write to.
 #[must_use]
 pub fn tools_plugin(plugin_id: &str) -> (Arc<dyn Plugin>, ToolLog) {
     let log = ToolLog::default();
@@ -58,6 +61,7 @@ pub fn tools_plugin(plugin_id: &str) -> (Arc<dyn Plugin>, ToolLog) {
         .tool(Barrier(log.clone()))
         .tool(Fail)
         .tool(Chatty)
+        .tool(Flood)
         .build();
     (plugin, log)
 }
@@ -153,7 +157,12 @@ impl Tool for Fail {
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct NoArgs {}
 
-/// Reports two progress updates, then finishes.
+/// How long `chatty` waits between its updates: longer than the Core's progress interval, so the
+/// Core reports each one.
+const CHATTY_PACE: Duration = Duration::from_millis(150);
+
+/// Reports two progress updates, then finishes. It renders itself, so a test can tell the lines
+/// of a tool from the default rendering.
 pub(crate) struct Chatty;
 
 impl Tool for Chatty {
@@ -161,14 +170,53 @@ impl Tool for Chatty {
     const DESCRIPTION: &'static str = "Reports progress, then returns `done`.";
     type Args = NoArgs;
 
-    fn call(
-        &self,
-        _args: NoArgs,
-        cx: &ToolCx,
-    ) -> impl Future<Output = Result<ToolOutput, ToolError>> + Send {
+    async fn call(&self, _args: NoArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
         cx.progress(ToolOutput::text("step 1"));
+        tokio::time::sleep(CHATTY_PACE).await;
         cx.progress(ToolOutput::text("step 2"));
-        std::future::ready(Ok(ToolOutput::text("done")))
+        // Long enough for the Core to pick the last update up before the call ends.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        Ok(ToolOutput::text("done"))
+    }
+
+    fn display_call(&self, _args: &NoArgs) -> Option<Vec<StyledLine>> {
+        Some(vec![StyledLine::from(vec![
+            StyledSpan::new("chatty").role(Role::Accent).bold(),
+            StyledSpan::new(" (rendered by the tool)"),
+        ])])
+    }
+
+    fn display_result(
+        &self,
+        _args: &NoArgs,
+        result: &ToolResult,
+        partial: bool,
+    ) -> Option<Vec<StyledLine>> {
+        let stage = if partial { "partial" } else { "final" };
+        Some(vec![StyledLine::with_role(
+            Role::Success,
+            format!("{stage}: {}", result.text()),
+        )])
+    }
+}
+
+/// Reports a burst of progress updates, far faster than the Core reports them.
+pub(crate) struct Flood;
+
+/// How many updates `flood` makes.
+const FLOOD_UPDATES: usize = 30;
+
+impl Tool for Flood {
+    const NAME: &'static str = "flood";
+    const DESCRIPTION: &'static str = "Reports progress thirty times, 10ms apart.";
+    type Args = NoArgs;
+
+    async fn call(&self, _args: NoArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
+        for update in 1..=FLOOD_UPDATES {
+            cx.progress(ToolOutput::text(format!("update {update}")));
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok(ToolOutput::text("done"))
     }
 }
 

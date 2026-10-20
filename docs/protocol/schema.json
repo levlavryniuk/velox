@@ -274,6 +274,81 @@
       },
       "type": "object"
     },
+    "DisplayParams": {
+      "description": "Params of `display`: tool calls and results to render, answered in the same order.\n\nBatched so that replaying a long session costs one round trip, not one per call.",
+      "properties": {
+        "requests": {
+          "description": "What to render.",
+          "items": {
+            "$ref": "#/$defs/DisplayRequest"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "requests"
+      ],
+      "type": "object"
+    },
+    "DisplayRequest": {
+      "description": "One thing a tool is asked to render.",
+      "oneOf": [
+        {
+          "description": "The header of a call, from its arguments.",
+          "properties": {
+            "args": {
+              "description": "Its arguments, already validated."
+            },
+            "tool": {
+              "description": "The tool that was called.",
+              "type": "string"
+            },
+            "type": {
+              "const": "call",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tool",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The body of a result, which is partial while the call still runs.",
+          "properties": {
+            "args": {
+              "description": "Its arguments."
+            },
+            "partial": {
+              "description": "Whether the call is still running, so the result is progress.",
+              "type": "boolean"
+            },
+            "result": {
+              "$ref": "#/$defs/ToolResult",
+              "description": "What the call produced so far, or finally."
+            },
+            "tool": {
+              "description": "The tool that was called.",
+              "type": "string"
+            },
+            "type": {
+              "const": "result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tool",
+            "args",
+            "result",
+            "partial"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Duration": {
       "properties": {
         "nanos": {
@@ -872,6 +947,46 @@
       ],
       "type": "object"
     },
+    "Role": {
+      "description": "What a span means.",
+      "oneOf": [
+        {
+          "const": "text",
+          "description": "The default foreground.",
+          "type": "string"
+        },
+        {
+          "const": "accent",
+          "description": "Draws the eye: headings, names, keywords.",
+          "type": "string"
+        },
+        {
+          "const": "muted",
+          "description": "Secondary information.",
+          "type": "string"
+        },
+        {
+          "const": "dim",
+          "description": "Barely there: comments, context around something that matters more.",
+          "type": "string"
+        },
+        {
+          "const": "success",
+          "description": "Something went well, or was added.",
+          "type": "string"
+        },
+        {
+          "const": "warning",
+          "description": "Needs attention.",
+          "type": "string"
+        },
+        {
+          "const": "error",
+          "description": "Something failed, or was removed.",
+          "type": "string"
+        }
+      ]
+    },
     "RpcError": {
       "description": "The `error` of a failed response.\n\nA [`ProviderError`] or [`PluginError`] travels as the `data` of an `RpcError` with the code\n[`RpcError::APPLICATION`], and reads back as itself.",
       "properties": {
@@ -966,6 +1081,55 @@
       "required": [
         "provider",
         "request"
+      ],
+      "type": "object"
+    },
+    "StyledLine": {
+      "description": "One logical line: spans, which the Front-end wraps to its width.",
+      "properties": {
+        "spans": {
+          "description": "The spans, left to right.",
+          "items": {
+            "$ref": "#/$defs/StyledSpan"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "spans"
+      ],
+      "type": "object"
+    },
+    "StyledSpan": {
+      "description": "A run of text in one style.",
+      "properties": {
+        "bold": {
+          "description": "Bold.",
+          "type": "boolean"
+        },
+        "italic": {
+          "description": "Italic.",
+          "type": "boolean"
+        },
+        "role": {
+          "$ref": "#/$defs/Role",
+          "description": "What the text means."
+        },
+        "strikethrough": {
+          "description": "Struck through.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "The text. It holds no line break: end the line instead.",
+          "type": "string"
+        },
+        "underline": {
+          "description": "Underlined.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text"
       ],
       "type": "object"
     },

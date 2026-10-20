@@ -21,9 +21,9 @@ use tokio::task::JoinHandle;
 use velox_plugin::stdio::{FrameReader, write_frames};
 use velox_plugin::{BoxFuture, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
-    CallToolParams, Credential, InitializeParams, Manifest, Model, ModelsParams, PROTOCOL_VERSION,
-    PluginError, PromptSection, ProviderError, RefreshParams, Request, StreamParams, ToolResult,
-    is_compatible, method,
+    CallToolParams, Credential, DisplayLines, DisplayParams, DisplayRequest, InitializeParams,
+    Manifest, Model, ModelsParams, PROTOCOL_VERSION, PluginError, PromptSection, ProviderError,
+    RefreshParams, Request, StreamParams, ToolResult, is_compatible, method,
 };
 
 use self::connection::{CallError, Connection, Listener};
@@ -184,6 +184,27 @@ impl Plugin for SubprocessPlugin {
                 )
                 .await
                 .unwrap_or_else(|error| ToolResult::error(error.to_string()))
+        })
+    }
+
+    fn display(&self, requests: Vec<DisplayRequest>) -> BoxFuture<'_, Vec<DisplayLines>> {
+        Box::pin(async move {
+            let count = requests.len();
+            let answers: Result<Vec<DisplayLines>, CallError> = self
+                .connection
+                .call(
+                    method::DISPLAY,
+                    &DisplayParams { requests },
+                    Listener::Silent,
+                    None,
+                )
+                .await;
+            // Rendering is cosmetic: a plugin that cannot answer leaves the default rendering,
+            // and a lying one is not trusted with the count.
+            match answers {
+                Ok(answers) if answers.len() == count => answers,
+                Ok(_) | Err(_) => vec![None; count],
+            }
         })
     }
 

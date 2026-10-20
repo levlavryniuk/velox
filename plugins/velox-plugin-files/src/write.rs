@@ -5,7 +5,7 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
-use velox_sdk::{ExecutionMode, Tool, ToolCx, ToolError, ToolOutput};
+use velox_sdk::{ExecutionMode, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput};
 
 use crate::io_error;
 
@@ -46,5 +46,15 @@ impl Tool for Write {
             ToolOutput::text(format!("Wrote {bytes} bytes to {}", args.path))
                 .with_details(json!({ "path": args.path, "bytes": bytes })),
         )
+    }
+
+    fn display_call(&self, args: &WriteArgs) -> Option<Vec<StyledLine>> {
+        let lines = args.content.lines().count();
+        let size = format!(" ({lines} line{})", if lines == 1 { "" } else { "s" });
+        Some(vec![StyledLine::from(vec![
+            StyledSpan::new("write").role(Role::Accent).bold(),
+            StyledSpan::new(format!(" {}", args.path)),
+            StyledSpan::new(size).role(Role::Muted),
+        ])])
     }
 }

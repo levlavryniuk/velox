@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use jsonschema::Validator;
 use velox_plugin::Plugin;
-use velox_protocol::{ExecutionMode, PluginError, ToolDeclaration};
+use velox_protocol::{
+    DisplayLines, DisplayRequest, ExecutionMode, PluginError, ToolCall, ToolDeclaration, ToolResult,
+};
 
 use crate::core::collision_warning;
 
@@ -18,6 +20,40 @@ pub(crate) struct RegisteredTool {
 impl RegisteredTool {
     pub(crate) fn mode(&self) -> ExecutionMode {
         self.declaration.mode
+    }
+
+    /// The header of `call`, as the tool renders it.
+    pub(crate) async fn display_call(&self, call: &ToolCall) -> DisplayLines {
+        self.display(DisplayRequest::Call {
+            tool: call.name.clone(),
+            args: call.args.clone(),
+        })
+        .await
+    }
+
+    /// The body of `result` of `call`, as the tool renders it; `partial` while it still runs.
+    pub(crate) async fn display_result(
+        &self,
+        call: &ToolCall,
+        result: &ToolResult,
+        partial: bool,
+    ) -> DisplayLines {
+        self.display(DisplayRequest::Result {
+            tool: call.name.clone(),
+            args: call.args.clone(),
+            result: result.clone(),
+            partial,
+        })
+        .await
+    }
+
+    async fn display(&self, request: DisplayRequest) -> DisplayLines {
+        self.plugin
+            .display(vec![request])
+            .await
+            .into_iter()
+            .next()
+            .flatten()
     }
 
     /// Checks `args` against the schema the tool declared; the error lists every violation.

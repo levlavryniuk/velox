@@ -16,11 +16,13 @@ use velox_core::{
 };
 use velox_plugin::{Cancel, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
-    AuthMethod, Credential, Hook, InitializeParams, Manifest, Message, PROTOCOL_VERSION,
-    PluginError, ProviderDeclaration, ProviderError, ProviderErrorKind, ProviderEvent, Request,
-    StopReason, ThinkingLevel, ToolOutput, ToolResult,
+    AuthMethod, Credential, DisplayRequest, Hook, InitializeParams, Manifest, Message,
+    PROTOCOL_VERSION, PluginError, ProviderDeclaration, ProviderError, ProviderErrorKind,
+    ProviderEvent, Request, StopReason, ThinkingLevel, ToolOutput, ToolResult,
 };
-use velox_test_fakes::{RENEWED_API_KEY, collect, environment, example_binary, no_credentials};
+use velox_test_fakes::{
+    RENEWED_API_KEY, collect, environment, example_binary, no_credentials, plain,
+};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -368,6 +370,62 @@ async fn tool_progress_is_streamed_before_the_result() {
             ToolOutput::text("step 2").content
         ]
     );
+}
+
+#[tokio::test]
+async fn display_requests_are_answered_in_order_in_one_batch() {
+    let plugin = fake(json!([])).await;
+    let finished = ToolResult::success(ToolOutput::text("done"));
+    let requests = vec![
+        DisplayRequest::Call {
+            tool: "chatty".to_owned(),
+            args: json!({}),
+        },
+        DisplayRequest::Call {
+            tool: "echo".to_owned(),
+            args: json!({ "text": "hi" }),
+        },
+        DisplayRequest::Result {
+            tool: "chatty".to_owned(),
+            args: json!({}),
+            result: finished,
+            partial: false,
+        },
+        DisplayRequest::Call {
+            tool: "no-such-tool".to_owned(),
+            args: json!({}),
+        },
+    ];
+
+    let answers = within(plugin.display(requests)).await;
+
+    let shown: Vec<_> = answers
+        .iter()
+        .map(|answer| answer.as_deref().map(plain))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            Some(vec!["chatty (rendered by the tool)".to_owned()]),
+            None,
+            Some(vec!["final: done".to_owned()]),
+            None
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_plugin_that_has_died_renders_nothing_and_that_is_not_an_error() {
+    let plugin = fake(json!([])).await;
+    within(plugin.call_tool("crash", json!({}), &ToolCx::new(Cancel::new(), |_| {}))).await;
+    let request = DisplayRequest::Call {
+        tool: "chatty".to_owned(),
+        args: json!({}),
+    };
+
+    let answers = within(plugin.display(vec![request])).await;
+
+    assert_eq!(answers, [None]);
 }
 
 #[tokio::test]

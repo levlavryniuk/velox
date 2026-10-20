@@ -27,8 +27,9 @@ pub use tool::{Tool, ToolError};
 pub use velox_plugin::{BoxFuture, Cancel, EventSink, EventStream, Plugin, ProviderCx, ToolCx};
 pub use velox_protocol::{
     AssistantBlock, AssistantMessage, AuthMethod, ContentBlock, Cost, CostRates, CostTier,
-    Credential, ExecutionMode, Hook, InitializeParams, Manifest, Message, Modality, Model,
-    ModelCost, Origin, PROTOCOL_VERSION, PluginError, PromptSection, ProviderDeclaration,
-    ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolCall,
-    ToolDeclaration, ToolOutput, ToolResult, Usage,
+    Credential, DisplayLines, DisplayRequest, ExecutionMode, Hook, InitializeParams, Manifest,
+    Message, Modality, Model, ModelCost, Origin, PROTOCOL_VERSION, PluginError, PromptSection,
+    ProviderDeclaration, ProviderError, ProviderErrorKind, ProviderEvent, Request, Role,
+    StopReason, StyledLine, StyledSpan, ThinkingLevel, ToolCall, ToolDeclaration, ToolOutput,
+    ToolResult, Usage,
 };

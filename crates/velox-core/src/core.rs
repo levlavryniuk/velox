@@ -8,12 +8,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{Mutex, mpsc};
 use velox_plugin::{Plugin, ProviderCx};
 use velox_protocol::{
-    Hook, InitializeParams, Model, PROTOCOL_VERSION, ProviderDeclaration, ProviderError,
+    Hook, InitializeParams, Message, Model, PROTOCOL_VERSION, ProviderDeclaration, ProviderError,
     ProviderErrorKind, ToolDeclaration,
 };
 
 use crate::config::{Config, ModelRef, PluginEntry, PluginSource};
 use crate::credentials::{CredentialStore, Credentials};
+use crate::display::{self, ToolDisplay};
 use crate::error::{StartError, SubmitError};
 use crate::event::Events;
 use crate::instructions::Instructions;
@@ -373,6 +374,13 @@ impl Core {
     #[must_use]
     pub fn model_ref(&self) -> ModelRef {
         self.inner.active.model_ref()
+    }
+
+    /// How the plugins render the tool calls and results in `history`, by call id, for a
+    /// Front-end that shows a stored session. One round trip per plugin, however long the
+    /// history; a call whose tool is not loaded has no entry.
+    pub async fn tool_displays(&self, history: &[Message]) -> HashMap<String, ToolDisplay> {
+        display::tool_displays(&self.inner.tools, history).await
     }
 
     /// Starts a run from `text` and returns its events.

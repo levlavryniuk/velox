@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use velox_plugin_files::{ID, plugin};
 use velox_sdk::{
-    Cancel, ExecutionMode, Hook, InitializeParams, Manifest, PROTOCOL_VERSION, Plugin, ToolCx,
-    ToolResult,
+    Cancel, DisplayRequest, ExecutionMode, Hook, InitializeParams, Manifest, PROTOCOL_VERSION,
+    Plugin, Role, ToolCx, ToolOutput, ToolResult,
 };
-use velox_test_fakes::Transport;
+use velox_test_fakes::{Transport, plain};
 
 async fn load(transport: Transport) -> (Arc<dyn Plugin>, Manifest) {
     let plugin = transport.load(plugin(), env!("CARGO_BIN_EXE_velox-plugin-files"));
@@ -33,6 +33,21 @@ async fn call(transport: Transport, tool: &str, args: Value) -> ToolResult {
     plugin.call_tool(tool, args, &cx).await
 }
 
+/// What the plugin renders for one request, as text, and the role of its first span.
+async fn rendered(transport: Transport, request: DisplayRequest) -> Option<(Vec<String>, Role)> {
+    let (plugin, _) = load(transport).await;
+    let answer = plugin.display(vec![request]).await.remove(0)?;
+    let role = answer.first()?.spans.first()?.role;
+    Some((plain(&answer), role))
+}
+
+fn call_of(tool: &str, args: Value) -> DisplayRequest {
+    DisplayRequest::Call {
+        tool: tool.to_owned(),
+        args,
+    }
+}
+
 fn at(dir: &TempDir, name: &str) -> String {
     dir.path().join(name).to_str().unwrap().to_owned()
 }
@@ -42,6 +57,81 @@ fn text(result: &ToolResult) -> String {
 }
 
 velox_test_fakes::over_both_transports! {
+    async fn a_read_call_shows_its_path_and_the_lines_asked_for(transport) {
+        let whole = rendered(transport, call_of("read", json!({ "path": "src/main.rs" }))).await;
+        let part = rendered(
+            transport,
+            call_of("read", json!({ "path": "src/main.rs", "offset": 10, "limit": 5 })),
+        )
+        .await;
+        let from = rendered(transport, call_of("read", json!({ "path": "a", "offset": 3 }))).await;
+
+        assert_eq!(whole, Some((vec!["read src/main.rs".to_owned()], Role::Accent)));
+        assert_eq!(part.unwrap().0, ["read src/main.rs:10-14"]);
+        assert_eq!(from.unwrap().0, ["read a:3-"]);
+    }
+
+    async fn a_write_call_shows_how_much_it_writes(transport) {
+        let one = rendered(
+            transport,
+            call_of("write", json!({ "path": "a.txt", "content": "x" })),
+        )
+        .await;
+        let two = rendered(
+            transport,
+            call_of("write", json!({ "path": "a.txt", "content": "x\ny\n" })),
+        )
+        .await;
+
+        assert_eq!(one.unwrap().0, ["write a.txt (1 line)"]);
+        assert_eq!(two.unwrap().0, ["write a.txt (2 lines)"]);
+    }
+
+    async fn an_edit_shows_what_it_removed_and_what_it_added(transport) {
+        let args = json!({
+            "path": "a.txt",
+            "edits": [
+                { "old_text": "one\ntwo", "new_text": "1" },
+                { "old_text": "x", "new_text": "y" },
+            ],
+        });
+        let header = rendered(transport, call_of("edit", args.clone())).await;
+        let done = rendered(
+            transport,
+            DisplayRequest::Result {
+                tool: "edit".to_owned(),
+                args: args.clone(),
+                result: ToolResult::success(ToolOutput::text("Edited")),
+                partial: false,
+            },
+        )
+        .await;
+        let failed = rendered(
+            transport,
+            DisplayRequest::Result {
+                tool: "edit".to_owned(),
+                args,
+                result: ToolResult::error("edit 1: no match"),
+                partial: false,
+            },
+        )
+        .await;
+
+        assert_eq!(header.unwrap().0, ["edit a.txt (2 edits)"]);
+        let (lines, role) = done.unwrap();
+        assert_eq!(lines, ["- one", "- two", "+ 1", "- x", "+ y"]);
+        assert_eq!(role, Role::Error);
+        assert_eq!(failed, None, "a failed edit changed nothing to show");
+    }
+
+    async fn a_call_that_does_not_fit_the_schema_is_left_to_the_default(transport) {
+        let shown = rendered(transport, call_of("read", json!({ "path": 3 }))).await;
+        let unknown = rendered(transport, call_of("grep", json!({}))).await;
+
+        assert_eq!(shown, None);
+        assert_eq!(unknown, None);
+    }
+
     async fn the_manifest_declares_read_write_and_edit(transport) {
         let (_, manifest) = load(transport).await;
 

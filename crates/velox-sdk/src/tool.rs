@@ -7,7 +7,7 @@ use std::future::Future;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use velox_plugin::ToolCx;
-use velox_protocol::{ExecutionMode, ToolOutput};
+use velox_protocol::{ExecutionMode, StyledLine, ToolOutput, ToolResult};
 
 /// An action a plugin offers the model.
 ///
@@ -38,6 +38,32 @@ pub trait Tool: Send + Sync + 'static {
         args: Self::Args,
         cx: &ToolCx,
     ) -> impl Future<Output = Result<ToolOutput, ToolError>> + Send;
+
+    /// The header of a call as the user sees it, such as `read src/main.rs`. `None` leaves the
+    /// Front-end to show the tool's name and its arguments.
+    ///
+    /// Pure: it runs wherever the call is shown, including when a session is resumed, and must
+    /// not touch the outside world.
+    fn display_call(&self, args: &Self::Args) -> Option<Vec<StyledLine>> {
+        let _ = args;
+        None
+    }
+
+    /// The body of a result as the user sees it. `result` is what the call produced so far when
+    /// `partial` is true, and its final result otherwise. `None` leaves the Front-end to show
+    /// the result's text.
+    ///
+    /// The Front-end shortens long output to a preview and offers the whole in a pager, so
+    /// return every line. Pure, like [`display_call`](Self::display_call).
+    fn display_result(
+        &self,
+        args: &Self::Args,
+        result: &ToolResult,
+        partial: bool,
+    ) -> Option<Vec<StyledLine>> {
+        let _ = (args, result, partial);
+        None
+    }
 }
 
 /// A tool call that failed; the model sees the message and may try something else.

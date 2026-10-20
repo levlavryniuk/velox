@@ -13,10 +13,12 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         Ok(started) => started,
         Err((message, code)) => return print::fail(&message, code),
     };
+    let displays = started.core.tool_displays(&started.history).await;
     let options = Options {
         cwd: started.environment.cwd.clone(),
         home: started.environment.home.clone(),
         history: started.history,
+        displays,
     };
     match velox_tui::run(&started.core, options).await {
         Ok(()) => ExitCode::SUCCESS,

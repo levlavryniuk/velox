@@ -1,29 +1,11 @@
 //! Styled text: spans with a semantic role, lines made of spans, and their ANSI form.
 //!
-//! Nothing here knows a colour. A [`Role`] says what a span *means*; [`Style::sgr`] maps it to
+//! Nothing here knows a colour. A [`Role`], which plugins use too, says what a span *means*; [`Style::sgr`] maps it to
 //! one of the 16 ANSI colours, so the terminal's own theme decides how it looks.
 
 use unicode_width::UnicodeWidthStr;
-
-/// What a span means. Each role maps to one of the 16 ANSI colours (or an attribute).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum Role {
-    /// The terminal's default foreground.
-    #[default]
-    Text,
-    /// Draws the eye: headings, keywords, inline code.
-    Accent,
-    /// Secondary information: footer, rules, link targets.
-    Muted,
-    /// Barely there: comments, reasoning.
-    Dim,
-    /// Something went well, or a string literal.
-    Success,
-    /// Needs attention, or a number literal.
-    Warning,
-    /// Something failed.
-    Error,
-}
+pub(crate) use velox_protocol::Role;
+use velox_protocol::{StyledLine, StyledSpan};
 
 /// A role plus the text modifiers, which are bits.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -46,6 +28,18 @@ impl Style {
 
     pub(crate) fn with_role(self, role: Role) -> Self {
         Self { role, ..self }
+    }
+
+    fn of_span(span: &StyledSpan) -> Self {
+        [
+            (span.bold, Self::BOLD),
+            (span.italic, Self::ITALIC),
+            (span.underline, Self::UNDERLINE),
+            (span.strikethrough, Self::STRIKETHROUGH),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .fold(Self::of(span.role), |style, (_, bit)| style.with(bit))
     }
 
     const fn with(self, bit: u8) -> Self {
@@ -119,6 +113,11 @@ impl Span {
         }
     }
 
+    /// A span a plugin sent.
+    pub(crate) fn from_styled(span: &StyledSpan) -> Self {
+        Self::new(&span.text, Style::of_span(span))
+    }
+
     pub(crate) fn width(&self) -> usize {
         self.text.width()
     }
@@ -183,6 +182,11 @@ impl Line {
 
     pub(crate) fn blank() -> Self {
         Self::default()
+    }
+
+    /// A line a plugin sent.
+    pub(crate) fn from_styled(line: &StyledLine) -> Self {
+        Self::new(line.spans.iter().map(Span::from_styled).collect())
     }
 
     pub(crate) fn styled(text: &str, style: Style) -> Self {
@@ -251,6 +255,19 @@ mod tests {
         let span = Span::new("a\x1b[31mred\x07\r\n\u{9b}b\x7f", Style::PLAIN);
 
         assert_eq!(span.text, "a[31mredb");
+    }
+
+    #[test]
+    fn a_plugins_line_keeps_its_roles_and_modifiers_and_loses_its_escapes() {
+        let sent = StyledLine::from(vec![
+            StyledSpan::new("ok").role(Role::Success).bold().underline(),
+            StyledSpan::new("\x1b[31m red"),
+        ]);
+
+        let line = Line::from_styled(&sent);
+
+        assert_eq!(line.text(), "ok[31m red");
+        assert_eq!(line.to_ansi(), "\x1b[32;1;4mok\x1b[0m[31m red");
     }
 
     #[test]

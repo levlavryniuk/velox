@@ -116,10 +116,10 @@ async fn answer(core: &Core, prompt: String, verbose: bool) -> Result<String, St
     while let Some(event) = events.recv().await {
         match event {
             Event::MessageEnd(Message::Assistant(message)) => answer = message.text(),
-            Event::ToolStart(call) if verbose => warn(&tool_line(&call)),
+            Event::ToolStart { call, .. } if verbose => warn(&tool_line(&call)),
             Event::Warning { text } => warn(&format!("warning: {text}")),
             Event::RunEnd(RunOutcome::Failed(error)) => return Err(error.to_string()),
-            Event::ToolStart(_)
+            Event::ToolStart { .. }
             | Event::RunStart
             | Event::TextDelta { .. }
             | Event::ThinkingDelta { .. }

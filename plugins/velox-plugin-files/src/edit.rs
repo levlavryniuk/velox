@@ -6,7 +6,9 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
-use velox_sdk::{ExecutionMode, Tool, ToolCx, ToolError, ToolOutput};
+use velox_sdk::{
+    ExecutionMode, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput, ToolResult,
+};
 
 use crate::io_error;
 
@@ -52,6 +54,44 @@ impl Tool for Edit {
         Ok(
             ToolOutput::text(format!("Edited {}: {count} replacement(s)", args.path))
                 .with_details(json!({ "path": args.path, "edits": count })),
+        )
+    }
+
+    fn display_call(&self, args: &EditArgs) -> Option<Vec<StyledLine>> {
+        let count = args.edits.len();
+        let size = format!(" ({count} edit{})", if count == 1 { "" } else { "s" });
+        Some(vec![StyledLine::from(vec![
+            StyledSpan::new("edit").role(Role::Accent).bold(),
+            StyledSpan::new(format!(" {}", args.path)),
+            StyledSpan::new(size).role(Role::Muted),
+        ])])
+    }
+
+    /// What changed, as the lines removed and added by each replacement. A failed edit changed
+    /// nothing, so it is left to say why.
+    fn display_result(
+        &self,
+        args: &EditArgs,
+        result: &ToolResult,
+        partial: bool,
+    ) -> Option<Vec<StyledLine>> {
+        if partial || result.is_error {
+            return None;
+        }
+        let diff = |marker: &str, role: Role, text: &str| {
+            text.lines()
+                .map(|line| StyledLine::with_role(role, format!("{marker} {line}")))
+                .collect::<Vec<_>>()
+        };
+        Some(
+            args.edits
+                .iter()
+                .flat_map(|edit| {
+                    let removed = diff("-", Role::Error, &edit.old_text);
+                    let added = diff("+", Role::Success, &edit.new_text);
+                    removed.into_iter().chain(added)
+                })
+                .collect(),
         )
     }
 }

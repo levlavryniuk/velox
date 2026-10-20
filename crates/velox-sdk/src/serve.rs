@@ -15,9 +15,9 @@ use tokio::task::JoinSet;
 use velox_plugin::stdio::{FrameReader, ReadError, notify, write_frames};
 use velox_plugin::{Cancel, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
-    CallToolParams, CancelParams, Frame, InitializeParams, ModelsParams, PROTOCOL_VERSION,
-    PluginError, RefreshParams, RpcError, StreamEventParams, StreamParams, ToolProgressParams,
-    is_compatible, method,
+    CallToolParams, CancelParams, DisplayParams, Frame, InitializeParams, ModelsParams,
+    PROTOCOL_VERSION, PluginError, RefreshParams, RpcError, StreamEventParams, StreamParams,
+    ToolProgressParams, is_compatible, method,
 };
 
 use crate::PluginBuilder;
@@ -171,6 +171,7 @@ impl Call {
             method::REFRESH => self.refresh(decode(params)?).await,
             method::STREAM => self.stream(decode(params)?).await,
             method::CALL_TOOL => self.call_tool(decode(params)?).await,
+            method::DISPLAY => self.display(decode(params)?).await,
             method::SYSTEM_PROMPT => self.system_prompt().await,
             other => Err(RpcError::method_not_found(other)),
         }
@@ -242,6 +243,10 @@ impl Call {
         });
         let result = self.plugin.call_tool(&params.tool, params.args, &cx).await;
         encode(&result)
+    }
+
+    async fn display(&self, params: DisplayParams) -> Result<Value, RpcError> {
+        encode(&self.plugin.display(params.requests).await)
     }
 
     async fn system_prompt(&self) -> Result<Value, RpcError> {
