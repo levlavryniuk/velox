@@ -3,6 +3,7 @@
 mod cli;
 mod credentials;
 mod interactive;
+mod interrupt;
 mod plugins;
 mod print;
 mod session;

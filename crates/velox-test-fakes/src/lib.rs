@@ -14,7 +14,8 @@ mod transport;
 
 pub use emulator::Emulator;
 pub use harness::{
-    Harness, assistant_messages, collect, describe, environment, no_credentials, plain,
+    Harness, assistant_messages, check_transcript, collect, describe, environment, no_credentials,
+    plain,
 };
 pub use plugins::{plugin_requiring_config, plugin_with_unreachable_catalog};
 pub use prompts::{counting_prompt_plugin, failing_prompt_plugin, prompt_plugin};

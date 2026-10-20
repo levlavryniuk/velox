@@ -114,6 +114,9 @@ pub enum StopReason {
     /// The request failed part-way. Only the Core sets it, on the partial message it keeps;
     /// a provider ends a failed stream with a `ProviderError` instead.
     Error,
+    /// The user (or a plugin) aborted the run while the message was streaming. Only the Core
+    /// sets it, on the partial message it keeps.
+    Aborted,
 }
 
 /// Token counts for one request, and what they cost.

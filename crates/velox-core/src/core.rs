@@ -3,7 +3,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::{Mutex, mpsc};
 use velox_plugin::{Plugin, ProviderCx};
@@ -13,9 +12,10 @@ use velox_protocol::{
 };
 
 use crate::config::{Config, ModelRef, PluginEntry, PluginSource};
+use crate::control::Control;
 use crate::credentials::{CredentialStore, Credentials};
 use crate::display::{self, ToolDisplay};
-use crate::error::{StartError, SubmitError};
+use crate::error::{StartError, SteerError, SubmitError};
 use crate::event::Events;
 use crate::instructions::Instructions;
 use crate::prompt::{Environment, PromptHook, PromptPipeline};
@@ -107,7 +107,7 @@ pub(crate) struct Inner {
     pub(crate) tools: ToolRegistry,
     pub(crate) prompt: PromptPipeline,
     pub(crate) session: Mutex<Session>,
-    busy: AtomicBool,
+    control: Control,
 }
 
 /// One provider of a loaded plugin: the plugin that serves it and what it declared.
@@ -142,7 +142,7 @@ pub(crate) struct BusyGuard(Arc<Inner>);
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
-        self.0.busy.store(false, Ordering::Release);
+        self.0.control.end();
     }
 }
 
@@ -352,7 +352,7 @@ impl Core {
                 tools: contributions.tools,
                 prompt: PromptPipeline::new(environment, contributions.prompt_hooks, instructions),
                 session: Mutex::new(session),
-                busy: AtomicBool::new(false),
+                control: Control::default(),
             }),
             warnings: contributions.warnings,
         })
@@ -389,21 +389,42 @@ impl Core {
     ///
     /// Returns [`SubmitError::Busy`] while another run is in progress.
     pub fn submit(&self, text: impl Into<String>) -> Result<Events, SubmitError> {
-        if self
-            .inner
-            .busy
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        let Some(handle) = self.inner.control.begin() else {
             return Err(SubmitError::Busy);
-        }
+        };
         let (sender, receiver) = mpsc::unbounded_channel();
         tokio::spawn(run::run(
             Arc::clone(&self.inner),
             text.into(),
             sender,
+            handle,
             BusyGuard(Arc::clone(&self.inner)),
         ));
         Ok(Events::new(receiver))
+    }
+
+    /// Steers the run in progress with `text`: the run takes it as a user message at its next
+    /// boundary, after the tool results of the turn that is under way. Every steer queued by
+    /// then is taken, in the order they came.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SteerError::NotRunning`] when there is no run to steer; the text is then
+    /// ordinary input for [`submit`](Self::submit).
+    pub fn steer(&self, text: impl Into<String>) -> Result<(), SteerError> {
+        self.inner
+            .control
+            .current()
+            .ok_or(SteerError::NotRunning)?
+            .steer(text.into())
+    }
+
+    /// Aborts the run in progress: its request is cancelled at once, running tools are told to
+    /// stop, and the run ends with [`RunOutcome::Aborted`](crate::RunOutcome::Aborted).
+    /// Steers it had not taken are discarded. Does nothing when no run is in progress.
+    pub fn abort(&self) {
+        if let Some(run) = self.inner.control.current() {
+            run.abort();
+        }
     }
 }

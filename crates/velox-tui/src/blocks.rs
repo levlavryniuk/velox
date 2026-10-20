@@ -21,6 +21,21 @@ pub(crate) fn user(text: &str) -> Vec<Line> {
         .collect()
 }
 
+/// A steer the run has not taken yet: marked, and set apart from what has been said.
+pub(crate) fn queued(text: &str) -> Vec<Line> {
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| {
+            let marker = if index == 0 { "↳ " } else { "  " };
+            Line::new(vec![
+                Span::new(marker, Style::of(Role::Muted)),
+                Span::new(line, Style::of(Role::Muted)),
+            ])
+            .with_hang(indent())
+        })
+        .collect()
+}
+
 /// The lines of an assistant answer, set under a marker that tells the answer from the tool
 /// cards and reasoning around it. `marked` says whether the answer's marker has been placed: the
 /// first line with text takes it, and every line is indented under it.
@@ -55,6 +70,11 @@ pub(crate) fn warning(text: &str) -> Line {
     Line::styled(&format!("warning: {text}"), Style::of(Role::Warning))
 }
 
+/// The run was aborted.
+pub(crate) fn aborted() -> Line {
+    Line::styled("aborted", Style::of(Role::Muted))
+}
+
 /// The run failed.
 pub(crate) fn failure(text: &str) -> Line {
     Line::styled(&format!("error: {text}"), Style::of(Role::Error))
@@ -73,6 +93,16 @@ mod tests {
         let text = |lines: &[Line]| lines.iter().map(Line::text).collect::<Vec<_>>();
         assert_eq!(text(&first), ["● one", ""]);
         assert_eq!(text(&rest), ["  two"]);
+    }
+
+    #[test]
+    fn a_queued_steer_is_marked_like_a_message_but_muted() {
+        let lines = queued("first\nsecond");
+
+        assert_eq!(
+            lines.iter().map(Line::text).collect::<Vec<_>>(),
+            ["↳ first", "  second"]
+        );
     }
 
     #[test]

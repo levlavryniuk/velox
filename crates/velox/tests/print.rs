@@ -3,6 +3,7 @@
 #![cfg(test)]
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use assert_cmd::Command;
 use serde_json::{Value, json};
@@ -886,4 +887,112 @@ async fn a_failure_that_outlasts_the_retries_exits_one() {
         stderr(&output)
     );
     assert_eq!(env.bodies().await.len(), 3, "one try and two retries");
+}
+
+/// A `velox -p` that is still running, to be sent signals.
+struct Running(std::process::Child);
+
+impl Running {
+    fn signal(&self, name: &str) {
+        let sent = std::process::Command::new("kill")
+            .args(["-s", name, &self.0.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(sent.success());
+    }
+
+    /// Waits for the process to exit; it should not take long.
+    async fn exit(self) -> std::process::Output {
+        let waiting = tokio::task::spawn_blocking(move || self.0.wait_with_output().unwrap());
+        tokio::time::timeout(Duration::from_secs(10), waiting)
+            .await
+            .expect("velox exits after the signal")
+            .unwrap()
+    }
+}
+
+impl Env {
+    /// Starts `velox -p go` on the standard config, without waiting for it.
+    fn start(&self) -> Running {
+        let program = Command::cargo_bin("velox").unwrap();
+        let child = std::process::Command::new(program.get_program())
+            .args(["-p", "go", "--config", &config_arg(self)])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .env_clear()
+            .env("HOME", self.dir.path())
+            .env("VELOX_DATA_DIR", self.dir.path().join("data"))
+            .spawn()
+            .unwrap();
+        Running(child)
+    }
+
+    /// The session file's messages, as `role` or `role:stop_reason` for an assistant message.
+    fn session_roles(&self) -> Vec<String> {
+        let file = std::fs::read_to_string(&self.session_files()[0]).unwrap();
+        file.lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|line| line["type"] == "message")
+            .map(|line| {
+                let message = &line["message"];
+                match message["stop_reason"].as_str() {
+                    Some(reason) => format!("{}:{reason}", message["role"].as_str().unwrap()),
+                    None => message["role"].as_str().unwrap().to_owned(),
+                }
+            })
+            .collect()
+    }
+}
+
+/// Waits until `check` holds.
+async fn eventually(what: &str, check: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sigint_aborts_a_request_in_flight_and_exits_130() {
+    let env = Env::new(answer().set_delay(Duration::from_secs(60))).await;
+    env.write_config("local/llama3.2");
+    let running = env.start();
+    while env.bodies().await.is_empty() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    running.signal("INT");
+    let output = running.exit().await;
+
+    assert_eq!(output.status.code(), Some(130), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert!(stderr(&output).contains("aborted"), "{}", stderr(&output));
+    assert_eq!(env.session_roles(), ["user", "assistant:aborted"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sigterm_stops_a_running_tool_and_leaves_a_valid_session() {
+    let marker_dir = TempDir::new().unwrap();
+    let started = marker_dir.path().join("started");
+    let command = format!("touch {} && sleep 60", started.display());
+    let env = Env::new(runs(&command)).await;
+    env.write_config("local/llama3.2");
+    let running = env.start();
+    eventually("the tool to start", || started.exists()).await;
+
+    running.signal("TERM");
+    let output = running.exit().await;
+
+    assert_eq!(output.status.code(), Some(130), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        env.session_roles(),
+        ["user", "assistant:tool_use", "tool_result"],
+        "the call the model made is answered"
+    );
+    assert_eq!(env.bodies().await.len(), 1, "the run did not ask for more");
 }

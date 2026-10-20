@@ -55,6 +55,17 @@ impl Editor {
         self.edited();
     }
 
+    /// Puts `text` before everything in the editor, set apart from it by a blank line. The
+    /// cursor stays on the same character, or goes to the end of `text` when there is nothing
+    /// else.
+    pub(crate) fn prepend(&mut self, text: &str) {
+        let separator = if self.text.is_empty() { "" } else { "\n\n" };
+        let prefix = format!("{text}{separator}");
+        self.text.insert_str(0, &prefix);
+        self.cursor += prefix.len();
+        self.edited();
+    }
+
     /// Inserts pasted text at the cursor.
     pub(crate) fn paste(&mut self, text: &str) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -391,6 +402,29 @@ mod tests {
 
         assert_eq!(rows(&editor), [" hello"]);
         assert_eq!(editor.view(WIDTH).cursor_col, 3);
+    }
+
+    #[test]
+    fn text_prepended_goes_first_with_a_blank_line_and_leaves_the_cursor_on_its_character() {
+        let mut editor = Editor::default();
+        type_text(&mut editor, "typing");
+        press(&mut editor, KeyCode::Left);
+
+        editor.prepend("restored");
+
+        assert_eq!(rows(&editor), [" restored", " ", " typing"]);
+        let view = editor.view(20);
+        assert_eq!((view.cursor_row, view.cursor_col), (2, 1 + "typin".len()));
+    }
+
+    #[test]
+    fn text_prepended_to_an_empty_editor_is_all_there_is() {
+        let mut editor = Editor::default();
+
+        editor.prepend("restored");
+
+        assert_eq!(rows(&editor), [" restored"]);
+        assert_eq!(editor.view(20).cursor_col, 1 + "restored".len());
     }
 
     #[test]

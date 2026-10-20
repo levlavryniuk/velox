@@ -1031,6 +1031,11 @@
           "const": "error",
           "description": "The request failed part-way. Only the Core sets it, on the partial message it keeps;\na provider ends a failed stream with a `ProviderError` instead.",
           "type": "string"
+        },
+        {
+          "const": "aborted",
+          "description": "The user (or a plugin) aborted the run while the message was streaming. Only the Core\nsets it, on the partial message it keeps.",
+          "type": "string"
         }
       ]
     },

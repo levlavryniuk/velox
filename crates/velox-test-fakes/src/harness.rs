@@ -1,5 +1,6 @@
 //! The test Front-end: drives a real Core against the fake provider and the fake tools.
 
+use std::collections::HashSet;
 use tempfile::TempDir;
 use velox_core::{
     Config, Core, CredentialStore, Environment, Event, Events, Registry, RunOutcome, Session,
@@ -178,6 +179,26 @@ impl Harness {
             .collect()
     }
 
+    /// The messages in the session's file, in order; empty before anything was written.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a message line is not a [`Message`]; this is test support.
+    #[expect(
+        clippy::expect_used,
+        reason = "test support: a broken harness should fail the test loudly"
+    )]
+    #[must_use]
+    pub fn session_messages(&self) -> Vec<Message> {
+        self.session_lines()
+            .into_iter()
+            .filter_map(|mut line| {
+                let message = line.get_mut("message")?.take();
+                Some(serde_json::from_value(message).expect("a message line is a Message"))
+            })
+            .collect()
+    }
+
     /// The Core under test, for a Front-end that drives it itself.
     #[must_use]
     pub fn core(&self) -> &Core {
@@ -247,7 +268,8 @@ pub fn assistant_messages(events: &[Event]) -> Vec<&AssistantMessage> {
 
 /// One short line naming an event, for asserting the order things happened in: `run_start`,
 /// `user`, `assistant`, `tool_result <id>`, `tool_start <id>`, `tool_progress <id>`,
-/// `tool_end <id>`, `text_delta <text>`, `warning <text>`, `run_end completed`.
+/// `tool_end <id>`, `text_delta <text>`, `warning <text>`, `run_end completed`, `run_end aborted`,
+/// `run_end failed`.
 #[must_use]
 pub fn describe(event: &Event) -> String {
     match event {
@@ -262,7 +284,51 @@ pub fn describe(event: &Event) -> String {
         Event::ToolProgress { id, .. } => format!("tool_progress {id}"),
         Event::ToolEnd { id, .. } => format!("tool_end {id}"),
         Event::RunEnd(RunOutcome::Completed) => "run_end completed".to_owned(),
+        Event::RunEnd(RunOutcome::Aborted) => "run_end aborted".to_owned(),
         Event::RunEnd(RunOutcome::Failed(_)) => "run_end failed".to_owned(),
+    }
+}
+
+/// Whether `messages` is a transcript every provider API accepts: each tool call is answered
+/// by a result right after its assistant message, in call order, and nothing else is a result.
+///
+/// # Errors
+///
+/// Describes the first message that breaks the rule.
+pub fn check_transcript(messages: &[Message]) -> Result<(), String> {
+    let mut unanswered: Vec<&str> = Vec::new();
+    let mut seen = HashSet::new();
+    for (index, message) in messages.iter().enumerate() {
+        match message {
+            Message::ToolResult { call_id, .. } => {
+                if unanswered.first() != Some(&call_id.as_str()) {
+                    return Err(format!(
+                        "message {index}: result for `{call_id}` is not the next call's"
+                    ));
+                }
+                unanswered.remove(0);
+            }
+            Message::User { .. } | Message::Assistant(_) if !unanswered.is_empty() => {
+                return Err(format!(
+                    "message {index}: calls {unanswered:?} are unanswered before it"
+                ));
+            }
+            Message::User { .. } => {}
+            Message::Assistant(assistant) => {
+                unanswered = assistant
+                    .tool_calls()
+                    .map(|call| call.id.as_str())
+                    .collect();
+                if let Some(repeated) = unanswered.iter().find(|id| !seen.insert(**id)) {
+                    return Err(format!("message {index}: call id `{repeated}` repeats"));
+                }
+            }
+        }
+    }
+    if unanswered.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("calls {unanswered:?} are never answered"))
     }
 }
 

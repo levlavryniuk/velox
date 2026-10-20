@@ -24,6 +24,10 @@ use crate::wrap::wrap;
 pub(crate) enum Action {
     /// Run the agent on this text.
     Submit(String),
+    /// Steer the run in progress with this text.
+    Steer(String),
+    /// Abort the run in progress.
+    Abort,
     /// Show these lines in the pager.
     Page(Vec<Line>),
     /// Leave velox.
@@ -46,6 +50,14 @@ enum Stream {
     Thinking(String),
 }
 
+/// A run in progress.
+struct Run {
+    /// The user asked to abort, and the run has not ended yet.
+    aborting: bool,
+    /// The run's own input is still to come back as a message; it is already on screen.
+    awaiting_input: bool,
+}
+
 pub(crate) struct App {
     footer: Footer,
     editor: Editor,
@@ -61,7 +73,10 @@ pub(crate) struct App {
     commits: Vec<Line>,
     /// The kind of the last block committed.
     last: Option<Kind>,
-    running: bool,
+    /// The run in progress, if any.
+    run: Option<Run>,
+    /// Steers sent to the run that it has not taken yet, oldest first.
+    queued: Vec<String>,
     spinner: usize,
     /// Ctrl+C was pressed and a second one now quits.
     quit_armed: bool,
@@ -89,7 +104,8 @@ impl App {
             last_output: None,
             commits: Vec::new(),
             last: None,
-            running: false,
+            run: None,
+            queued: Vec::new(),
             spinner: 0,
             quit_armed: false,
         };
@@ -110,7 +126,7 @@ impl App {
 
     /// Whether a run is in progress.
     pub(crate) fn is_running(&self) -> bool {
-        self.running
+        self.run.is_some()
     }
 
     /// Advances the spinner.
@@ -120,7 +136,7 @@ impl App {
 
     /// The Core refused the text that was submitted.
     pub(crate) fn submit_failed(&mut self, reason: &str) {
-        self.running = false;
+        self.run = None;
         self.commit(Kind::Notice, vec![blocks::failure(reason)]);
     }
 
@@ -142,14 +158,30 @@ impl App {
                 return self.last_output.clone().map(Action::Page);
             }
         }
-        if self.running && Editor::submits(key) {
-            return None;
+        if key.code == KeyCode::Esc {
+            return self.on_escape();
         }
         let text = self.editor.handle(key, width)?;
+        if self.is_running() {
+            self.queued.push(text.clone());
+            return Some(Action::Steer(text));
+        }
         self.commit(Kind::User, blocks::user(&text));
-        self.running = true;
+        self.run = Some(Run {
+            aborting: false,
+            awaiting_input: true,
+        });
         self.spinner = 0;
         Some(Action::Submit(text))
+    }
+
+    /// Escape aborts the run; asking twice does not abort it twice.
+    fn on_escape(&mut self) -> Option<Action> {
+        let run = self.run.as_mut()?;
+        if std::mem::replace(&mut run.aborting, true) {
+            return None;
+        }
+        Some(Action::Abort)
     }
 
     /// The first Ctrl+C clears the editor; a second one right after quits.
@@ -178,8 +210,8 @@ impl App {
                     self.footer.record(usage);
                 }
             }
-            Event::RunStart
-            | Event::MessageEnd(Message::User { .. } | Message::ToolResult { .. }) => {}
+            Event::MessageEnd(Message::User { text }) => self.input_taken(&text),
+            Event::RunStart | Event::MessageEnd(Message::ToolResult { .. }) => {}
             Event::ToolStart { call, display } => {
                 self.end_stream();
                 self.cards.push(Card::started(&call, &display));
@@ -205,12 +237,42 @@ impl App {
             }
             Event::RunEnd(outcome) => {
                 self.end_stream();
-                self.running = false;
-                if let RunOutcome::Failed(error) = outcome {
-                    self.commit(Kind::Notice, vec![blocks::failure(&error.to_string())]);
+                self.run = None;
+                match outcome {
+                    RunOutcome::Completed => {}
+                    RunOutcome::Aborted => self.commit(Kind::Notice, vec![blocks::aborted()]),
+                    RunOutcome::Failed(error) => {
+                        self.commit(Kind::Notice, vec![blocks::failure(&error.to_string())]);
+                    }
                 }
+                self.restore_queued();
             }
         }
+    }
+
+    /// A user message was appended to the conversation. The run's own input is on screen
+    /// already; anything else is a steer the run took, which moves from the queue into the
+    /// conversation.
+    fn input_taken(&mut self, text: &str) {
+        if let Some(run) = &mut self.run
+            && std::mem::take(&mut run.awaiting_input)
+        {
+            return;
+        }
+        if let Some(index) = self.queued.iter().position(|queued| queued == text) {
+            self.queued.remove(index);
+        }
+        self.commit(Kind::User, blocks::user(text));
+    }
+
+    /// Puts the steers the run never took back into the editor, before what is already there:
+    /// they were typed, and are not lost to an abort or a failure.
+    fn restore_queued(&mut self) {
+        if self.queued.is_empty() {
+            return;
+        }
+        let restored = std::mem::take(&mut self.queued).join("\n\n");
+        self.editor.prepend(&restored);
     }
 
     fn card(&mut self, id: &str) -> Option<&mut Card> {
@@ -347,9 +409,10 @@ impl App {
                     .flat_map(|line| wrap(line, width)),
             );
         }
-        if self.running && self.cards.is_empty() {
+        if self.is_running() && self.cards.is_empty() {
             rows.push(self.status());
         }
+        rows.extend(self.queue(width));
         rows.push(rule(width));
         let editor = self.editor.view(width);
         let cursor = Cursor {
@@ -385,10 +448,26 @@ impl App {
         wrap(&line, width)
     }
 
+    /// The steers the run has not taken, above the editor.
+    fn queue(&self, width: usize) -> Vec<Line> {
+        self.queued
+            .iter()
+            .flat_map(|steer| blocks::queued(steer))
+            .flat_map(|line| wrap(&line, width))
+            .collect()
+    }
+
     fn status(&self) -> Line {
+        let aborting = self.run.as_ref().is_some_and(|run| run.aborting);
+        let (state, hint) = if aborting {
+            (" Aborting…", "")
+        } else {
+            (" Working…", " (Esc to abort)")
+        };
         Line::new(vec![
             Span::new(card::spinner(self.spinner), Style::of(Role::Accent)),
-            Span::new(" Working…", Style::of(Role::Muted)),
+            Span::new(state, Style::of(Role::Muted)),
+            Span::new(hint, Style::of(Role::Dim)),
         ])
     }
 

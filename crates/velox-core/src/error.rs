@@ -92,6 +92,15 @@ pub enum SubmitError {
     Busy,
 }
 
+/// Why a steer was not accepted.
+#[derive(Debug, thiserror::Error)]
+pub enum SteerError {
+    /// No run is in progress, or the one that was is taking its last step and will not look at
+    /// the queue again. The text is input: submit it to start a run.
+    #[error("no run is in progress to steer")]
+    NotRunning,
+}
+
 /// Why a run ended in failure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RunError {
