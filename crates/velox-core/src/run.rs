@@ -12,7 +12,7 @@ use velox_protocol::{
     Usage,
 };
 
-use crate::control::{Interruption, RunHandle, within_grace};
+use crate::control::{RunHandle, Skip, within_grace};
 use crate::core::{BusyGuard, Inner};
 use crate::credentials::CredentialError;
 use crate::error::RunError;
@@ -193,7 +193,9 @@ async fn request_answer(
         .await;
         let error = match outcome {
             Ok(()) if message_assembler.is_complete() => return Ok(message_assembler.finish()),
-            _ if cancel.is_cancelled() => return Err(abort(context, message_assembler).await),
+            _ if cancel.is_cancelled() => {
+                return Err(save_aborted(context, message_assembler).await);
+            }
             Ok(()) => break (message_assembler.fail(), RunError::IncompleteStream),
             Err(error) => error,
         };
@@ -202,7 +204,7 @@ async fn request_answer(
                 if wait(delay, cancel).await {
                     continue;
                 }
-                return Err(abort(context, message_assembler).await);
+                return Err(save_aborted(context, message_assembler).await);
             }
             Next::RenewCredential => match renewed(inner, credential.as_ref()).await {
                 Ok(fresh) => {
@@ -226,12 +228,9 @@ async fn request_answer(
 }
 
 /// Saves what `message_assembler` received of an aborted request.
-async fn abort(context: &Context<'_>, message_assembler: MessageAssembler) -> Halt {
+async fn save_aborted(context: &Context<'_>, message_assembler: MessageAssembler) -> Halt {
     match context
-        .push_unfinished(
-            message_assembler.abort(),
-            Interruption::Aborted.skipped_call(),
-        )
+        .push_unfinished(message_assembler.abort(), Skip::Aborted.result())
         .await
     {
         Ok(()) => Halt::Aborted,
@@ -251,7 +250,13 @@ async fn stream_once(
     let (sink, mut stream) = EventSink::channel();
     let provider = &inner.active.provider;
     let call = provider.plugin.stream(provider.id(), request, cx, sink);
-    let streaming = stream.during(call, |event| message_assembler.handle(event, events));
+    // Once the run is aborted what the provider still sends is not shown: the stream stops at
+    // once, and the grace is only for the call to return.
+    let streaming = stream.during(call, |event| {
+        if !cx.cancel().is_cancelled() {
+            message_assembler.handle(event, events);
+        }
+    });
     within_grace(cx.cancel(), streaming)
         .await
         .unwrap_or_else(|| Err(did_not_stop()))

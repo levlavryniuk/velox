@@ -95,7 +95,7 @@ pub enum SubmitError {
 /// Why a steer was not accepted.
 #[derive(Debug, thiserror::Error)]
 pub enum SteerError {
-    /// No run is in progress, or the one that was is taking its last step and will not look at
+    /// No run is in progress, or the one that was is taking its last turn and will not look at
     /// the queue again. The text is input: submit it to start a run.
     #[error("no run is in progress to steer")]
     NotRunning,

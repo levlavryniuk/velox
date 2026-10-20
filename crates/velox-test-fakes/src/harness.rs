@@ -246,6 +246,48 @@ pub async fn collect(mut events: Events) -> Vec<Event> {
     collected
 }
 
+/// Receives events until one is described (see [`describe`]) as `wanted`, and returns what
+/// the events before it were described as.
+///
+/// # Panics
+///
+/// Panics when the run ends first; this is test support.
+#[expect(
+    clippy::panic,
+    reason = "test support: a run that never reaches the moment a test waits for should fail it"
+)]
+pub async fn until(events: &mut Events, wanted: &str) -> Vec<String> {
+    let mut seen = Vec::new();
+    while let Some(event) = events.recv().await {
+        let described = describe(&event);
+        if described == wanted {
+            return seen;
+        }
+        seen.push(described);
+    }
+    panic!("the run ended before `{wanted}`: {seen:?}");
+}
+
+/// [`describe`] for each of `events`.
+#[must_use]
+pub fn describe_all(events: &[Event]) -> Vec<String> {
+    events.iter().map(describe).collect()
+}
+
+/// The tool results of `messages`, as `(call id, is_error, text)`.
+#[must_use]
+pub fn tool_results(messages: &[Message]) -> Vec<(String, bool, String)> {
+    messages
+        .iter()
+        .filter_map(|message| match message {
+            Message::ToolResult { call_id, result } => {
+                Some((call_id.clone(), result.is_error, result.text()))
+            }
+            Message::User { .. } | Message::Assistant(_) => None,
+        })
+        .collect()
+}
+
 /// The assistant messages of a run's events, in order.
 #[must_use]
 pub fn assistant_messages(events: &[Event]) -> Vec<&AssistantMessage> {

@@ -5,37 +5,15 @@
 use std::time::Duration;
 
 use serde_json::json;
-use velox_core::{Event, Events, RunOutcome};
+use velox_core::{Event, RunOutcome};
 use velox_protocol::{Message, ProviderError, ProviderErrorKind, StopReason};
-use velox_test_fakes::{Harness, assistant_messages, check_transcript, collect, describe};
-
-/// Receives events until one is described as `wanted`.
-async fn until(events: &mut Events, wanted: &str) {
-    while let Some(event) = events.recv().await {
-        if describe(&event) == wanted {
-            return;
-        }
-    }
-    panic!("the run ended before `{wanted}`");
-}
-
-fn described(events: &[Event]) -> Vec<String> {
-    events.iter().map(describe).collect()
-}
+use velox_test_fakes::{
+    Harness, assistant_messages, check_transcript, collect, describe_all, tool_results, until,
+};
 
 /// The tool results of the session's file as `(call id, is_error, text)`.
 fn session_results(harness: &Harness) -> Vec<(String, bool, String)> {
-    harness
-        .session_messages()
-        .into_iter()
-        .filter_map(|message| match message {
-            Message::ToolResult { call_id, result } => {
-                let text = result.text();
-                Some((call_id, result.is_error, text))
-            }
-            Message::User { .. } | Message::Assistant(_) => None,
-        })
-        .collect()
+    tool_results(&harness.session_messages())
 }
 
 #[tokio::test]
@@ -50,7 +28,7 @@ async fn aborting_mid_stream_keeps_the_partial_answer_and_drops_the_steers() {
     harness.core().abort();
     let events = collect(events).await;
 
-    assert_eq!(described(&events), ["assistant", "run_end aborted"]);
+    assert_eq!(describe_all(&events), ["assistant", "run_end aborted"]);
     let [kept] = assistant_messages(&events)[..] else {
         panic!("the partial answer is kept: {events:?}");
     };
@@ -102,7 +80,7 @@ async fn aborting_cancels_the_running_tools_and_waits_for_them() {
     let mut log = harness.tool_log.entries();
     log.sort();
     assert_eq!(log, ["cancelled a", "cancelled b", "start a", "start b"]);
-    assert_eq!(described(&events).last().unwrap(), "run_end aborted");
+    assert_eq!(describe_all(&events).last().unwrap(), "run_end aborted");
     assert_eq!(
         session_results(&harness),
         [
@@ -140,7 +118,7 @@ async fn the_groups_after_an_aborted_one_never_start_and_are_answered() {
         ]
     );
     assert!(
-        described(&events).contains(&"tool_end b".to_owned()),
+        describe_all(&events).contains(&"tool_end b".to_owned()),
         "a call that never ran still ends, so a Front-end can close its card"
     );
 }
@@ -157,7 +135,7 @@ async fn a_tool_that_ignores_the_cancellation_is_given_up_on() {
     harness.core().abort();
     let events = collect(events).await;
 
-    assert_eq!(described(&events).last().unwrap(), "run_end aborted");
+    assert_eq!(describe_all(&events).last().unwrap(), "run_end aborted");
     assert_eq!(
         session_results(&harness),
         [(
@@ -183,7 +161,7 @@ async fn aborting_while_waiting_to_retry_ends_the_run_at_once() {
     harness.core().abort();
     let events = collect(events).await;
 
-    assert_eq!(described(&events).last().unwrap(), "run_end aborted");
+    assert_eq!(describe_all(&events).last().unwrap(), "run_end aborted");
     assert_eq!(harness.provider.recorded().await.len(), 1, "never retried");
 }
 
@@ -196,7 +174,7 @@ async fn aborting_with_no_run_does_nothing() {
     harness.provider.next_request().await.unwrap().finish();
     let events = collect(events).await;
 
-    assert_eq!(described(&events).last().unwrap(), "run_end completed");
+    assert_eq!(describe_all(&events).last().unwrap(), "run_end completed");
 }
 
 #[tokio::test]

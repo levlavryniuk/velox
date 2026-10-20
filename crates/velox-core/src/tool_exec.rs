@@ -21,7 +21,7 @@ use tokio::sync::watch;
 use velox_plugin::ToolCx;
 use velox_protocol::{ExecutionMode, Message, ToolCall, ToolOutput, ToolResult};
 
-use crate::control::{Interruption, RunHandle, within_grace};
+use crate::control::{RunHandle, Skip, within_grace};
 use crate::event::{Event, send};
 use crate::tools::{RegisteredTool, ToolRegistry};
 
@@ -39,20 +39,20 @@ pub(crate) async fn execute(
     run: &RunHandle,
 ) -> Vec<Message> {
     let mut results = Vec::with_capacity(calls.len());
-    let mut interruption = None;
+    let mut skip = None;
     for (index, group) in groups(tools, calls).into_iter().enumerate() {
         // A steer is taken after a group, so one that came while the message streamed does not
         // skip the first.
         let pending = if index == 0 {
-            run.is_aborted().then_some(Interruption::Aborted)
+            run.is_aborted().then_some(Skip::Aborted)
         } else {
-            run.interruption()
+            run.skip_reason()
         };
-        interruption = interruption.or(pending);
+        skip = pending.or(skip);
         let prepared = group
             .into_iter()
-            .map(|call| match interruption {
-                Some(why) => Prepared::Rejected(call, why.skipped_call().to_owned()),
+            .map(|call| match skip {
+                Some(why) => Prepared::Rejected(call, why.result().to_owned()),
                 None => prepare(tools, call),
             })
             .collect();

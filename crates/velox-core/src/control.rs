@@ -63,16 +63,16 @@ struct Steers {
     closed: bool,
 }
 
-/// Why the work of a run should stop before it is done.
+/// Why a call that was never started is skipped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Interruption {
+pub(crate) enum Skip {
     Aborted,
     Steered,
 }
 
-impl Interruption {
-    /// The result of a tool call that was not started because of it.
-    pub(crate) fn skipped_call(self) -> &'static str {
+impl Skip {
+    /// The error result the skipped call gets.
+    pub(crate) fn result(self) -> &'static str {
         match self {
             Self::Aborted => "aborted",
             Self::Steered => "skipped: user steered",
@@ -101,8 +101,11 @@ impl RunHandle {
         taken
     }
 
-    /// Asks the run to stop.
+    /// Asks the run to stop. Steers it has not taken are discarded, and it takes no more.
     pub(crate) fn abort(&self) {
+        let mut steers = lock(&self.0.steers);
+        steers.queue.clear();
+        steers.closed = true;
         self.0.cancel.cancel();
     }
 
@@ -115,14 +118,14 @@ impl RunHandle {
         self.0.cancel.is_cancelled()
     }
 
-    /// What should stop the work between two groups of tool calls: an abort, else a steer.
-    pub(crate) fn interruption(&self) -> Option<Interruption> {
+    /// Why the groups of tool calls not yet started should be skipped: an abort, else a steer.
+    pub(crate) fn skip_reason(&self) -> Option<Skip> {
         if self.is_aborted() {
-            Some(Interruption::Aborted)
+            Some(Skip::Aborted)
         } else if lock(&self.0.steers).queue.is_empty() {
             None
         } else {
-            Some(Interruption::Steered)
+            Some(Skip::Steered)
         }
     }
 }
@@ -180,13 +183,18 @@ mod tests {
     }
 
     #[test]
-    fn an_abort_outranks_a_steer() {
+    fn an_abort_outranks_a_steer_and_discards_the_queue() {
         let run = RunHandle::default();
-        assert_eq!(run.interruption(), None);
+        assert_eq!(run.skip_reason(), None);
         run.steer("hey".to_owned()).unwrap();
-        assert_eq!(run.interruption(), Some(Interruption::Steered));
+        assert_eq!(run.skip_reason(), Some(Skip::Steered));
         run.abort();
-        assert_eq!(run.interruption(), Some(Interruption::Aborted));
+        assert_eq!(run.skip_reason(), Some(Skip::Aborted));
+        assert_eq!(run.take_steers(false), Vec::<String>::new());
+        assert!(matches!(
+            run.steer("late".to_owned()),
+            Err(SteerError::NotRunning)
+        ));
     }
 
     #[tokio::test(start_paused = true)]

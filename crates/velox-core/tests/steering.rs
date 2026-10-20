@@ -3,42 +3,12 @@
 #![cfg(test)]
 
 use serde_json::json;
-use velox_core::{Event, Events, SteerError};
+use velox_core::SteerError;
 use velox_protocol::Message;
-use velox_test_fakes::{Harness, check_transcript, collect, describe};
-
-/// Receives events until one is described as `wanted`, and returns the ones before it.
-async fn until(events: &mut Events, wanted: &str) -> Vec<String> {
-    let mut seen = Vec::new();
-    while let Some(event) = events.recv().await {
-        let described = describe(&event);
-        if described == wanted {
-            return seen;
-        }
-        seen.push(described);
-    }
-    panic!("the run ended before `{wanted}`: {seen:?}");
-}
+use velox_test_fakes::{Harness, check_transcript, collect, describe_all, tool_results, until};
 
 fn user(text: &str) -> Message {
     Message::user(text)
-}
-
-fn described(events: &[Event]) -> Vec<String> {
-    events.iter().map(describe).collect()
-}
-
-/// The tool results of `messages` as `(call id, is_error, text)`.
-fn results(messages: &[Message]) -> Vec<(&str, bool, String)> {
-    messages
-        .iter()
-        .filter_map(|message| match message {
-            Message::ToolResult { call_id, result } => {
-                Some((call_id.as_str(), result.is_error, result.text()))
-            }
-            Message::User { .. } | Message::Assistant(_) => None,
-        })
-        .collect()
 }
 
 #[tokio::test]
@@ -59,7 +29,7 @@ async fn a_steer_during_the_final_answer_keeps_the_run_going_without_cutting_the
     let events = collect(events).await;
 
     assert_eq!(
-        described(&events),
+        describe_all(&events),
         [
             "text_delta tial",
             "assistant",
@@ -101,7 +71,10 @@ async fn steers_are_taken_together_in_arrival_order_after_the_tool_results() {
     assert_eq!((call_id.as_str(), result.is_error), ("a", false));
     assert_eq!((one, two), (&&user("one"), &&user("two")));
     assert_eq!(
-        described(&events).iter().filter(|e| *e == "user").count(),
+        describe_all(&events)
+            .iter()
+            .filter(|e| *e == "user")
+            .count(),
         2,
         "each steer is announced as a message"
     );
@@ -127,12 +100,12 @@ async fn a_steer_skips_the_calls_that_have_not_started() {
     let events = collect(events).await;
 
     assert_eq!(
-        results(&sent),
+        tool_results(&sent),
         [
-            ("a", false, "a".to_owned()),
-            ("b", true, "skipped: user steered".to_owned()),
-            ("c", true, "skipped: user steered".to_owned()),
-            ("d", true, "skipped: user steered".to_owned()),
+            ("a".to_owned(), false, "a".to_owned()),
+            ("b".to_owned(), true, "skipped: user steered".to_owned()),
+            ("c".to_owned(), true, "skipped: user steered".to_owned()),
+            ("d".to_owned(), true, "skipped: user steered".to_owned()),
         ]
     );
     assert_eq!(sent.last(), Some(&user("stop that")));
@@ -142,7 +115,7 @@ async fn a_steer_skips_the_calls_that_have_not_started() {
         "the skipped calls never ran"
     );
     assert!(
-        described(&events).contains(&"tool_start d".to_owned()),
+        describe_all(&events).contains(&"tool_start d".to_owned()),
         "a skipped call is still announced, so a Front-end can close its card"
     );
     check_transcript(&harness.session_messages()).unwrap();
@@ -165,8 +138,11 @@ async fn a_steer_does_not_skip_the_calls_of_a_group_that_is_running() {
     collect(events).await;
 
     assert_eq!(
-        results(&sent),
-        [("a", false, "a".to_owned()), ("b", false, "b".to_owned())]
+        tool_results(&sent),
+        [
+            ("a".to_owned(), false, "a".to_owned()),
+            ("b".to_owned(), false, "b".to_owned())
+        ]
     );
 }
 
@@ -187,10 +163,10 @@ async fn a_steer_that_came_while_the_answer_streamed_waits_for_the_first_group()
     collect(events).await;
 
     assert_eq!(
-        results(&sent),
+        tool_results(&sent),
         [
-            ("a", false, "a".to_owned()),
-            ("b", true, "skipped: user steered".to_owned())
+            ("a".to_owned(), false, "a".to_owned()),
+            ("b".to_owned(), true, "skipped: user steered".to_owned())
         ],
         "the first group ran; the steer skipped what came after it"
     );
