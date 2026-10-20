@@ -1,0 +1,12 @@
+---
+source: crates/velox-tui/tests/interactive.rs
+expression: calm(&terminal.transcript())
+---
+
+> go
+
+● Working on A
+
+> actually, B
+
+● B it is

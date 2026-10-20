@@ -50,8 +50,8 @@ pub fn bash_plugin(plugin_id: &str) -> Arc<dyn Plugin> {
     PluginBuilder::new(plugin_id).tool(Bash).build()
 }
 
-/// A plugin offering `echo`, `slow`, `barrier`, `fail`, `chatty` and `flood`, and the log the
-/// timed tools write to.
+/// A plugin offering `echo`, `slow`, `barrier`, `deaf`, `fail`, `chatty` and `flood`, and the log
+/// the timed tools write to.
 #[must_use]
 pub fn tools_plugin(plugin_id: &str) -> (Arc<dyn Plugin>, ToolLog) {
     let log = ToolLog::default();
@@ -59,6 +59,7 @@ pub fn tools_plugin(plugin_id: &str) -> (Arc<dyn Plugin>, ToolLog) {
         .tool(Echo)
         .tool(Slow(log.clone()))
         .tool(Barrier(log.clone()))
+        .tool(Deaf)
         .tool(Fail)
         .tool(Chatty)
         .tool(Flood)
@@ -96,10 +97,17 @@ struct TimedArgs {
     ms: u64,
 }
 
-/// Logs `start <label>`, takes `ms` and logs `end <label>`.
-async fn timed(log: &ToolLog, args: TimedArgs) -> Result<ToolOutput, ToolError> {
+/// Logs `start <label>`, takes `ms` and logs `end <label>`. When cancelled first it logs
+/// `cancelled <label>` instead, and fails.
+async fn timed(log: &ToolLog, args: TimedArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
     log.record(format!("start {}", args.label));
-    tokio::time::sleep(Duration::from_millis(args.ms)).await;
+    tokio::select! {
+        () = tokio::time::sleep(Duration::from_millis(args.ms)) => {}
+        () = cx.cancel().cancelled() => {
+            log.record(format!("cancelled {}", args.label));
+            return Err(ToolError::new("cancelled"));
+        }
+    }
     log.record(format!("end {}", args.label));
     Ok(ToolOutput::text(args.label))
 }
@@ -112,8 +120,8 @@ impl Tool for Slow {
     const DESCRIPTION: &'static str = "Takes a while, then returns its label.";
     type Args = TimedArgs;
 
-    async fn call(&self, args: TimedArgs, _cx: &ToolCx) -> Result<ToolOutput, ToolError> {
-        timed(&self.0, args).await
+    async fn call(&self, args: TimedArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
+        timed(&self.0, args, cx).await
     }
 }
 
@@ -126,8 +134,22 @@ impl Tool for Barrier {
     const MODE: ExecutionMode = ExecutionMode::Sequential;
     type Args = TimedArgs;
 
-    async fn call(&self, args: TimedArgs, _cx: &ToolCx) -> Result<ToolOutput, ToolError> {
-        timed(&self.0, args).await
+    async fn call(&self, args: TimedArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
+        timed(&self.0, args, cx).await
+    }
+}
+
+/// Runs for an hour and does not listen when it is told to stop.
+struct Deaf;
+
+impl Tool for Deaf {
+    const NAME: &'static str = "deaf";
+    const DESCRIPTION: &'static str = "Takes an hour, whatever it is told.";
+    type Args = NoArgs;
+
+    async fn call(&self, _args: NoArgs, _cx: &ToolCx) -> Result<ToolOutput, ToolError> {
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        Ok(ToolOutput::text("finally"))
     }
 }
 

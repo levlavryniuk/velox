@@ -130,7 +130,7 @@ The `system_prompt` hook. The Core sends it only to plugins whose manifest lists
 
 ### Cancelling
 
-The Core sends the notification `cancel` with `{ "id": <id of the request> }` (`CancelParams`) and keeps waiting for the response. For a `stream` request the plugin stops as soon as it can and responds with a `ProviderError` of kind `cancelled`; events already sent are kept. For a `call_tool` request it stops and responds with an error `ToolResult`. A `cancel` for a request that has already finished is ignored.
+The Core sends the notification `cancel` with `{ "id": <id of the request> }` (`CancelParams`) and keeps waiting for the response, for a few seconds at most when the user aborts the run: a plugin that has not responded by then is given up on. For a `stream` request the plugin stops as soon as it can and responds with a `ProviderError` of kind `cancelled`; events already sent are kept. For a `call_tool` request it stops and responds with an error `ToolResult`. A `cancel` for a request that has already finished is ignored.
 
 ## Encoding notes
 
@@ -151,9 +151,9 @@ A `usage` event reports raw counts: `input` (tokens neither read from nor writte
 
 A provider reports a tool call as one complete `tool_call` event, `{"type":"tool_call","id":"call_1","name":"read","args":{...}}`, once the model has finished producing its arguments; the Core never sees argument fragments. If the model's arguments are not valid JSON, the provider sends the raw text as a JSON string in `args`; it fails schema validation and the model gets an error result. The stream then ends with `done` and `stop_reason: "tool_use"`. The Core replays the call to the provider on the next request as a `tool_call` block of the assistant message, followed by a `Message` with `role: "tool_result"` for it.
 
-## Replaying failed answers
+## Replaying failed and aborted answers
 
-The partial answer of a request that failed is kept in the conversation as an assistant message with `stop_reason: "error"`, possibly with no content at all; the Core answers its tool calls with error results. A plugin replays such a message like any other, but must leave out one that is empty, since most APIs reject an empty assistant message.
+The partial answer of a request that failed is kept in the conversation as an assistant message with `stop_reason: "error"`, and one the user aborted with `stop_reason: "aborted"`; either may have no content at all. The Core answers their tool calls, and those of an abort that never ran, with error results. A plugin replays such a message like any other, but must leave out one that is empty, since most APIs reject an empty assistant message.
 
 ## Credentials
 

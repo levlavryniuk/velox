@@ -12,6 +12,7 @@ use velox_protocol::{Message, ToolCall};
 
 use crate::cli::Cli;
 use crate::credentials;
+use crate::interrupt::Interrupts;
 use crate::plugins;
 use crate::session;
 
@@ -19,6 +20,9 @@ use crate::session;
 pub(crate) const EXIT_FAILURE: u8 = 1;
 /// Usage, config or credential error, before any run.
 const EXIT_USAGE: u8 = 2;
+/// The run was aborted by SIGINT or SIGTERM; the status a shell reports for a command killed by
+/// Ctrl+C.
+const EXIT_INTERRUPTED: u8 = 130;
 /// How many characters of a tool call a verbose line shows.
 const TOOL_LINE_LIMIT: usize = 200;
 
@@ -47,8 +51,17 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => fail(&format!("could not write to stdout: {error}"), EXIT_FAILURE),
         },
-        Err(message) => fail(&message, EXIT_FAILURE),
+        Err(Stop::Aborted) => fail("aborted", EXIT_INTERRUPTED),
+        Err(Stop::Failed(message)) => fail(&message, EXIT_FAILURE),
     }
+}
+
+/// Why a run produced no answer.
+enum Stop {
+    /// A signal aborted it.
+    Aborted,
+    /// It failed, for this reason.
+    Failed(String),
 }
 
 /// What starting a Core gives a Front-end to work with.
@@ -107,29 +120,56 @@ fn load_config(flag: Option<PathBuf>) -> Result<Config, String> {
     Config::load(&path).map_err(|error| error.to_string())
 }
 
-/// Runs `prompt` to the end and returns the final assistant text, or the failure message.
+/// Runs `prompt` to the end and returns the final assistant text.
 ///
-/// With `verbose`, each tool call is reported on stderr as it starts.
-async fn answer(core: &Core, prompt: String, verbose: bool) -> Result<String, String> {
-    let mut events = core.submit(prompt).map_err(|error| error.to_string())?;
+/// With `verbose`, each tool call is reported on stderr as it starts. SIGINT or SIGTERM aborts
+/// the run, which is given the time it needs to stop; a second signal gives up on that.
+async fn answer(core: &Core, prompt: String, verbose: bool) -> Result<String, Stop> {
+    let mut interrupts = Interrupts::listen()
+        .map_err(|error| Stop::Failed(format!("could not listen for signals: {error}")))?;
+    let mut events = core
+        .submit(prompt)
+        .map_err(|error| Stop::Failed(error.to_string()))?;
     let mut answer = String::new();
-    while let Some(event) = events.recv().await {
-        match event {
-            Event::MessageEnd(Message::Assistant(message)) => answer = message.text(),
-            Event::ToolStart { call, .. } if verbose => warn(&tool_line(&call)),
-            Event::Warning { text } => warn(&format!("warning: {text}")),
-            Event::RunEnd(RunOutcome::Failed(error)) => return Err(error.to_string()),
-            Event::ToolStart { .. }
-            | Event::RunStart
-            | Event::TextDelta { .. }
-            | Event::ThinkingDelta { .. }
-            | Event::ToolProgress { .. }
-            | Event::ToolEnd { .. }
-            | Event::MessageEnd(Message::User { .. } | Message::ToolResult { .. })
-            | Event::RunEnd(RunOutcome::Completed) => {}
+    let mut aborting = false;
+    loop {
+        tokio::select! {
+            next = events.recv() => {
+                let Some(event) = next else { return Ok(answer) };
+                if let Some(stop) = present(event, &mut answer, verbose) {
+                    return Err(stop);
+                }
+            }
+            () = interrupts.next() => {
+                if aborting {
+                    return Err(Stop::Aborted);
+                }
+                aborting = true;
+                core.abort();
+            }
         }
     }
-    Ok(answer)
+}
+
+/// Takes in one event of the run: keeps the answer, reports what stderr gets, and returns why
+/// the run ended when it did not complete.
+fn present(event: Event, answer: &mut String, verbose: bool) -> Option<Stop> {
+    match event {
+        Event::MessageEnd(Message::Assistant(message)) => *answer = message.text(),
+        Event::ToolStart { call, .. } if verbose => warn(&tool_line(&call)),
+        Event::Warning { text } => warn(&format!("warning: {text}")),
+        Event::RunEnd(RunOutcome::Aborted) => return Some(Stop::Aborted),
+        Event::RunEnd(RunOutcome::Failed(error)) => return Some(Stop::Failed(error.to_string())),
+        Event::ToolStart { .. }
+        | Event::RunStart
+        | Event::TextDelta { .. }
+        | Event::ThinkingDelta { .. }
+        | Event::ToolProgress { .. }
+        | Event::ToolEnd { .. }
+        | Event::MessageEnd(Message::User { .. } | Message::ToolResult { .. })
+        | Event::RunEnd(RunOutcome::Completed) => {}
+    }
+    None
 }
 
 /// The default verbose line for a tool call: its name and compact arguments, cut to one

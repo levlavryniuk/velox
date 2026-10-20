@@ -1,0 +1,13 @@
+---
+source: crates/velox-tui/tests/interactive.rs
+expression: snapshot_of(&queued)
+---
+
+> go
+● Working on A
+* Working… (Esc to abort)
+↳ actually, B
+────────────────────────────────────────
+
+────────────────────────────────────────
+/work/project · fake/fake-1 (off) · 0/1…

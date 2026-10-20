@@ -1,0 +1,18 @@
+---
+source: crates/velox-tui/tests/interactive.rs
+expression: snapshot_of(&aborted)
+---
+
+> go
+
+● Working on it
+
+aborted
+────────────────────────────────────────
+ first thought
+
+ second thought
+
+ a draft
+────────────────────────────────────────
+/work/project · fake/fake-1 (off) · 0/1…

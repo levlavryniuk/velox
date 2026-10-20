@@ -427,3 +427,63 @@ async fn a_resumed_session_shows_its_tool_calls_as_their_plugins_render_them() {
 
     insta::assert_snapshot!(calm(&terminal.transcript()));
 }
+
+fn esc() -> Event {
+    key(KeyCode::Esc, KeyModifiers::NONE)
+}
+
+#[tokio::test]
+async fn a_steer_waits_above_the_editor_until_the_run_takes_it() {
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(TALL.height, TALL.width);
+    let queued = std::cell::RefCell::new(String::new());
+    let mut keys = submit("go");
+    keys.push((Event::FocusGained, 200));
+    keys.extend(submit("actually, B"));
+    keys.push((Event::FocusGained, 1200));
+    keys.extend(quit());
+
+    let script = async |provider: &mut FakeProviderHandle| {
+        let request = provider.next_request().await.unwrap();
+        request.text("Working on A");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        *queued.borrow_mut() = terminal.transcript();
+        request.finish();
+        say(provider, "B it is").await;
+    };
+    let outcome = drive(&mut harness, &terminal, TALL, keys, script).await;
+    outcome.result.unwrap();
+
+    insta::assert_snapshot!("a_queued_steer", calm(&queued.borrow()));
+    insta::assert_snapshot!("a_taken_steer", calm(&terminal.transcript()));
+}
+
+#[tokio::test]
+async fn escape_aborts_and_the_steers_the_run_never_took_return_to_the_editor() {
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(TALL.height, TALL.width);
+    let aborted = std::cell::RefCell::new(String::new());
+    let mut keys = submit("go");
+    keys.push((Event::FocusGained, 200));
+    keys.extend(submit("first thought"));
+    keys.extend(submit("second thought"));
+    keys.push((Event::Paste("a draft".to_owned()), 100));
+    keys.push((esc(), 600));
+    keys.extend(quit());
+
+    let script = async |provider: &mut FakeProviderHandle| {
+        let request = provider.next_request().await.unwrap();
+        request.text("Working on it");
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        *aborted.borrow_mut() = terminal.transcript();
+    };
+    let outcome = drive(&mut harness, &terminal, TALL, keys, script).await;
+    outcome.result.unwrap();
+
+    insta::assert_snapshot!("after_an_abort", calm(&aborted.borrow()));
+    assert_eq!(
+        harness.provider.recorded().await.len(),
+        1,
+        "the steers were not taken"
+    );
+}

@@ -178,6 +178,12 @@ where
                             Ok(started) => events = Some(started),
                             Err(error) => tui.submit_failed(&error.to_string()),
                         },
+                        // A steer that finds the run over stays queued, and returns to the
+                        // editor with the rest when the run's end is shown.
+                        Some(Action::Steer(text)) => {
+                            core.steer(text).ok();
+                        }
+                        Some(Action::Abort) => core.abort(),
                         None => {}
                     }
                     if resize_due.is_none() {

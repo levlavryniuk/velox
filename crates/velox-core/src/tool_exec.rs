@@ -4,6 +4,10 @@
 //! barrier that runs alone. A call is prepared (looked up and validated) right before its group
 //! starts, and results come back in call order whatever order the calls finish in.
 //!
+//! A running group always finishes. Between groups the run may have been steered or aborted;
+//! the groups not yet started are then skipped, each of their calls answered with an error
+//! result, so the conversation stays valid for every provider.
+//!
 //! Each event carries the lines the tool's plugin renders for it. A tool that reports progress
 //! faster than [`PROGRESS_INTERVAL`] is reported at that pace, latest output first, so a chatty
 //! tool costs the Front-end and the plugin's renderer a bounded amount.
@@ -14,24 +18,45 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
-use velox_plugin::{Cancel, ToolCx};
+use velox_plugin::ToolCx;
 use velox_protocol::{ExecutionMode, Message, ToolCall, ToolOutput, ToolResult};
 
+use crate::control::{RunHandle, Skip, within_grace};
 use crate::event::{Event, send};
 use crate::tools::{RegisteredTool, ToolRegistry};
 
 /// The shortest time between two progress events of one call.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
+/// The result of a call that did not stop when the run was aborted.
+const DID_NOT_STOP: &str = "aborted: the tool did not stop when asked";
+
 /// Runs `calls` and returns one tool-result message per call, in call order.
 pub(crate) async fn execute(
     tools: &ToolRegistry,
     calls: Vec<ToolCall>,
     events: &UnboundedSender<Event>,
+    run: &RunHandle,
 ) -> Vec<Message> {
     let mut results = Vec::with_capacity(calls.len());
-    for group in groups(tools, calls) {
-        results.extend(run_group(tools, group, events).await);
+    let mut skip = None;
+    for (index, group) in groups(tools, calls).into_iter().enumerate() {
+        // A steer is taken after a group, so one that came while the message streamed does not
+        // skip the first.
+        let pending = if index == 0 {
+            run.is_aborted().then_some(Skip::Aborted)
+        } else {
+            run.skip_reason()
+        };
+        skip = pending.or(skip);
+        let prepared = group
+            .into_iter()
+            .map(|call| match skip {
+                Some(why) => Prepared::Rejected(call, why.result().to_owned()),
+                None => prepare(tools, call),
+            })
+            .collect();
+        results.extend(run_group(prepared, events, run).await);
     }
     results
 }
@@ -72,11 +97,10 @@ fn prepare(tools: &ToolRegistry, call: ToolCall) -> Prepared<'_> {
 }
 
 async fn run_group(
-    tools: &ToolRegistry,
-    group: Vec<ToolCall>,
+    prepared: Vec<Prepared<'_>>,
     events: &UnboundedSender<Event>,
+    run: &RunHandle,
 ) -> Vec<Message> {
-    let prepared: Vec<Prepared<'_>> = group.into_iter().map(|call| prepare(tools, call)).collect();
     let headers = join_all(prepared.iter().map(|prepared| async move {
         match prepared {
             Prepared::Ready(call, tool) => tool.display_call(call).await,
@@ -92,15 +116,19 @@ async fn run_group(
     join_all(
         prepared
             .into_iter()
-            .map(|prepared| run_prepared(prepared, events)),
+            .map(|prepared| run_prepared(prepared, events, run)),
     )
     .await
 }
 
-async fn run_prepared(prepared: Prepared<'_>, events: &UnboundedSender<Event>) -> Message {
+async fn run_prepared(
+    prepared: Prepared<'_>,
+    events: &UnboundedSender<Event>,
+    run: &RunHandle,
+) -> Message {
     let (call, result, display) = match prepared {
         Prepared::Ready(call, tool) => {
-            let result = call_tool(tool, &call, events).await;
+            let result = call_tool(tool, &call, events, run).await;
             let display = tool.display_result(&call, &result, false).await;
             (call, result, display)
         }
@@ -120,19 +148,24 @@ async fn run_prepared(prepared: Prepared<'_>, events: &UnboundedSender<Event>) -
     }
 }
 
+/// Runs one call. An abort cancels it, and it gets a moment to return before it is given up on.
 async fn call_tool(
     tool: &RegisteredTool,
     call: &ToolCall,
     events: &UnboundedSender<Event>,
+    run: &RunHandle,
 ) -> ToolResult {
     let (latest, progress) = watch::channel(None);
-    let cx = ToolCx::new(Cancel::new(), move |output| {
+    let cx = ToolCx::new(run.cancel().clone(), move |output| {
         latest.send_replace(Some(output));
     });
-    let running = tool.plugin.call_tool(&call.name, call.args.clone(), &cx);
+    let running = within_grace(
+        run.cancel(),
+        tool.plugin.call_tool(&call.name, call.args.clone(), &cx),
+    );
     tokio::select! {
         biased;
-        result = running => result,
+        result = running => result.unwrap_or_else(|| ToolResult::error(DID_NOT_STOP)),
         never = report_progress(tool, call, progress, events) => match never {},
     }
 }

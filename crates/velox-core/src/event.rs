@@ -25,7 +25,8 @@ pub enum Event {
         /// The text.
         text: String,
     },
-    /// A complete message was appended to the conversation.
+    /// A complete message was appended to the conversation. A message the user typed while the
+    /// run was going (a steer) is announced here when the run takes it, not when it is typed.
     MessageEnd(Message),
     /// A tool call is about to run. Every call of the assistant message gets one, including
     /// calls that are rejected before running.
@@ -64,6 +65,9 @@ pub enum Event {
 pub enum RunOutcome {
     /// The model finished.
     Completed,
+    /// The user aborted it. The conversation holds what the model had said by then, and every
+    /// tool call it made is answered.
+    Aborted,
     /// The run failed.
     Failed(RunError),
 }

@@ -112,6 +112,7 @@ async fn the_model_is_offered_every_loaded_tool() {
             ("echo", ExecutionMode::Parallel),
             ("slow", ExecutionMode::Parallel),
             ("barrier", ExecutionMode::Sequential),
+            ("deaf", ExecutionMode::Parallel),
             ("fail", ExecutionMode::Parallel),
             ("chatty", ExecutionMode::Parallel),
             ("flood", ExecutionMode::Parallel),

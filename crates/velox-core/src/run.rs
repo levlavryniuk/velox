@@ -5,13 +5,14 @@ use std::sync::Arc;
 use serde_json::Value;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::UnboundedSender;
-use velox_plugin::{Cancel, EventSink, ProviderCx};
+use velox_plugin::{EventSink, ProviderCx};
 use velox_protocol::{
     AssistantBlock, AssistantMessage, Credential, Message, Origin, ProviderError,
     ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolCall, ToolResult,
     Usage,
 };
 
+use crate::control::{RunHandle, Skip, within_grace};
 use crate::core::{BusyGuard, Inner};
 use crate::credentials::CredentialError;
 use crate::error::RunError;
@@ -23,15 +24,32 @@ use crate::tool_exec;
 /// The result of a tool call the model made in a response that failed before the call ran.
 const FAILED_BEFORE_RUNNING: &str = "The request failed before this tool call could run.";
 
+/// Why a run stopped before the model was done.
+enum Halt {
+    Aborted,
+    Failed(RunError),
+}
+
+impl<E> From<E> for Halt
+where
+    RunError: From<E>,
+{
+    fn from(error: E) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
 pub(crate) async fn run(
     inner: Arc<Inner>,
     text: String,
     events: UnboundedSender<Event>,
+    handle: RunHandle,
     busy: BusyGuard,
 ) {
-    let outcome = match run_turns(&inner, text, &events).await {
+    let outcome = match run_turns(&inner, &handle, text, &events).await {
         Ok(()) => RunOutcome::Completed,
-        Err(error) => RunOutcome::Failed(error),
+        Err(Halt::Aborted) => RunOutcome::Aborted,
+        Err(Halt::Failed(error)) => RunOutcome::Failed(error),
     };
     // Free the Core before announcing the end, so a Front-end that submits on `RunEnd` is not
     // told the Core is busy, and one that drops the Core after `RunEnd` has released the
@@ -60,15 +78,19 @@ impl Context<'_> {
         self.session.lock().await.messages().to_vec()
     }
 
-    /// Saves the partial answer of a request that failed, and answers its tool calls, which
-    /// will never run, so the transcript stays valid for every provider.
-    async fn push_failed(&self, partial: AssistantMessage) -> Result<(), RunError> {
+    /// Saves the partial answer of a request that did not finish, and answers its tool calls,
+    /// which will never run, with `reason`, so the transcript stays valid for every provider.
+    async fn push_unfinished(
+        &self,
+        partial: AssistantMessage,
+        reason: &str,
+    ) -> Result<(), RunError> {
         let call_ids: Vec<String> = partial.tool_calls().map(|call| call.id.clone()).collect();
         self.push(Message::Assistant(partial)).await?;
         for call_id in call_ids {
             self.push(Message::ToolResult {
                 call_id,
-                result: ToolResult::error(FAILED_BEFORE_RUNNING),
+                result: ToolResult::error(reason),
             })
             .await?;
         }
@@ -76,12 +98,17 @@ impl Context<'_> {
     }
 }
 
-/// Takes turns until the model answers without calling a tool.
+/// Takes turns until the model answers without calling a tool and nobody has steered it.
+///
+/// A turn ends at a boundary, where the steers queued so far are taken as user messages after
+/// the tool results. An abort is noticed at a checkpoint: before a request, after the tools,
+/// and mid-request through the provider's cancellation.
 async fn run_turns(
     inner: &Inner,
+    run: &RunHandle,
     text: String,
     events: &UnboundedSender<Event>,
-) -> Result<(), RunError> {
+) -> Result<(), Halt> {
     send(events, Event::RunStart);
     let context = Context {
         system: inner.prompt.build(events).await,
@@ -95,15 +122,33 @@ async fn run_turns(
         .record_model(&inner.active.model_ref())?;
     context.push(Message::user(text)).await?;
     loop {
-        let answer = request_answer(inner, &context).await?;
+        checkpoint(run)?;
+        let answer = request_answer(inner, run, &context).await?;
         let calls: Vec<ToolCall> = answer.tool_calls().cloned().collect();
+        let answered_without_tools = calls.is_empty();
         context.push(Message::Assistant(answer)).await?;
-        if calls.is_empty() {
+        if !answered_without_tools {
+            for result in tool_exec::execute(&inner.tools, calls, events, run).await {
+                context.push(result).await?;
+            }
+        }
+        checkpoint(run)?;
+        // An answer that calls no tool ends the run, unless it was steered: then the run goes on.
+        let steers = run.take_steers(answered_without_tools);
+        if steers.is_empty() && answered_without_tools {
             return Ok(());
         }
-        for result in tool_exec::execute(&inner.tools, calls, events).await {
-            context.push(result).await?;
+        for steer in steers {
+            context.push(Message::user(steer)).await?;
         }
+    }
+}
+
+fn checkpoint(run: &RunHandle) -> Result<(), Halt> {
+    if run.is_aborted() {
+        Err(Halt::Aborted)
+    } else {
+        Ok(())
     }
 }
 
@@ -111,11 +156,13 @@ async fn run_turns(
 ///
 /// The Core owns the retry policy: a failure before the first content event is retried as the
 /// policy says, a rejected credential is renewed once. Any other failure ends the request, and
-/// the partial answer is saved as an `error` message.
+/// the partial answer is saved as an `error` message. An abort cancels the request and saves the
+/// partial answer as an `aborted` one.
 async fn request_answer(
     inner: &Inner,
+    run: &RunHandle,
     context: &Context<'_>,
-) -> Result<AssistantMessage, RunError> {
+) -> Result<AssistantMessage, Halt> {
     let provider = &inner.active.provider;
     let request = Request {
         model: inner.active.model.id.clone(),
@@ -129,7 +176,7 @@ async fn request_answer(
         provider: provider.id().to_owned(),
         model: inner.active.model.id.clone(),
     };
-    let cancel = Cancel::new();
+    let cancel = run.cancel();
     let mut retries = Retries::new(&inner.retry);
     let mut credential = inner.credentials.required(provider).await?;
 
@@ -146,15 +193,18 @@ async fn request_answer(
         .await;
         let error = match outcome {
             Ok(()) if message_assembler.is_complete() => return Ok(message_assembler.finish()),
+            _ if cancel.is_cancelled() => {
+                return Err(save_aborted(context, message_assembler).await);
+            }
             Ok(()) => break (message_assembler.fail(), RunError::IncompleteStream),
             Err(error) => error,
         };
         let error = match retries.after(&error, message_assembler.has_content()) {
             Next::Retry(delay) => {
-                if wait(delay, &cancel).await {
+                if wait(delay, cancel).await {
                     continue;
                 }
-                cancelled_while_waiting()
+                return Err(save_aborted(context, message_assembler).await);
             }
             Next::RenewCredential => match renewed(inner, credential.as_ref()).await {
                 Ok(fresh) => {
@@ -171,11 +221,25 @@ async fn request_answer(
         };
         break (message_assembler.fail(), error.into());
     };
-    context.push_failed(partial).await?;
-    Err(error)
+    context
+        .push_unfinished(partial, FAILED_BEFORE_RUNNING)
+        .await?;
+    Err(error.into())
 }
 
-/// One attempt: the request, streamed into `message_assembler`.
+/// Saves what `message_assembler` received of an aborted request.
+async fn save_aborted(context: &Context<'_>, message_assembler: MessageAssembler) -> Halt {
+    match context
+        .push_unfinished(message_assembler.abort(), Skip::Aborted.result())
+        .await
+    {
+        Ok(()) => Halt::Aborted,
+        Err(error) => error.into(),
+    }
+}
+
+/// One attempt: the request, streamed into `message_assembler`. After an abort the provider has
+/// a moment to return; one that does not is given up on.
 async fn stream_once(
     inner: &Inner,
     request: Request,
@@ -186,9 +250,16 @@ async fn stream_once(
     let (sink, mut stream) = EventSink::channel();
     let provider = &inner.active.provider;
     let call = provider.plugin.stream(provider.id(), request, cx, sink);
-    stream
-        .during(call, |event| message_assembler.handle(event, events))
+    // Once the run is aborted what the provider still sends is not shown: the stream stops at
+    // once, and the grace is only for the call to return.
+    let streaming = stream.during(call, |event| {
+        if !cx.cancel().is_cancelled() {
+            message_assembler.handle(event, events);
+        }
+    });
+    within_grace(cx.cancel(), streaming)
         .await
+        .unwrap_or_else(|| Err(did_not_stop()))
 }
 
 /// A fresh credential to replace the `rejected` one. Fails with `None` when there was no
@@ -205,10 +276,10 @@ async fn renewed(
         .map_err(Some)
 }
 
-fn cancelled_while_waiting() -> ProviderError {
+fn did_not_stop() -> ProviderError {
     ProviderError::new(
         ProviderErrorKind::Cancelled,
-        "cancelled while waiting to retry",
+        "the provider did not stop when asked",
     )
 }
 
@@ -319,6 +390,11 @@ impl MessageAssembler {
     /// What was received of a request that failed, marked as such.
     fn fail(self) -> AssistantMessage {
         self.into_message(StopReason::Error)
+    }
+
+    /// What was received of a request that was aborted, marked as such.
+    fn abort(self) -> AssistantMessage {
+        self.into_message(StopReason::Aborted)
     }
 
     fn into_message(self, stop_reason: StopReason) -> AssistantMessage {
