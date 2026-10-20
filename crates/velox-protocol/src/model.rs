@@ -35,8 +35,10 @@ pub enum Modality {
     Image,
 }
 
-/// How much reasoning effort the user asks of a model.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// How much reasoning effort the user asks of a model. Levels are ordered from `Off` up.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingLevel {
     /// No reasoning.
@@ -52,4 +54,41 @@ pub enum ThinkingLevel {
     High,
     /// Highest effort.
     Xhigh,
+}
+
+impl ThinkingLevel {
+    /// The level a model that supports `supported` is run at when `self` is asked for: `self`
+    /// when it is supported, else the supported level nearest to it (the lower one on a tie).
+    /// A model that supports none does not reason, whatever is asked.
+    #[must_use]
+    pub fn clamped_to(self, supported: &[Self]) -> Self {
+        let distance = |level: Self| (level as u8).abs_diff(self as u8);
+        supported
+            .iter()
+            .copied()
+            .min_by_key(|&level| (distance(level), level))
+            .unwrap_or(Self::Off)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ThinkingLevel::{High, Low, Medium, Minimal, Off, Xhigh};
+
+    #[test]
+    fn a_supported_level_is_kept() {
+        assert_eq!(Medium.clamped_to(&[Off, Low, Medium, High]), Medium);
+    }
+
+    #[test]
+    fn an_unsupported_level_moves_to_the_nearest_one_and_down_on_a_tie() {
+        assert_eq!(Xhigh.clamped_to(&[Off, Low, High]), High);
+        assert_eq!(Medium.clamped_to(&[Low, High]), Low);
+        assert_eq!(Off.clamped_to(&[Minimal, High]), Minimal);
+    }
+
+    #[test]
+    fn a_model_that_does_not_reason_runs_at_off() {
+        assert_eq!(High.clamped_to(&[]), Off);
+    }
 }

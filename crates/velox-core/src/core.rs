@@ -1,95 +1,33 @@
 //! The Core: plugin host, active-model selection, and the Front-end seam.
 
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
 
 use tokio::sync::{Mutex, mpsc};
-use velox_plugin::{Plugin, ProviderCx};
-use velox_protocol::{
-    Hook, InitializeParams, Message, Model, PROTOCOL_VERSION, ProviderDeclaration, ProviderError,
-    ProviderErrorKind, ToolDeclaration,
-};
+use velox_plugin::Cancel;
+use velox_protocol::{Completion, Message, Model, ThinkingLevel};
 
-use crate::config::{Config, ModelRef, PluginEntry, PluginSource};
-use crate::control::Control;
+use crate::commands::{CommandError, CommandInfo, CommandKind, split_command};
+use crate::config::{Config, ModelRef, Selection};
+use crate::control::{Control, RunHandle};
 use crate::credentials::{CredentialStore, Credentials};
 use crate::display::{self, ToolDisplay};
-use crate::error::{StartError, SteerError, SubmitError};
+use crate::error::{
+    ExpandError, ReloadError, SelectError, StartError, SteerError, SubmitError, SwitchError,
+};
 use crate::event::Events;
-use crate::instructions::Instructions;
-use crate::prompt::{Environment, PromptHook, PromptPipeline};
-use crate::retry::RetryPolicy;
+use crate::load::{Loaded, Offered, ProviderHandle, Registry};
+use crate::prompt::Environment;
 use crate::run;
-use crate::session::Session;
-use crate::subprocess::SubprocessPlugin;
-use crate::tools::ToolRegistry;
+use crate::session::{Session, SessionError, SessionInfo, SessionStore};
 
-/// Where the Core finds the plugins a config names: the first-party plugins a binary was built
-/// with, by id, and the directory third-party plugins are installed in.
-///
-/// A `[[plugin]]` entry without a `source` is looked up among the first-party plugins. One with
-/// a `source` is started as a subprocess from `<installed dir>/<id>/bin/`.
-#[derive(Default)]
-pub struct Registry {
-    plugins: HashMap<String, Arc<dyn Plugin>>,
-    installed_in: Option<PathBuf>,
-}
-
-impl Registry {
-    /// An empty registry.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Adds a plugin under the id its config entry uses.
-    #[must_use]
-    pub fn with(mut self, id: impl Into<String>, plugin: Arc<dyn Plugin>) -> Self {
-        self.plugins.insert(id.into(), plugin);
-        self
-    }
-
-    /// Sets the directory third-party plugins are installed in.
-    #[must_use]
-    pub fn installed_in(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.installed_in = Some(dir.into());
-        self
-    }
-
-    /// The plugin `entry` names: started if it is third-party, taken from the first-party ones
-    /// otherwise.
-    fn load(&mut self, entry: &PluginEntry) -> Result<Arc<dyn Plugin>, StartError> {
-        match &entry.source {
-            Some(source) => self.start_installed(&entry.id, source),
-            None => self
-                .plugins
-                .remove(&entry.id)
-                .ok_or_else(|| StartError::UnknownPlugin {
-                    id: entry.id.clone(),
-                }),
-        }
-    }
-
-    fn start_installed(
-        &self,
-        id: &str,
-        source: &PluginSource,
-    ) -> Result<Arc<dyn Plugin>, StartError> {
-        let root = self
-            .installed_in
-            .as_ref()
-            .ok_or_else(|| StartError::NoPluginsDir { id: id.to_owned() })?;
-        let program = root.join(id).join("bin").join(&source.bin);
-        match SubprocessPlugin::spawn(id, &program) {
-            Ok(plugin) => Ok(Arc::new(plugin)),
-            Err(error) => Err(StartError::PluginSpawn {
-                id: id.to_owned(),
-                program,
-                source: error,
-            }),
-        }
-    }
+/// A model a provider offers, as the `/model` picker lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelChoice {
+    /// The model's address.
+    pub reference: ModelRef,
+    /// What the provider says about it.
+    pub model: Model,
 }
 
 /// The headless Core. A Front-end drives it with [`submit`](Self::submit) and presents the
@@ -97,42 +35,67 @@ impl Registry {
 pub struct Core {
     inner: Arc<Inner>,
     warnings: Vec<String>,
+    /// Where `/new` and `/resume` find sessions; without one, sessions are not saved.
+    store: Option<SessionStore>,
 }
 
 /// State shared with the spawned run.
 pub(crate) struct Inner {
-    pub(crate) active: Active,
     pub(crate) credentials: Credentials,
-    pub(crate) retry: RetryPolicy,
-    pub(crate) tools: ToolRegistry,
-    pub(crate) prompt: PromptPipeline,
     pub(crate) session: Mutex<Session>,
+    environment: Environment,
+    registry: Registry,
     control: Control,
+    state: StdMutex<State>,
 }
 
-/// One provider of a loaded plugin: the plugin that serves it and what it declared.
-pub(crate) struct ProviderHandle {
-    pub(crate) plugin: Arc<dyn Plugin>,
-    pub(crate) declaration: ProviderDeclaration,
+/// What a reload replaces and a model change swaps.
+struct State {
+    loaded: Arc<Loaded>,
+    active: Arc<Active>,
 }
 
-impl ProviderHandle {
-    pub(crate) fn id(&self) -> &str {
-        &self.declaration.id
+impl Inner {
+    /// What the plugins contribute right now. A run keeps the value it started with.
+    pub(crate) fn loaded(&self) -> Arc<Loaded> {
+        Arc::clone(&self.state().loaded)
+    }
+
+    /// The model and level to make the next request with.
+    pub(crate) fn active(&self) -> Arc<Active> {
+        Arc::clone(&self.state().active)
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        // The state is two pointers, valid whatever a panicking holder was doing.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// The active model and the provider that serves it.
+/// The active model, the provider that serves it, and the thinking level it runs at.
 pub(crate) struct Active {
-    pub(crate) provider: ProviderHandle,
+    pub(crate) provider: Arc<ProviderHandle>,
     pub(crate) model: Model,
+    pub(crate) level: ThinkingLevel,
 }
 
 impl Active {
-    pub(crate) fn model_ref(&self) -> ModelRef {
-        ModelRef {
-            provider: self.provider.id().to_owned(),
-            model: self.model.id.clone(),
+    /// `offered` at `level`, or the nearest level it supports.
+    fn new(offered: Offered, level: ThinkingLevel) -> Self {
+        Self {
+            level: level.clamped_to(&offered.model.thinking_levels),
+            provider: offered.provider,
+            model: offered.model,
+        }
+    }
+
+    pub(crate) fn selection(&self) -> Selection {
+        Selection {
+            model: ModelRef {
+                provider: self.provider.id().to_owned(),
+                model: self.model.id.clone(),
+            },
+            level: self.level,
         }
     }
 }
@@ -146,173 +109,10 @@ impl Drop for BusyGuard {
     }
 }
 
-struct LoadedProvider {
-    owner: String,
-    handle: ProviderHandle,
-    models: Result<Vec<Model>, ProviderError>,
-}
-
-/// A repeated id is a config error, so it is reported before any plugin runs.
-fn reject_repeated_ids(entries: &[PluginEntry]) -> Result<(), StartError> {
-    let mut seen = HashSet::new();
-    match entries.iter().find(|entry| !seen.insert(entry.id.as_str())) {
-        Some(entry) => Err(StartError::DuplicatePlugin {
-            id: entry.id.clone(),
-        }),
-        None => Ok(()),
-    }
-}
-
-/// The warning for a contribution dropped because an earlier plugin already offers the name.
-pub(crate) fn collision_warning(owner: &str, kind: &str, name: &str, first: &str) -> String {
-    format!("plugin `{owner}`: {kind} `{name}` dropped, plugin `{first}` already contributes it")
-}
-
-/// What the plugins loaded so far contribute, first in config order winning.
-#[derive(Default)]
-struct Contributions {
-    providers: HashMap<String, LoadedProvider>,
-    tools: ToolRegistry,
-    prompt_hooks: Vec<PromptHook>,
-    warnings: Vec<String>,
-}
-
-impl Contributions {
-    /// Runs the handshake for `entry` and registers what it contributes.
-    async fn load(
-        &mut self,
-        entry: PluginEntry,
-        plugin: Arc<dyn Plugin>,
-        credentials: &Credentials,
-    ) -> Result<(), StartError> {
-        let manifest = plugin
-            .initialize(InitializeParams {
-                protocol: PROTOCOL_VERSION.to_owned(),
-                config: entry.config,
-            })
-            .await
-            .map_err(|source| StartError::PluginLoad {
-                id: entry.id.clone(),
-                source,
-            })?;
-        if manifest.id != entry.id {
-            return Err(StartError::PluginIdMismatch {
-                entry: entry.id,
-                reported: manifest.id,
-            });
-        }
-        self.add_tools(&entry.id, &plugin, manifest.tools)?;
-        if manifest.hooks.contains(&Hook::SystemPrompt) {
-            self.prompt_hooks.push(PromptHook {
-                owner: entry.id.clone(),
-                plugin: Arc::clone(&plugin),
-            });
-        }
-        self.add_providers(&entry.id, &plugin, manifest.providers, credentials)
-            .await;
-        Ok(())
-    }
-
-    fn add_tools(
-        &mut self,
-        owner: &str,
-        plugin: &Arc<dyn Plugin>,
-        declarations: Vec<ToolDeclaration>,
-    ) -> Result<(), StartError> {
-        for declaration in declarations {
-            let dropped = self
-                .tools
-                .register(owner, plugin, declaration)
-                .map_err(|source| StartError::PluginLoad {
-                    id: owner.to_owned(),
-                    source,
-                })?;
-            self.warnings.extend(dropped);
-        }
-        Ok(())
-    }
-
-    async fn add_providers(
-        &mut self,
-        owner: &str,
-        plugin: &Arc<dyn Plugin>,
-        declarations: Vec<ProviderDeclaration>,
-        credentials: &Credentials,
-    ) {
-        for declaration in declarations {
-            if let Some(first) = self.providers.get(&declaration.id) {
-                self.warnings.push(collision_warning(
-                    owner,
-                    "provider",
-                    &declaration.id,
-                    &first.owner,
-                ));
-                continue;
-            }
-            let handle = ProviderHandle {
-                plugin: Arc::clone(plugin),
-                declaration,
-            };
-            let models = list_models(&handle, credentials).await;
-            if let Err(error) = &models {
-                self.warnings.push(format!(
-                    "provider `{}`: could not list models: {error}",
-                    handle.id()
-                ));
-            }
-            self.providers.insert(
-                handle.id().to_owned(),
-                LoadedProvider {
-                    owner: owner.to_owned(),
-                    handle,
-                    models,
-                },
-            );
-        }
-    }
-
-    /// Takes the selected model's provider out of the loaded ones, which must have the
-    /// credential it needs.
-    async fn select(
-        &mut self,
-        selected: ModelRef,
-        credentials: &Credentials,
-    ) -> Result<Active, StartError> {
-        let Some(loaded) = self.providers.remove(&selected.provider) else {
-            return Err(StartError::UnknownModel { model: selected });
-        };
-        credentials.required(&loaded.handle).await?;
-        let models = loaded.models.map_err(|source| StartError::ModelList {
-            provider: selected.provider.clone(),
-            source,
-        })?;
-        let Some(model) = models.into_iter().find(|model| model.id == selected.model) else {
-            return Err(StartError::UnknownModel { model: selected });
-        };
-        Ok(Active {
-            provider: loaded.handle,
-            model,
-        })
-    }
-}
-
-/// The models `provider` offers, called with its credential when one is stored.
-async fn list_models(
-    provider: &ProviderHandle,
-    credentials: &Credentials,
-) -> Result<Vec<Model>, ProviderError> {
-    let credential = credentials
-        .current(provider)
-        .await
-        .map_err(|error| ProviderError::new(ProviderErrorKind::Auth, error.to_string()))?;
-    let cx = ProviderCx::default().with_credential(credential);
-    provider.plugin.models(provider.id(), &cx).await
-}
-
 impl Core {
-    /// Loads the configured plugins in config order and selects the active model. The run's
-    /// messages are appended to `session`, and providers get their credentials from
-    /// `credential_store`.
+    /// Loads the configured plugins in config order and selects the active model, at the level
+    /// the session last used it, else off. The run's messages are appended to `session`, and
+    /// providers get their credentials from `credential_store`.
     ///
     /// # Errors
     ///
@@ -321,41 +121,51 @@ impl Core {
     /// needs a credential and has none.
     pub async fn start(
         config: Config,
-        mut registry: Registry,
+        registry: Registry,
         environment: Environment,
         session: Session,
         credential_store: CredentialStore,
     ) -> Result<Self, StartError> {
         let selected = config.model.ok_or(StartError::NoModel)?;
-        let entries: Vec<PluginEntry> = config.plugins.into_iter().filter(|e| e.enabled).collect();
-        reject_repeated_ids(&entries)?;
-
+        let level = session
+            .model()
+            .map_or(ThinkingLevel::Off, |used| used.level);
         let credentials = Credentials::new(credential_store);
-        let mut contributions = Contributions::default();
-        for entry in entries {
-            let plugin = registry.load(&entry)?;
-            contributions.load(entry, plugin, &credentials).await?;
-        }
-        let active = contributions.select(selected, &credentials).await?;
-        let (instructions, instruction_warnings) =
-            Instructions::discover(&environment, &contributions.tools);
-        contributions.warnings.extend(instruction_warnings);
-        contributions
-            .warnings
-            .extend(session.warnings().iter().cloned());
+        let (loaded, mut warnings) = Loaded::load(
+            config.plugins,
+            config.retry,
+            &registry,
+            &environment,
+            &credentials,
+        )
+        .await?;
+        let offered = loaded.find(&selected)?;
+        credentials.required(&offered.provider).await?;
+        warnings.extend(session.warnings().iter().cloned());
 
         Ok(Self {
             inner: Arc::new(Inner {
-                active,
                 credentials,
-                retry: config.retry,
-                tools: contributions.tools,
-                prompt: PromptPipeline::new(environment, contributions.prompt_hooks, instructions),
                 session: Mutex::new(session),
+                environment,
+                registry,
                 control: Control::default(),
+                state: StdMutex::new(State {
+                    loaded: Arc::new(loaded),
+                    active: Arc::new(Active::new(offered, level)),
+                }),
             }),
-            warnings: contributions.warnings,
+            warnings,
+            store: None,
         })
+    }
+
+    /// Lets `/new` and `/resume` create and open sessions in `store`. Without one, a new session
+    /// is not saved and there is nothing to resume.
+    #[must_use]
+    pub fn with_session_store(mut self, store: SessionStore) -> Self {
+        self.store = Some(store);
+        self
     }
 
     /// Problems found while starting that did not stop it, such as a dropped provider.
@@ -366,57 +176,256 @@ impl Core {
 
     /// The active model, as the provider described it.
     #[must_use]
-    pub fn model(&self) -> &Model {
-        &self.inner.active.model
+    pub fn model(&self) -> Model {
+        self.inner.active().model.clone()
     }
 
-    /// The active model's address, `provider_id/model_id`.
+    /// The active model and the thinking level it runs at.
     #[must_use]
-    pub fn model_ref(&self) -> ModelRef {
-        self.inner.active.model_ref()
+    pub fn selection(&self) -> Selection {
+        self.inner.active().selection()
+    }
+
+    /// Every model the loaded providers offer, in config order. A provider that could not list
+    /// its models offers none, and the warning at startup or reload says why.
+    #[must_use]
+    pub fn models(&self) -> Vec<ModelChoice> {
+        self.inner
+            .loaded()
+            .offered()
+            .map(|offered| ModelChoice {
+                reference: offered.reference(),
+                model: offered.model,
+            })
+            .collect()
+    }
+
+    /// Makes `model` the active model from the next request on, at `level` or, when that is
+    /// `None`, the level in use now. A level the model does not support becomes the nearest one
+    /// it does; [`selection`](Self::selection) says which. A run in progress goes on with the
+    /// request it is in and switches for the next.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SelectError`] when no provider offers the model or its provider has no
+    /// credential; the active model is then unchanged.
+    pub async fn set_model(
+        &self,
+        model: &ModelRef,
+        level: Option<ThinkingLevel>,
+    ) -> Result<(), SelectError> {
+        let offered = self.inner.loaded().find(model)?;
+        self.inner.credentials.required(&offered.provider).await?;
+        let level = level.unwrap_or_else(|| self.inner.active().level);
+        self.inner.state().active = Arc::new(Active::new(offered, level));
+        Ok(())
+    }
+
+    /// Runs the active model at `level` from the next request on, or at the nearest level it
+    /// supports; [`selection`](Self::selection) says which.
+    pub fn set_thinking(&self, level: ThinkingLevel) {
+        let mut state = self.inner.state();
+        let current = &state.active;
+        let active = Active {
+            provider: Arc::clone(&current.provider),
+            model: current.model.clone(),
+            level: level.clamped_to(&current.model.thinking_levels),
+        };
+        state.active = Arc::new(active);
+    }
+
+    /// Every command the user can type: the reserved ones a Front-end carries out, the plugins',
+    /// and the skills. A skill a command of the same name hides is left out.
+    #[must_use]
+    pub fn commands(&self) -> Vec<CommandInfo> {
+        let loaded = self.inner.loaded();
+        let skills = loaded
+            .prompt
+            .instructions()
+            .skills()
+            .filter(|(name, _)| !loaded.commands.shadows_skill(name))
+            .map(|(name, description)| CommandInfo {
+                name: name.to_owned(),
+                description: description.to_owned(),
+                kind: CommandKind::Skill,
+                completes: false,
+            });
+        loaded.commands.list().chain(skills).collect()
+    }
+
+    /// Runs the plugin command `name` with `args`, right away, even while a run is in progress.
+    /// `cancel` asks it to stop early.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommandError`] when no plugin has the command or it failed.
+    pub async fn run_command(
+        &self,
+        name: &str,
+        args: &str,
+        cancel: &Cancel,
+    ) -> Result<(), CommandError> {
+        let loaded = self.inner.loaded();
+        loaded.commands.run(name, args, cancel).await
+    }
+
+    /// What the plugin offers to finish `prefix`, the arguments of command `name` typed so far.
+    /// Empty for a command that does not complete, and when the plugin is slow or fails.
+    pub async fn complete(&self, name: &str, prefix: &str, cancel: &Cancel) -> Vec<Completion> {
+        let loaded = self.inner.loaded();
+        loaded.commands.complete(name, prefix, cancel).await
     }
 
     /// How the plugins render the tool calls and results in `history`, by call id, for a
     /// Front-end that shows a stored session. One round trip per plugin, however long the
     /// history; a call whose tool is not loaded has no entry.
     pub async fn tool_displays(&self, history: &[Message]) -> HashMap<String, ToolDisplay> {
-        display::tool_displays(&self.inner.tools, history).await
+        display::tool_displays(&self.inner.loaded().tools, history).await
     }
 
-    /// Starts a run from `text` and returns its events.
+    /// The conversation of the open session.
+    pub async fn history(&self) -> Vec<Message> {
+        self.inner.session.lock().await.messages().to_vec()
+    }
+
+    /// The saved sessions of this working directory other than the open one, most recently
+    /// written first. Empty when sessions are not being saved.
     ///
     /// # Errors
     ///
-    /// Returns [`SubmitError::Busy`] while another run is in progress.
+    /// Returns [`SessionError`] when the sessions directory cannot be read.
+    pub async fn sessions(&self) -> Result<Vec<SessionInfo>, SessionError> {
+        let Some(store) = &self.store else {
+            return Ok(Vec::new());
+        };
+        let mut sessions = store.list_sessions(&self.inner.environment.cwd)?;
+        if let Some(open) = self.inner.session.lock().await.id() {
+            sessions.retain(|session| session.id != open);
+        }
+        Ok(sessions)
+    }
+
+    /// Starts a new, empty session. The conversation so far stays in its file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SwitchError::Busy`] while a run is in progress.
+    pub async fn new_session(&self) -> Result<(), SwitchError> {
+        let (_run, _busy) = self.begin().ok_or(SwitchError::Busy)?;
+        let session = match &self.store {
+            Some(store) => store.create(&self.inner.environment.cwd),
+            None => Session::ephemeral(),
+        };
+        *self.inner.session.lock().await = session;
+        Ok(())
+    }
+
+    /// Opens the saved session `id` in place of the open one, and goes back to the model and
+    /// thinking level it last used. The warnings say what could not be restored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SwitchError`] while a run is in progress, when sessions are not being saved,
+    /// and when the session cannot be opened (it may be open in another velox process); the open
+    /// session is then kept.
+    pub async fn resume(&self, id: &str) -> Result<Vec<String>, SwitchError> {
+        let (_run, _busy) = self.begin().ok_or(SwitchError::Busy)?;
+        let store = self.store.as_ref().ok_or(SwitchError::NotSaving)?;
+        if self.inner.session.lock().await.id() == Some(id) {
+            return Ok(Vec::new());
+        }
+        let session = store.open(id)?;
+        let mut warnings = session.warnings().to_vec();
+        if let Some(used) = session.model() {
+            warnings.extend(self.restore(used).await);
+        }
+        *self.inner.session.lock().await = session;
+        Ok(warnings)
+    }
+
+    /// Goes back to the model a resumed session used; a warning says why it could not.
+    async fn restore(&self, used: &Selection) -> Option<String> {
+        let restored = self.set_model(&used.model, Some(used.level)).await;
+        restored.err().map(|error| {
+            format!(
+                "the session used {}, which is not available ({error}); keeping the current model",
+                used.model
+            )
+        })
+    }
+
+    /// Loads the plugins again from `config` and swaps them in: the tools, commands, providers,
+    /// models, skills and retry policy it describes take effect from the next run. The active
+    /// model stays, at its level, and must still be offered. The warnings say what was dropped.
+    ///
+    /// Nothing changes unless everything loads, so a config that fails keeps the plugins that
+    /// were running. The data directory and where sessions are kept do not change.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReloadError::Busy`] while a run is in progress, and [`ReloadError::Failed`] when
+    /// a plugin fails its handshake or the active model is no longer offered.
+    pub async fn reload(&self, config: Config) -> Result<Vec<String>, ReloadError> {
+        let (_run, _busy) = self.begin().ok_or(ReloadError::Busy)?;
+        let (loaded, warnings) = Loaded::load(
+            config.plugins,
+            config.retry,
+            &self.inner.registry,
+            &self.inner.environment,
+            &self.inner.credentials,
+        )
+        .await?;
+        let current = self.inner.active();
+        let offered = loaded
+            .find(&current.selection().model)
+            .map_err(StartError::from)?;
+        let active = Active::new(offered, current.level);
+        let mut state = self.inner.state();
+        state.loaded = Arc::new(loaded);
+        state.active = Arc::new(active);
+        Ok(warnings)
+    }
+
+    /// Starts a run from `text` and returns its events. A `/skill-name` is first expanded to
+    /// the skill's instructions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubmitError::Busy`] while another run is in progress, and
+    /// [`SubmitError::Skill`] when a skill's file cannot be read.
     pub fn submit(&self, text: impl Into<String>) -> Result<Events, SubmitError> {
-        let Some(handle) = self.inner.control.begin() else {
+        let text = self.expand(text.into())?;
+        let Some((handle, busy)) = self.begin() else {
             return Err(SubmitError::Busy);
         };
         let (sender, receiver) = mpsc::unbounded_channel();
         tokio::spawn(run::run(
             Arc::clone(&self.inner),
-            text.into(),
+            text,
             sender,
             handle,
-            BusyGuard(Arc::clone(&self.inner)),
+            busy,
         ));
         Ok(Events::new(receiver))
     }
 
     /// Steers the run in progress with `text`: the run takes it as a user message at its next
     /// boundary, after the tool results of the turn that is under way. Every steer queued by
-    /// then is taken, in the order they came.
+    /// then is taken, in the order they came. A `/skill-name` is first expanded to the skill's
+    /// instructions.
     ///
     /// # Errors
     ///
     /// Returns [`SteerError::NotRunning`] when there is no run to steer; the text is then
-    /// ordinary input for [`submit`](Self::submit).
+    /// ordinary input for [`submit`](Self::submit). Returns [`SteerError::Skill`] when a skill's
+    /// file cannot be read.
     pub fn steer(&self, text: impl Into<String>) -> Result<(), SteerError> {
+        let text = self.expand(text.into())?;
         self.inner
             .control
             .current()
             .ok_or(SteerError::NotRunning)?
-            .steer(text.into())
+            .steer(text)
     }
 
     /// Aborts the run in progress: its request is cancelled at once, running tools are told to
@@ -425,6 +434,29 @@ impl Core {
     pub fn abort(&self) {
         if let Some(run) = self.inner.control.current() {
             run.abort();
+        }
+    }
+
+    /// Takes the one place a run (or a change a run must not overlap) can be, until the guard
+    /// drops. `None` when something holds it.
+    fn begin(&self) -> Option<(RunHandle, BusyGuard)> {
+        let handle = self.inner.control.begin()?;
+        Some((handle, BusyGuard(Arc::clone(&self.inner))))
+    }
+
+    /// `text` as the message it stands for: the instructions of the skill it names, when it is
+    /// `/skill-name arguments`, and itself otherwise. Expanding the result changes nothing.
+    fn expand(&self, text: String) -> Result<String, ExpandError> {
+        let Some((name, args)) = split_command(&text) else {
+            return Ok(text);
+        };
+        let loaded = self.inner.loaded();
+        if loaded.commands.shadows_skill(name) {
+            return Ok(text);
+        }
+        match loaded.prompt.instructions().expand(name, args) {
+            Some(expanded) => expanded,
+            None => Ok(text),
         }
     }
 }

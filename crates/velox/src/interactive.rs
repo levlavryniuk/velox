@@ -4,12 +4,18 @@ use std::process::ExitCode;
 
 use velox_tui::Options;
 
-use crate::cli::Cli;
+use crate::cli::{Cli, SessionChoice};
 use crate::print;
+use crate::session;
 
 /// Runs the interactive Front-end until the user quits.
 pub(crate) async fn run(cli: Cli) -> ExitCode {
-    let started = match print::start_core(cli).await {
+    let choice = match resolve(&cli.session.choice(), &cli).await {
+        Ok(Some(choice)) => choice,
+        Ok(None) => return ExitCode::SUCCESS,
+        Err((message, code)) => return print::fail(&message, code),
+    };
+    let started = match print::start_core(cli, choice).await {
         Ok(started) => started,
         Err((message, code)) => return print::fail(&message, code),
     };
@@ -19,6 +25,7 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         home: started.environment.home.clone(),
         history: started.history,
         displays,
+        config_path: Some(started.config_path),
     };
     match velox_tui::run(&started.core, options).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -27,4 +34,31 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
             print::EXIT_FAILURE,
         ),
     }
+}
+
+/// The session to start with: what the flags say, or what the user picks when they asked to
+/// choose. `None` when they chose nothing.
+async fn resolve(choice: &SessionChoice, cli: &Cli) -> Result<Option<SessionChoice>, (String, u8)> {
+    let SessionChoice::Pick = choice else {
+        return Ok(Some(choice.clone()));
+    };
+    let (config, _) =
+        print::load_config(cli.config.clone()).map_err(|message| (message, print::EXIT_USAGE))?;
+    let cwd = std::env::current_dir().map_err(|error| {
+        (
+            format!("could not read the working directory: {error}"),
+            print::EXIT_FAILURE,
+        )
+    })?;
+    let sessions = session::list(&config, &cwd).map_err(|message| (message, print::EXIT_USAGE))?;
+    if sessions.is_empty() {
+        return Err((
+            "there is no earlier session in this directory".to_owned(),
+            print::EXIT_USAGE,
+        ));
+    }
+    let picked = velox_tui::pick_session(&sessions)
+        .await
+        .map_err(|error| (format!("the terminal failed: {error}"), print::EXIT_FAILURE))?;
+    Ok(picked.map(SessionChoice::Id))
 }

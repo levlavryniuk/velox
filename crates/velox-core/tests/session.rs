@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 
 use proptest::prelude::*;
 use tempfile::TempDir;
-use velox_core::{ModelRef, Session, SessionError, SessionStore};
+use velox_core::{ModelRef, Selection, Session, SessionError, SessionStore};
 use velox_protocol::{
-    AssistantBlock, AssistantMessage, Cost, Message, Origin, StopReason, ToolCall, ToolResult,
-    Usage,
+    AssistantBlock, AssistantMessage, Cost, Message, Origin, StopReason, ThinkingLevel, ToolCall,
+    ToolResult, Usage,
 };
 
 const CWD: &str = "/work/project";
@@ -35,10 +35,17 @@ fn session_file(dir: &TempDir) -> PathBuf {
     files.remove(0)
 }
 
-fn model(name: &str) -> ModelRef {
-    ModelRef {
-        provider: "fake".to_owned(),
-        model: name.to_owned(),
+fn model(name: &str) -> Selection {
+    at_level(name, ThinkingLevel::Off)
+}
+
+fn at_level(name: &str, level: ThinkingLevel) -> Selection {
+    Selection {
+        model: ModelRef {
+            provider: "fake".to_owned(),
+            model: name.to_owned(),
+        },
+        level,
     }
 }
 
@@ -123,18 +130,25 @@ fn an_ephemeral_session_keeps_its_messages_and_writes_nothing() {
 }
 
 #[test]
-fn a_model_change_is_written_only_when_the_model_differs() {
+fn a_model_change_is_written_only_when_the_model_or_level_differs() {
     let dir = TempDir::new().unwrap();
     let mut session = store(&dir).create(&cwd());
     session.record_model(&model("a")).unwrap();
     session.record_model(&model("a")).unwrap();
     session.record_model(&model("b")).unwrap();
+    session
+        .record_model(&at_level("b", ThinkingLevel::High))
+        .unwrap();
     drop(session);
 
     let text = std::fs::read_to_string(session_file(&dir)).unwrap();
-    assert_eq!(text.matches("model_change").count(), 2);
+    assert_eq!(text.matches("model_change").count(), 3);
     let reopened = store(&dir).open_latest(&cwd()).unwrap().unwrap();
-    assert_eq!(reopened.model(), Some(&model("b")));
+    assert_eq!(
+        reopened.model(),
+        Some(&at_level("b", ThinkingLevel::High)),
+        "the level is restored with the model"
+    );
 }
 
 fn text() -> impl Strategy<Value = String> {

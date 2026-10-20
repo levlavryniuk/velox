@@ -7,11 +7,15 @@
 use std::collections::HashMap;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use velox_core::{Event, RunOutcome, ToolDisplay};
-use velox_protocol::{Message, ToolCall, ToolResult};
+use velox_core::{
+    CommandInfo, CommandKind, Event, ModelRef, RunOutcome, Selection, ToolDisplay, split_command,
+};
+use velox_protocol::{Completion, Message, Model, ThinkingLevel, ToolCall, ToolResult};
 
 use crate::blocks;
 use crate::card::{self, Card};
+use crate::completion::{Completions, Wanted};
+use crate::dialog::{Dialog, Outcome};
 use crate::editor::Editor;
 use crate::footer::{self, Footer};
 use crate::markdown::{MarkdownStream, render_all};
@@ -32,6 +36,29 @@ pub(crate) enum Action {
     Page(Vec<Line>),
     /// Leave velox.
     Quit,
+    /// Run this plugin command with these arguments.
+    Command { name: String, args: String },
+    /// Tell the plugin command that is running to stop.
+    CancelCommand,
+    /// `/model`: put the models to the user.
+    OpenModels,
+    /// `/thinking`: put the thinking levels of the model in use to the user.
+    OpenThinking,
+    /// `/resume`: put the saved sessions to the user.
+    OpenSessions,
+    /// `/new`: start a new session.
+    NewSession,
+    /// `/reload`: load the config and the plugins again.
+    Reload,
+    /// Switch to this model, at this thinking level or the one in use.
+    SetModel {
+        model: ModelRef,
+        level: Option<ThinkingLevel>,
+    },
+    /// Run the model in use at this thinking level.
+    SetThinking(ThinkingLevel),
+    /// Open the saved session with this id.
+    Resume(String),
 }
 
 /// The kinds of block in scrollback; blocks of different kinds are set apart by a blank line.
@@ -80,6 +107,21 @@ pub(crate) struct App {
     spinner: usize,
     /// Ctrl+C was pressed and a second one now quits.
     quit_armed: bool,
+    /// The commands the user can type, for completion and for telling a command from a prompt.
+    commands: Vec<CommandInfo>,
+    /// A choice put to the user, which has the editor's place until it is answered.
+    dialog: Option<Dialog>,
+    /// The candidates for what is being typed after a slash.
+    completion: Option<Completions>,
+    /// The arguments the open `completion` was made for, when it completes arguments.
+    completion_for: Option<Wanted>,
+    /// What the TUI wants a plugin to complete, which the loop asks for once typing pauses.
+    wanted: Option<Wanted>,
+    /// The editor text whose completion the user dismissed, which stays dismissed until the
+    /// text changes.
+    dismissed: Option<String>,
+    /// The plugin command that is running, if any.
+    commanding: Option<String>,
 }
 
 impl App {
@@ -90,14 +132,11 @@ impl App {
         history: &[Message],
         displays: &HashMap<String, ToolDisplay>,
         warnings: &[String],
+        commands: Vec<CommandInfo>,
     ) -> Self {
-        let editor = Editor::with_history(history.iter().filter_map(|message| match message {
-            Message::User { text } => Some(text.clone()),
-            Message::Assistant(_) | Message::ToolResult { .. } => None,
-        }));
         let mut app = Self {
             footer,
-            editor,
+            editor: Editor::default(),
             stream: None,
             answer_marked: false,
             cards: Vec::new(),
@@ -108,15 +147,44 @@ impl App {
             queued: Vec::new(),
             spinner: 0,
             quit_armed: false,
+            commands,
+            dialog: None,
+            completion: None,
+            completion_for: None,
+            wanted: None,
+            dismissed: None,
+            commanding: None,
         };
-        let mut calls = HashMap::new();
-        for message in history {
-            app.replay(message, &mut calls, displays);
-        }
+        app.restart(history, displays);
         for warning in warnings {
             app.commit(Kind::Notice, vec![blocks::warning(warning)]);
         }
         app
+    }
+
+    /// Forgets the conversation on show and shows `history` in its place: a new session has none,
+    /// and a resumed one brings its own. What is committed from here is what the screen is
+    /// redrawn from, so the Front-end wipes the terminal first.
+    pub(crate) fn restart(&mut self, history: &[Message], displays: &HashMap<String, ToolDisplay>) {
+        self.stream = None;
+        self.answer_marked = false;
+        self.cards.clear();
+        self.last_output = None;
+        self.commits.clear();
+        self.last = None;
+        self.run = None;
+        self.queued.clear();
+        self.dialog = None;
+        self.editor = Editor::with_history(history.iter().filter_map(|message| match message {
+            Message::User { text } => Some(text.clone()),
+            Message::Assistant(_) | Message::ToolResult { .. } => None,
+        }));
+        self.refresh_completion();
+        self.footer.reset_usage();
+        let mut calls = HashMap::new();
+        for message in history {
+            self.replay(message, &mut calls, displays);
+        }
     }
 
     /// Takes the lines that are ready for scrollback.
@@ -127,6 +195,25 @@ impl App {
     /// Whether a run is in progress.
     pub(crate) fn is_running(&self) -> bool {
         self.run.is_some()
+    }
+
+    /// Whether something is going on that the spinner shows.
+    pub(crate) fn needs_spinner(&self) -> bool {
+        self.is_running() || self.commanding.is_some()
+    }
+
+    /// The plugin command `name` is running.
+    pub(crate) fn command_started(&mut self, name: &str) {
+        self.commanding = Some(name.to_owned());
+        self.spinner = 0;
+    }
+
+    /// The running plugin command ended, failing with `failure` if it did.
+    pub(crate) fn command_finished(&mut self, failure: Option<String>) {
+        self.commanding = None;
+        if let Some(failure) = failure {
+            self.fail(&failure);
+        }
     }
 
     /// Advances the spinner.
@@ -150,6 +237,9 @@ impl App {
             return None;
         }
         let was_armed = std::mem::take(&mut self.quit_armed);
+        if self.dialog.is_some() {
+            return self.on_dialog_key(key);
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if key.code == KeyCode::Char('c') {
                 return self.on_ctrl_c(was_armed);
@@ -161,7 +251,15 @@ impl App {
         if key.code == KeyCode::Esc {
             return self.on_escape();
         }
-        let text = self.editor.handle(key, width)?;
+        if self.on_completion_key(key) {
+            return None;
+        }
+        let submitted = self.editor.handle(key, width);
+        self.refresh_completion();
+        let text = submitted?;
+        if let Some(action) = self.command(&text) {
+            return Some(action);
+        }
         if self.is_running() {
             self.queued.push(text.clone());
             return Some(Action::Steer(text));
@@ -175,8 +273,54 @@ impl App {
         Some(Action::Submit(text))
     }
 
-    /// Escape aborts the run; asking twice does not abort it twice.
+    /// What the user typed, when it is a command to carry out rather than something to say to
+    /// the model. A skill is something to say: it is a message the Core expands.
+    fn command(&self, text: &str) -> Option<Action> {
+        let (name, args) = split_command(text)?;
+        let info = self.commands.iter().find(|command| command.name == name)?;
+        match info.kind {
+            CommandKind::Skill => None,
+            CommandKind::Plugin => Some(Action::Command {
+                name: name.to_owned(),
+                args: args.to_owned(),
+            }),
+            CommandKind::Reserved => match name {
+                "model" => Some(Action::OpenModels),
+                "thinking" => Some(Action::OpenThinking),
+                "resume" => Some(Action::OpenSessions),
+                "new" => Some(Action::NewSession),
+                "reload" => Some(Action::Reload),
+                "quit" => Some(Action::Quit),
+                _ => None,
+            },
+        }
+    }
+
+    /// Keys for an open dialog, which gets all of them.
+    fn on_dialog_key(&mut self, key: KeyEvent) -> Option<Action> {
+        let outcome = self.dialog.as_mut()?.handle(key);
+        match outcome {
+            Outcome::Open => {}
+            Outcome::Closed => self.dialog = None,
+            Outcome::Next(next) => self.dialog = Some(next),
+            Outcome::Chose(action) => {
+                self.dialog = None;
+                return Some(action);
+            }
+        }
+        None
+    }
+
+    /// Escape dismisses the candidates, else aborts the run; asking twice does not abort it
+    /// twice.
     fn on_escape(&mut self) -> Option<Action> {
+        if self.completion.take().is_some() {
+            self.dismissed = Some(self.editor.text().to_owned());
+            return None;
+        }
+        if self.run.is_none() && self.commanding.is_some() {
+            return Some(Action::CancelCommand);
+        }
         let run = self.run.as_mut()?;
         if std::mem::replace(&mut run.aborting, true) {
             return None;
@@ -196,7 +340,111 @@ impl App {
 
     pub(crate) fn on_paste(&mut self, text: &str) {
         self.quit_armed = false;
+        if let Some(dialog) = &mut self.dialog {
+            dialog.paste(text);
+            return;
+        }
         self.editor.paste(text);
+        self.refresh_completion();
+    }
+
+    /// Keys that move through the candidates or take one, while there are some. Whether `key`
+    /// was one of them.
+    fn on_completion_key(&mut self, key: KeyEvent) -> bool {
+        let Some(completion) = &mut self.completion else {
+            return false;
+        };
+        match (key.code, Editor::submits(key)) {
+            (KeyCode::Up, _) => completion.move_by(-1),
+            (KeyCode::Down, _) => completion.move_by(1),
+            (KeyCode::Tab, _) => self.take_completion(),
+            // Enter takes a name that is only partly typed; one that is whole is a command to run.
+            (KeyCode::Enter, true) if self.name_is_partial() => self.take_completion(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Whether the editor holds the start of a command name that is not yet a command.
+    fn name_is_partial(&self) -> bool {
+        let names = self.completion.as_ref().is_some_and(Completions::is_names);
+        let typed = self.editor.text().strip_prefix('/').unwrap_or_default();
+        names && !self.commands.iter().any(|command| command.name == typed)
+    }
+
+    fn take_completion(&mut self) {
+        let Some(replacement) = self
+            .completion
+            .as_ref()
+            .and_then(Completions::replacement)
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        self.editor.replace(&replacement);
+        self.refresh_completion();
+    }
+
+    /// Works out what to offer for what is in the editor: command names right away, and for a
+    /// command that completes its arguments, what to ask its plugin for.
+    fn refresh_completion(&mut self) {
+        let text = self.editor.text();
+        if self.dismissed.as_deref() != Some(text) {
+            self.dismissed = None;
+        }
+        if self.dismissed.is_some() || text.contains('\n') {
+            self.completion = None;
+            self.wanted = None;
+            return;
+        }
+        self.completion = Completions::names(&self.commands, text);
+        self.wanted = match self.completion {
+            Some(_) => None,
+            None => Completions::wanted(&self.commands, text),
+        };
+        if self.completion.is_none() && self.completion_for != self.wanted {
+            self.completion_for = None;
+        }
+    }
+
+    /// What the TUI wants a plugin to complete now, if anything.
+    pub(crate) fn wanted_completion(&self) -> Option<&Wanted> {
+        self.wanted.as_ref()
+    }
+
+    /// A plugin's `answers` for `wanted`, which count if they are still what is wanted.
+    pub(crate) fn completed(&mut self, wanted: &Wanted, answers: Vec<Completion>) {
+        if self.wanted.as_ref() != Some(wanted) {
+            return;
+        }
+        self.completion = Completions::arguments(wanted, answers);
+        self.completion_for = Some(wanted.clone());
+    }
+
+    /// Puts `dialog` in the editor's place.
+    pub(crate) fn open(&mut self, dialog: Dialog) {
+        self.dialog = Some(dialog);
+    }
+
+    /// Tells the user something that is not an error.
+    pub(crate) fn notice(&mut self, text: &str) {
+        self.commit(Kind::Notice, vec![blocks::notice(text)]);
+    }
+
+    /// Tells the user something failed.
+    pub(crate) fn fail(&mut self, text: &str) {
+        self.commit(Kind::Notice, vec![blocks::failure(text)]);
+    }
+
+    /// The commands the user can type are these now.
+    pub(crate) fn set_commands(&mut self, commands: Vec<CommandInfo>) {
+        self.commands = commands;
+        self.refresh_completion();
+    }
+
+    /// Requests now go to `model` at `selection`'s level.
+    pub(crate) fn select(&mut self, selection: &Selection, model: &Model) {
+        self.footer.select(selection, model);
     }
 
     pub(crate) fn on_event(&mut self, event: Event) {
@@ -259,10 +507,24 @@ impl App {
         {
             return;
         }
-        if let Some(index) = self.queued.iter().position(|queued| queued == text) {
+        // The run takes steers in the order they were queued, so this one is the oldest. What it
+        // shows is what the user typed, which for a skill is not the text the model got.
+        let shown = if self.queued.is_empty() {
+            text.to_owned()
+        } else {
+            self.queued.remove(0)
+        };
+        self.commit(Kind::User, blocks::user(&shown));
+    }
+
+    /// The Core would not take the steer `text`: it is not queued, and goes back to the editor.
+    pub(crate) fn steer_refused(&mut self, text: &str, reason: &str) {
+        if let Some(index) = self.queued.iter().rposition(|queued| queued == text) {
             self.queued.remove(index);
         }
-        self.commit(Kind::User, blocks::user(text));
+        self.editor.prepend(text);
+        self.refresh_completion();
+        self.fail(reason);
     }
 
     /// Puts the steers the run never took back into the editor, before what is already there:
@@ -399,7 +661,7 @@ impl App {
 
     /// The live area, top to bottom: the line being streamed, the running tool calls (or the
     /// status when there are none), the editor between its rules, and the footer.
-    pub(crate) fn live(&self, width: usize) -> Live {
+    pub(crate) fn live(&self, width: usize, height: usize) -> Live {
         let mut rows = self.tail(width);
         for card in &self.cards {
             rows.push(Line::blank());
@@ -411,8 +673,30 @@ impl App {
         }
         if self.is_running() && self.cards.is_empty() {
             rows.push(self.status());
+        } else if let Some(name) = &self.commanding {
+            rows.push(self.command_status(name));
         }
         rows.extend(self.queue(width));
+        let cursor = self.input(&mut rows, width, height);
+        rows.push(self.bottom_line(width));
+        Live {
+            rows,
+            cursor: Some(cursor),
+        }
+    }
+
+    /// The editor between its rules, with the candidates under it, or the dialog in their place.
+    /// Returns where the cursor goes.
+    fn input(&self, rows: &mut Vec<Line>, width: usize, height: usize) -> Cursor {
+        if let Some(dialog) = &self.dialog {
+            let view = dialog.view(width, height.saturating_sub(rows.len()));
+            let cursor = Cursor {
+                row: rows.len() + view.cursor_row,
+                col: view.cursor_col,
+            };
+            rows.extend(view.rows);
+            return cursor;
+        }
         rows.push(rule(width));
         let editor = self.editor.view(width);
         let cursor = Cursor {
@@ -421,11 +705,10 @@ impl App {
         };
         rows.extend(editor.rows);
         rows.push(rule(width));
-        rows.push(self.bottom_line(width));
-        Live {
-            rows,
-            cursor: Some(cursor),
+        if let Some(completion) = &self.completion {
+            rows.extend(completion.view(width));
         }
+        cursor
     }
 
     /// The part of the answer that is not markdown yet, as it will be written.
@@ -468,6 +751,14 @@ impl App {
             Span::new(card::spinner(self.spinner), Style::of(Role::Accent)),
             Span::new(state, Style::of(Role::Muted)),
             Span::new(hint, Style::of(Role::Dim)),
+        ])
+    }
+
+    fn command_status(&self, name: &str) -> Line {
+        Line::new(vec![
+            Span::new(card::spinner(self.spinner), Style::of(Role::Accent)),
+            Span::new(&format!(" Running /{name}…"), Style::of(Role::Muted)),
+            Span::new(" (Esc to cancel)", Style::of(Role::Dim)),
         ])
     }
 

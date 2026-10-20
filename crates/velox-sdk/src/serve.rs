@@ -13,11 +13,11 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::task::JoinSet;
 use velox_plugin::stdio::{FrameReader, ReadError, notify, write_frames};
-use velox_plugin::{Cancel, EventSink, Plugin, ProviderCx, ToolCx};
+use velox_plugin::{Cancel, CommandCx, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
-    CallToolParams, CancelParams, DisplayParams, Frame, InitializeParams, ModelsParams,
-    PROTOCOL_VERSION, PluginError, RefreshParams, RpcError, StreamEventParams, StreamParams,
-    ToolProgressParams, is_compatible, method,
+    CallToolParams, CancelParams, CompleteParams, DisplayParams, Frame, InitializeParams,
+    ModelsParams, PROTOCOL_VERSION, PluginError, RefreshParams, RpcError, RunCommandParams,
+    StreamEventParams, StreamParams, ToolProgressParams, is_compatible, method,
 };
 
 use crate::PluginBuilder;
@@ -172,6 +172,8 @@ impl Call {
             method::STREAM => self.stream(decode(params)?).await,
             method::CALL_TOOL => self.call_tool(decode(params)?).await,
             method::DISPLAY => self.display(decode(params)?).await,
+            method::RUN_COMMAND => self.run_command(decode(params)?).await,
+            method::COMPLETE => self.complete(decode(params)?).await,
             method::SYSTEM_PROMPT => self.system_prompt().await,
             other => Err(RpcError::method_not_found(other)),
         }
@@ -247,6 +249,25 @@ impl Call {
 
     async fn display(&self, params: DisplayParams) -> Result<Value, RpcError> {
         encode(&self.plugin.display(params.requests).await)
+    }
+
+    async fn run_command(&self, params: RunCommandParams) -> Result<Value, RpcError> {
+        let cx = CommandCx::new(self.cancel.clone());
+        self.plugin
+            .run_command(&params.command, &params.args, &cx)
+            .await
+            .map_err(|error| RpcError::from_plugin(&error))?;
+        Ok(Value::Null)
+    }
+
+    async fn complete(&self, params: CompleteParams) -> Result<Value, RpcError> {
+        let cx = CommandCx::new(self.cancel.clone());
+        encode(
+            &self
+                .plugin
+                .complete(&params.command, &params.prefix, &cx)
+                .await,
+        )
     }
 
     async fn system_prompt(&self) -> Result<Value, RpcError> {

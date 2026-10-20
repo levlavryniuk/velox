@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use velox_protocol::Message;
+use velox_protocol::{Message, ThinkingLevel};
 
 use super::SessionError;
 
@@ -49,8 +49,13 @@ impl Header {
 pub(super) enum Entry {
     /// A user, assistant or tool-result message.
     Message { message: Message },
-    /// The active model changed.
-    ModelChange { provider: String, model: String },
+    /// The active model or its thinking level changed.
+    ModelChange {
+        provider: String,
+        model: String,
+        #[serde(default)]
+        level: ThinkingLevel,
+    },
 }
 
 impl Entry {

@@ -4,11 +4,11 @@ use std::future::Future;
 use std::pin::Pin;
 
 use velox_protocol::{
-    Credential, DisplayLines, DisplayRequest, InitializeParams, Manifest, Model, PluginError,
-    PromptSection, ProviderError, Request, ToolResult,
+    Completion, Credential, DisplayLines, DisplayRequest, InitializeParams, Manifest, Model,
+    PluginError, PromptSection, ProviderError, Request, ToolResult,
 };
 
-use crate::cx::{ProviderCx, ToolCx};
+use crate::cx::{CommandCx, ProviderCx, ToolCx};
 use crate::events::EventSink;
 
 /// A boxed, sendable future: what the object-safe [`Plugin`] methods return.
@@ -66,6 +66,37 @@ pub trait Plugin: Send + Sync {
     /// The default renders nothing, for a plugin that has no tools to display.
     fn display(&self, requests: Vec<DisplayRequest>) -> BoxFuture<'_, Vec<DisplayLines>> {
         Box::pin(std::future::ready(vec![None; requests.len()]))
+    }
+
+    /// Runs one of this plugin's commands with what the user typed after its name. The Core
+    /// calls it as soon as the user asks, even while a run is in progress. A failure is shown to
+    /// the user.
+    ///
+    /// The default fails: a plugin that declares no command is never asked.
+    fn run_command<'a>(
+        &'a self,
+        command: &'a str,
+        args: &'a str,
+        cx: &'a CommandCx,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        let _ = (args, cx);
+        Box::pin(std::future::ready(Err(PluginError::new(format!(
+            "this plugin has no command `{command}`"
+        )))))
+    }
+
+    /// The ways to finish the arguments of `command` that the user has typed `prefix` of. The
+    /// Core calls it, debounced and cancellable, only for a command that declared `completes`.
+    ///
+    /// The default completes nothing.
+    fn complete<'a>(
+        &'a self,
+        command: &'a str,
+        prefix: &'a str,
+        cx: &'a CommandCx,
+    ) -> BoxFuture<'a, Vec<Completion>> {
+        let _ = (command, prefix, cx);
+        Box::pin(std::future::ready(Vec::new()))
     }
 
     /// The `system_prompt` hook: the sections this plugin adds to the system prompt. The Core

@@ -10,7 +10,7 @@ use velox_core::{
 };
 use velox_protocol::{Message, ToolCall};
 
-use crate::cli::Cli;
+use crate::cli::{Cli, SessionChoice};
 use crate::credentials;
 use crate::interrupt::Interrupts;
 use crate::plugins;
@@ -19,7 +19,7 @@ use crate::session;
 /// The run or a plugin failed.
 pub(crate) const EXIT_FAILURE: u8 = 1;
 /// Usage, config or credential error, before any run.
-const EXIT_USAGE: u8 = 2;
+pub(crate) const EXIT_USAGE: u8 = 2;
 /// The run was aborted by SIGINT or SIGTERM; the status a shell reports for a command killed by
 /// Ctrl+C.
 const EXIT_INTERRUPTED: u8 = 130;
@@ -38,7 +38,8 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         Err(error) => return fail(&format!("could not read stdin: {error}"), EXIT_USAGE),
     };
     let verbose = cli.verbose;
-    let started = match start_core(cli).await {
+    let choice = cli.session.choice();
+    let started = match start_core(cli, choice).await {
         Ok(started) => started,
         Err((message, code)) => return fail(&message, code),
     };
@@ -70,14 +71,17 @@ pub(crate) struct Started {
     pub(crate) environment: Environment,
     /// The conversation the session was opened with, which the TUI shows above the prompt.
     pub(crate) history: Vec<Message>,
+    /// The config file the Core was started from, which `/reload` reads again.
+    pub(crate) config_path: PathBuf,
 }
 
-/// Starts a Core from the config, the chosen session and the flags; on failure, the message and
-/// exit code to report.
-pub(crate) async fn start_core(cli: Cli) -> Result<Started, (String, u8)> {
-    let choice = cli.session.choice();
+/// Starts a Core from the config, the session `choice` names and the flags; on failure, the
+/// message and exit code to report.
+pub(crate) async fn start_core(cli: Cli, choice: SessionChoice) -> Result<Started, (String, u8)> {
     let model_flag = cli.model;
-    let mut config = load_config(cli.config).map_err(|message| (message, EXIT_USAGE))?;
+    let (mut config, config_path) =
+        load_config(cli.config).map_err(|message| (message, EXIT_USAGE))?;
+    let saving = !matches!(choice, SessionChoice::Ephemeral);
     let environment = Environment::detect().map_err(|error| {
         (
             format!("could not read the working directory: {error}"),
@@ -90,13 +94,22 @@ pub(crate) async fn start_core(cli: Cli) -> Result<Started, (String, u8)> {
     let registry = plugins::registry(&config);
     let credentials = credentials::store(&config).map_err(|message| (message, EXIT_USAGE))?;
     let history = session.messages().to_vec();
+    let store = saving
+        .then(|| session::store(&config))
+        .transpose()
+        .map_err(|message| (message, EXIT_USAGE))?;
     let core = Core::start(config, registry, environment.clone(), session, credentials)
         .await
         .map_err(|error| (error.to_string(), start_exit_code(&error)))?;
+    let core = match store {
+        Some(store) => core.with_session_store(store),
+        None => core,
+    };
     Ok(Started {
         core,
         environment,
         history,
+        config_path,
     })
 }
 
@@ -106,18 +119,20 @@ fn chosen_model(
     session: &Session,
     configured: Option<ModelRef>,
 ) -> Option<ModelRef> {
-    flag.or_else(|| session.model().cloned()).or(configured)
+    flag.or_else(|| session.model().map(|used| used.model.clone()))
+        .or(configured)
 }
 
-/// The config named by `--config`, `VELOX_CONFIG` or the home default.
-fn load_config(flag: Option<PathBuf>) -> Result<Config, String> {
+/// The config named by `--config`, `VELOX_CONFIG` or the home default, and where it is.
+pub(crate) fn load_config(flag: Option<PathBuf>) -> Result<(Config, PathBuf), String> {
     let path = resolve_config_path(
         flag,
         std::env::var_os("VELOX_CONFIG").map(Into::into),
         std::env::home_dir(),
     )
     .ok_or("no config file: set HOME, VELOX_CONFIG or --config")?;
-    Config::load(&path).map_err(|error| error.to_string())
+    let config = Config::load(&path).map_err(|error| error.to_string())?;
+    Ok((config, path))
 }
 
 /// Runs `prompt` to the end and returns the final assistant text.

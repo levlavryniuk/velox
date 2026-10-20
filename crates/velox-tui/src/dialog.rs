@@ -1,0 +1,259 @@
+//! The choices the reserved commands put to the user: which model, how hard it thinks, which
+//! session. Each is a [`Picker`] with its own entries and its own result.
+
+use std::time::SystemTime;
+
+use crossterm::event::KeyEvent;
+use velox_core::{ModelChoice, ModelRef, SessionInfo};
+use velox_protocol::{Modality, Model, ThinkingLevel};
+
+use crate::app::Action;
+use crate::footer::{level_name, tokens};
+use crate::picker::{Entry, Pick, Picker, View};
+use crate::style::{Line, Role, Span, Style};
+
+/// What a key did to a dialog.
+pub(crate) enum Outcome {
+    /// The dialog is still open.
+    Open,
+    /// The user gave up.
+    Closed,
+    /// The user chose; the dialog is done and this is what it asked for.
+    Chose(Action),
+    /// The user chose a model that has thinking levels to choose among, which this dialog asks
+    /// next.
+    Next(Dialog),
+}
+
+/// A choice being put to the user.
+pub(crate) enum Dialog {
+    Model(Picker<ModelChoice>),
+    /// A thinking level, for `model` when switching to it, else for the model in use.
+    Level {
+        model: Option<ModelRef>,
+        picker: Picker<ThinkingLevel>,
+    },
+    Session(Picker<String>),
+}
+
+impl Dialog {
+    /// The models to switch to, with `current` under the cursor. `None` when there are none.
+    pub(crate) fn models(choices: Vec<ModelChoice>, current: &ModelRef) -> Option<Self> {
+        let selected = choices
+            .iter()
+            .position(|choice| &choice.reference == current)
+            .unwrap_or_default();
+        let entries: Vec<_> = choices
+            .into_iter()
+            .map(|choice| Entry {
+                label: choice.reference.to_string(),
+                note: tokens(u64::from(choice.model.context_window)),
+                detail: model_detail(&choice.model),
+                value: choice,
+            })
+            .collect();
+        (!entries.is_empty()).then(|| Self::Model(Picker::new("Model", entries, selected)))
+    }
+
+    /// The thinking levels to pick from, with `current` under the cursor.
+    pub(crate) fn levels(
+        supported: &[ThinkingLevel],
+        current: ThinkingLevel,
+        model: Option<ModelRef>,
+    ) -> Self {
+        let selected = supported
+            .iter()
+            .position(|level| *level == current)
+            .unwrap_or_default();
+        let entries = supported
+            .iter()
+            .map(|level| Entry {
+                label: level_name(*level).to_owned(),
+                note: String::new(),
+                detail: Vec::new(),
+                value: *level,
+            })
+            .collect();
+        let title = match &model {
+            Some(model) => format!("Thinking level for {model}"),
+            None => "Thinking level".to_owned(),
+        };
+        Self::Level {
+            model,
+            picker: Picker::new(&title, entries, selected),
+        }
+    }
+
+    /// The sessions to resume, in the order given.
+    pub(crate) fn sessions(sessions: &[SessionInfo]) -> Self {
+        let now = SystemTime::now();
+        let entries = sessions
+            .iter()
+            .map(|info| Entry {
+                label: if info.preview.is_empty() {
+                    "(no messages yet)".to_owned()
+                } else {
+                    info.preview.clone()
+                },
+                note: session_note(info, now),
+                detail: Vec::new(),
+                value: info.id.clone(),
+            })
+            .collect();
+        Self::Session(Picker::new("Resume a session", entries, 0))
+    }
+
+    pub(crate) fn handle(&mut self, key: KeyEvent) -> Outcome {
+        match self {
+            Self::Model(picker) => match picker.handle(key) {
+                Pick::Open => Outcome::Open,
+                Pick::Cancelled => Outcome::Closed,
+                Pick::Chosen(choice) => Self::after_model(choice),
+            },
+            Self::Level { model, picker } => match picker.handle(key) {
+                Pick::Open => Outcome::Open,
+                Pick::Cancelled => Outcome::Closed,
+                Pick::Chosen(level) => Outcome::Chose(match model.take() {
+                    Some(model) => Action::SetModel {
+                        model,
+                        level: Some(level),
+                    },
+                    None => Action::SetThinking(level),
+                }),
+            },
+            Self::Session(picker) => match picker.handle(key) {
+                Pick::Open => Outcome::Open,
+                Pick::Cancelled => Outcome::Closed,
+                Pick::Chosen(id) => Outcome::Chose(Action::Resume(id)),
+            },
+        }
+    }
+
+    /// Adds pasted text to the filter.
+    pub(crate) fn paste(&mut self, text: &str) {
+        match self {
+            Self::Model(picker) => picker.paste(text),
+            Self::Level { picker, .. } => picker.paste(text),
+            Self::Session(picker) => picker.paste(text),
+        }
+    }
+
+    /// A model that reasons at several levels asks for one; any other is switched to as it is.
+    fn after_model(choice: ModelChoice) -> Outcome {
+        let levels = &choice.model.thinking_levels;
+        if levels.len() > 1 {
+            Outcome::Next(Self::levels(
+                levels,
+                ThinkingLevel::default(),
+                Some(choice.reference),
+            ))
+        } else {
+            Outcome::Chose(Action::SetModel {
+                model: choice.reference,
+                level: None,
+            })
+        }
+    }
+
+    pub(crate) fn view(&self, width: usize, height: usize) -> View {
+        match self {
+            Self::Model(picker) => picker.view(width, height),
+            Self::Level { picker, .. } => picker.view(width, height),
+            Self::Session(picker) => picker.view(width, height),
+        }
+    }
+}
+
+/// What the detail pane says about `model`.
+fn model_detail(model: &Model) -> Vec<Line> {
+    let muted = Style::of(Role::Muted);
+    let line = |text: String| Line::styled(&text, muted);
+    let mut lines = vec![Line::new(vec![Span::new(&model.name, Style::PLAIN.bold())])];
+    lines.push(line(format!(
+        "context {} · output up to {}",
+        tokens(u64::from(model.context_window)),
+        tokens(u64::from(model.max_output))
+    )));
+    lines.push(line(match &model.cost {
+        Some(cost) => format!(
+            "${} in · ${} out · ${} cached, per 1M tokens",
+            money(cost.rates.input),
+            money(cost.rates.output),
+            money(cost.rates.cache_read)
+        ),
+        None => "no cost rates".to_owned(),
+    }));
+    let vision = if model.input.contains(&Modality::Image) {
+        "text and images"
+    } else {
+        "text only"
+    };
+    let levels = if model.thinking_levels.is_empty() {
+        "no thinking".to_owned()
+    } else {
+        let names: Vec<_> = model
+            .thinking_levels
+            .iter()
+            .map(|l| level_name(*l))
+            .collect();
+        format!("thinking: {}", names.join(", "))
+    };
+    lines.push(line(format!("{vision} · {levels}")));
+    lines
+}
+
+/// A price in dollars without trailing zeros: `3`, `0.5`, `0.125`.
+fn money(dollars: f64) -> String {
+    let text = format!("{dollars:.3}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// `3 messages · 2h ago`, or that the session is open in another velox.
+fn session_note(info: &SessionInfo, now: SystemTime) -> String {
+    let count = match info.message_count {
+        1 => "1 message".to_owned(),
+        count => format!("{count} messages"),
+    };
+    let age = ago(info.modified, now);
+    if info.locked {
+        format!("in use elsewhere · {count} · {age}")
+    } else {
+        format!("{count} · {age}")
+    }
+}
+
+/// How long before `now` that `then` was, in the largest whole unit.
+fn ago(then: SystemTime, now: SystemTime) -> String {
+    let seconds = now.duration_since(then).unwrap_or_default().as_secs();
+    match seconds {
+        0..60 => "just now".to_owned(),
+        60..3_600 => format!("{}m ago", seconds / 60),
+        3_600..86_400 => format!("{}h ago", seconds / 3_600),
+        _ => format!("{}d ago", seconds / 86_400),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn a_price_drops_its_trailing_zeros() {
+        assert_eq!(money(3.0), "3");
+        assert_eq!(money(0.5), "0.5");
+        assert_eq!(money(0.125), "0.125");
+    }
+
+    #[test]
+    fn an_age_is_in_the_largest_whole_unit() {
+        let now = SystemTime::now();
+        let before = |seconds| now - Duration::from_secs(seconds);
+
+        assert_eq!(ago(before(5), now), "just now");
+        assert_eq!(ago(before(150), now), "2m ago");
+        assert_eq!(ago(before(7_300), now), "2h ago");
+        assert_eq!(ago(before(200_000), now), "2d ago");
+    }
+}

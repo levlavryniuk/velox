@@ -8,7 +8,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use tempfile::TempDir;
-use velox_core::{Config, Core, Environment, Registry, Session};
+use velox_core::{CommandKind, Config, Core, Environment, Registry, Session};
+use velox_protocol::Message;
 use velox_test_fakes::{
     FakeProviderHandle, bash_plugin, collect, environment, fake_plugin, no_credentials,
     prompt_plugin, read_plugin,
@@ -577,4 +578,163 @@ async fn no_skills_and_no_read_tool_is_not_worth_a_warning() {
     let started = start(&tree, Tools::Neither).await;
 
     assert_eq!(started.warnings, Vec::<String>::new());
+}
+
+/// A Core on `tree` with a file-reading tool and the fake provider, for tests that type input.
+async fn core_on(tree: &Tree) -> (Core, FakeProviderHandle) {
+    let (fake, provider) = fake_plugin();
+    let registry = Registry::new()
+        .with("fake", fake)
+        .with("reader", read_plugin("reader"));
+    let core = Core::start(
+        config(tree, &["reader"]),
+        registry,
+        tree.environment(),
+        Session::ephemeral(),
+        no_credentials(),
+    )
+    .await
+    .unwrap();
+    (core, provider)
+}
+
+/// Submits `text`, answers the run, and returns the last message the request carried: the one
+/// `text` became.
+async fn last_message_sent(core: &Core, provider: &mut FakeProviderHandle, text: &str) -> Message {
+    let events = core.submit(text).unwrap();
+    let pending = provider.next_request().await.unwrap();
+    let last = pending.request().messages.last().cloned().unwrap();
+    pending.finish();
+    collect(events).await;
+    last
+}
+
+#[tokio::test]
+async fn typing_a_skills_name_sends_its_instructions_and_what_follows() {
+    let tree = Tree::new();
+    tree.write(
+        "project/.agents/skills/review/SKILL.md",
+        "---\nname: review\ndescription: Reviews code\n---\n\n# Review\n\nLook closely.\n",
+    );
+    let (core, mut provider) = core_on(&tree).await;
+
+    let sent = last_message_sent(&core, &mut provider, "/review src/lib.rs please").await;
+
+    let location = tree.path("project/.agents/skills/review/SKILL.md");
+    let directory = tree.path("project/.agents/skills/review");
+    assert_eq!(
+        sent,
+        Message::user(format!(
+            "<skill name=\"review\" location=\"{location}\">\n\
+             References are relative to {directory}.\n\n\
+             # Review\n\nLook closely.\n\
+             </skill>\n\nsrc/lib.rs please"
+        ))
+    );
+}
+
+#[tokio::test]
+async fn a_skill_typed_alone_sends_only_its_instructions() {
+    let tree = Tree::new();
+    tree.skill("project/.agents/skills/review/SKILL.md", "review", "x");
+    let (core, mut provider) = core_on(&tree).await;
+
+    let Message::User { text } = last_message_sent(&core, &mut provider, "/review").await else {
+        panic!("a user message");
+    };
+
+    assert!(text.ends_with("# review\n</skill>"), "{text}");
+}
+
+#[tokio::test]
+async fn a_skill_reserved_for_the_user_can_still_be_typed() {
+    let tree = Tree::new();
+    tree.write(
+        "project/.agents/skills/manual/SKILL.md",
+        "---\nname: manual\ndescription: Only by hand\ndisable-model-invocation: true\n---\nDo it.\n",
+    );
+    let (core, mut provider) = core_on(&tree).await;
+
+    let Message::User { text } = last_message_sent(&core, &mut provider, "/manual").await else {
+        panic!("a user message");
+    };
+
+    assert!(text.contains("Do it."), "{text}");
+    let listed: Vec<_> = core
+        .commands()
+        .into_iter()
+        .filter(|command| command.kind == CommandKind::Skill)
+        .map(|command| (command.name, command.description))
+        .collect();
+    assert_eq!(listed, [("manual".to_owned(), "Only by hand".to_owned())]);
+}
+
+#[tokio::test]
+async fn a_slash_that_names_nothing_is_ordinary_text() {
+    let tree = Tree::new();
+    tree.skill("project/.agents/skills/review/SKILL.md", "review", "x");
+    let (core, mut provider) = core_on(&tree).await;
+
+    for text in ["/usr/bin/env is where?", "/reviewer", "/", "/ review"] {
+        let sent = last_message_sent(&core, &mut provider, text).await;
+        assert_eq!(sent, Message::user(text));
+    }
+}
+
+#[tokio::test]
+async fn a_skill_named_like_a_command_is_hidden_and_the_user_is_told() {
+    let tree = Tree::new();
+    tree.skill("project/.agents/skills/model/SKILL.md", "model", "x");
+    let (core, mut provider) = core_on(&tree).await;
+
+    let sent = last_message_sent(&core, &mut provider, "/model fast").await;
+
+    assert_eq!(sent, Message::user("/model fast"));
+    assert_eq!(
+        core.warnings(),
+        ["skill `model` cannot be typed as `/model`, a command has the name"]
+    );
+    assert!(
+        core.commands()
+            .iter()
+            .all(|command| command.kind != CommandKind::Skill)
+    );
+}
+
+#[tokio::test]
+async fn a_steer_that_names_a_skill_is_expanded_too() {
+    let tree = Tree::new();
+    tree.skill("project/.agents/skills/review/SKILL.md", "review", "x");
+    let (core, mut provider) = core_on(&tree).await;
+    let events = core.submit("go").unwrap();
+    let first = provider.next_request().await.unwrap();
+
+    core.steer("/review now").unwrap();
+    first.finish();
+    let second = provider.next_request().await.unwrap();
+    let Some(Message::User { text }) = second.request().messages.last().cloned() else {
+        panic!("the steer is the last message");
+    };
+    second.finish();
+    collect(events).await;
+
+    assert!(text.starts_with("<skill name=\"review\""), "{text}");
+    assert!(text.ends_with("</skill>\n\nnow"), "{text}");
+}
+
+#[tokio::test]
+async fn a_skill_whose_file_vanished_is_an_error_not_text_for_the_model() {
+    let tree = Tree::new();
+    tree.skill("project/.agents/skills/review/SKILL.md", "review", "x");
+    let (core, _provider) = core_on(&tree).await;
+    fs::remove_file(tree.path("project/.agents/skills/review/SKILL.md")).unwrap();
+
+    let error = core.submit("/review").unwrap_err();
+
+    assert!(
+        error
+            .to_string()
+            .starts_with("could not read skill `review`"),
+        "{error}"
+    );
 }

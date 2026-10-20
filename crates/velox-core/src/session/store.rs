@@ -3,7 +3,7 @@
 //! Files sit at `<root>/<working directory>/<start time>_<id>.jsonl`. Listing scans the files;
 //! there is no index.
 
-use std::fs;
+use std::fs::{self, TryLockError};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -36,6 +36,8 @@ pub struct SessionInfo {
     pub message_count: usize,
     /// The first line of the first user message, cut to a screen-friendly length.
     pub preview: String,
+    /// Whether a velox process has the session open, so opening it would fail.
+    pub locked: bool,
 }
 
 /// A session file of one working directory, known by the first line alone.
@@ -175,7 +177,15 @@ fn describe(candidate: &Candidate) -> Option<SessionInfo> {
         modified: candidate.modified,
         message_count: messages().count(),
         preview: preview(messages()),
+        locked: is_locked(&candidate.path),
     })
+}
+
+/// Whether another open file description holds the session's exclusive lock. A shared lock is
+/// the lightest way to ask: it fails only while an exclusive one is held.
+fn is_locked(path: &Path) -> bool {
+    fs::File::open(path)
+        .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
 }
 
 fn preview<'a>(mut messages: impl Iterator<Item = &'a Message>) -> String {

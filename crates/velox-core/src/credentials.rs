@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use velox_protocol::{Credential, ProviderError};
 
-use crate::core::ProviderHandle;
+use crate::load::ProviderHandle;
 
 /// Owner-only: a credential is as good as a password.
 const FILE_MODE: u32 = 0o600;

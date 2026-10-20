@@ -69,6 +69,11 @@ impl PromptPipeline {
         }
     }
 
+    /// The skills and context files found around the working directory.
+    pub(crate) fn instructions(&self) -> &Instructions {
+        &self.instructions
+    }
+
     /// The base prompt, every subscribed plugin's sections in config order, then the skills and
     /// the context files, separated by blank lines.
     ///

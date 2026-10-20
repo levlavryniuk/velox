@@ -8,7 +8,7 @@ use velox_protocol::{
     DisplayLines, DisplayRequest, ExecutionMode, PluginError, ToolCall, ToolDeclaration, ToolResult,
 };
 
-use crate::core::collision_warning;
+use crate::load::collision_warning;
 
 /// A tool and what the Core needs to call it.
 pub(crate) struct RegisteredTool {

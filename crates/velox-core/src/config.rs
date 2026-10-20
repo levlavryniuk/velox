@@ -7,6 +7,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use serde::Deserialize;
+use velox_protocol::ThinkingLevel;
 
 use crate::retry::RetryPolicy;
 
@@ -138,6 +139,15 @@ impl fmt::Display for ModelRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}", self.provider, self.model)
     }
+}
+
+/// What a request is made with: a model and the thinking level it runs at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selection {
+    /// The model.
+    pub model: ModelRef,
+    /// How much it reasons.
+    pub level: ThinkingLevel,
 }
 
 /// Why the config could not be loaded.

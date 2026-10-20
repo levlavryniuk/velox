@@ -5,6 +5,7 @@
 //! back. The Core knows nothing about the terminal.
 #![deny(missing_docs)]
 
+mod commands;
 mod config;
 mod control;
 mod core;
@@ -13,6 +14,7 @@ mod display;
 mod error;
 mod event;
 mod instructions;
+mod load;
 mod prompt;
 mod retry;
 mod run;
@@ -21,15 +23,22 @@ mod subprocess;
 mod tool_exec;
 mod tools;
 
+pub use commands::{CommandError, CommandInfo, CommandKind, split_command};
 pub use config::{
-    Config, ConfigError, HostDirs, ModelRef, PluginEntry, PluginSource, resolve_config_path,
+    Config, ConfigError, HostDirs, ModelRef, PluginEntry, PluginSource, Selection,
+    resolve_config_path,
 };
-pub use core::{Core, Registry};
+pub use core::{Core, ModelChoice};
 pub use credentials::{CredentialError, CredentialStore};
 pub use display::ToolDisplay;
-pub use error::{RunError, StartError, SteerError, SubmitError};
+pub use error::{
+    ExpandError, ReloadError, RunError, SelectError, StartError, SteerError, SubmitError,
+    SwitchError,
+};
 pub use event::{Event, Events, RunOutcome};
+pub use load::Registry;
 pub use prompt::Environment;
 pub use retry::RetryPolicy;
 pub use session::{Session, SessionError, SessionInfo, SessionStore};
 pub use subprocess::SubprocessPlugin;
+pub use velox_plugin::Cancel;

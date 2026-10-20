@@ -49,6 +49,18 @@ impl Editor {
         }
     }
 
+    /// What is being typed.
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Replaces what is being typed with `text`, the cursor at its end.
+    pub(crate) fn replace(&mut self, text: &str) {
+        text.clone_into(&mut self.text);
+        self.cursor = self.text.len();
+        self.edited();
+    }
+
     pub(crate) fn clear(&mut self) {
         self.text.clear();
         self.cursor = 0;

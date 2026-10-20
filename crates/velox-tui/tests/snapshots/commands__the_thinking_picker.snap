@@ -1,0 +1,14 @@
+---
+source: crates/velox-tui/tests/commands.rs
+expression: "pictures.of(\"select\")"
+---
+
+Fake 1 has no thinking levels to choose from
+Model: fake/fake-2 (off)
+ Thinking level  3 of 3
+ >
+   off
+ ▸ low
+   high
+ ↑↓ move · type to filter · enter choose · esc cancel
+/work/project · fake/fake-2 (off) · 0/100k · $0.000

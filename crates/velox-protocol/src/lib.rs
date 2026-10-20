@@ -5,6 +5,7 @@
 //! authors in other languages read. The Rust-only call plumbing is in `velox-plugin`.
 #![deny(missing_docs)]
 
+mod command;
 mod cost;
 mod credential;
 mod handshake;
@@ -18,6 +19,7 @@ mod schema;
 mod styled;
 mod tool;
 
+pub use command::{CommandDeclaration, Completion};
 pub use cost::{Cost, CostRates, CostTier, ModelCost};
 pub use credential::{AuthMethod, Credential};
 pub use handshake::{
@@ -26,8 +28,9 @@ pub use handshake::{
 pub use hook::{Hook, PromptSection};
 pub use message::{AssistantBlock, AssistantMessage, Message, Origin, StopReason, Usage};
 pub use methods::{
-    CallToolParams, CancelParams, DisplayLines, DisplayParams, DisplayRequest, ModelsParams,
-    RefreshParams, StreamEventParams, StreamParams, ToolProgressParams, method,
+    CallToolParams, CancelParams, CompleteParams, DisplayLines, DisplayParams, DisplayRequest,
+    ModelsParams, RefreshParams, RunCommandParams, StreamEventParams, StreamParams,
+    ToolProgressParams, method,
 };
 pub use model::{Modality, Model, ThinkingLevel};
 pub use provider::{ProviderError, ProviderErrorKind, ProviderEvent, Request};

@@ -2,7 +2,7 @@
 
 What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json) (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
 
-Status: **draft, protocol version `1.0`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). The parts marked *provisional* may still change when hooks, commands and the UI points arrive. `schema.json` holds the data shapes, including the params of every method below.
+Status: **draft, protocol version `1.4`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). The parts marked *provisional* may still change when the other hooks and the UI points arrive. `schema.json` holds the data shapes, including the params of every method below.
 
 ## Transport
 
@@ -18,7 +18,7 @@ Status: **draft, protocol version `1.0`**. Both adapters exist: first-party plug
 
 1. The Core starts the process and sends `initialize` as its first message. Nothing else is sent before the plugin has answered.
 2. The plugin answers with a [`Manifest`](schema.json). Everything it contributes (provider ids, tool declarations and hook subscriptions) is fixed from then until the next `initialize`.
-3. Only after that may the Core send `models`, `refresh`, `stream`, `call_tool`, `display` and `system_prompt`.
+3. Only after that may the Core send `models`, `refresh`, `stream`, `call_tool`, `display`, `run_command`, `complete` and `system_prompt`.
 
 ### Version negotiation
 
@@ -26,14 +26,14 @@ Status: **draft, protocol version `1.0`**. Both adapters exist: first-party plug
 
 ## Methods
 
-All seven are requests from the Core to the plugin. Type names refer to `$defs` in `schema.json`; the `*Params` types there are the `params` of each method.
+All nine are requests from the Core to the plugin. Type names refer to `$defs` in `schema.json`; the `*Params` types there are the `params` of each method.
 
 ### `initialize`
 
 | | |
 |---|---|
-| params | `InitializeParams`: `{ "protocol": "1.3", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.3", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "hooks": ["system_prompt"], "config_schema": null }` |
+| params | `InitializeParams`: `{ "protocol": "1.4", "config": { ... } }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.4", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start |
 
 Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; `[{ "type": "api_key" }]` makes the Core refuse to run the provider until it has a stored credential for it.
@@ -118,6 +118,27 @@ A `display` request must be pure: it runs again whenever a session is shown, and
 
 A rendered header or body is a list of `StyledLine`, each a list of `StyledSpan`: `{ "text": "...", "role": "accent", "bold": true }`. `role` is one of `text` (the default), `accent`, `muted`, `dim`, `success`, `warning` and `error`; it says what the text *means*, and the Front-end maps it to the terminal's own colours. `bold`, `italic`, `underline` and `strikethrough` default to false, and a default `role` and false flags may be left out. There are no raw colours and no escape sequences: the Front-end strips control characters from the text. A line has no width; the Front-end wraps it. The Core passes on at most about ten progress updates per second of a call, the latest, so a tool may report as often as it likes.
 
+### `run_command`
+
+| | |
+|---|---|
+| params | `{ "command": "<name>", "args": "<what the user typed after the name, trimmed>" }` |
+| result | `null` |
+| error | `PluginError`: why the command failed |
+
+Runs one of the plugin's commands. A command is declared in `Manifest.commands` as a `CommandDeclaration`: a `name` (what the user types after the slash), a `description` shown in completion, and `completes`, whether the plugin answers `complete` for it. Names are unique across all loaded plugins and the first plugin in config order keeps a contested one; the Core also reserves `amend`, `login`, `logout`, `model`, `new`, `quit`, `reload`, `resume` and `thinking`, and drops a plugin's command of that name. Either way the user is told, and the rest of the plugin loads.
+
+The Core sends the request as soon as the user asks, even while a run is in progress. A successful command is silent: the response is `null`. A failed one answers with a `PluginError`, whose message the user sees. A command that can be given up on stops on `cancel` (below) and answers with an error.
+
+### `complete`
+
+| | |
+|---|---|
+| params | `{ "command": "<name>", "prefix": "<what the user has typed after the name so far>" }` |
+| result | an array of `Completion`: `[{ "value": "...", "description": "..." }]` |
+
+The ways to finish a command's arguments. The Core sends it only for a command that declared `completes`, as the user types, and cancels a request the user has typed past. It gives up on an answer that takes more than a couple of seconds, and an error counts as no completions. `value` replaces the argument text; `description` is optional.
+
 ### `system_prompt`
 
 | | |
@@ -130,7 +151,7 @@ The `system_prompt` hook. The Core sends it only to plugins whose manifest lists
 
 ### Cancelling
 
-The Core sends the notification `cancel` with `{ "id": <id of the request> }` (`CancelParams`) and keeps waiting for the response, for a few seconds at most when the user aborts the run: a plugin that has not responded by then is given up on. For a `stream` request the plugin stops as soon as it can and responds with a `ProviderError` of kind `cancelled`; events already sent are kept. For a `call_tool` request it stops and responds with an error `ToolResult`. A `cancel` for a request that has already finished is ignored.
+The Core sends the notification `cancel` with `{ "id": <id of the request> }` (`CancelParams`) and keeps waiting for the response, for a few seconds at most when the user aborts the run: a plugin that has not responded by then is given up on. For a `stream` request the plugin stops as soon as it can and responds with a `ProviderError` of kind `cancelled`; events already sent are kept. For a `call_tool` request it stops and responds with an error `ToolResult`. For a `run_command` request it stops and responds with a `PluginError`. A `cancel` for a request that has already finished is ignored.
 
 ## Encoding notes
 
@@ -161,7 +182,7 @@ A `Credential` is a JSON object the Core stores per provider id in a 0600 file t
 
 ## Not specified yet
 
-Commands, the other hooks, UI contributions, login and plugin→Core requests are not in protocol `1.0`. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
+The other hooks, UI contributions, login and plugin→Core requests are not in the protocol yet. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
 
 ## Keeping this in sync
 

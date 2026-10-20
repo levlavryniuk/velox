@@ -77,6 +77,7 @@ fn manifest(protocol: &str, tools: Vec<ToolDeclaration>) -> Manifest {
         protocol: protocol.to_owned(),
         providers: Vec::new(),
         tools,
+        commands: Vec::new(),
         hooks: Vec::new(),
         config_schema: None,
     }

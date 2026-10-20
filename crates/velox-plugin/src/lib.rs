@@ -13,6 +13,6 @@ mod events;
 mod plugin;
 pub mod stdio;
 
-pub use cx::{Cancel, ProviderCx, ToolCx};
+pub use cx::{Cancel, CommandCx, ProviderCx, ToolCx};
 pub use events::{EventSink, EventStream};
 pub use plugin::{BoxFuture, Plugin};

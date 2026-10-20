@@ -33,6 +33,21 @@ pub(super) fn parse(source: &str) -> Result<Frontmatter, String> {
     })
 }
 
+/// What follows the frontmatter, or the whole `source` when it has none.
+pub(super) fn body(source: &str) -> &str {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let Some(rest) = source
+        .strip_prefix("---\n")
+        .or_else(|| source.strip_prefix("---\r\n"))
+    else {
+        return source;
+    };
+    rest.find("\n---")
+        .and_then(|end| rest.get(end + "\n---".len()..))
+        .and_then(|after| after.split_once('\n').map(|(_, body)| body))
+        .unwrap_or(source)
+}
+
 /// The text between the opening `---` line and the next `---` line.
 fn block(source: &str) -> Option<&str> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);

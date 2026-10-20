@@ -84,12 +84,82 @@ pub enum StartError {
     },
 }
 
+/// Why a model could not be selected.
+#[derive(Debug, thiserror::Error)]
+pub enum SelectError {
+    /// No loaded provider offers the model.
+    #[error("unknown model `{model}`: no loaded provider offers it")]
+    Unknown {
+        /// The model that was asked for.
+        model: ModelRef,
+    },
+    /// The model's provider could not list its models.
+    #[error("provider `{provider}` could not list its models: {source}")]
+    ModelList {
+        /// The provider id.
+        provider: String,
+        /// What went wrong.
+        source: ProviderError,
+    },
+    /// The model's provider needs a credential and has none, or the store is unusable.
+    #[error(transparent)]
+    Credentials(#[from] CredentialError),
+}
+
+impl From<SelectError> for StartError {
+    fn from(error: SelectError) -> Self {
+        match error {
+            SelectError::Unknown { model } => Self::UnknownModel { model },
+            SelectError::ModelList { provider, source } => Self::ModelList { provider, source },
+            SelectError::Credentials(error) => Self::Credentials(error),
+        }
+    }
+}
+
+/// Why the plugins could not be reloaded. Whatever the reason, nothing changed.
+#[derive(Debug, thiserror::Error)]
+pub enum ReloadError {
+    /// A run is in progress; reloading would change its tools under it.
+    #[error("a run is in progress: reload when it has finished")]
+    Busy,
+    /// The new config does not load: a plugin failed its handshake or the active model is gone.
+    #[error(transparent)]
+    Failed(#[from] StartError),
+}
+
+/// Why the session could not be changed.
+#[derive(Debug, thiserror::Error)]
+pub enum SwitchError {
+    /// A run is in progress; it belongs to the session that is open.
+    #[error("a run is in progress: wait for it to finish or abort it")]
+    Busy,
+    /// Sessions are not being saved (`--no-session`), so there is none to go back to.
+    #[error("sessions are not being saved, so there is nothing to resume")]
+    NotSaving,
+    /// The session could not be opened.
+    #[error(transparent)]
+    Session(#[from] SessionError),
+}
+
+/// A `/skill-name` could not be turned into the message it stands for.
+#[derive(Debug, thiserror::Error)]
+#[error("could not read skill `{skill}`: {source}")]
+pub struct ExpandError {
+    /// The skill's name.
+    pub skill: String,
+    /// What went wrong reading its file.
+    pub source: std::io::Error,
+}
+
 /// Why input was not accepted.
 #[derive(Debug, thiserror::Error)]
 pub enum SubmitError {
     /// A run is already in progress; only one run exists at a time.
     #[error("a run is already in progress")]
     Busy,
+    /// The input is a skill whose file could not be read.
+    #[error(transparent)]
+    Skill(#[from] ExpandError),
 }
 
 /// Why a steer was not accepted.
@@ -99,6 +169,9 @@ pub enum SteerError {
     /// the queue again. The text is input: submit it to start a run.
     #[error("no run is in progress to steer")]
     NotRunning,
+    /// The steer is a skill whose file could not be read.
+    #[error(transparent)]
+    Skill(#[from] ExpandError),
 }
 
 /// Why a run ended in failure.

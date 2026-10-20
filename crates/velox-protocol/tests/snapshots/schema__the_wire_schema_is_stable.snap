@@ -149,6 +149,47 @@ expression: "velox_protocol::schema()"
       ],
       "type": "object"
     },
+    "CommandDeclaration": {
+      "description": "A command a plugin offers the user, as declared in the handshake.",
+      "properties": {
+        "completes": {
+          "default": false,
+          "description": "Whether the plugin completes the command's arguments: the Core only sends `complete`\nrequests for a command that says so.",
+          "type": "boolean"
+        },
+        "description": {
+          "description": "What the command does, shown next to it in completion.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What the user types after the slash. Unique across all loaded plugins, and never a name\nthe Core reserves for itself.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description"
+      ],
+      "type": "object"
+    },
+    "CompleteParams": {
+      "description": "Params of `complete`.",
+      "properties": {
+        "command": {
+          "description": "The command whose arguments are being completed, without the slash.",
+          "type": "string"
+        },
+        "prefix": {
+          "description": "What the user has typed after its name so far.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "prefix"
+      ],
+      "type": "object"
+    },
     "ContentBlock": {
       "description": "A piece of tool output the model reads.",
       "oneOf": [
@@ -417,6 +458,14 @@ expression: "velox_protocol::schema()"
     "Manifest": {
       "description": "What a plugin reports in the handshake.",
       "properties": {
+        "commands": {
+          "default": [],
+          "description": "The commands it contributes; names are unique within the plugin.",
+          "items": {
+            "$ref": "#/$defs/CommandDeclaration"
+          },
+          "type": "array"
+        },
         "config_schema": {
           "default": null,
           "description": "JSON Schema of the plugin's `[plugin.config]` section, which the setup wizard prompts\nfrom; `None` when the plugin takes no config."
@@ -1013,6 +1062,24 @@ expression: "velox_protocol::schema()"
       ],
       "type": "object"
     },
+    "RunCommandParams": {
+      "description": "Params of `run_command`.",
+      "properties": {
+        "args": {
+          "description": "What the user typed after its name, trimmed.",
+          "type": "string"
+        },
+        "command": {
+          "description": "The command to run, without the slash.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "args"
+      ],
+      "type": "object"
+    },
     "StopReason": {
       "description": "Why a model stopped producing output.",
       "oneOf": [
@@ -1143,7 +1210,7 @@ expression: "velox_protocol::schema()"
       "type": "object"
     },
     "ThinkingLevel": {
-      "description": "How much reasoning effort the user asks of a model.",
+      "description": "How much reasoning effort the user asks of a model. Levels are ordered from `Off` up.",
       "oneOf": [
         {
           "const": "off",

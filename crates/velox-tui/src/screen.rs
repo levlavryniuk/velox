@@ -84,6 +84,14 @@ impl<W: Write> Screen<W> {
         self.size = size;
     }
 
+    /// Forgets what was committed, so that the next [`present`](Self::present) wipes the screen
+    /// and scrollback and draws only what is committed from then on: the conversation on show
+    /// is being replaced.
+    pub(crate) fn wipe(&mut self) {
+        self.committed.clear();
+        self.stale = true;
+    }
+
     /// Writes `commit` into scrollback, then brings the live area up to date with `live`.
     pub(crate) fn present(&mut self, commit: &[Line], live: &Live) -> io::Result<()> {
         let width = usize::from(self.size.width);

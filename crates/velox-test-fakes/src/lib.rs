@@ -2,6 +2,7 @@
 //! harness, the Core seam's third adapter.
 #![deny(missing_docs)]
 
+mod commands;
 mod emulator;
 mod harness;
 mod plugins;
@@ -12,6 +13,7 @@ mod scripted;
 mod tools;
 mod transport;
 
+pub use commands::{commands_plugin, plugin_taking_a_reserved_name};
 pub use emulator::Emulator;
 pub use harness::{
     Harness, assistant_messages, check_transcript, collect, describe, describe_all, environment,
