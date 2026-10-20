@@ -50,6 +50,8 @@ pub(crate) struct App {
     footer: Footer,
     editor: Editor,
     stream: Option<Stream>,
+    /// Whether the answer being committed has had its marker.
+    answer_marked: bool,
     /// The tool calls of the run that have not been committed, in call order: a finished card
     /// waits for the ones before it.
     cards: Vec<Card>,
@@ -82,6 +84,7 @@ impl App {
             footer,
             editor,
             stream: None,
+            answer_marked: false,
             cards: Vec::new(),
             last_output: None,
             commits: Vec::new(),
@@ -248,7 +251,8 @@ impl App {
         match message {
             Message::User { text } => self.commit(Kind::User, blocks::user(text)),
             Message::Assistant(answer) => {
-                self.commit(Kind::Assistant, render_all(&answer.text()));
+                self.answer_marked = false;
+                self.commit_answer(render_all(&answer.text()));
                 calls.extend(
                     answer
                         .tool_calls()
@@ -276,12 +280,13 @@ impl App {
             other => {
                 self.stream = other;
                 self.end_stream();
+                self.answer_marked = false;
                 MarkdownStream::new()
             }
         };
         let lines = markdown.push(delta);
         self.stream = Some(Stream::Answer(markdown));
-        self.commit(Kind::Assistant, lines);
+        self.commit_answer(lines);
     }
 
     fn stream_thinking(&mut self, delta: &str) {
@@ -306,12 +311,17 @@ impl App {
     /// Commits what the current stream still holds.
     fn end_stream(&mut self) {
         match self.stream.take() {
-            Some(Stream::Answer(markdown)) => self.commit(Kind::Assistant, markdown.finish()),
+            Some(Stream::Answer(markdown)) => self.commit_answer(markdown.finish()),
             Some(Stream::Thinking(rest)) if !rest.is_empty() => {
                 self.commit(Kind::Thinking, vec![blocks::thinking(&rest)]);
             }
             Some(Stream::Thinking(_)) | None => {}
         }
+    }
+
+    fn commit_answer(&mut self, lines: Vec<Line>) {
+        let lines = blocks::answer(lines, &mut self.answer_marked);
+        self.commit(Kind::Assistant, lines);
     }
 
     fn commit(&mut self, kind: Kind, lines: Vec<Line>) {
@@ -358,7 +368,14 @@ impl App {
     /// The part of the answer that is not markdown yet, as it will be written.
     fn tail(&self, width: usize) -> Vec<Line> {
         let line = match &self.stream {
-            Some(Stream::Answer(markdown)) => Line::plain(markdown.tail()),
+            Some(Stream::Answer(markdown)) => {
+                let mut marked = self.answer_marked;
+                let tail = Line::plain(markdown.tail());
+                // An empty tail has no line to mark, and nothing to show.
+                blocks::answer(vec![tail], &mut marked)
+                    .pop()
+                    .unwrap_or_default()
+            }
             Some(Stream::Thinking(pending)) => blocks::thinking(pending),
             None => return Vec::new(),
         };

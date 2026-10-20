@@ -21,6 +21,30 @@ pub(crate) fn user(text: &str) -> Vec<Line> {
         .collect()
 }
 
+/// The lines of an assistant answer, set under a marker that tells the answer from the tool
+/// cards and reasoning around it. `marked` says whether the answer's marker has been placed: the
+/// first line with text takes it, and every line is indented under it.
+pub(crate) fn answer(lines: Vec<Line>, marked: &mut bool) -> Vec<Line> {
+    lines
+        .into_iter()
+        .map(|line| {
+            if line.width() == 0 {
+                return line;
+            }
+            let lead = if std::mem::replace(marked, true) {
+                Span::new("  ", Style::PLAIN)
+            } else {
+                Span::new("● ", Style::of(Role::Accent))
+            };
+            let mut spans = vec![lead];
+            spans.extend(line.spans);
+            let mut hang = indent();
+            hang.extend(line.hang);
+            Line::new(spans).with_hang(hang)
+        })
+        .collect()
+}
+
 /// The model's reasoning, which is secondary to its answer.
 pub(crate) fn thinking(text: &str) -> Line {
     Line::styled(text, Style::of(Role::Dim).italic()).with_hang(Vec::new())
@@ -39,6 +63,17 @@ pub(crate) fn failure(text: &str) -> Line {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_is_marked_once_and_indented_under_the_marker() {
+        let mut marked = false;
+        let first = answer(vec![Line::plain("one"), Line::blank()], &mut marked);
+        let rest = answer(vec![Line::plain("two")], &mut marked);
+
+        let text = |lines: &[Line]| lines.iter().map(Line::text).collect::<Vec<_>>();
+        assert_eq!(text(&first), ["● one", ""]);
+        assert_eq!(text(&rest), ["  two"]);
+    }
 
     #[test]
     fn a_multiline_message_is_marked_once_and_indented_after() {
