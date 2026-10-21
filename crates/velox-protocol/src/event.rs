@@ -42,8 +42,8 @@ pub enum RunStatus {
     Completed,
     /// The run was aborted.
     Aborted,
-    /// The run failed.
-    Failed {
+    /// The run ended on an error.
+    Error {
         /// What went wrong.
         message: String,
     },

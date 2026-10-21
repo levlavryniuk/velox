@@ -1459,14 +1459,14 @@
           "type": "object"
         },
         {
-          "description": "The run failed.",
+          "description": "The run ended on an error.",
           "properties": {
             "message": {
               "description": "What went wrong.",
               "type": "string"
             },
             "status": {
-              "const": "failed",
+              "const": "error",
               "type": "string"
             }
           },

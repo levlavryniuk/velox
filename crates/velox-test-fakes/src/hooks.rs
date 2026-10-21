@@ -332,7 +332,10 @@ impl Observer for Fragile {
     async fn observe(&self, event: &PluginEvent) {
         // The point is a plugin that panics: on the first event, and only then.
         let panicked_before = self.panicked.swap(true, Ordering::SeqCst);
-        assert!(panicked_before, "the first event was too much");
+        assert!(
+            panicked_before,
+            "this plugin panics on the first event it is told"
+        );
         self.log.record(event);
     }
 }

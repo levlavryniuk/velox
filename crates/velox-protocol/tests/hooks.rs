@@ -115,11 +115,11 @@ fn an_event_is_tagged_by_type_and_knows_its_kind() {
         ),
         (
             PluginEvent::RunEnd {
-                outcome: RunStatus::Failed {
+                outcome: RunStatus::Error {
                     message: "boom".to_owned(),
                 },
             },
-            json!({ "type": "run_end", "outcome": { "status": "failed", "message": "boom" } }),
+            json!({ "type": "run_end", "outcome": { "status": "error", "message": "boom" } }),
             EventKind::RunEnd,
         ),
         (

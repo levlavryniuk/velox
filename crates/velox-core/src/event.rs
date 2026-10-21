@@ -156,7 +156,7 @@ fn plugin_event(event: &Event) -> Option<PluginEvent> {
             outcome: match outcome {
                 RunOutcome::Completed => RunStatus::Completed,
                 RunOutcome::Aborted => RunStatus::Aborted,
-                RunOutcome::Failed(error) => RunStatus::Failed {
+                RunOutcome::Failed(error) => RunStatus::Error {
                     message: error.to_string(),
                 },
             },

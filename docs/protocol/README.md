@@ -204,7 +204,7 @@ Tells the plugin that something happened in the session. The manifest's `events`
 
 - `session_start { reason }`: `startup`, `resume`, `new`, `amend` (the session was cut back and a run starts from the edit) or `reload`.
 - `session_end { reason }`: `new`, `resume` or `reload`; sent before the session is replaced.
-- `run_start` after input was accepted, `run_end { outcome }` with `outcome` `{ "status": "completed" | "aborted" }` or `{ "status": "failed", "message": "..." }`.
+- `run_start` after input was accepted, `run_end { outcome }` with `outcome` `{ "status": "completed" | "aborted" }` or `{ "status": "error", "message": "..." }`.
 - `turn_start` before a provider request, after the `context` hook; `turn_end` after the turn's tool results were appended, before steers are taken. A turn that was aborted or failed has no `turn_end`.
 - `message_end { message }` for each user, assistant and tool result message appended.
 - `tool_start { call }` with the arguments the call will run with, `tool_progress { id, output }` (at most about ten a second), and `tool_end { id, result }` after the `tool_result` hook.
