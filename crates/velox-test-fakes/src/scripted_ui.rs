@@ -19,7 +19,7 @@ pub enum Respond {
     Input(String),
     /// Dismisses the dialog.
     Cancel,
-    /// Lets the dialog's timeout run out.
+    /// Answers that the dialog's timeout ran out, without waiting for the clock.
     TimeOut,
 }
 

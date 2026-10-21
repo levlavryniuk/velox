@@ -49,6 +49,18 @@ pub enum Dialog {
     },
 }
 
+impl Dialog {
+    /// The question the dialog asks, whatever its kind.
+    #[must_use]
+    pub fn title(&self) -> &str {
+        match self {
+            Self::Select { title, .. }
+            | Self::Confirm { title, .. }
+            | Self::Input { title, .. } => title,
+        }
+    }
+}
+
 /// What the user answered to a [`Dialog`]; the kind of the dialog says which variant to expect.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]

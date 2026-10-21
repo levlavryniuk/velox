@@ -284,7 +284,7 @@ A `Credential` is a JSON object the Core stores per provider id in a 0600 file t
 
 ## Not specified yet
 
-UI contributions and login are not in the protocol yet. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
+Login is not in the protocol yet. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
 
 ## Keeping this in sync
 

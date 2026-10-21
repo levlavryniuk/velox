@@ -410,11 +410,13 @@ impl App {
     /// the one on show has its clock running, and it ends in a timeout when that runs out.
     fn sync_plugin_dialogs(&mut self) {
         self.plugin_dialogs.retain(|dialog| !dialog.is_abandoned());
+        // A question is on show only while no choice of the TUI's own has the editor's place.
+        if self.dialog.is_some() {
+            return;
+        }
         let now = Instant::now();
         loop {
-            // A question is on show once no choice of the TUI's own has the editor's place.
-            let on_show = self.dialog.is_none();
-            let Some(front) = self.plugin_dialogs.front_mut().filter(|_| on_show) else {
+            let Some(front) = self.plugin_dialogs.front_mut() else {
                 return;
             };
             front.start_clock(now);
@@ -618,7 +620,7 @@ impl App {
             UiEvent::Notify { level, text, .. } => self.notify(level, &text),
             UiEvent::Status { plugin, key, text } => {
                 self.shown.set_status(plugin, key, text);
-                self.footer.show_statuses(self.shown.statuses());
+                self.show_statuses();
             }
             UiEvent::Widget { plugin, key, lines } => self.shown.set_widget(plugin, key, &lines),
             UiEvent::Ask(request) => {
@@ -633,7 +635,12 @@ impl App {
     pub(crate) fn set_plugins(&mut self, plugins: Vec<String>) {
         self.shown.set_order(plugins);
         self.shown.clear();
-        self.footer.show_statuses(Vec::new());
+        self.show_statuses();
+    }
+
+    /// The footer shows the statuses plugins have set.
+    fn show_statuses(&mut self) {
+        self.footer.show_statuses(self.shown.statuses());
     }
 
     /// Tells the user what a plugin says, as a line in the conversation.
@@ -939,7 +946,7 @@ impl App {
         let dialog = match (&self.dialog, self.plugin_dialogs.front()) {
             (Some(dialog), _) => Some(dialog.view(width, room)),
             (None, Some(front)) => {
-                Some(front.view(width, room, 1, self.plugin_dialogs.len(), Instant::now()))
+                Some(front.view(width, room, self.plugin_dialogs.len(), Instant::now()))
             }
             (None, None) => None,
         };

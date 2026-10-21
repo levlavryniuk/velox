@@ -144,16 +144,9 @@ impl PluginDialog {
     }
 
     /// The dialog as rows for a terminal `width` columns wide and `height` rows tall, the
-    /// `position`th of `queued` dialogs waiting (counting from 1) at time `now`.
-    pub(crate) fn view(
-        &self,
-        width: usize,
-        height: usize,
-        position: usize,
-        queued: usize,
-        now: Instant,
-    ) -> View {
-        let queue = (queued > 1).then(|| format!("dialog {position} of {queued}"));
+    /// first of `queued` dialogs waiting, at time `now`.
+    pub(crate) fn view(&self, width: usize, height: usize, queued: usize, now: Instant) -> View {
+        let queue = (queued > 1).then(|| format!("dialog 1 of {queued}"));
         let countdown = self
             .deadline
             .map(|deadline| countdown(deadline.saturating_duration_since(now)));
@@ -234,11 +227,9 @@ fn confirm_view(title: &str, message: Option<&str>, yes: bool, note: &str, width
         Span::new(marker(!yes), no_style),
         Span::new("No", no_style),
     ]);
-    let cursor_col = if yes {
-        GUTTER.len() + 2
-    } else {
-        GUTTER.len() + "▸ Yes   ▸ ".chars().count()
-    };
+    // The cursor sits on the text of the answer Enter gives: after the spans before it.
+    let before = if yes { 2 } else { 5 };
+    let cursor_col = buttons.spans.iter().take(before).map(Span::width).sum();
     let cursor_row = rows.len();
     rows.push(buttons);
     rows.push(hint(

@@ -340,10 +340,11 @@ impl InputHook for Guard {
         if input.text != GUARDED {
             return Ok(InputAction::Continue { text: input.text });
         }
-        let reply = cx.core().confirm("Let it through?", None).await?;
-        Ok(match reply {
-            Reply::Answered(true) => InputAction::Continue { text: input.text },
-            Reply::Answered(false) | Reply::Cancelled | Reply::TimedOut => InputAction::Consume,
+        let allowed = cx.core().confirm("Let it through?", None).await?.answered();
+        Ok(if allowed == Some(true) {
+            InputAction::Continue { text: input.text }
+        } else {
+            InputAction::Consume
         })
     }
 }

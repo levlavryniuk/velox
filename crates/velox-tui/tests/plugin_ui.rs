@@ -28,8 +28,8 @@ async fn harness() -> Harness {
 }
 
 /// Plays the model: asks for the tool calls of `batches` one batch (an assistant message) after
-/// the other, pausing `pause` before each, then says "ok". Returns what the tools answered in the
-/// last request, as `(is_error, text)`, once the run is over.
+/// the other, pausing `pause` before each, then says "ok". What the tools answered goes into
+/// `answers`.
 async fn calls(
     provider: &mut FakeProviderHandle,
     pause: Duration,

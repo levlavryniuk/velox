@@ -9,7 +9,7 @@ use velox_core::{
     Config, Core, DialogRequest, Environment, Event, Events, HostDirs, ModelRef, RunOutcome,
     Session, StartError, Ui, UiEvent, resolve_config_path,
 };
-use velox_protocol::{Dialog, Message, NotifyLevel, ToolCall};
+use velox_protocol::{Message, NotifyLevel, ToolCall};
 
 use crate::cli::{Cli, SessionChoice};
 use crate::credentials;
@@ -219,14 +219,10 @@ fn level_name(level: NotifyLevel) -> &'static str {
 /// The stderr note for a dialog that print mode cancelled, so a run that behaved differently
 /// than the plugin hoped can be explained.
 fn cancelled_dialog_note(request: &DialogRequest) -> String {
-    let title = match &request.dialog {
-        Dialog::Select { title, .. }
-        | Dialog::Confirm { title, .. }
-        | Dialog::Input { title, .. } => title,
-    };
     format!(
-        "note: plugin `{}` asked \"{title}\": cancelled, print mode cannot ask",
-        request.plugin
+        "note: plugin `{}` asked \"{}\": cancelled, print mode cannot ask",
+        request.plugin,
+        request.dialog.title()
     )
 }
 
