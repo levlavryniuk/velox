@@ -213,7 +213,7 @@ where
                         // A steer that finds the run over stays queued, and returns to the
                         // editor with the rest when the run's end is shown.
                         Some(Action::Steer(text)) => {
-                            if let Err(SteerError::Skill(error)) = core.steer(&text) {
+                            if let Err(SteerError::Skill(error)) = core.steer(&text).await {
                                 tui.app.steer_refused(&text, &error.to_string());
                             }
                         }

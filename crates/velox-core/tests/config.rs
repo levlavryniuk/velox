@@ -3,6 +3,7 @@
 #![cfg(test)]
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use velox_core::{Config, ConfigError, HostDirs, resolve_config_path};
 
@@ -66,7 +67,37 @@ fn unknown_top_level_keys_are_errors_with_file_and_line() {
     let error = load("model = \"a/b\"\n\nbogus = 1\n").unwrap_err();
     assert_eq!(
         message(&error),
-        "config.toml:3:1: unknown field `bogus`, expected one of `model`, `data_dir`, `sessions_dir`, `retry`, `plugin`"
+        "config.toml:3:1: unknown field `bogus`, expected one of `model`, `data_dir`, `sessions_dir`, `retry`, `hooks`, `plugin`"
+    );
+}
+
+#[test]
+fn hooks_get_ten_seconds_unless_the_config_says_otherwise() {
+    let config = load("[[plugin]]\nid = \"x\"\n").unwrap();
+    assert_eq!(config.hook_timeout, Duration::from_secs(10));
+    assert_eq!(config.plugins[0].hook_timeout, None);
+}
+
+#[test]
+fn a_plugin_can_override_the_hook_timeout() {
+    let config = load(
+        "[hooks]\ntimeout = \"3s\"\n\n[[plugin]]\nid = \"x\"\nhook_timeout = \"500ms\"\n\n[[plugin]]\nid = \"y\"\n",
+    )
+    .unwrap();
+    assert_eq!(config.hook_timeout, Duration::from_secs(3));
+    assert_eq!(
+        config.plugins[0].hook_timeout,
+        Some(Duration::from_millis(500))
+    );
+    assert_eq!(config.plugins[1].hook_timeout, None);
+}
+
+#[test]
+fn unknown_hooks_keys_are_errors_with_file_and_line() {
+    let error = load("[hooks]\ntimeuot = \"1s\"\n").unwrap_err();
+    assert!(
+        message(&error).starts_with("config.toml:2:1: unknown field `timeuot`"),
+        "{error}"
     );
 }
 

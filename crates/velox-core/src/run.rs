@@ -4,18 +4,18 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use tokio::sync::Mutex;
-use tokio::sync::mpsc::UnboundedSender;
 use velox_plugin::{EventSink, ProviderCx};
 use velox_protocol::{
-    AssistantBlock, AssistantMessage, Credential, Message, Origin, ProviderError,
-    ProviderErrorKind, ProviderEvent, Request, StopReason, ToolCall, ToolResult, Usage,
+    AssistantBlock, AssistantMessage, Credential, InputSource, Message, Origin, PluginEvent,
+    ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason, ToolCall, ToolResult,
+    Usage,
 };
 
 use crate::control::{RunHandle, Skip, within_grace};
 use crate::core::{Active, BusyGuard, Inner};
 use crate::credentials::CredentialError;
 use crate::error::RunError;
-use crate::event::{Event, RunOutcome, send};
+use crate::event::{Emitter, Event, RunOutcome};
 use crate::load::{Loaded, ProviderHandle};
 use crate::retry::{Next, Retries, wait};
 use crate::session::Session;
@@ -39,38 +39,48 @@ where
     }
 }
 
+/// Runs `text` as one run of `loaded`, which is what the plugins contribute for all of it.
 pub(crate) async fn run(
     inner: Arc<Inner>,
+    loaded: Arc<Loaded>,
     text: String,
-    events: UnboundedSender<Event>,
+    events: Emitter,
     handle: RunHandle,
     busy: BusyGuard,
 ) {
-    let outcome = match run_turns(&inner, &handle, text, &events).await {
-        Ok(()) => RunOutcome::Completed,
-        Err(Halt::Aborted) => RunOutcome::Aborted,
-        Err(Halt::Failed(error)) => RunOutcome::Failed(error),
+    // A plugin may consume the input, which then starts no run and has no events but its end.
+    let accepted = loaded.hooks.input(text, InputSource::User, &events).await;
+    let outcome = match accepted {
+        Some(text) => match run_turns(&inner, &loaded, &handle, text, &events).await {
+            Ok(()) => Some(RunOutcome::Completed),
+            Err(Halt::Aborted) => Some(RunOutcome::Aborted),
+            Err(Halt::Failed(error)) => Some(RunOutcome::Failed(error)),
+        },
+        None => None,
     };
     // Free the Core before announcing the end, so a Front-end that submits on `RunEnd` is not
     // told the Core is busy, and one that drops the Core after `RunEnd` has released the
     // session file's lock.
     drop(busy);
     drop(inner);
-    send(&events, Event::RunEnd(outcome));
+    match outcome {
+        Some(outcome) => events.send(Event::RunEnd(outcome)),
+        None => events.show(Event::RunEnd(RunOutcome::Completed)),
+    }
 }
 
 /// What the next request sends to the model: the system prompt and the session's messages.
 struct Context<'a> {
     system: String,
     session: &'a Mutex<Session>,
-    events: &'a UnboundedSender<Event>,
+    events: &'a Emitter,
 }
 
 impl Context<'_> {
     /// Saves `message` to the session, then announces it to the Front-end.
     async fn push(&self, message: Message) -> Result<(), RunError> {
         self.session.lock().await.append_message(message.clone())?;
-        send(self.events, Event::MessageEnd(message));
+        self.events.send(Event::MessageEnd(message));
         Ok(())
     }
 
@@ -105,16 +115,16 @@ impl Context<'_> {
 /// and mid-request through the provider's cancellation.
 async fn run_turns(
     inner: &Inner,
+    loaded: &Loaded,
     run: &RunHandle,
     text: String,
-    events: &UnboundedSender<Event>,
+    events: &Emitter,
 ) -> Result<(), Halt> {
-    send(events, Event::RunStart);
+    events.send(Event::RunStart);
     // What the plugins contribute is fixed for the run; the model is not, and is read for each
     // request.
-    let loaded = inner.loaded();
     let context = Context {
-        system: loaded.prompt.build(events).await,
+        system: loaded.prompt.build(&loaded.hooks, events).await,
         session: &inner.session,
         events,
     };
@@ -122,16 +132,17 @@ async fn run_turns(
     context.push(Message::user(text)).await?;
     loop {
         checkpoint(run)?;
-        let answer = request_answer(inner, &loaded, run, &context).await?;
+        let answer = request_answer(inner, loaded, run, &context).await?;
         let calls: Vec<ToolCall> = answer.tool_calls().cloned().collect();
         let answered_without_tools = calls.is_empty();
         context.push(Message::Assistant(answer)).await?;
         if !answered_without_tools {
-            for result in tool_exec::execute(&loaded.tools, calls, events, run).await {
+            for result in tool_exec::execute(loaded, calls, events, run).await {
                 context.push(result).await?;
             }
         }
         checkpoint(run)?;
+        events.publish(&PluginEvent::TurnEnd);
         // An answer that calls no tool ends the run, unless it was steered: then the run goes on.
         let steers = run.take_steers(answered_without_tools);
         if steers.is_empty() && answered_without_tools {
@@ -178,10 +189,15 @@ async fn request_answer(
     let active = inner.active();
     let provider = &active.provider;
     record_selection(inner, &active).await?;
+    let messages = loaded
+        .hooks
+        .context(context.messages().await, context.events)
+        .await;
+    context.events.publish(&PluginEvent::TurnStart);
     let request = Request {
         model: active.model.id.clone(),
         system: context.system.clone(),
-        messages: context.messages().await,
+        messages,
         tools: loaded.tools.declarations(),
         thinking: active.level,
         max_output: None,
@@ -259,7 +275,7 @@ async fn stream_once(
     request: Request,
     cx: &ProviderCx,
     message_assembler: &mut MessageAssembler,
-    events: &UnboundedSender<Event>,
+    events: &Emitter,
 ) -> Result<(), ProviderError> {
     let (sink, mut stream) = EventSink::channel();
     let provider = &active.provider;
@@ -319,15 +335,15 @@ impl MessageAssembler {
         }
     }
 
-    fn handle(&mut self, event: ProviderEvent, events: &UnboundedSender<Event>) {
+    fn handle(&mut self, event: ProviderEvent, events: &Emitter) {
         match event {
             ProviderEvent::TextDelta { text } => {
                 self.push_text(&text);
-                send(events, Event::TextDelta { text });
+                events.send(Event::TextDelta { text });
             }
             ProviderEvent::ThinkingDelta { text } => {
                 self.push_thinking(&text);
-                send(events, Event::ThinkingDelta { text });
+                events.send(Event::ThinkingDelta { text });
             }
             ProviderEvent::ThinkingEnd { provider_data } => self.end_thinking(provider_data),
             ProviderEvent::ToolCall(call) => self.push_block(AssistantBlock::ToolCall(call)),

@@ -5,12 +5,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::CommandDeclaration;
 use crate::credential::AuthMethod;
+use crate::event::EventKind;
 use crate::hook::Hook;
 use crate::tool::ToolDeclaration;
 
 /// The protocol version spoken across the seam, as `major.minor`. A plugin whose major version
 /// differs is refused; see [`is_compatible`].
-pub const PROTOCOL_VERSION: &str = "1.4";
+pub const PROTOCOL_VERSION: &str = "1.5";
 
 /// Whether a plugin speaking protocol `version` can be loaded by a Core speaking
 /// [`PROTOCOL_VERSION`]: the major versions must match. Minor versions only add optional
@@ -50,6 +51,9 @@ pub struct Manifest {
     /// The hooks it subscribes to.
     #[serde(default)]
     pub hooks: Vec<Hook>,
+    /// The kinds of plugin event it wants to be told about.
+    #[serde(default)]
+    pub events: Vec<EventKind>,
     /// JSON Schema of the plugin's `[plugin.config]` section, which the setup wizard prompts
     /// from; `None` when the plugin takes no config.
     #[serde(default)]

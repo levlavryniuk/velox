@@ -25,9 +25,15 @@ pub struct Config {
     pub sessions_dir: Option<PathBuf>,
     /// How failed provider requests are retried.
     pub retry: RetryPolicy,
+    /// How long a hook gets to answer unless its plugin's entry says otherwise.
+    pub hook_timeout: Duration,
     /// The plugin entries, in file order. File order is config order.
     pub plugins: Vec<PluginEntry>,
 }
+
+/// How long a hook gets to answer when neither `[hooks] timeout` nor the plugin's `hook_timeout`
+/// says.
+const DEFAULT_HOOK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One `[[plugin]]` entry.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +44,8 @@ pub struct PluginEntry {
     pub enabled: bool,
     /// Where a third-party plugin was installed from; `None` for a first-party plugin.
     pub source: Option<PluginSource>,
+    /// How long this plugin's hooks get to answer; `None` leaves it to `[hooks] timeout`.
+    pub hook_timeout: Option<Duration>,
     /// The `[plugin.config]` section as JSON; an empty object when absent.
     pub config: serde_json::Value,
 }
@@ -198,7 +206,16 @@ struct RawConfig {
     #[serde(default)]
     retry: RawRetry,
     #[serde(default)]
+    hooks: RawHooks,
+    #[serde(default)]
     plugin: Vec<RawPlugin>,
+}
+
+/// The `[hooks]` section.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawHooks {
+    timeout: Option<HumanDuration>,
 }
 
 /// The `[retry]` section; what it leaves out keeps the [`RetryPolicy`] default.
@@ -243,6 +260,7 @@ struct RawPlugin {
     #[serde(default = "enabled_by_default")]
     enabled: bool,
     source: Option<PluginSource>,
+    hook_timeout: Option<HumanDuration>,
     #[serde(default)]
     config: toml::Table,
 }
@@ -300,6 +318,7 @@ impl Config {
                     id: plugin.id,
                     enabled: plugin.enabled,
                     source: plugin.source,
+                    hook_timeout: plugin.hook_timeout.map(|timeout| timeout.0),
                     config,
                 })
             })
@@ -309,6 +328,10 @@ impl Config {
             data_dir: raw.data_dir,
             sessions_dir: raw.sessions_dir,
             retry: raw.retry.into_policy(),
+            hook_timeout: raw
+                .hooks
+                .timeout
+                .map_or(DEFAULT_HOOK_TIMEOUT, |timeout| timeout.0),
             plugins,
         })
     }

@@ -6,13 +6,14 @@
 
 use std::collections::VecDeque;
 use std::future::Future;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::Notify;
 use velox_plugin::Cancel;
 
 use crate::error::SteerError;
+use crate::event::Emitter;
 
 /// How long a provider or a tool gets to return once it is told to stop. One that does not is
 /// abandoned, so a plugin that ignores the cancellation cannot hold an abort up.
@@ -76,6 +77,8 @@ pub(crate) struct RunHandle(Arc<Shared>);
 struct Shared {
     cancel: Cancel,
     steers: Mutex<Steers>,
+    /// Where the run reports to, once it has started.
+    emitter: OnceLock<Emitter>,
 }
 
 #[derive(Default)]
@@ -103,6 +106,16 @@ impl Skip {
 }
 
 impl RunHandle {
+    /// Says where the run reports to, so what is done to it from outside can report too.
+    pub(crate) fn attach(&self, emitter: Emitter) {
+        self.0.emitter.set(emitter).ok();
+    }
+
+    /// Where the run reports to; `None` until the run has started.
+    pub(crate) fn emitter(&self) -> Option<&Emitter> {
+        self.0.emitter.get()
+    }
+
     /// Queues `text` for the run to take at its next boundary.
     pub(crate) fn steer(&self, text: String) -> Result<(), SteerError> {
         let mut steers = lock(&self.0.steers);

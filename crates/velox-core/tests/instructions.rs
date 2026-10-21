@@ -709,7 +709,7 @@ async fn a_steer_that_names_a_skill_is_expanded_too() {
     let events = core.submit("go").unwrap();
     let first = provider.next_request().await.unwrap();
 
-    core.steer("/review now").unwrap();
+    core.steer("/review now").await.unwrap();
     first.finish();
     let second = provider.next_request().await.unwrap();
     let Some(Message::User { text }) = second.request().messages.last().cloned() else {

@@ -19,12 +19,13 @@ use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::task::JoinHandle;
 use velox_plugin::stdio::{FrameReader, write_frames};
-use velox_plugin::{BoxFuture, CommandCx, EventSink, Plugin, ProviderCx, ToolCx};
+use velox_plugin::{BoxFuture, CommandCx, EventSink, HookCx, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
-    CallToolParams, CompleteParams, Completion, Credential, DisplayLines, DisplayParams,
-    DisplayRequest, InitializeParams, Manifest, Model, ModelsParams, PROTOCOL_VERSION, PluginError,
-    PromptSection, ProviderError, RefreshParams, Request, RunCommandParams, StreamParams,
-    ToolResult, is_compatible, method,
+    CallToolParams, CompleteParams, Completion, ContextParams, Credential, DisplayLines,
+    DisplayParams, DisplayRequest, InitializeParams, Input, InputAction, Manifest, Message, Model,
+    ModelsParams, PROTOCOL_VERSION, PluginError, PluginEvent, PromptSection, ProviderError,
+    RefreshParams, Request, RunCommandParams, StreamParams, ToolCall, ToolCallAction, ToolResult,
+    ToolResultParams, is_compatible, method,
 };
 
 use self::connection::{CallError, Connection, Listener};
@@ -83,6 +84,22 @@ impl SubprocessPlugin {
             self.connection.name(),
             manifest.protocol
         ))
+    }
+}
+
+impl SubprocessPlugin {
+    /// Asks the plugin to run the hook `name` on `params`; `cx` tells it to stop when the Core
+    /// stops waiting.
+    async fn call_hook<T: serde::de::DeserializeOwned>(
+        &self,
+        name: &str,
+        params: impl serde::Serialize,
+        cx: &HookCx,
+    ) -> Result<T, PluginError> {
+        self.connection
+            .call(name, &params, Listener::Silent, Some(cx.cancel()))
+            .await
+            .map_err(CallError::into_plugin_error)
     }
 }
 
@@ -264,6 +281,44 @@ impl Plugin for SubprocessPlugin {
                 .await
                 .map_err(CallError::into_plugin_error)
         })
+    }
+
+    fn input<'a>(
+        &'a self,
+        input: Input,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<InputAction, PluginError>> {
+        Box::pin(self.call_hook(method::INPUT, input, cx))
+    }
+
+    fn context<'a>(
+        &'a self,
+        messages: Vec<Message>,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<Vec<Message>, PluginError>> {
+        Box::pin(self.call_hook(method::CONTEXT, ContextParams { messages }, cx))
+    }
+
+    fn tool_call<'a>(
+        &'a self,
+        call: ToolCall,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<ToolCallAction, PluginError>> {
+        Box::pin(self.call_hook(method::TOOL_CALL, call, cx))
+    }
+
+    fn tool_result<'a>(
+        &'a self,
+        call: ToolCall,
+        result: ToolResult,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<ToolResult, PluginError>> {
+        Box::pin(self.call_hook(method::TOOL_RESULT, ToolResultParams { call, result }, cx))
+    }
+
+    fn event(&self, event: PluginEvent) -> BoxFuture<'_, ()> {
+        self.connection.notify(method::EVENT, &event);
+        Box::pin(std::future::ready(()))
     }
 }
 

@@ -21,19 +21,20 @@ mod tool;
 
 pub use builder::PluginBuilder;
 pub use command::{Command, CommandError};
-pub use hooks::SystemPrompt;
+pub use hooks::{ContextHook, InputHook, Observer, SystemPrompt, ToolCallHook, ToolResultHook};
 pub use provider::Provider;
 pub use serve::run;
 pub use sse::SseParser;
 pub use tool::{Tool, ToolError};
 pub use velox_plugin::{
-    BoxFuture, Cancel, CommandCx, EventSink, EventStream, Plugin, ProviderCx, ToolCx,
+    BoxFuture, Cancel, CommandCx, EventSink, EventStream, HookCx, Plugin, ProviderCx, ToolCx,
 };
 pub use velox_protocol::{
     AssistantBlock, AssistantMessage, AuthMethod, CommandDeclaration, Completion, ContentBlock,
-    Cost, CostRates, CostTier, Credential, DisplayLines, DisplayRequest, ExecutionMode, Hook,
-    InitializeParams, Manifest, Message, Modality, Model, ModelCost, Origin, PROTOCOL_VERSION,
-    PluginError, PromptSection, ProviderDeclaration, ProviderError, ProviderErrorKind,
-    ProviderEvent, Request, Role, StopReason, StyledLine, StyledSpan, ThinkingLevel, ToolCall,
-    ToolDeclaration, ToolOutput, ToolResult, Usage,
+    Cost, CostRates, CostTier, Credential, DisplayLines, DisplayRequest, EventKind, ExecutionMode,
+    Hook, InitializeParams, Input, InputAction, InputSource, Manifest, Message, Modality, Model,
+    ModelCost, Origin, PROTOCOL_VERSION, PluginError, PluginEvent, PromptSection,
+    ProviderDeclaration, ProviderError, ProviderErrorKind, ProviderEvent, Request, Role, RunStatus,
+    SessionEndReason, SessionStartReason, StopReason, StyledLine, StyledSpan, ThinkingLevel,
+    ToolCall, ToolCallAction, ToolDeclaration, ToolOutput, ToolResult, Usage,
 };

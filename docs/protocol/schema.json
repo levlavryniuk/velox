@@ -209,6 +209,22 @@
         }
       ]
     },
+    "ContextParams": {
+      "description": "Params of the `context` hook: the messages of one provider request. The answer is the\nmessages to send instead.",
+      "properties": {
+        "messages": {
+          "description": "The conversation as the next request would carry it.",
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "messages"
+      ],
+      "type": "object"
+    },
     "Cost": {
       "description": "What one request cost, in dollars.",
       "properties": {
@@ -409,6 +425,61 @@
       ],
       "type": "object"
     },
+    "EventKind": {
+      "description": "A kind of [`PluginEvent`], which a plugin subscribes to in its `Manifest`.",
+      "oneOf": [
+        {
+          "const": "session_start",
+          "description": "[`PluginEvent::SessionStart`].",
+          "type": "string"
+        },
+        {
+          "const": "session_end",
+          "description": "[`PluginEvent::SessionEnd`].",
+          "type": "string"
+        },
+        {
+          "const": "run_start",
+          "description": "[`PluginEvent::RunStart`].",
+          "type": "string"
+        },
+        {
+          "const": "run_end",
+          "description": "[`PluginEvent::RunEnd`].",
+          "type": "string"
+        },
+        {
+          "const": "turn_start",
+          "description": "[`PluginEvent::TurnStart`].",
+          "type": "string"
+        },
+        {
+          "const": "turn_end",
+          "description": "[`PluginEvent::TurnEnd`].",
+          "type": "string"
+        },
+        {
+          "const": "message_end",
+          "description": "[`PluginEvent::MessageEnd`].",
+          "type": "string"
+        },
+        {
+          "const": "tool_start",
+          "description": "[`PluginEvent::ToolStart`].",
+          "type": "string"
+        },
+        {
+          "const": "tool_progress",
+          "description": "[`PluginEvent::ToolProgress`].",
+          "type": "string"
+        },
+        {
+          "const": "tool_end",
+          "description": "[`PluginEvent::ToolEnd`].",
+          "type": "string"
+        }
+      ]
+    },
     "ExecutionMode": {
       "description": "How a tool's calls are scheduled within one assistant message.",
       "oneOf": [
@@ -431,6 +502,26 @@
           "const": "system_prompt",
           "description": "Contributes [`PromptSection`]s to the system prompt, at the start of every run.",
           "type": "string"
+        },
+        {
+          "const": "input",
+          "description": "Sees the user's input, source-tagged, before it becomes a message: may rewrite or consume\nit. Method `input`.",
+          "type": "string"
+        },
+        {
+          "const": "context",
+          "description": "Rewrites the messages sent for one provider request; the session keeps the originals.\nMethod `context`.",
+          "type": "string"
+        },
+        {
+          "const": "tool_call",
+          "description": "Sees a tool call after the Core validated it, before it runs: may rewrite its arguments\nor block it. A hook that fails or times out blocks the call. Method `tool_call`.",
+          "type": "string"
+        },
+        {
+          "const": "tool_result",
+          "description": "Sees a tool's result before the model does: may replace it. Method `tool_result`.",
+          "type": "string"
         }
       ]
     },
@@ -451,6 +542,80 @@
       ],
       "type": "object"
     },
+    "Input": {
+      "description": "Params of the `input` hook: text on its way to becoming a user message.",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/InputSource",
+          "description": "Who produced it."
+        },
+        "text": {
+          "description": "The text, after a `/skill-name` was expanded.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "source"
+      ],
+      "type": "object"
+    },
+    "InputAction": {
+      "description": "What the `input` hook decides about the text.",
+      "oneOf": [
+        {
+          "description": "Go on with this text, which may be the one the hook was given or a rewrite of it. The\nnext plugin in the chain sees it.",
+          "properties": {
+            "action": {
+              "const": "continue",
+              "type": "string"
+            },
+            "text": {
+              "description": "The text to go on with.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The hook handled the input itself: no message is made and no later plugin sees it.",
+          "properties": {
+            "action": {
+              "const": "consume",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "InputSource": {
+      "description": "Where a piece of [`Input`] came from, which lets a hook ignore what it did not mean to catch.",
+      "oneOf": [
+        {
+          "const": "user",
+          "description": "The user typed it.",
+          "type": "string"
+        },
+        {
+          "const": "command",
+          "description": "A plugin command produced it.",
+          "type": "string"
+        },
+        {
+          "const": "plugin",
+          "description": "A plugin sent it as a message.",
+          "type": "string"
+        }
+      ]
+    },
     "Manifest": {
       "description": "What a plugin reports in the handshake.",
       "properties": {
@@ -465,6 +630,14 @@
         "config_schema": {
           "default": null,
           "description": "JSON Schema of the plugin's `[plugin.config]` section, which the setup wizard prompts\nfrom; `None` when the plugin takes no config."
+        },
+        "events": {
+          "default": [],
+          "description": "The kinds of plugin event it wants to be told about.",
+          "items": {
+            "$ref": "#/$defs/EventKind"
+          },
+          "type": "array"
         },
         "hooks": {
           "default": [],
@@ -726,6 +899,186 @@
         "message"
       ],
       "type": "object"
+    },
+    "PluginEvent": {
+      "description": "Something that happened in a session. Delivered as the `event` notification, in order, to the\nplugins that subscribed to its [`EventKind`]; never answered, and never waited for.",
+      "oneOf": [
+        {
+          "description": "A session started.",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/SessionStartReason",
+              "description": "Why."
+            },
+            "type": {
+              "const": "session_start",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A session is about to be replaced.",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/SessionEndReason",
+              "description": "Why."
+            },
+            "type": {
+              "const": "session_end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Input was accepted and a run began.",
+          "properties": {
+            "type": {
+              "const": "run_start",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A run ended.",
+          "properties": {
+            "outcome": {
+              "$ref": "#/$defs/RunStatus",
+              "description": "How."
+            },
+            "type": {
+              "const": "run_end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "outcome"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A provider request is about to be made, after the `context` hook.",
+          "properties": {
+            "type": {
+              "const": "turn_start",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The tool results of a turn were appended, before steers are taken.",
+          "properties": {
+            "type": {
+              "const": "turn_end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A complete message was appended to the conversation.",
+          "properties": {
+            "message": {
+              "$ref": "#/$defs/Message",
+              "description": "The message."
+            },
+            "type": {
+              "const": "message_end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A tool call is about to run, with the arguments it will run with.",
+          "properties": {
+            "call": {
+              "$ref": "#/$defs/ToolCall",
+              "description": "The call."
+            },
+            "type": {
+              "const": "tool_start",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "call"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A running tool reported partial output.",
+          "properties": {
+            "id": {
+              "description": "The id of the call.",
+              "type": "string"
+            },
+            "output": {
+              "$ref": "#/$defs/ToolOutput",
+              "description": "What it has produced so far."
+            },
+            "type": {
+              "const": "tool_progress",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "output"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A tool call finished, after the `tool_result` hook.",
+          "properties": {
+            "id": {
+              "description": "The id of the call.",
+              "type": "string"
+            },
+            "result": {
+              "$ref": "#/$defs/ToolResult",
+              "description": "The result the model gets."
+            },
+            "type": {
+              "const": "tool_end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "result"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "PromptSection": {
       "description": "A piece of the system prompt, contributed by a plugin.",
@@ -1076,6 +1429,105 @@
       ],
       "type": "object"
     },
+    "RunStatus": {
+      "description": "How a run ended.",
+      "oneOf": [
+        {
+          "description": "The model stopped with nothing pending.",
+          "properties": {
+            "status": {
+              "const": "completed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The run was aborted.",
+          "properties": {
+            "status": {
+              "const": "aborted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The run failed.",
+          "properties": {
+            "message": {
+              "description": "What went wrong.",
+              "type": "string"
+            },
+            "status": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SessionEndReason": {
+      "description": "Why a session ended.",
+      "oneOf": [
+        {
+          "const": "new",
+          "description": "The user began a new session.",
+          "type": "string"
+        },
+        {
+          "const": "resume",
+          "description": "The user switched to another session.",
+          "type": "string"
+        },
+        {
+          "const": "reload",
+          "description": "The plugins are about to be loaded again.",
+          "type": "string"
+        }
+      ]
+    },
+    "SessionStartReason": {
+      "description": "Why a session started.",
+      "oneOf": [
+        {
+          "const": "startup",
+          "description": "velox started on a session with no messages.",
+          "type": "string"
+        },
+        {
+          "const": "resume",
+          "description": "velox started on, or the user switched to, a session that already has messages.",
+          "type": "string"
+        },
+        {
+          "const": "new",
+          "description": "The user began a new session.",
+          "type": "string"
+        },
+        {
+          "const": "amend",
+          "description": "The user amended a message: the session was cut back and a run starts from the edit.",
+          "type": "string"
+        },
+        {
+          "const": "reload",
+          "description": "The plugins were loaded again; every plugin is told, as a plugin may be a new process.",
+          "type": "string"
+        }
+      ]
+    },
     "StopReason": {
       "description": "Why a model stopped producing output.",
       "oneOf": [
@@ -1262,6 +1714,46 @@
       ],
       "type": "object"
     },
+    "ToolCallAction": {
+      "description": "What the `tool_call` hook decides about a call.",
+      "oneOf": [
+        {
+          "description": "Let the call run with these arguments, which may be the ones it came with or a rewrite.\nThe Core validates a rewrite again, and the next plugin in the chain sees it.",
+          "properties": {
+            "action": {
+              "const": "continue",
+              "type": "string"
+            },
+            "args": {
+              "description": "The arguments to run the call with."
+            }
+          },
+          "required": [
+            "action",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Do not run the call: the model gets `reason` as an error result, and no later plugin\nsees the call.",
+          "properties": {
+            "action": {
+              "const": "block",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why, written for the model.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ToolDeclaration": {
       "description": "A tool a plugin offers the model, as declared in the handshake.",
       "properties": {
@@ -1351,6 +1843,24 @@
       "required": [
         "content",
         "is_error"
+      ],
+      "type": "object"
+    },
+    "ToolResultParams": {
+      "description": "Params of the `tool_result` hook: a finished call and what it returned. The answer is the\nresult to give the model instead.",
+      "properties": {
+        "call": {
+          "$ref": "#/$defs/ToolCall",
+          "description": "The call, with the arguments it ran with."
+        },
+        "result": {
+          "$ref": "#/$defs/ToolResult",
+          "description": "What it returned."
+        }
+      },
+      "required": [
+        "call",
+        "result"
       ],
       "type": "object"
     },

@@ -4,11 +4,12 @@ use std::future::Future;
 use std::pin::Pin;
 
 use velox_protocol::{
-    Completion, Credential, DisplayLines, DisplayRequest, InitializeParams, Manifest, Model,
-    PluginError, PromptSection, ProviderError, Request, ToolResult,
+    Completion, Credential, DisplayLines, DisplayRequest, InitializeParams, Input, InputAction,
+    Manifest, Message, Model, PluginError, PluginEvent, PromptSection, ProviderError, Request,
+    ToolCall, ToolCallAction, ToolResult,
 };
 
-use crate::cx::{CommandCx, ProviderCx, ToolCx};
+use crate::cx::{CommandCx, HookCx, ProviderCx, ToolCx};
 use crate::events::EventSink;
 
 /// A boxed, sendable future: what the object-safe [`Plugin`] methods return.
@@ -103,4 +104,74 @@ pub trait Plugin: Send + Sync {
     /// calls it at the start of every run, and only on plugins that subscribed to
     /// [`Hook::SystemPrompt`](velox_protocol::Hook::SystemPrompt).
     fn system_prompt(&self) -> BoxFuture<'_, Result<Vec<PromptSection>, PluginError>>;
+
+    /// The `input` hook: what to do with text on its way to becoming a user message. The Core
+    /// calls it only on plugins that subscribed to [`Hook::Input`](velox_protocol::Hook::Input).
+    ///
+    /// The default goes on with the text unchanged, for a plugin that did not subscribe.
+    fn input<'a>(
+        &'a self,
+        input: Input,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<InputAction, PluginError>> {
+        let _ = cx;
+        Box::pin(std::future::ready(Ok(InputAction::Continue {
+            text: input.text,
+        })))
+    }
+
+    /// The `context` hook: the messages to send for one provider request, given the ones the
+    /// request would carry. The Core calls it only on plugins that subscribed to
+    /// [`Hook::Context`](velox_protocol::Hook::Context).
+    ///
+    /// The default sends the messages unchanged.
+    fn context<'a>(
+        &'a self,
+        messages: Vec<Message>,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<Vec<Message>, PluginError>> {
+        let _ = cx;
+        Box::pin(std::future::ready(Ok(messages)))
+    }
+
+    /// The `tool_call` hook: whether `call`, which passed validation, runs and with which
+    /// arguments. The Core calls it only on plugins that subscribed to
+    /// [`Hook::ToolCall`](velox_protocol::Hook::ToolCall).
+    ///
+    /// The default lets the call run unchanged.
+    fn tool_call<'a>(
+        &'a self,
+        call: ToolCall,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<ToolCallAction, PluginError>> {
+        let _ = cx;
+        Box::pin(std::future::ready(Ok(ToolCallAction::Continue {
+            args: call.args,
+        })))
+    }
+
+    /// The `tool_result` hook: the result the model gets for `call`, given what the tool
+    /// returned. The Core calls it only on plugins that subscribed to
+    /// [`Hook::ToolResult`](velox_protocol::Hook::ToolResult).
+    ///
+    /// The default gives the model the result unchanged.
+    fn tool_result<'a>(
+        &'a self,
+        call: ToolCall,
+        result: ToolResult,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<ToolResult, PluginError>> {
+        let _ = (call, cx);
+        Box::pin(std::future::ready(Ok(result)))
+    }
+
+    /// Tells the plugin something happened. The Core calls it in order, one event at a time,
+    /// and only for the [`EventKind`](velox_protocol::EventKind)s the plugin subscribed to; the
+    /// Core never waits for it to return.
+    ///
+    /// The default ignores the event.
+    fn event(&self, event: PluginEvent) -> BoxFuture<'_, ()> {
+        let _ = event;
+        Box::pin(std::future::ready(()))
+    }
 }

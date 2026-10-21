@@ -6,15 +6,19 @@ use std::sync::{Arc, PoisonError, RwLock};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 
-use velox_plugin::{BoxFuture, CommandCx, EventSink, Plugin, ProviderCx, ToolCx};
+use velox_plugin::{BoxFuture, CommandCx, EventSink, HookCx, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
-    AuthMethod, CommandDeclaration, Completion, Credential, DisplayLines, DisplayRequest, Hook,
-    InitializeParams, Manifest, Model, PROTOCOL_VERSION, PluginError, PromptSection,
-    ProviderDeclaration, ProviderError, ProviderErrorKind, Request, ToolDeclaration, ToolResult,
+    AuthMethod, CommandDeclaration, Completion, Credential, DisplayLines, DisplayRequest,
+    InitializeParams, Input, InputAction, Manifest, Message, Model, PROTOCOL_VERSION, PluginError,
+    PluginEvent, PromptSection, ProviderDeclaration, ProviderError, ProviderErrorKind, Request,
+    ToolCall, ToolCallAction, ToolDeclaration, ToolResult,
 };
 
 use crate::command::Command;
-use crate::hooks::{StaticSection, SystemPrompt};
+use crate::hooks::{
+    ContextHook, HookSet, InputHook, Observer, StaticSection, SystemPrompt, ToolCallHook,
+    ToolResultHook,
+};
 use crate::provider::Provider;
 use crate::tool::Tool;
 
@@ -34,7 +38,7 @@ pub struct PluginBuilder<C = ()> {
     provider_sources: Vec<ProviderSource<C>>,
     tools: Vec<Arc<dyn DynTool>>,
     commands: Vec<Arc<dyn DynCommand>>,
-    system_prompts: Vec<Arc<dyn DynSystemPrompt>>,
+    hooks: HookSet,
 }
 
 /// Where some of a plugin's providers come from.
@@ -78,7 +82,7 @@ impl PluginBuilder<()> {
             provider_sources: Vec::new(),
             tools: Vec::new(),
             commands: Vec::new(),
-            system_prompts: Vec::new(),
+            hooks: HookSet::default(),
         }
     }
 }
@@ -99,7 +103,7 @@ impl<C: DeserializeOwned + JsonSchema + 'static> PluginBuilder<C> {
             provider_sources: Vec::new(),
             tools: Vec::new(),
             commands: Vec::new(),
-            system_prompts: Vec::new(),
+            hooks: HookSet::default(),
         }
     }
 }
@@ -142,7 +146,39 @@ impl<C: 'static> PluginBuilder<C> {
     /// Subscribes to the `system_prompt` hook. Handlers added more than once all contribute, in
     /// the order they were added.
     pub fn system_prompt(mut self, hook: impl SystemPrompt) -> Self {
-        self.system_prompts.push(Arc::new(hook));
+        self.hooks.add_system_prompt(hook);
+        self
+    }
+
+    /// Subscribes to the `input` hook. A plugin has at most one, or the handshake fails.
+    pub fn input(mut self, hook: impl InputHook) -> Self {
+        self.hooks.add_input(hook);
+        self
+    }
+
+    /// Subscribes to the `context` hook. A plugin has at most one, or the handshake fails.
+    pub fn context(mut self, hook: impl ContextHook) -> Self {
+        self.hooks.add_context(hook);
+        self
+    }
+
+    /// Subscribes to the `tool_call` hook. A plugin has at most one, or the handshake fails.
+    pub fn tool_call(mut self, hook: impl ToolCallHook) -> Self {
+        self.hooks.add_tool_call(hook);
+        self
+    }
+
+    /// Subscribes to the `tool_result` hook. A plugin has at most one, or the handshake fails.
+    pub fn tool_result(mut self, hook: impl ToolResultHook) -> Self {
+        self.hooks.add_tool_result(hook);
+        self
+    }
+
+    /// Observes the plugin events named in the observer's [`EVENTS`](Observer::EVENTS). Observers
+    /// added more than once all receive the events they subscribed to, in the order they were
+    /// added.
+    pub fn observe(mut self, observer: impl Observer) -> Self {
+        self.hooks.add_observer(observer);
         self
     }
 
@@ -162,7 +198,7 @@ impl<C: 'static> PluginBuilder<C> {
             providers: RwLock::new(Vec::new()),
             tools: self.tools,
             commands: self.commands,
-            system_prompts: self.system_prompts,
+            hooks: self.hooks,
         })
     }
 }
@@ -175,7 +211,7 @@ struct Built<C> {
     providers: RwLock<Providers>,
     tools: Vec<Arc<dyn DynTool>>,
     commands: Vec<Arc<dyn DynCommand>>,
-    system_prompts: Vec<Arc<dyn DynSystemPrompt>>,
+    hooks: HookSet,
 }
 
 impl<C> Built<C> {
@@ -224,24 +260,9 @@ impl<C> Built<C> {
             .display(request)
     }
 
-    fn subscribed_hooks(&self) -> Vec<Hook> {
-        let mut hooks = Vec::new();
-        if !self.system_prompts.is_empty() {
-            hooks.push(Hook::SystemPrompt);
-        }
-        hooks
-    }
-
-    async fn system_prompt_now(&self) -> Result<Vec<PromptSection>, PluginError> {
-        let mut sections = Vec::new();
-        for hook in &self.system_prompts {
-            sections.extend(hook.sections().await?);
-        }
-        Ok(sections)
-    }
-
     fn initialize_now(&self, params: InitializeParams) -> Result<Manifest, PluginError> {
         let config = (self.parse_config)(params.config)?;
+        self.hooks.check()?;
         let mut providers = Vec::new();
         for source in &self.provider_sources {
             providers.extend(source.create(&config)?);
@@ -273,7 +294,8 @@ impl<C> Built<C> {
                 .iter()
                 .map(|command| command.declaration())
                 .collect(),
-            hooks: self.subscribed_hooks(),
+            hooks: self.hooks.subscribed(),
+            events: self.hooks.subscribed_events(),
             config_schema: self.config_schema.clone(),
         })
     }
@@ -358,7 +380,44 @@ impl<C: 'static> Plugin for Built<C> {
     }
 
     fn system_prompt(&self) -> BoxFuture<'_, Result<Vec<PromptSection>, PluginError>> {
-        Box::pin(self.system_prompt_now())
+        Box::pin(self.hooks.system_prompt())
+    }
+
+    fn input<'a>(
+        &'a self,
+        input: Input,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<InputAction, PluginError>> {
+        self.hooks.input(input, cx)
+    }
+
+    fn context<'a>(
+        &'a self,
+        messages: Vec<Message>,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<Vec<Message>, PluginError>> {
+        self.hooks.context(messages, cx)
+    }
+
+    fn tool_call<'a>(
+        &'a self,
+        call: ToolCall,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<ToolCallAction, PluginError>> {
+        self.hooks.tool_call(call, cx)
+    }
+
+    fn tool_result<'a>(
+        &'a self,
+        call: ToolCall,
+        result: ToolResult,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<ToolResult, PluginError>> {
+        self.hooks.tool_result(call, result, cx)
+    }
+
+    fn event(&self, event: PluginEvent) -> BoxFuture<'_, ()> {
+        Box::pin(self.hooks.observe(event))
     }
 }
 
@@ -506,16 +565,5 @@ impl<T: Command> DynCommand for T {
         cx: &'a CommandCx,
     ) -> BoxFuture<'a, Vec<Completion>> {
         Box::pin(Command::complete(self, prefix, cx))
-    }
-}
-
-/// Object-safe twin of [`SystemPrompt`].
-trait DynSystemPrompt: Send + Sync {
-    fn sections(&self) -> BoxFuture<'_, Result<Vec<PromptSection>, PluginError>>;
-}
-
-impl<H: SystemPrompt> DynSystemPrompt for H {
-    fn sections(&self) -> BoxFuture<'_, Result<Vec<PromptSection>, PluginError>> {
-        Box::pin(SystemPrompt::sections(self))
     }
 }

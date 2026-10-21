@@ -19,7 +19,7 @@ async fn a_steer_during_the_final_answer_keeps_the_run_going_without_cutting_the
     first.text("par");
     until(&mut events, "text_delta par").await;
 
-    harness.core().steer("actually, B").unwrap();
+    harness.core().steer("actually, B").await.unwrap();
     first.text("tial");
     first.finish();
     let second = harness.provider.next_request().await.unwrap();
@@ -57,8 +57,8 @@ async fn steers_are_taken_together_in_arrival_order_after_the_tool_results() {
     first.finish_tool_use();
     until(&mut events, "tool_start a").await;
 
-    harness.core().steer("one").unwrap();
-    harness.core().steer("two").unwrap();
+    harness.core().steer("one").await.unwrap();
+    harness.core().steer("two").await.unwrap();
     let second = harness.provider.next_request().await.unwrap();
     let sent = second.request().messages.clone();
     second.finish();
@@ -93,7 +93,7 @@ async fn a_steer_skips_the_calls_that_have_not_started() {
     first.finish_tool_use();
     until(&mut events, "tool_start a").await;
 
-    harness.core().steer("stop that").unwrap();
+    harness.core().steer("stop that").await.unwrap();
     let second = harness.provider.next_request().await.unwrap();
     let sent = second.request().messages.clone();
     second.finish();
@@ -131,7 +131,7 @@ async fn a_steer_does_not_skip_the_calls_of_a_group_that_is_running() {
     first.finish_tool_use();
     until(&mut events, "tool_start b").await;
 
-    harness.core().steer("hurry").unwrap();
+    harness.core().steer("hurry").await.unwrap();
     let second = harness.provider.next_request().await.unwrap();
     let sent = second.request().messages.clone();
     second.finish();
@@ -153,7 +153,7 @@ async fn a_steer_that_came_while_the_answer_streamed_waits_for_the_first_group()
     let first = harness.provider.next_request().await.unwrap();
     first.text("let me look");
     until(&mut events, "text_delta let me look").await;
-    harness.core().steer("while you are at it").unwrap();
+    harness.core().steer("while you are at it").await.unwrap();
     first.tool_call("a", "echo", json!({ "text": "a" }));
     first.tool_call("b", "barrier", json!({ "label": "b", "ms": 1 }));
     first.finish_tool_use();
@@ -176,7 +176,7 @@ async fn a_steer_that_came_while_the_answer_streamed_waits_for_the_first_group()
 async fn a_steer_with_no_run_is_refused() {
     let mut harness = Harness::new().await;
     assert!(matches!(
-        harness.core().steer("hello?"),
+        harness.core().steer("hello?").await,
         Err(SteerError::NotRunning)
     ));
 
@@ -186,7 +186,7 @@ async fn a_steer_with_no_run_is_refused() {
 
     assert!(
         matches!(
-            harness.core().steer("too late"),
+            harness.core().steer("too late").await,
             Err(SteerError::NotRunning)
         ),
         "a finished run takes no steers"

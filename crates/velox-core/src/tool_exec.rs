@@ -8,6 +8,10 @@
 //! the groups not yet started are then skipped, each of their calls answered with an error
 //! result, so the conversation stays valid for every provider.
 //!
+//! A call is guarded before it runs and its result is rewritten after: the `tool_call` hook
+//! chain sees a call that passed validation and may rewrite its arguments (validated again) or
+//! block it, and the `tool_result` chain sees what a call that ran returned.
+//!
 //! Each event carries the lines the tool's plugin renders for it. A tool that reports progress
 //! faster than [`PROGRESS_INTERVAL`] is reported at that pace, latest output first, so a chatty
 //! tool costs the Front-end and the plugin's renderer a bounded amount.
@@ -16,13 +20,13 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use futures_util::future::join_all;
-use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
 use velox_plugin::ToolCx;
 use velox_protocol::{ExecutionMode, Message, ToolCall, ToolOutput, ToolResult};
 
 use crate::control::{RunHandle, Skip, within_grace};
-use crate::event::{Event, send};
+use crate::event::{Emitter, Event};
+use crate::load::Loaded;
 use crate::tools::{RegisteredTool, ToolRegistry};
 
 /// The shortest time between two progress events of one call.
@@ -33,14 +37,14 @@ const DID_NOT_STOP: &str = "aborted: the tool did not stop when asked";
 
 /// Runs `calls` and returns one tool-result message per call, in call order.
 pub(crate) async fn execute(
-    tools: &ToolRegistry,
+    loaded: &Loaded,
     calls: Vec<ToolCall>,
-    events: &UnboundedSender<Event>,
+    events: &Emitter,
     run: &RunHandle,
 ) -> Vec<Message> {
     let mut results = Vec::with_capacity(calls.len());
     let mut skip = None;
-    for (index, group) in groups(tools, calls).into_iter().enumerate() {
+    for (index, group) in groups(&loaded.tools, calls).into_iter().enumerate() {
         // A steer is taken after a group, so one that came while the message streamed does not
         // skip the first.
         let pending = if index == 0 {
@@ -49,14 +53,15 @@ pub(crate) async fn execute(
             run.skip_reason()
         };
         skip = pending.or(skip);
-        let prepared = group
-            .into_iter()
-            .map(|call| match skip {
+        // Prepared one after the other, so a guard sees what the calls before it decided.
+        let mut prepared = Vec::with_capacity(group.len());
+        for call in group {
+            prepared.push(match skip {
                 Some(why) => Prepared::Rejected(call, why.result().to_owned()),
-                None => prepare(tools, call),
-            })
-            .collect();
-        results.extend(run_group(prepared, events, run).await);
+                None => prepare(loaded, call, events).await,
+            });
+        }
+        results.extend(run_group(loaded, prepared, events, run).await);
     }
     results
 }
@@ -85,20 +90,32 @@ enum Prepared<'a> {
     Rejected(ToolCall, String),
 }
 
-fn prepare(tools: &ToolRegistry, call: ToolCall) -> Prepared<'_> {
-    let Some(tool) = tools.get(&call.name) else {
+/// Looks `call` up, validates it, and asks the `tool_call` hooks. What they rewrite is
+/// validated again, so a hook cannot hand a tool arguments it did not declare.
+async fn prepare<'a>(loaded: &'a Loaded, call: ToolCall, events: &Emitter) -> Prepared<'a> {
+    let Some(tool) = loaded.tools.get(&call.name) else {
         let reason = format!("unknown tool `{}`", call.name);
         return Prepared::Rejected(call, reason);
     };
-    match tool.validate(&call.args) {
-        Ok(()) => Prepared::Ready(call, tool),
-        Err(reason) => Prepared::Rejected(call, reason),
+    if let Err(reason) = tool.validate(&call.args) {
+        return Prepared::Rejected(call, reason);
     }
+    let guarded = match loaded.hooks.tool_call(call.clone(), events).await {
+        Ok(guarded) => guarded,
+        Err(reason) => return Prepared::Rejected(call, reason),
+    };
+    if guarded.args != call.args
+        && let Err(reason) = tool.validate(&guarded.args)
+    {
+        return Prepared::Rejected(guarded, reason);
+    }
+    Prepared::Ready(guarded, tool)
 }
 
 async fn run_group(
+    loaded: &Loaded,
     prepared: Vec<Prepared<'_>>,
-    events: &UnboundedSender<Event>,
+    events: &Emitter,
     run: &RunHandle,
 ) -> Vec<Message> {
     let headers = join_all(prepared.iter().map(|prepared| async move {
@@ -111,37 +128,36 @@ async fn run_group(
     for (prepared, display) in prepared.iter().zip(headers) {
         let (Prepared::Ready(call, _) | Prepared::Rejected(call, _)) = prepared;
         let call = call.clone();
-        send(events, Event::ToolStart { call, display });
+        events.send(Event::ToolStart { call, display });
     }
     join_all(
         prepared
             .into_iter()
-            .map(|prepared| run_prepared(prepared, events, run)),
+            .map(|prepared| run_prepared(loaded, prepared, events, run)),
     )
     .await
 }
 
 async fn run_prepared(
+    loaded: &Loaded,
     prepared: Prepared<'_>,
-    events: &UnboundedSender<Event>,
+    events: &Emitter,
     run: &RunHandle,
 ) -> Message {
     let (call, result, display) = match prepared {
         Prepared::Ready(call, tool) => {
-            let result = call_tool(tool, &call, events, run).await;
+            let returned = call_tool(tool, &call, events, run).await;
+            let result = loaded.hooks.tool_result(&call, returned, events).await;
             let display = tool.display_result(&call, &result, false).await;
             (call, result, display)
         }
         Prepared::Rejected(call, reason) => (call, ToolResult::error(reason), None),
     };
-    send(
-        events,
-        Event::ToolEnd {
-            id: call.id.clone(),
-            result: result.clone(),
-            display,
-        },
-    );
+    events.send(Event::ToolEnd {
+        id: call.id.clone(),
+        result: result.clone(),
+        display,
+    });
     Message::ToolResult {
         call_id: call.id,
         result,
@@ -152,7 +168,7 @@ async fn run_prepared(
 async fn call_tool(
     tool: &RegisteredTool,
     call: &ToolCall,
-    events: &UnboundedSender<Event>,
+    events: &Emitter,
     run: &RunHandle,
 ) -> ToolResult {
     let (latest, progress) = watch::channel(None);
@@ -176,7 +192,7 @@ async fn report_progress(
     tool: &RegisteredTool,
     call: &ToolCall,
     mut progress: watch::Receiver<Option<ToolOutput>>,
-    events: &UnboundedSender<Event>,
+    events: &Emitter,
 ) -> Infallible {
     while progress.changed().await.is_ok() {
         let Some(output) = progress.borrow_and_update().clone() else {
@@ -185,14 +201,11 @@ async fn report_progress(
         let display = tool
             .display_result(call, &ToolResult::success(output.clone()), true)
             .await;
-        send(
-            events,
-            Event::ToolProgress {
-                id: call.id.clone(),
-                output,
-                display,
-            },
-        );
+        events.send(Event::ToolProgress {
+            id: call.id.clone(),
+            output,
+            display,
+        });
         tokio::time::sleep(PROGRESS_INTERVAL).await;
     }
     // The sender lives in the call's context, so the call must have ended.

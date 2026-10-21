@@ -2,7 +2,7 @@
 
 What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json) (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
 
-Status: **draft, protocol version `1.4`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). The parts marked *provisional* may still change when the other hooks and the UI points arrive. `schema.json` holds the data shapes, including the params of every method below.
+Status: **draft, protocol version `1.5`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). The parts marked *provisional* may still change when the UI points arrive. `schema.json` holds the data shapes, including the params of every method below.
 
 ## Transport
 
@@ -10,7 +10,7 @@ Status: **draft, protocol version `1.4`**. Both adapters exist: first-party plug
 - The Core writes requests to the plugin's stdin and reads responses from its stdout. One plugin is one process, started with the session and kept alive for all of it.
 - `id` is a non-negative integer, unique among the sender's requests in flight. A line that is not a JSON-RPC 2.0 message is a protocol violation: the Core stops the plugin and disables it.
 - stdout carries protocol messages only; print nothing else to it. stderr is for log lines: the Core keeps the last few and shows them if the plugin dies.
-- Requests in both directions may be in flight at once; match responses to requests by `id`. The Core answers a request from the plugin that it has no method for with error code `-32601`. Version `1.0` defines no method a plugin can call; plugin-to-Core calls are added by later minor versions.
+- Requests in both directions may be in flight at once; match responses to requests by `id`. The Core answers a request from the plugin that it has no method for with error code `-32601`. No version defines a method a plugin can call yet; plugin-to-Core calls are added by later minor versions.
 - **Shutdown.** There is no goodbye message: the Core kills the process when the session ends. EOF on stdin means the Core is gone, so a plugin that sees it cancels what it is running and exits.
 - **Failure.** If the plugin exits or violates the protocol, the Core disables it for the rest of the session: requests in flight and every later request fail with an error that names the plugin and says how it ended. There is no restart; a reload starts a new process.
 
@@ -18,7 +18,7 @@ Status: **draft, protocol version `1.4`**. Both adapters exist: first-party plug
 
 1. The Core starts the process and sends `initialize` as its first message. Nothing else is sent before the plugin has answered.
 2. The plugin answers with a [`Manifest`](schema.json). Everything it contributes (provider ids, tool declarations and hook subscriptions) is fixed from then until the next `initialize`.
-3. Only after that may the Core send `models`, `refresh`, `stream`, `call_tool`, `display`, `run_command`, `complete` and `system_prompt`.
+3. Only after that may the Core send `models`, `refresh`, `stream`, `call_tool`, `display`, `run_command`, `complete`, the hooks, and the `event` notification.
 
 ### Version negotiation
 
@@ -26,14 +26,14 @@ Status: **draft, protocol version `1.4`**. Both adapters exist: first-party plug
 
 ## Methods
 
-All nine are requests from the Core to the plugin. Type names refer to `$defs` in `schema.json`; the `*Params` types there are the `params` of each method.
+Every method below is a request from the Core to the plugin, except `event`, which is a notification. Type names refer to `$defs` in `schema.json`; the `*Params` types there are the `params` of each method.
 
 ### `initialize`
 
 | | |
 |---|---|
-| params | `InitializeParams`: `{ "protocol": "1.4", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.4", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "config_schema": null }` |
+| params | `InitializeParams`: `{ "protocol": "1.5", "config": { ... } }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.5", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start |
 
 Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; `[{ "type": "api_key" }]` makes the Core refuse to run the provider until it has a stored credential for it.
@@ -147,11 +147,71 @@ The ways to finish a command's arguments. The Core sends it only for a command t
 | result | an array of `PromptSection`: `[{ "id": "my-plugin", "text": "..." }]` |
 | error | `PluginError` |
 
-The `system_prompt` hook. The Core sends it only to plugins whose manifest lists `"system_prompt"` in `hooks`, at the start of every run. The system prompt is the Core's base text followed by every section, plugins in config order and a plugin's sections in the order it returned them, separated by blank lines. `id` names the section for diagnostics. If the call fails, the plugin's sections are left out of that run and the user is told; the run goes on. *(Provisional)* hook timeouts arrive with the other hooks.
+The `system_prompt` hook. The Core sends it only to plugins whose manifest lists `"system_prompt"` in `hooks`, at the start of every run. The system prompt is the Core's base text followed by every section, plugins in config order and a plugin's sections in the order it returned them, separated by blank lines. `id` names the section for diagnostics. If the call fails, the plugin's sections are left out of that run and the user is told; the run goes on.
+
+Like every hook below, it gets a timeout (see [Hooks](#hooks)), and a plugin that does not answer in time is treated as failed.
+
+### Hooks
+
+A hook is a request the Core sends to a plugin whose manifest lists the hook in `hooks`: `system_prompt` (above), `input`, `context`, `tool_call` and `tool_result`. The plugins subscribed to a hook form a chain in config order, and each sees what the one before it answered. A plugin is subscribed to a hook once: it has one handler for each.
+
+**Timeouts.** A hook gets `[hooks] timeout` from the config (10 seconds by default), or the `hook_timeout` of the plugin's `[[plugin]]` entry. When it runs out the Core stops waiting, sends `cancel` for the request, and treats the hook as failed. A failed hook (an error response, or a timeout) is skipped and the user is told, except for `tool_call`, where it blocks the call. A plugin in the middle of a hook is not disabled; later requests are sent as usual. Time the user spends in a dialog will not count towards the timeout once plugins can open dialogs.
+
+#### `input`
+
+| | |
+|---|---|
+| params | `Input`: `{ "text": "...", "source": "user" }`; `source` is `user`, `command` or `plugin` |
+| result | `InputAction`: `{ "action": "continue", "text": "..." }` or `{ "action": "consume" }` |
+
+Text on its way to becoming a user message: what the user submits, steers or amends, after a `/skill-name` was expanded. `continue` goes on with the given text, which a plugin may rewrite; `consume` means the plugin handled the input itself, so no message is made and no later plugin sees it. Input that is consumed starts no run. A hook that only means to catch what the user typed returns `continue` with the text unchanged for any other `source`.
+
+#### `context`
+
+| | |
+|---|---|
+| params | `ContextParams`: `{ "messages": Message[] }` |
+| result | `Message[]` |
+
+The messages the next provider request would carry. What the plugin returns is sent instead, for that one request only: the session keeps the conversation as it was, and the hook runs again before every request. A tool call must stay together with its result, or the provider may refuse the request.
+
+#### `tool_call`
+
+| | |
+|---|---|
+| params | `ToolCall`: `{ "id": "...", "name": "...", "args": { ... } }` |
+| result | `ToolCallAction`: `{ "action": "continue", "args": { ... } }` or `{ "action": "block", "reason": "..." }` |
+
+Sent for a call that passed validation against its tool's schema, right before the call's group runs, so the plugin sees what earlier groups did. `continue` runs the call with the given arguments, which a plugin may rewrite; the Core validates them again, and a call that fails is not run. `block` does not run the call: the model gets `reason` as an error result, and no later plugin sees the call. A plugin that fails or times out blocks the call, with a reason that says so.
+
+#### `tool_result`
+
+| | |
+|---|---|
+| params | `ToolResultParams`: `{ "call": ToolCall, "result": ToolResult }` |
+| result | `ToolResult` |
+
+Sent for a call that ran, after it ended: the plugin answers the result the model gets, which may be what it was given. `call.args` are the arguments the call ran with. A call that was blocked or rejected has no result to hook.
+
+### `event`
+
+| | |
+|---|---|
+| params | `PluginEvent`, tagged by `type` |
+| result | none: a notification |
+
+Tells the plugin that something happened in the session. The manifest's `events` lists the kinds it wants (`session_start`, `session_end`, `run_start`, `run_end`, `turn_start`, `turn_end`, `message_end`, `tool_start`, `tool_progress`, `tool_end`), and the Core sends only those. Events arrive in the order they happened, and the Core never waits for them, so a plugin that is slow falls behind instead of slowing the run. Events only inform: a plugin cannot change anything with them. They are not the Front-end's events, and the two sets may differ.
+
+- `session_start { reason }`: `startup`, `resume`, `new`, `amend` (the session was cut back and a run starts from the edit) or `reload`.
+- `session_end { reason }`: `new`, `resume` or `reload`; sent before the session is replaced.
+- `run_start` after input was accepted, `run_end { outcome }` with `outcome` `{ "status": "completed" | "aborted" }` or `{ "status": "failed", "message": "..." }`.
+- `turn_start` before a provider request, after the `context` hook; `turn_end` after the turn's tool results were appended, before steers are taken. A turn that was aborted or failed has no `turn_end`.
+- `message_end { message }` for each user, assistant and tool result message appended.
+- `tool_start { call }` with the arguments the call will run with, `tool_progress { id, output }` (at most about ten a second), and `tool_end { id, result }` after the `tool_result` hook.
 
 ### Cancelling
 
-The Core sends the notification `cancel` with `{ "id": <id of the request> }` (`CancelParams`) and keeps waiting for the response, for a few seconds at most when the user aborts the run: a plugin that has not responded by then is given up on. For a `stream` request the plugin stops as soon as it can and responds with a `ProviderError` of kind `cancelled`; events already sent are kept. For a `call_tool` request it stops and responds with an error `ToolResult`. For a `run_command` request it stops and responds with a `PluginError`. A `cancel` for a request that has already finished is ignored.
+The Core sends the notification `cancel` with `{ "id": <id of the request> }` (`CancelParams`) and keeps waiting for the response, for a few seconds at most when the user aborts the run: a plugin that has not responded by then is given up on. For a `stream` request the plugin stops as soon as it can and responds with a `ProviderError` of kind `cancelled`; events already sent are kept. For a `call_tool` request it stops and responds with an error `ToolResult`. For a `run_command` request it stops and responds with a `PluginError`. For a hook the Core has given up on, the response is ignored, so the plugin may simply drop it. A `cancel` for a request that has already finished is ignored.
 
 ## Encoding notes
 
@@ -182,7 +242,7 @@ A `Credential` is a JSON object the Core stores per provider id in a 0600 file t
 
 ## Not specified yet
 
-The other hooks, UI contributions, login and plugin→Core requests are not in the protocol yet. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
+UI contributions, login and plugin→Core requests are not in the protocol yet. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
 
 ## Keeping this in sync
 

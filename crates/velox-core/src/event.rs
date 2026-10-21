@@ -1,14 +1,20 @@
 //! The events a Front-end receives from a run.
 
+use std::sync::Arc;
+
 use tokio::sync::mpsc;
-use velox_protocol::{DisplayLines, Message, ToolCall, ToolOutput, ToolResult};
+use velox_protocol::{
+    DisplayLines, Message, PluginEvent, RunStatus, ToolCall, ToolOutput, ToolResult,
+};
 
 use crate::error::RunError;
+use crate::plugin_events::PluginEvents;
 
 /// Something that happened during a run.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// Input was accepted and the run began.
+    /// Input was accepted and the run began. Input that a plugin's `input` hook consumed starts
+    /// no run: its events are just [`Event::RunEnd`].
     RunStart,
     /// Something went wrong that did not stop the run, such as a plugin hook that failed.
     Warning {
@@ -89,7 +95,74 @@ impl Events {
     }
 }
 
-pub(crate) fn send(events: &mpsc::UnboundedSender<Event>, event: Event) {
-    // A Front-end that stopped listening has nothing left to tell; the run still finishes.
-    events.send(event).ok();
+/// Where a run reports to: the Front-end, which is shown everything, and the plugins, which are
+/// told the plugin-visible part of it.
+///
+/// The two sets of events are separate on purpose, so that each can change without the other
+/// following; [`plugin_event`] is the one place that says how they relate.
+#[derive(Clone)]
+pub(crate) struct Emitter {
+    frontend: mpsc::UnboundedSender<Event>,
+    plugins: Arc<PluginEvents>,
+}
+
+impl Emitter {
+    pub(crate) fn new(frontend: mpsc::UnboundedSender<Event>, plugins: Arc<PluginEvents>) -> Self {
+        Self { frontend, plugins }
+    }
+
+    /// Shows `event` to the Front-end, and tells the plugins when it is one of theirs.
+    pub(crate) fn send(&self, event: Event) {
+        if let Some(observed) = plugin_event(&event) {
+            self.plugins.publish(&observed);
+        }
+        self.show(event);
+    }
+
+    /// Shows `event` to the Front-end only.
+    pub(crate) fn show(&self, event: Event) {
+        // A Front-end that stopped listening has nothing left to tell; the run still finishes.
+        self.frontend.send(event).ok();
+    }
+
+    /// Tells the plugins `event`, which the Front-end does not see.
+    pub(crate) fn publish(&self, event: &PluginEvent) {
+        self.plugins.publish(event);
+    }
+
+    /// Tells the user that something went wrong that did not stop the run.
+    pub(crate) fn warn(&self, text: String) {
+        self.show(Event::Warning { text });
+    }
+}
+
+/// The plugin event for a Front-end event, if plugins observe it.
+fn plugin_event(event: &Event) -> Option<PluginEvent> {
+    Some(match event {
+        Event::RunStart => PluginEvent::RunStart,
+        Event::MessageEnd(message) => PluginEvent::MessageEnd {
+            message: message.clone(),
+        },
+        Event::ToolStart { call, .. } => PluginEvent::ToolStart { call: call.clone() },
+        Event::ToolProgress { id, output, .. } => PluginEvent::ToolProgress {
+            id: id.clone(),
+            output: output.clone(),
+        },
+        Event::ToolEnd { id, result, .. } => PluginEvent::ToolEnd {
+            id: id.clone(),
+            result: result.clone(),
+        },
+        Event::RunEnd(outcome) => PluginEvent::RunEnd {
+            outcome: match outcome {
+                RunOutcome::Completed => RunStatus::Completed,
+                RunOutcome::Aborted => RunStatus::Aborted,
+                RunOutcome::Failed(error) => RunStatus::Failed {
+                    message: error.to_string(),
+                },
+            },
+        },
+        Event::Warning { .. } | Event::TextDelta { .. } | Event::ThinkingDelta { .. } => {
+            return None;
+        }
+    })
 }

@@ -24,7 +24,7 @@ async fn aborting_mid_stream_keeps_the_partial_answer_and_drops_the_steers() {
     pending.text("half an ans");
     until(&mut events, "text_delta half an ans").await;
 
-    harness.core().steer("never mind").unwrap();
+    harness.core().steer("never mind").await.unwrap();
     harness.core().abort();
     let events = collect(events).await;
 

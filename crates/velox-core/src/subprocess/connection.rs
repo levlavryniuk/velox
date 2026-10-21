@@ -92,6 +92,12 @@ impl Connection {
         &self.name
     }
 
+    /// Tells the plugin something, without waiting for it. A plugin that is gone has nothing
+    /// left to be told.
+    pub(super) fn notify(&self, name: &str, params: &impl Serialize) {
+        notify(&self.outgoing, name, params);
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -253,7 +259,8 @@ impl Connection {
 }
 
 /// Forgets a request when its call ends, however it ends, so an answer that comes late has
-/// nobody to go to.
+/// nobody to go to. A call that ends while the plugin has not answered, because its caller gave
+/// up on it, tells the plugin to stop.
 struct Registration<'a> {
     connection: &'a Connection,
     id: u64,
@@ -261,6 +268,10 @@ struct Registration<'a> {
 
 impl Drop for Registration<'_> {
     fn drop(&mut self) {
-        self.connection.state().pending.remove(&self.id);
+        let unanswered = self.connection.state().pending.remove(&self.id).is_some();
+        if unanswered {
+            self.connection
+                .notify(method::CANCEL, &CancelParams { id: self.id });
+        }
     }
 }

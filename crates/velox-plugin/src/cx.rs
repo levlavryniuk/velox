@@ -101,6 +101,27 @@ impl CommandCx {
     }
 }
 
+/// Per-call context handed to a hook.
+#[derive(Debug, Clone, Default)]
+pub struct HookCx {
+    cancel: Cancel,
+}
+
+impl HookCx {
+    /// A context whose call is cancelled through `cancel`.
+    #[must_use]
+    pub fn new(cancel: Cancel) -> Self {
+        Self { cancel }
+    }
+
+    /// The token signalling that the Core has stopped waiting for the hook, because it took
+    /// longer than its timeout.
+    #[must_use]
+    pub fn cancel(&self) -> &Cancel {
+        &self.cancel
+    }
+}
+
 /// A cancellation token. Clones share one flag.
 #[derive(Debug, Clone)]
 pub struct Cancel {

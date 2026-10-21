@@ -2,10 +2,14 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use tokio::sync::{Mutex, mpsc};
 use velox_plugin::Cancel;
-use velox_protocol::{Completion, Message, Model, ThinkingLevel};
+use velox_protocol::{
+    Completion, InputSource, Message, Model, PluginEvent, SessionEndReason, SessionStartReason,
+    ThinkingLevel,
+};
 
 use crate::commands::{CommandError, CommandInfo, CommandKind, split_command};
 use crate::config::{Config, ModelRef, Selection};
@@ -16,11 +20,15 @@ use crate::error::{
     AmendError, ExpandError, ReloadError, SelectError, StartError, SteerError, SubmitError,
     SwitchError,
 };
-use crate::event::Events;
+use crate::event::{Emitter, Events};
 use crate::load::{Loaded, Offered, ProviderHandle, Registry};
 use crate::prompt::Environment;
 use crate::run;
 use crate::session::{Session, SessionError, SessionInfo, SessionStore};
+
+/// How long a reload waits for the plugins it replaces to hear that the session ended, before it
+/// tells the new ones that it started.
+const SESSION_END_GRACE: Duration = Duration::from_secs(1);
 
 /// A model a provider offers, as the `/model` picker lists it.
 #[derive(Debug, Clone, PartialEq)]
@@ -136,22 +144,22 @@ impl Core {
         session: Session,
         credential_store: CredentialStore,
     ) -> Result<Self, StartError> {
-        let selected = config.model.ok_or(StartError::NoModel)?;
+        let selected = config.model.clone().ok_or(StartError::NoModel)?;
         let level = session
             .model()
             .map_or(ThinkingLevel::Off, |used| used.level);
         let credentials = Credentials::new(credential_store);
-        let (loaded, mut warnings) = Loaded::load(
-            config.plugins,
-            config.retry,
-            &registry,
-            &environment,
-            &credentials,
-        )
-        .await?;
+        let (loaded, mut warnings) =
+            Loaded::load(config, &registry, &environment, &credentials).await?;
         let offered = loaded.find(&selected)?;
         credentials.required(&offered.provider).await?;
         warnings.extend(session.warnings().iter().cloned());
+        let reason = if session.messages().is_empty() {
+            SessionStartReason::Startup
+        } else {
+            SessionStartReason::Resume
+        };
+        loaded.events.publish(&PluginEvent::SessionStart { reason });
 
         Ok(Self {
             inner: Arc::new(Inner {
@@ -326,7 +334,8 @@ impl Core {
             Some(store) => store.create(&self.inner.environment.cwd),
             None => Session::ephemeral(),
         };
-        *self.inner.session.lock().await = session;
+        self.replace_session(session, SessionEndReason::New, SessionStartReason::New)
+            .await;
         Ok(())
     }
 
@@ -349,8 +358,26 @@ impl Core {
         if let Some(used) = session.model() {
             warnings.extend(self.restore(used).await);
         }
-        *self.inner.session.lock().await = session;
+        self.replace_session(
+            session,
+            SessionEndReason::Resume,
+            SessionStartReason::Resume,
+        )
+        .await;
         Ok(warnings)
+    }
+
+    /// Ends the open session and starts `session` in its place, telling the plugins.
+    async fn replace_session(
+        &self,
+        session: Session,
+        ended: SessionEndReason,
+        started: SessionStartReason,
+    ) {
+        let events = Arc::clone(&self.inner.loaded().events);
+        events.publish(&PluginEvent::SessionEnd { reason: ended });
+        *self.inner.session.lock().await = session;
+        events.publish(&PluginEvent::SessionStart { reason: started });
     }
 
     /// Goes back to the model a resumed session used; a warning says why it could not.
@@ -378,8 +405,7 @@ impl Core {
     pub async fn reload(&self, config: Config) -> Result<Vec<String>, ReloadError> {
         let (_run, _busy) = self.begin().ok_or(ReloadError::Busy)?;
         let (loaded, warnings) = Loaded::load(
-            config.plugins,
-            config.retry,
+            config,
             &self.inner.registry,
             &self.inner.environment,
             &self.inner.credentials,
@@ -390,9 +416,22 @@ impl Core {
             .find(&current.selection().model)
             .map_err(StartError::from)?;
         let active = Active::new(offered, current.level);
-        let mut state = self.inner.state();
-        state.loaded = Arc::new(loaded);
-        state.active = Arc::new(active);
+        let previous = {
+            let mut state = self.inner.state();
+            let previous = std::mem::replace(&mut state.loaded, Arc::new(loaded));
+            state.active = Arc::new(active);
+            previous
+        };
+        previous.events.publish(&PluginEvent::SessionEnd {
+            reason: SessionEndReason::Reload,
+        });
+        previous.events.flush(SESSION_END_GRACE).await;
+        self.inner
+            .loaded()
+            .events
+            .publish(&PluginEvent::SessionStart {
+                reason: SessionStartReason::Reload,
+            });
         Ok(warnings)
     }
 
@@ -436,6 +475,12 @@ impl Core {
             session.amend(user_message)?;
             session.messages().to_vec()
         };
+        self.inner
+            .loaded()
+            .events
+            .publish(&PluginEvent::SessionStart {
+                reason: SessionStartReason::Amend,
+            });
         Ok(Amended {
             kept,
             events: self.spawn_run(text, handle, busy),
@@ -445,10 +490,14 @@ impl Core {
     /// Spawns a run from `text` in the place `handle` and `busy` hold.
     fn spawn_run(&self, text: String, handle: RunHandle, busy: BusyGuard) -> Events {
         let (sender, receiver) = mpsc::unbounded_channel();
+        let loaded = self.inner.loaded();
+        let emitter = Emitter::new(sender, Arc::clone(&loaded.events));
+        handle.attach(emitter.clone());
         tokio::spawn(run::run(
             Arc::clone(&self.inner),
+            loaded,
             text,
-            sender,
+            emitter,
             handle,
             busy,
         ));
@@ -458,20 +507,24 @@ impl Core {
     /// Steers the run in progress with `text`: the run takes it as a user message at its next
     /// boundary, after the tool results of the turn that is under way. Every steer queued by
     /// then is taken, in the order they came. A `/skill-name` is first expanded to the skill's
-    /// instructions.
+    /// instructions, and the plugins' `input` hooks see the text before it is queued; one that
+    /// consumes it leaves nothing to take.
     ///
     /// # Errors
     ///
     /// Returns [`SteerError::NotRunning`] when there is no run to steer; the text is then
     /// ordinary input for [`submit`](Self::submit). Returns [`SteerError::Skill`] when a skill's
     /// file cannot be read.
-    pub fn steer(&self, text: impl Into<String>) -> Result<(), SteerError> {
+    pub async fn steer(&self, text: impl Into<String>) -> Result<(), SteerError> {
         let text = self.expand(text.into())?;
-        self.inner
-            .control
-            .current()
-            .ok_or(SteerError::NotRunning)?
-            .steer(text)
+        let run = self.inner.control.current().ok_or(SteerError::NotRunning)?;
+        // A run an amend is still setting up has nowhere to report to yet; it is not running.
+        let emit = run.emitter().ok_or(SteerError::NotRunning)?;
+        let loaded = self.inner.loaded();
+        match loaded.hooks.input(text, InputSource::User, emit).await {
+            Some(text) => run.steer(text),
+            None => Ok(()),
+        }
     }
 
     /// Aborts the run in progress: its request is cancelled at once, running tools are told to
