@@ -5,9 +5,9 @@
 //! behind a pipe, and it exists before the Core is complete, which is why the requests go through a
 //! queue: the service starts once the Core has what it needs to answer, and earlier requests wait.
 //!
-//! The requests that change something only queue the change. `send_message` is acknowledged as
-//! soon as it is in line to be delivered, so a hook that sends a message cannot wait on the hook
-//! its message passes through.
+//! `send_message` is acknowledged as soon as it is in line to be delivered, so a hook that sends
+//! a message cannot wait on the hook its message passes through. The other requests that change
+//! something (`abort`, `set_model`, `append_entry`) are applied at once and never wait for a run.
 
 use std::sync::{Arc, Weak};
 
@@ -102,14 +102,24 @@ pub(crate) async fn serve(inner: Weak<Inner>, mut requests: UnboundedReceiver<Ca
 struct Sent {
     input: Input,
     delivery: Delivery,
+    /// The amend epoch it was acknowledged in.
+    epoch: u64,
 }
 
 /// Delivers the messages plugins sent, one at a time and in the order they were acknowledged:
 /// a message passes through the `input` hook, which may take its time.
 async fn deliver_messages(inner: Weak<Inner>, mut messages: UnboundedReceiver<Sent>) {
-    while let Some(Sent { input, delivery }) = messages.recv().await {
+    while let Some(Sent {
+        input,
+        delivery,
+        epoch,
+    }) = messages.recv().await
+    {
         let Some(inner) = inner.upgrade() else { return };
-        inner.send_message(input, delivery).await;
+        // An amend discards what was sent before it and not yet delivered.
+        if epoch == inner.control.epoch() {
+            inner.send_message(input, delivery).await;
+        }
     }
 }
 
@@ -135,8 +145,13 @@ async fn answer(
                 InputSource::Plugin
             };
             let input = Input { text, source };
+            let epoch = inner.control.epoch();
             messages
-                .send(Sent { input, delivery })
+                .send(Sent {
+                    input,
+                    delivery,
+                    epoch,
+                })
                 .map_err(|_| gone())?;
             Ok(Value::Null)
         }

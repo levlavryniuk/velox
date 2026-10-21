@@ -284,18 +284,19 @@ impl Session {
         kind: &str,
         data: serde_json::Value,
     ) -> Result<(), SessionError> {
+        let entry = PluginEntry {
+            kind: kind.to_owned(),
+            data,
+        };
         let start = self.write(&Entry::Plugin {
             plugin: plugin.to_owned(),
-            kind: kind.to_owned(),
-            data: data.clone(),
+            kind: entry.kind.clone(),
+            data: entry.data.clone(),
         })?;
         self.plugin_entries.push(StoredEntry {
             start,
             plugin: plugin.to_owned(),
-            entry: PluginEntry {
-                kind: kind.to_owned(),
-                data,
-            },
+            entry,
         });
         Ok(())
     }

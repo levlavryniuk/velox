@@ -54,9 +54,10 @@ pub struct HostInfo {
 
 /// Params of `core`: one thing a plugin asks of the Core, tagged by `call`.
 ///
-/// The reads answer at once. The ones that change something are queued: the answer only says the
-/// Core took the request, and the Core applies it at the next safe boundary, so no call can wait
-/// on the work it asked for.
+/// The reads answer at once. `send_message` is queued: the answer only says the Core took it, and
+/// the Core delivers it in turn, so a call cannot wait on the work it asked for. `abort` and
+/// `set_model` take effect at once but only matter at a boundary (the next checkpoint, the next
+/// request), and `append_entry` answers once the entry is written.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "call", rename_all = "snake_case")]
 pub enum CoreRequest {

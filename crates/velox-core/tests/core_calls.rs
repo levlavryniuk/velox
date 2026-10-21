@@ -212,6 +212,28 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(sent.last(), Some(&Message::user("psst")));
     }
 
+    async fn a_steer_sent_to_a_run_that_was_aborted_starts_one_and_passes_the_hooks_once(transport) {
+        let mut harness = harness(transport).await;
+        let mut events = harness.submit("go").unwrap();
+        let pending = harness.provider.next_request().await.unwrap();
+        pending.text("par");
+        until(&mut events, "text_delta par").await;
+
+        harness.core().run_command("stop", "", &Cancel::new()).await.unwrap();
+        harness.core().run_command("say", "after the stop", &Cancel::new()).await.unwrap();
+        collect(events).await;
+        let started = started_run(&harness).await;
+        let sent = answer_ok(&mut harness).await;
+        collect(started).await;
+
+        assert_eq!(sent.last(), Some(&Message::user("after the stop")));
+        let seen = written_entries(&harness)
+            .into_iter()
+            .filter(|entry| *entry == input("after the stop", "command"))
+            .count();
+        assert_eq!(seen, 1, "the input hook saw the message once");
+    }
+
     async fn a_plugin_aborts_the_run_while_the_model_is_streaming(transport) {
         let mut harness = harness(transport).await;
         let mut events = harness.submit("go").unwrap();

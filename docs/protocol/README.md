@@ -218,7 +218,7 @@ Tells the plugin that something happened in the session. The manifest's `events`
 | result | depends on the call |
 | error | `PluginError`: the Core refused the call |
 
-What a plugin asks of the Core, from inside any request it is handling and from an event handler. A plugin never needs to wait for the Core to finish something: the calls that change anything are queued, and the answer only says the Core took them, so a handler can make them without deadlocking on the work they cause. The calls:
+What a plugin asks of the Core, from inside any request it is handling and from an event handler. A call never waits for the work it causes, so a handler can make any of them without deadlocking: `send_message` is queued and its answer only says the Core took it, `abort` and `set_model` take effect at once but only matter at a boundary (the next checkpoint, the next request), and `append_entry` answers once the entry is written. The calls:
 
 | `call` | other fields | answers |
 |---|---|---|

@@ -57,7 +57,7 @@ pub struct Core {
     inner: Arc<Inner>,
     /// The runs the Core started on its own, which [`next_started_run`](Self::next_started_run)
     /// hands out.
-    started: Mutex<UnboundedReceiver<Events>>,
+    unasked_runs: Mutex<UnboundedReceiver<Events>>,
     warnings: Vec<String>,
     /// Where `/new` and `/resume` find sessions; without one, sessions are not saved.
     store: Option<SessionStore>,
@@ -74,7 +74,7 @@ pub(crate) struct Inner {
     /// Where the plugins' handles send their requests, which a reload gives to the new plugins.
     calls: Calls,
     /// Where the events of a run the Core started on its own go.
-    started: UnboundedSender<Events>,
+    unasked_runs: UnboundedSender<Events>,
 }
 
 /// What a reload replaces and a model change swaps.
@@ -128,7 +128,7 @@ impl Inner {
     pub(crate) fn run_unasked(self: &Arc<Self>, input: Input, handle: RunHandle) {
         let events = self.spawn_run(input, handle, BusyGuard(Arc::clone(self)));
         // The Core holds the receiver for as long as it holds this.
-        self.started.send(events).ok();
+        self.unasked_runs.send(events).ok();
     }
 
     /// Makes `model` the active model from the next request on.
@@ -149,6 +149,10 @@ impl Inner {
         let run = self.control.current().ok_or(SteerError::NotRunning)?;
         // A run an amend is still setting up has nowhere to report to yet; it is not running.
         let emit = run.emitter().ok_or(SteerError::NotRunning)?;
+        // Asked before the hooks, so that a steer a run is too late for does not pass them twice.
+        if !run.takes_steers() {
+            return Err(SteerError::NotRunning);
+        }
         let loaded = self.loaded();
         match loaded.hooks.input(input.text, input.source, emit).await {
             Some(text) => run.steer(text),
@@ -171,13 +175,17 @@ impl Inner {
     /// Steers the run in progress, or starts one when there is none.
     async fn steer_or_start(self: &Arc<Self>, input: Input) {
         loop {
+            // Listen before looking, so an end that comes in between is not missed.
+            let ended = self.control.ended();
+            tokio::pin!(ended);
+            ended.as_mut().enable();
             if let Some(handle) = self.control.begin() {
                 return self.run_unasked(input, handle);
             }
             match self.steer(input.clone()).await {
                 Ok(()) | Err(SteerError::Skill(_)) => return,
-                // The run is over, or not yet running: look again once it has moved on.
-                Err(SteerError::NotRunning) => tokio::task::yield_now().await,
+                // The run is over or about to be: look again once it has ended.
+                Err(SteerError::NotRunning) => ended.await,
             }
         }
     }
@@ -257,7 +265,7 @@ impl Core {
         };
         loaded.events.publish(&PluginEvent::SessionStart { reason });
 
-        let (started, runs) = unbounded_channel();
+        let (unasked_runs, runs) = unbounded_channel();
         let inner = Arc::new(Inner {
             credentials,
             session: Mutex::new(session),
@@ -269,12 +277,12 @@ impl Core {
                 active: Arc::new(Active::new(offered, level)),
             }),
             calls,
-            started,
+            unasked_runs,
         });
         tokio::spawn(calls::serve(Arc::downgrade(&inner), requests));
         Ok(Self {
             inner,
-            started: Mutex::new(runs),
+            unasked_runs: Mutex::new(runs),
             warnings,
             store: None,
         })
@@ -427,7 +435,7 @@ impl Core {
     ///
     /// Returns [`SwitchError::Busy`] while a run is in progress.
     pub async fn new_session(&self) -> Result<(), SwitchError> {
-        let (_run, _busy) = self.begin().ok_or(SwitchError::Busy)?;
+        let (_run, _busy) = self.inner.begin().ok_or(SwitchError::Busy)?;
         let session = match &self.store {
             Some(store) => store.create(&self.inner.environment.cwd),
             None => Session::ephemeral(),
@@ -446,7 +454,7 @@ impl Core {
     /// and when the session cannot be opened (it may be open in another velox process); the open
     /// session is then kept.
     pub async fn resume(&self, id: &str) -> Result<Vec<String>, SwitchError> {
-        let (_run, _busy) = self.begin().ok_or(SwitchError::Busy)?;
+        let (_run, _busy) = self.inner.begin().ok_or(SwitchError::Busy)?;
         let store = self.store.as_ref().ok_or(SwitchError::NotSaving)?;
         if self.inner.session.lock().await.id() == Some(id) {
             return Ok(Vec::new());
@@ -501,7 +509,7 @@ impl Core {
     /// Returns [`ReloadError::Busy`] while a run is in progress, and [`ReloadError::Failed`] when
     /// a plugin fails its handshake or the active model is no longer offered.
     pub async fn reload(&self, config: Config) -> Result<Vec<String>, ReloadError> {
-        let (_run, _busy) = self.begin().ok_or(ReloadError::Busy)?;
+        let (_run, _busy) = self.inner.begin().ok_or(ReloadError::Busy)?;
         let (loaded, warnings) = Loaded::load(
             config,
             &self.inner.registry,
@@ -543,7 +551,7 @@ impl Core {
     /// [`SubmitError::Skill`] when a skill's file cannot be read.
     pub fn submit(&self, text: impl Into<String>) -> Result<Events, SubmitError> {
         let text = self.expand(text.into())?;
-        let Some((handle, busy)) = self.begin() else {
+        let Some((handle, busy)) = self.inner.begin() else {
             return Err(SubmitError::Busy);
         };
         Ok(self.inner.spawn_run(Input::user(text), handle, busy))
@@ -594,7 +602,7 @@ impl Core {
     /// Runs wait for their turn here, so a Front-end that does not call this never sees them, but
     /// they run all the same.
     pub async fn next_started_run(&self) -> Events {
-        match self.started.lock().await.recv().await {
+        match self.unasked_runs.lock().await.recv().await {
             Some(events) => events,
             // The Core holds the sender for as long as it holds the receiver.
             None => std::future::pending().await,
@@ -624,12 +632,6 @@ impl Core {
         if let Some(run) = self.inner.control.current() {
             run.abort();
         }
-    }
-
-    /// Takes the one place a run (or a change a run must not overlap) can be, until the guard
-    /// drops. `None` when something holds it.
-    fn begin(&self) -> Option<(RunHandle, BusyGuard)> {
-        self.inner.begin()
     }
 
     /// `text` as the message it stands for: the instructions of the skill it names, when it is

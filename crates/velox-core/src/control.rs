@@ -8,6 +8,7 @@
 
 use std::collections::VecDeque;
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -29,6 +30,8 @@ pub(crate) struct Control {
     slot: Mutex<Slot>,
     /// Woken whenever the run in progress ends.
     ended: Notify,
+    /// Counts the amends so far, so a message sent before one can be told from one sent after.
+    amends: AtomicU64,
 }
 
 #[derive(Default)]
@@ -51,6 +54,19 @@ impl Slot {
 }
 
 impl Control {
+    /// How many amends have started. A message a plugin sent in an earlier epoch is discarded,
+    /// like the steers and queued runs an amend discards.
+    pub(crate) fn epoch(&self) -> u64 {
+        self.amends.load(Ordering::SeqCst)
+    }
+
+    /// Resolves once the run in progress has ended, and only for an end that comes after this
+    /// is called: enable it before looking and await it after, so an end in between is not
+    /// missed.
+    pub(crate) fn ended(&self) -> tokio::sync::futures::Notified<'_> {
+        self.ended.notified()
+    }
+
     /// Starts a run, or `None` when one is already in progress.
     pub(crate) fn begin(&self) -> Option<RunHandle> {
         lock(&self.slot).begin()
@@ -71,6 +87,7 @@ impl Control {
     /// starts. The steers the old run had not taken are discarded with it, and so are the runs
     /// plugins had queued.
     pub(crate) async fn take_over(&self) -> RunHandle {
+        self.amends.fetch_add(1, Ordering::SeqCst);
         loop {
             // Listen before looking, so an end that comes in between is not missed.
             let ended = self.ended.notified();
@@ -166,6 +183,12 @@ impl RunHandle {
         }
         steers.queue.push_back(text);
         Ok(())
+    }
+
+    /// Whether the run still takes steers: it has not been aborted and is not past its last
+    /// look at the queue.
+    pub(crate) fn takes_steers(&self) -> bool {
+        !lock(&self.0.steers).closed
     }
 
     /// Takes every queued steer, in arrival order. With `closing`, a run that finds none is
@@ -270,6 +293,19 @@ mod tests {
 
         assert_eq!(started, input("go"));
         assert!(control.current().is_some());
+    }
+
+    #[tokio::test]
+    async fn taking_over_starts_a_new_amend_epoch_and_an_aborted_run_takes_no_steers() {
+        let control = Control::default();
+        let before = control.epoch();
+        let run = control.take_over().await;
+        assert!(run.takes_steers());
+
+        run.abort();
+
+        assert_eq!(control.epoch(), before + 1);
+        assert!(!run.takes_steers());
     }
 
     #[tokio::test]

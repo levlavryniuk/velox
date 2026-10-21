@@ -253,7 +253,7 @@ expression: "velox_protocol::schema()"
       "type": "object"
     },
     "CoreRequest": {
-      "description": "Params of `core`: one thing a plugin asks of the Core, tagged by `call`.\n\nThe reads answer at once. The ones that change something are queued: the answer only says the\nCore took the request, and the Core applies it at the next safe boundary, so no call can wait\non the work it asked for.",
+      "description": "Params of `core`: one thing a plugin asks of the Core, tagged by `call`.\n\nThe reads answer at once. `send_message` is queued: the answer only says the Core took it, and\nthe Core delivers it in turn, so a call cannot wait on the work it asked for. `abort` and\n`set_model` take effect at once but only matter at a boundary (the next checkpoint, the next\nrequest), and `append_entry` answers once the entry is written.",
       "oneOf": [
         {
           "description": "The session's messages, oldest first. Answers `Message[]`.",
