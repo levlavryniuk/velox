@@ -10,9 +10,9 @@ use std::time::Duration;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use velox_sdk::{
-    ContentBlock, ContextHook, EventKind, Hook, HookCx, Input, InputAction, InputHook, Message,
-    Observer, Plugin, PluginBuilder, PluginError, PluginEvent, Tool, ToolCall, ToolCallAction,
-    ToolCallHook, ToolCx, ToolError, ToolOutput, ToolResult, ToolResultHook,
+    ContentBlock, ContextHook, EventCx, EventKind, Hook, HookCx, Input, InputAction, InputHook,
+    Message, Observer, Plugin, PluginBuilder, PluginError, PluginEvent, Tool, ToolCall,
+    ToolCallAction, ToolCallHook, ToolCx, ToolError, ToolOutput, ToolResult, ToolResultHook,
 };
 
 /// A hook written as a closure, so a test says what the hook does and nothing else.
@@ -266,7 +266,7 @@ struct Everything(EventLog);
 impl Observer for Everything {
     const EVENTS: &'static [EventKind] = &EventKind::ALL;
 
-    fn observe(&self, event: &PluginEvent) -> impl Future<Output = ()> + Send {
+    fn observe(&self, event: &PluginEvent, _cx: &EventCx) -> impl Future<Output = ()> + Send {
         self.0.record(event);
         std::future::ready(())
     }
@@ -277,7 +277,7 @@ struct RunEvents(EventLog);
 impl Observer for RunEvents {
     const EVENTS: &'static [EventKind] = &[EventKind::RunStart, EventKind::RunEnd];
 
-    fn observe(&self, event: &PluginEvent) -> impl Future<Output = ()> + Send {
+    fn observe(&self, event: &PluginEvent, _cx: &EventCx) -> impl Future<Output = ()> + Send {
         self.0.record(event);
         std::future::ready(())
     }
@@ -309,7 +309,7 @@ struct Stuck;
 impl Observer for Stuck {
     const EVENTS: &'static [EventKind] = &EventKind::ALL;
 
-    fn observe(&self, _event: &PluginEvent) -> impl Future<Output = ()> + Send {
+    fn observe(&self, _event: &PluginEvent, _cx: &EventCx) -> impl Future<Output = ()> + Send {
         std::future::pending()
     }
 }
@@ -329,7 +329,7 @@ struct Fragile {
 impl Observer for Fragile {
     const EVENTS: &'static [EventKind] = &EventKind::ALL;
 
-    async fn observe(&self, event: &PluginEvent) {
+    async fn observe(&self, event: &PluginEvent, _cx: &EventCx) {
         // The point is a plugin that panics: on the first event, and only then.
         let panicked_before = self.panicked.swap(true, Ordering::SeqCst);
         assert!(

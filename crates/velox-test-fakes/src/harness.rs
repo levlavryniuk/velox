@@ -162,7 +162,11 @@ impl Harness {
             |registry, (id, plugin)| registry.with(id.as_str(), Arc::clone(plugin)),
         );
         let credentials = Self::credential_store_in(&dir);
-        let core = Core::start(config, registry, environment(), session, credentials)
+        let environment = Environment {
+            data_dir: Some(dir.path().join("data")),
+            ..environment()
+        };
+        let core = Core::start(config, registry, environment, session, credentials)
             .await
             .expect("start core")
             .with_session_store(Self::store_in(&dir));
@@ -319,6 +323,7 @@ pub fn environment() -> Environment {
         cwd: "/work/project".into(),
         home: None,
         today: || "2026-10-17".to_owned(),
+        data_dir: None,
     }
 }
 

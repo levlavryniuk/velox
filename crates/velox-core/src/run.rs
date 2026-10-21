@@ -6,7 +6,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 use velox_plugin::{EventSink, ProviderCx};
 use velox_protocol::{
-    AssistantBlock, AssistantMessage, Credential, InputSource, Message, Origin, PluginEvent,
+    AssistantBlock, AssistantMessage, Credential, Input, Message, Origin, PluginEvent,
     ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason, ToolCall, ToolResult,
     Usage,
 };
@@ -39,17 +39,17 @@ where
     }
 }
 
-/// Runs `text` as one run of `loaded`, which is what the plugins contribute for all of it.
+/// Runs `input` as one run of `loaded`, which is what the plugins contribute for all of it.
 pub(crate) async fn run(
     inner: Arc<Inner>,
     loaded: Arc<Loaded>,
-    text: String,
+    input: Input,
     events: Emitter,
     handle: RunHandle,
     busy: BusyGuard,
 ) {
     // A plugin may consume the input, which then starts no run and has no events but its end.
-    let accepted = loaded.hooks.input(text, InputSource::User, &events).await;
+    let accepted = loaded.hooks.input(input.text, input.source, &events).await;
     let outcome = match accepted {
         Some(text) => match run_turns(&inner, &loaded, &handle, text, &events).await {
             Ok(()) => Some(RunOutcome::Completed),

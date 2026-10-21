@@ -1,5 +1,28 @@
 {
   "$defs": {
+    "ActiveModel": {
+      "description": "The model the next request is made with.",
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/Model",
+          "description": "What the provider says about it."
+        },
+        "provider": {
+          "description": "The id of the provider that serves it.",
+          "type": "string"
+        },
+        "thinking": {
+          "$ref": "#/$defs/ThinkingLevel",
+          "description": "The level it runs at, which is one of the model's own."
+        }
+      },
+      "required": [
+        "provider",
+        "model",
+        "thinking"
+      ],
+      "type": "object"
+    },
     "AssistantBlock": {
       "description": "One block of an assistant message.",
       "oneOf": [
@@ -225,6 +248,161 @@
       ],
       "type": "object"
     },
+    "CoreRequest": {
+      "description": "Params of `core`: one thing a plugin asks of the Core, tagged by `call`.\n\nThe reads answer at once. `send_message` is queued: the answer only says the Core took it, and\nthe Core delivers it in turn, so a call cannot wait on the work it asked for. `abort` and\n`set_model` take effect at once but only matter at a boundary (the next checkpoint, the next\nrequest), and `append_entry` answers once the entry is written.",
+      "oneOf": [
+        {
+          "description": "The session's messages, oldest first. Answers `Message[]`.",
+          "properties": {
+            "call": {
+              "const": "messages",
+              "type": "string"
+            }
+          },
+          "required": [
+            "call"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The entries this plugin appended to the session, oldest first. Answers `PluginEntry[]`.\nA plugin never sees another plugin's entries.",
+          "properties": {
+            "call": {
+              "const": "entries",
+              "type": "string"
+            }
+          },
+          "required": [
+            "call"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The model the next request is made with. Answers [`ActiveModel`].",
+          "properties": {
+            "call": {
+              "const": "model",
+              "type": "string"
+            }
+          },
+          "required": [
+            "call"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Where and what the Core is running. Answers [`HostInfo`].",
+          "properties": {
+            "call": {
+              "const": "info",
+              "type": "string"
+            }
+          },
+          "required": [
+            "call"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Sends `text` as a user message. Answers `null`.",
+          "properties": {
+            "call": {
+              "const": "send_message",
+              "type": "string"
+            },
+            "delivery": {
+              "$ref": "#/$defs/Delivery",
+              "description": "When it is taken."
+            },
+            "source": {
+              "$ref": "#/$defs/InputSource",
+              "default": "plugin",
+              "description": "`command` when a command sends it, otherwise `plugin`; the `input` hook sees which.\n`user` counts as `plugin`."
+            },
+            "text": {
+              "description": "The message.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "call",
+            "text",
+            "delivery"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Aborts the run in progress, at the next checkpoint: right after the current hook or tool\nreturns, or at once if the model is streaming. Answers `null`; does nothing when there is\nno run.",
+          "properties": {
+            "call": {
+              "const": "abort",
+              "type": "string"
+            }
+          },
+          "required": [
+            "call"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Makes the model the active one from the next request on. Answers `null`, or an error when\nthe Core does not offer the model.",
+          "properties": {
+            "call": {
+              "const": "set_model",
+              "type": "string"
+            },
+            "model": {
+              "description": "Its id.",
+              "type": "string"
+            },
+            "provider": {
+              "description": "The provider that serves it.",
+              "type": "string"
+            },
+            "thinking": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ThinkingLevel"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The level to run it at, or the level in use now. A level the model does not support\nbecomes the nearest one it does."
+            }
+          },
+          "required": [
+            "call",
+            "provider",
+            "model"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Writes an entry into the session: never sent to the model, replayed to the plugin through\n`entries`, and discarded with the turns after it when the user amends an earlier message.\nAnswers `null`.",
+          "properties": {
+            "call": {
+              "const": "append_entry",
+              "type": "string"
+            },
+            "data": {
+              "description": "What to store."
+            },
+            "kind": {
+              "description": "What this kind of entry is called.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "call",
+            "kind",
+            "data"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Cost": {
       "description": "What one request cost, in dollars.",
       "properties": {
@@ -330,6 +508,21 @@
         }
       },
       "type": "object"
+    },
+    "Delivery": {
+      "description": "When a message a plugin sends is taken.",
+      "oneOf": [
+        {
+          "const": "steer",
+          "description": "As a steer: the run in progress takes it at its next boundary. With no run in progress it\nstarts one.",
+          "type": "string"
+        },
+        {
+          "const": "next_run",
+          "description": "Once the run in progress has ended, as the input of a run of its own; at once when there\nis no run. The only way for a plugin to chain runs.",
+          "type": "string"
+        }
+      ]
     },
     "DisplayParams": {
       "description": "Params of `display`: tool calls and results to render, answered in the same order.\n\nBatched so that replaying a long session costs one round trip, not one per call.",
@@ -524,6 +717,31 @@
           "type": "string"
         }
       ]
+    },
+    "HostInfo": {
+      "description": "Where and what the Core is running.",
+      "properties": {
+        "cwd": {
+          "description": "The working directory the agent's tools operate in.",
+          "type": "string"
+        },
+        "data_dir": {
+          "description": "A directory only this plugin uses, for state that outlives a session; the Core creates\nit. `None` when this velox keeps no data on disk.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "velox_version": {
+          "description": "The version of velox, as `major.minor.patch`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "velox_version"
+      ],
+      "type": "object"
     },
     "InitializeParams": {
       "description": "What the Core sends in the handshake.",
@@ -884,6 +1102,23 @@
       "required": [
         "provider",
         "model"
+      ],
+      "type": "object"
+    },
+    "PluginEntry": {
+      "description": "One of a plugin's own entries in the session, as it wrote it with `append_entry`.",
+      "properties": {
+        "data": {
+          "description": "What it stored."
+        },
+        "kind": {
+          "description": "What the plugin calls this kind of entry.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
       ],
       "type": "object"
     },

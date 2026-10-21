@@ -53,6 +53,9 @@ pub mod method {
     pub const STREAM_EVENT: &str = "stream/event";
     /// Notification, plugin to Core. Params: [`ToolProgressParams`](super::ToolProgressParams).
     pub const TOOL_PROGRESS: &str = "tool/progress";
+    /// Request, plugin to Core. Params: [`CoreRequest`](crate::CoreRequest); the result depends
+    /// on the call.
+    pub const CORE: &str = "core";
 }
 
 /// Params of `models`.

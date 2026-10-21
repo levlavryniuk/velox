@@ -14,6 +14,7 @@ use velox_protocol::{
     ProviderErrorKind, ToolDeclaration,
 };
 
+use crate::calls::Calls;
 use crate::commands::Commands;
 use crate::config::{Config, ModelRef, PluginEntry, PluginSource};
 use crate::credentials::Credentials;
@@ -148,11 +149,12 @@ impl Loaded {
         registry: &Registry,
         environment: &Environment,
         credentials: &Credentials,
+        calls: &Calls,
     ) -> Result<(Self, Vec<String>), StartError> {
         let entries: Vec<PluginEntry> = config.plugins.into_iter().filter(|e| e.enabled).collect();
         reject_repeated_ids(&entries)?;
 
-        let mut contributions = Contributions::new(config.hook_timeout);
+        let mut contributions = Contributions::new(config.hook_timeout, calls.clone());
         for entry in entries {
             let plugin = registry.load(&entry)?;
             contributions.load(entry, plugin, credentials).await?;
@@ -248,11 +250,13 @@ struct Contributions {
     events: PluginEvents,
     /// How long the hooks of a plugin that does not set `hook_timeout` get to answer.
     hook_timeout: Duration,
+    /// Where the plugins' calls to the Core go.
+    calls: Calls,
     warnings: Vec<String>,
 }
 
 impl Contributions {
-    fn new(hook_timeout: Duration) -> Self {
+    fn new(hook_timeout: Duration, calls: Calls) -> Self {
         Self {
             providers: Vec::new(),
             tools: ToolRegistry::default(),
@@ -260,6 +264,7 @@ impl Contributions {
             hooks: Hooks::default(),
             events: PluginEvents::default(),
             hook_timeout,
+            calls,
             warnings: Vec::new(),
         }
     }
@@ -271,6 +276,7 @@ impl Contributions {
         plugin: Arc<dyn Plugin>,
         credentials: &Credentials,
     ) -> Result<(), StartError> {
+        plugin.connect(self.calls.handle_for(&entry.id));
         let manifest = plugin
             .initialize(InitializeParams {
                 protocol: PROTOCOL_VERSION.to_owned(),

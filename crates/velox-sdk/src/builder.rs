@@ -6,7 +6,9 @@ use std::sync::{Arc, PoisonError, RwLock};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 
-use velox_plugin::{BoxFuture, CommandCx, EventSink, HookCx, Plugin, ProviderCx, ToolCx};
+use velox_plugin::{
+    BoxFuture, CommandCx, CoreHandle, EventCx, EventSink, HookCx, Plugin, ProviderCx, ToolCx,
+};
 use velox_protocol::{
     AuthMethod, CommandDeclaration, Completion, Credential, DisplayLines, DisplayRequest,
     InitializeParams, Input, InputAction, Manifest, Message, Model, PROTOCOL_VERSION, PluginError,
@@ -196,6 +198,7 @@ impl<C: 'static> PluginBuilder<C> {
             config_schema: self.config_schema,
             provider_sources: self.provider_sources,
             providers: RwLock::new(Vec::new()),
+            core: RwLock::default(),
             tools: self.tools,
             commands: self.commands,
             hooks: self.hooks,
@@ -209,12 +212,21 @@ struct Built<C> {
     config_schema: Option<serde_json::Value>,
     provider_sources: Vec<ProviderSource<C>>,
     providers: RwLock<Providers>,
+    /// The connection to the Core, which the contexts of the plugin's handlers carry.
+    core: RwLock<CoreHandle>,
     tools: Vec<Arc<dyn DynTool>>,
     commands: Vec<Arc<dyn DynCommand>>,
     hooks: HookSet,
 }
 
 impl<C> Built<C> {
+    fn core(&self) -> CoreHandle {
+        self.core
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     fn provider(&self, id: &str) -> Result<Arc<dyn DynProvider>, ProviderError> {
         self.providers
             .read()
@@ -240,7 +252,10 @@ impl<C> Built<C> {
             let message = format!("plugin `{}` has no tool `{tool}`", self.id);
             return Box::pin(std::future::ready(ToolResult::error(message)));
         };
-        found.call(args, cx)
+        Box::pin(async move {
+            let cx = cx.clone().with_core(self.core());
+            found.call(args, &cx).await
+        })
     }
 
     fn command(&self, name: &str) -> Result<&Arc<dyn DynCommand>, PluginError> {
@@ -311,6 +326,10 @@ fn reject_repeats<'a>(kind: &str, ids: impl Iterator<Item = &'a str>) -> Result<
 }
 
 impl<C: 'static> Plugin for Built<C> {
+    fn connect(&self, core: CoreHandle) {
+        *self.core.write().unwrap_or_else(PoisonError::into_inner) = core;
+    }
+
     fn initialize(&self, params: InitializeParams) -> BoxFuture<'_, Result<Manifest, PluginError>> {
         Box::pin(async move { self.initialize_now(params) })
     }
@@ -364,7 +383,10 @@ impl<C: 'static> Plugin for Built<C> {
         args: &'a str,
         cx: &'a CommandCx,
     ) -> BoxFuture<'a, Result<(), PluginError>> {
-        Box::pin(async move { self.command(command)?.run(args, cx).await })
+        Box::pin(async move {
+            let cx = cx.clone().with_core(self.core());
+            self.command(command)?.run(args, &cx).await
+        })
     }
 
     fn complete<'a>(
@@ -373,10 +395,15 @@ impl<C: 'static> Plugin for Built<C> {
         prefix: &'a str,
         cx: &'a CommandCx,
     ) -> BoxFuture<'a, Vec<Completion>> {
-        match self.command(command) {
-            Ok(found) => found.complete(prefix, cx),
-            Err(_) => Box::pin(std::future::ready(Vec::new())),
-        }
+        Box::pin(async move {
+            match self.command(command) {
+                Ok(found) => {
+                    let cx = cx.clone().with_core(self.core());
+                    found.complete(prefix, &cx).await
+                }
+                Err(_) => Vec::new(),
+            }
+        })
     }
 
     fn system_prompt(&self) -> BoxFuture<'_, Result<Vec<PromptSection>, PluginError>> {
@@ -388,7 +415,10 @@ impl<C: 'static> Plugin for Built<C> {
         input: Input,
         cx: &'a HookCx,
     ) -> BoxFuture<'a, Result<InputAction, PluginError>> {
-        self.hooks.input(input, cx)
+        Box::pin(async move {
+            let cx = cx.clone().with_core(self.core());
+            self.hooks.input(input, &cx).await
+        })
     }
 
     fn context<'a>(
@@ -396,7 +426,10 @@ impl<C: 'static> Plugin for Built<C> {
         messages: Vec<Message>,
         cx: &'a HookCx,
     ) -> BoxFuture<'a, Result<Vec<Message>, PluginError>> {
-        self.hooks.context(messages, cx)
+        Box::pin(async move {
+            let cx = cx.clone().with_core(self.core());
+            self.hooks.context(messages, &cx).await
+        })
     }
 
     fn tool_call<'a>(
@@ -404,7 +437,10 @@ impl<C: 'static> Plugin for Built<C> {
         call: ToolCall,
         cx: &'a HookCx,
     ) -> BoxFuture<'a, Result<ToolCallAction, PluginError>> {
-        self.hooks.tool_call(call, cx)
+        Box::pin(async move {
+            let cx = cx.clone().with_core(self.core());
+            self.hooks.tool_call(call, &cx).await
+        })
     }
 
     fn tool_result<'a>(
@@ -413,11 +449,17 @@ impl<C: 'static> Plugin for Built<C> {
         result: ToolResult,
         cx: &'a HookCx,
     ) -> BoxFuture<'a, Result<ToolResult, PluginError>> {
-        self.hooks.tool_result(call, result, cx)
+        Box::pin(async move {
+            let cx = cx.clone().with_core(self.core());
+            self.hooks.tool_result(call, result, &cx).await
+        })
     }
 
     fn event(&self, event: PluginEvent) -> BoxFuture<'_, ()> {
-        Box::pin(self.hooks.observe(event))
+        Box::pin(async move {
+            let cx = EventCx::new(self.core());
+            self.hooks.observe(event, &cx).await;
+        })
     }
 }
 

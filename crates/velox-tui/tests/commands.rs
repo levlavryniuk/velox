@@ -12,7 +12,9 @@ use std::time::Duration;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use futures_util::stream::Stream;
 use tokio::sync::mpsc;
-use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, collect, commands_plugin};
+use velox_test_fakes::{
+    CALLS_ID, Emulator, FakeProviderHandle, Harness, calls_plugin, collect, commands_plugin,
+};
 use velox_tui::{Options, Size, Terminal, pick_session_with, run_with};
 
 const SIZE: Size = Size {
@@ -885,4 +887,21 @@ async fn giving_up_on_the_session_picker_chooses_nothing() {
     let picked = pick_session_with(&sessions, SIZE, Keys { receiver }, Emulator::new(10, 40)).await;
 
     assert_eq!(picked.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_run_a_plugin_starts_is_shown_like_one_the_user_started() {
+    let mut harness = Harness::with_plugins(vec![(CALLS_ID, calls_plugin())]).await;
+    let mut steps = command("/say what is up");
+    steps.extend([Wait(300), Shot("answered")]);
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, options(), steps, answer_all).await;
+
+    let shown = pictures.of("answered");
+    assert!(
+        shown.contains("what is up"),
+        "the message the plugin sent: {shown}"
+    );
+    assert!(shown.contains("ok"), "the model's answer: {shown}");
 }
