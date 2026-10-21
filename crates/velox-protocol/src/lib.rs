@@ -6,8 +6,10 @@
 #![deny(missing_docs)]
 
 mod command;
+mod core_call;
 mod cost;
 mod credential;
+mod event;
 mod handshake;
 mod hook;
 mod message;
@@ -20,12 +22,17 @@ mod styled;
 mod tool;
 
 pub use command::{CommandDeclaration, Completion};
+pub use core_call::{ActiveModel, CoreRequest, Delivery, HostInfo, PluginEntry};
 pub use cost::{Cost, CostRates, CostTier, ModelCost};
 pub use credential::{AuthMethod, Credential};
+pub use event::{EventKind, PluginEvent, RunStatus, SessionEndReason, SessionStartReason};
 pub use handshake::{
     InitializeParams, Manifest, PROTOCOL_VERSION, PluginError, ProviderDeclaration, is_compatible,
 };
-pub use hook::{Hook, PromptSection};
+pub use hook::{
+    ContextParams, Hook, Input, InputAction, InputSource, PromptSection, ToolCallAction,
+    ToolResultParams,
+};
 pub use message::{AssistantBlock, AssistantMessage, Message, Origin, StopReason, Usage};
 pub use methods::{
     CallToolParams, CancelParams, CompleteParams, DisplayLines, DisplayParams, DisplayRequest,

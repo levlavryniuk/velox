@@ -56,6 +56,12 @@ pub(super) enum Entry {
         #[serde(default)]
         level: ThinkingLevel,
     },
+    /// Something a plugin stored with `append_entry`; the Core only stamps the plugin's name.
+    Plugin {
+        plugin: String,
+        kind: String,
+        data: serde_json::Value,
+    },
 }
 
 impl Entry {
@@ -63,7 +69,7 @@ impl Entry {
     pub(super) fn message(&self) -> Option<&Message> {
         match self {
             Self::Message { message } => Some(message),
-            Self::ModelChange { .. } => None,
+            Self::ModelChange { .. } | Self::Plugin { .. } => None,
         }
     }
 }

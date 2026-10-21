@@ -1,0 +1,113 @@
+//! What a plugin asks of the Core: the `core` request and what it answers.
+
+use std::path::PathBuf;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::hook::InputSource;
+use crate::model::{Model, ThinkingLevel};
+
+/// When a message a plugin sends is taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Delivery {
+    /// As a steer: the run in progress takes it at its next boundary. With no run in progress it
+    /// starts one.
+    Steer,
+    /// Once the run in progress has ended, as the input of a run of its own; at once when there
+    /// is no run. The only way for a plugin to chain runs.
+    NextRun,
+}
+
+/// One of a plugin's own entries in the session, as it wrote it with `append_entry`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginEntry {
+    /// What the plugin calls this kind of entry.
+    pub kind: String,
+    /// What it stored.
+    pub data: serde_json::Value,
+}
+
+/// The model the next request is made with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ActiveModel {
+    /// The id of the provider that serves it.
+    pub provider: String,
+    /// What the provider says about it.
+    pub model: Model,
+    /// The level it runs at, which is one of the model's own.
+    pub thinking: ThinkingLevel,
+}
+
+/// Where and what the Core is running.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HostInfo {
+    /// The working directory the agent's tools operate in.
+    pub cwd: PathBuf,
+    /// The version of velox, as `major.minor.patch`.
+    pub velox_version: String,
+    /// A directory only this plugin uses, for state that outlives a session; the Core creates
+    /// it. `None` when this velox keeps no data on disk.
+    pub data_dir: Option<PathBuf>,
+}
+
+/// Params of `core`: one thing a plugin asks of the Core, tagged by `call`.
+///
+/// The reads answer at once. `send_message` is queued: the answer only says the Core took it, and
+/// the Core delivers it in turn, so a call cannot wait on the work it asked for. `abort` and
+/// `set_model` take effect at once but only matter at a boundary (the next checkpoint, the next
+/// request), and `append_entry` answers once the entry is written.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "call", rename_all = "snake_case")]
+pub enum CoreRequest {
+    /// The session's messages, oldest first. Answers `Message[]`.
+    Messages,
+    /// The entries this plugin appended to the session, oldest first. Answers `PluginEntry[]`.
+    /// A plugin never sees another plugin's entries.
+    Entries,
+    /// The model the next request is made with. Answers [`ActiveModel`].
+    Model,
+    /// Where and what the Core is running. Answers [`HostInfo`].
+    Info,
+    /// Sends `text` as a user message. Answers `null`.
+    SendMessage {
+        /// The message.
+        text: String,
+        /// When it is taken.
+        delivery: Delivery,
+        /// `command` when a command sends it, otherwise `plugin`; the `input` hook sees which.
+        /// `user` counts as `plugin`.
+        #[serde(default = "plugin_source")]
+        source: InputSource,
+    },
+    /// Aborts the run in progress, at the next checkpoint: right after the current hook or tool
+    /// returns, or at once if the model is streaming. Answers `null`; does nothing when there is
+    /// no run.
+    Abort,
+    /// Makes the model the active one from the next request on. Answers `null`, or an error when
+    /// the Core does not offer the model.
+    SetModel {
+        /// The provider that serves it.
+        provider: String,
+        /// Its id.
+        model: String,
+        /// The level to run it at, or the level in use now. A level the model does not support
+        /// becomes the nearest one it does.
+        #[serde(default)]
+        thinking: Option<ThinkingLevel>,
+    },
+    /// Writes an entry into the session: never sent to the model, replayed to the plugin through
+    /// `entries`, and discarded with the turns after it when the user amends an earlier message.
+    /// Answers `null`.
+    AppendEntry {
+        /// What this kind of entry is called.
+        kind: String,
+        /// What to store.
+        data: serde_json::Value,
+    },
+}
+
+fn plugin_source() -> InputSource {
+    InputSource::Plugin
+}

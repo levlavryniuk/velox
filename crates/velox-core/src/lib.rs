@@ -5,6 +5,7 @@
 //! back. The Core knows nothing about the terminal.
 #![deny(missing_docs)]
 
+mod calls;
 mod commands;
 mod config;
 mod control;
@@ -13,8 +14,10 @@ mod credentials;
 mod display;
 mod error;
 mod event;
+mod hooks;
 mod instructions;
 mod load;
+mod plugin_events;
 mod prompt;
 mod retry;
 mod run;

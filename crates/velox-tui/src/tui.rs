@@ -213,7 +213,7 @@ where
                         // A steer that finds the run over stays queued, and returns to the
                         // editor with the rest when the run's end is shown.
                         Some(Action::Steer(text)) => {
-                            if let Err(SteerError::Skill(error)) = core.steer(&text) {
+                            if let Err(SteerError::Skill(error)) = core.steer(&text).await {
                                 tui.app.steer_refused(&text, &error.to_string());
                             }
                         }
@@ -245,6 +245,8 @@ where
                 }
                 None => events = None,
             },
+            // A run a plugin started; only one run exists, so it comes after the one shown now.
+            started = core.next_started_run(), if events.is_none() => events = Some(started),
             (wanted, answers) = completing.next() => {
                 tui.app.completed(&wanted, answers);
                 if redraw {

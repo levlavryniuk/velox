@@ -633,3 +633,168 @@ async fn a_third_party_entry_without_a_data_directory_is_a_usage_error() {
 
     assert!(matches!(error, StartError::NoPluginsDir { .. }), "{error}");
 }
+
+/// The hooks and plugin events across the pipe, and over the in-process adapter for comparison.
+mod hooks {
+
+    use std::sync::Arc;
+
+    use velox_core::Event;
+    use velox_protocol::EventKind;
+    use velox_test_fakes::{
+        CHECKED, CONTEXT_NOTE, FORBIDDEN, HANG, HOOKS_ID, SWALLOW, Transport, describe_all,
+        hooks_plugin, start_core,
+    };
+
+    use super::*;
+
+    const ENTRY: &str = "[[plugin]]\nid = \"hooks\"\nhook_timeout = \"300ms\"\n";
+
+    async fn initialize_with(plugin: &Arc<dyn Plugin>) -> Manifest {
+        within(plugin.initialize(InitializeParams {
+            protocol: PROTOCOL_VERSION.to_owned(),
+            config: json!({}),
+        }))
+        .await
+        .unwrap()
+    }
+
+    /// A Core with the fake provider and the hooks plugin as the transport delivers it.
+    async fn start(transport: Transport) -> (Core, velox_test_fakes::FakeProviderHandle) {
+        let plugin = transport.load(hooks_plugin(), example_binary("hooks-plugin"));
+        start_core("", ENTRY, vec![(HOOKS_ID, plugin)]).await
+    }
+
+    /// The model calls `echo` with `text` and then answers; returns the second request's tool
+    /// result.
+    async fn echoes(provider: &mut velox_test_fakes::FakeProviderHandle, text: &str) -> ToolResult {
+        let first = provider.next_request().await.unwrap();
+        first.tool_call("c1", "echo", json!({ "text": text }));
+        first.finish_tool_use();
+        let second = provider.next_request().await.unwrap();
+        let result = second
+            .request()
+            .messages
+            .iter()
+            .find_map(|message| match message {
+                Message::ToolResult { result, .. } => Some(result.clone()),
+                Message::User { .. } | Message::Assistant(_) => None,
+            })
+            .unwrap();
+        second.finish();
+        result
+    }
+
+    velox_test_fakes::over_both_transports! {
+        async fn the_handshake_lists_the_hooks_and_the_events_subscribed_to(transport) {
+            let plugin = transport.load(hooks_plugin(), example_binary("hooks-plugin"));
+
+            let manifest = initialize_with(&plugin).await;
+
+            assert_eq!(
+                manifest.hooks,
+                [Hook::Input, Hook::Context, Hook::ToolCall, Hook::ToolResult]
+            );
+            assert_eq!(manifest.events, EventKind::ALL);
+        }
+
+        async fn every_hook_runs_and_changes_what_it_hooks(transport) {
+            let (core, mut provider) = start(transport).await;
+
+            let events = core.submit("hi").unwrap();
+            let result = echoes(&mut provider, "hi").await;
+            collect(events).await;
+
+            let sent = &provider.recorded().await[0].messages;
+            assert_eq!(sent, &[Message::user("hi!"), Message::user(CONTEXT_NOTE)]);
+            assert_eq!(result.text(), format!("HI\n{CHECKED}"));
+        }
+
+        async fn a_tool_call_can_be_blocked(transport) {
+            let (core, mut provider) = start(transport).await;
+
+            let events = core.submit("hi").unwrap();
+            let result = echoes(&mut provider, FORBIDDEN).await;
+            collect(events).await;
+
+            assert!(result.is_error);
+            assert_eq!(result.text(), "that word is forbidden");
+        }
+
+        async fn consumed_input_starts_no_run(transport) {
+            let (core, provider) = start(transport).await;
+
+            let events = collect(core.submit(SWALLOW).unwrap()).await;
+
+            assert_eq!(describe_all(&events), ["run_end completed"]);
+            assert_eq!(provider.recorded().await, []);
+        }
+
+        async fn plugin_events_arrive_in_order(transport) {
+            let (core, mut provider) = start(transport).await;
+
+            let events = core.submit("hi").unwrap();
+            let first = provider.next_request().await.unwrap();
+            first.tool_call("c1", "seen_events", json!({ "at_least": 6 }));
+            first.finish_tool_use();
+            let second = provider.next_request().await.unwrap();
+            let seen = second
+                .request()
+                .messages
+                .iter()
+                .find_map(|message| match message {
+                    Message::ToolResult { result, .. } => Some(result.text()),
+                    Message::User { .. } | Message::Assistant(_) => None,
+                })
+                .unwrap();
+            second.finish();
+            collect(events).await;
+
+            assert_eq!(
+                seen,
+                format!(
+                    "session_start,run_start,message_end,turn_start,message_end,tool_start\n{CHECKED}"
+                )
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_input_hook_that_hangs_is_skipped_at_its_timeout_and_the_plugin_stays_usable() {
+        let (core, mut provider) = start(Transport::Subprocess).await;
+
+        let events = core.submit(HANG).unwrap();
+        provider.next_request().await.unwrap().finish();
+        let events = collect(events).await;
+
+        assert_eq!(
+            describe_all(&events)[0],
+            "warning plugin `hooks`: input hook failed, it is skipped for this input: no answer within 300ms"
+        );
+        assert_eq!(core.history().await[0], Message::user(HANG));
+        // The Core told the plugin to stop, and the plugin is still there for the next input.
+        let events = core.submit("again").unwrap();
+        provider.next_request().await.unwrap().finish();
+        collect(events).await;
+        assert_eq!(core.history().await[2], Message::user("again!"));
+    }
+
+    #[tokio::test]
+    async fn a_tool_call_hook_that_hangs_blocks_the_call_at_its_timeout() {
+        let (core, mut provider) = start(Transport::Subprocess).await;
+
+        let events = core.submit("hi").unwrap();
+        let result = echoes(&mut provider, HANG).await;
+        let events = collect(events).await;
+
+        assert!(result.is_error);
+        assert_eq!(
+            result.text(),
+            "blocked: the `hooks` plugin guards tool calls and could not answer (no answer within 300ms)"
+        );
+        assert!(
+            events.iter().any(|event| matches!(event, Event::Warning { text } if text.contains("tool_call hook failed, the call is blocked"))),
+            "{events:?}"
+        );
+    }
+}

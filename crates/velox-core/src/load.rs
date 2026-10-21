@@ -6,19 +6,23 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use velox_plugin::{Plugin, ProviderCx};
 use velox_protocol::{
-    Hook, InitializeParams, Model, PROTOCOL_VERSION, ProviderDeclaration, ProviderError,
+    InitializeParams, Model, PROTOCOL_VERSION, ProviderDeclaration, ProviderError,
     ProviderErrorKind, ToolDeclaration,
 };
 
+use crate::calls::Calls;
 use crate::commands::Commands;
-use crate::config::{ModelRef, PluginEntry, PluginSource};
+use crate::config::{Config, ModelRef, PluginEntry, PluginSource};
 use crate::credentials::Credentials;
 use crate::error::{SelectError, StartError};
+use crate::hooks::Hooks;
 use crate::instructions::Instructions;
-use crate::prompt::{Environment, PromptHook, PromptPipeline};
+use crate::plugin_events::PluginEvents;
+use crate::prompt::{Environment, PromptPipeline};
 use crate::retry::RetryPolicy;
 use crate::subprocess::SubprocessPlugin;
 use crate::tools::ToolRegistry;
@@ -132,23 +136,25 @@ pub(crate) struct Loaded {
     pub(crate) tools: ToolRegistry,
     pub(crate) prompt: PromptPipeline,
     pub(crate) commands: Commands,
+    pub(crate) hooks: Hooks,
+    pub(crate) events: Arc<PluginEvents>,
     providers: Vec<LoadedProvider>,
 }
 
 impl Loaded {
-    /// Runs the handshake of every enabled entry of `plugins`, in order, and registers what they
+    /// Runs the handshake of every enabled plugin of `config`, in order, and registers what they
     /// contribute. The warnings say what was dropped or skipped.
     pub(crate) async fn load(
-        plugins: Vec<PluginEntry>,
-        retry: RetryPolicy,
+        config: Config,
         registry: &Registry,
         environment: &Environment,
         credentials: &Credentials,
+        calls: &Calls,
     ) -> Result<(Self, Vec<String>), StartError> {
-        let entries: Vec<PluginEntry> = plugins.into_iter().filter(|e| e.enabled).collect();
+        let entries: Vec<PluginEntry> = config.plugins.into_iter().filter(|e| e.enabled).collect();
         reject_repeated_ids(&entries)?;
 
-        let mut contributions = Contributions::default();
+        let mut contributions = Contributions::new(config.hook_timeout, calls.clone());
         for entry in entries {
             let plugin = registry.load(&entry)?;
             contributions.load(entry, plugin, credentials).await?;
@@ -159,14 +165,12 @@ impl Loaded {
         warnings.extend(instruction_warnings);
         warnings.extend(shadowed_skills(&instructions, &contributions.commands));
         let loaded = Self {
-            retry,
+            retry: config.retry,
             tools: contributions.tools,
-            prompt: PromptPipeline::new(
-                environment.clone(),
-                contributions.prompt_hooks,
-                instructions,
-            ),
+            prompt: PromptPipeline::new(environment.clone(), instructions),
             commands: contributions.commands,
+            hooks: contributions.hooks,
+            events: Arc::new(contributions.events),
             providers: contributions.providers,
         };
         Ok((loaded, warnings))
@@ -238,16 +242,33 @@ pub(crate) fn collision_warning(owner: &str, kind: &str, name: &str, first: &str
 }
 
 /// What the plugins loaded so far contribute, first in config order winning.
-#[derive(Default)]
 struct Contributions {
     providers: Vec<LoadedProvider>,
     tools: ToolRegistry,
     commands: Commands,
-    prompt_hooks: Vec<PromptHook>,
+    hooks: Hooks,
+    events: PluginEvents,
+    /// How long the hooks of a plugin that does not set `hook_timeout` get to answer.
+    hook_timeout: Duration,
+    /// Where the plugins' calls to the Core go.
+    calls: Calls,
     warnings: Vec<String>,
 }
 
 impl Contributions {
+    fn new(hook_timeout: Duration, calls: Calls) -> Self {
+        Self {
+            providers: Vec::new(),
+            tools: ToolRegistry::default(),
+            commands: Commands::default(),
+            hooks: Hooks::default(),
+            events: PluginEvents::default(),
+            hook_timeout,
+            calls,
+            warnings: Vec::new(),
+        }
+    }
+
     /// Runs the handshake for `entry` and registers what it contributes.
     async fn load(
         &mut self,
@@ -255,6 +276,7 @@ impl Contributions {
         plugin: Arc<dyn Plugin>,
         credentials: &Credentials,
     ) -> Result<(), StartError> {
+        plugin.connect(self.calls.handle_for(&entry.id));
         let manifest = plugin
             .initialize(InitializeParams {
                 protocol: PROTOCOL_VERSION.to_owned(),
@@ -276,12 +298,10 @@ impl Contributions {
             let dropped = self.commands.register(&entry.id, &plugin, declaration);
             self.warnings.extend(dropped);
         }
-        if manifest.hooks.contains(&Hook::SystemPrompt) {
-            self.prompt_hooks.push(PromptHook {
-                owner: entry.id.clone(),
-                plugin: Arc::clone(&plugin),
-            });
-        }
+        let timeout = entry.hook_timeout.unwrap_or(self.hook_timeout);
+        self.hooks
+            .subscribe(&entry.id, &plugin, &manifest.hooks, timeout);
+        self.events.subscribe(Arc::clone(&plugin), manifest.events);
         self.add_providers(&entry.id, &plugin, manifest.providers, credentials)
             .await;
         Ok(())

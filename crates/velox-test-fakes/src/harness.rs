@@ -162,7 +162,11 @@ impl Harness {
             |registry, (id, plugin)| registry.with(id.as_str(), Arc::clone(plugin)),
         );
         let credentials = Self::credential_store_in(&dir);
-        let core = Core::start(config, registry, environment(), session, credentials)
+        let environment = Environment {
+            data_dir: Some(dir.path().join("data")),
+            ..environment()
+        };
+        let core = Core::start(config, registry, environment, session, credentials)
             .await
             .expect("start core")
             .with_session_store(Self::store_in(&dir));
@@ -270,6 +274,48 @@ impl Harness {
     }
 }
 
+/// A Core on an ephemeral session with the fake provider, the fake tools and `plugins`, in that
+/// order. `settings` is top-level config, such as a `[hooks]` table, and `entries` the
+/// `[[plugin]]` entries of `plugins`, which a test writes itself to give them config.
+///
+/// # Panics
+///
+/// Panics when the config is invalid or the Core cannot start; this is test support.
+#[expect(
+    clippy::expect_used,
+    reason = "test support: a broken setup should fail the test loudly"
+)]
+pub async fn start_core(
+    settings: &str,
+    entries: &str,
+    plugins: Vec<(&str, Arc<dyn Plugin>)>,
+) -> (Core, FakeProviderHandle) {
+    let source = format!(
+        "model = \"fake/fake-1\"\n{settings}\n\
+         [[plugin]]\nid = \"fake\"\n[[plugin]]\nid = \"tools\"\n{entries}"
+    );
+    let dir = TempDir::new().expect("create tempdir");
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, source).expect("write config");
+    let (fake, provider) = fake_plugin();
+    let registry = plugins.into_iter().fold(
+        Registry::new()
+            .with("fake", fake)
+            .with("tools", tools_plugin("tools").0),
+        |registry, (id, plugin)| registry.with(id, plugin),
+    );
+    let core = Core::start(
+        Config::load(&path).expect("load config"),
+        registry,
+        environment(),
+        Session::ephemeral(),
+        no_credentials(),
+    )
+    .await
+    .expect("start core");
+    (core, provider)
+}
+
 /// An [`Environment`] that never changes: working directory `/work/project`, no home directory, date `2026-10-17`.
 #[must_use]
 pub fn environment() -> Environment {
@@ -277,6 +323,7 @@ pub fn environment() -> Environment {
         cwd: "/work/project".into(),
         home: None,
         today: || "2026-10-17".to_owned(),
+        data_dir: None,
     }
 }
 

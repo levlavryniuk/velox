@@ -1,16 +1,12 @@
 //! The system prompt: the Core's base text followed by the sections plugins contribute.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-
-use tokio::sync::mpsc::UnboundedSender;
-use velox_plugin::Plugin;
-
 use crate::config::GLOBAL_DIR;
-use crate::event::{Event, send};
+use crate::event::Emitter;
+use crate::hooks::Hooks;
 use crate::instructions::Instructions;
+use std::path::PathBuf;
 
-/// What the Core tells the model about where it is running.
+/// Where the Core is running: what it tells the model, and where it keeps what plugins ask it to.
 #[derive(Debug, Clone)]
 pub struct Environment {
     /// The working directory the model's tools operate in.
@@ -21,6 +17,9 @@ pub struct Environment {
     /// Today's local date as `YYYY-MM-DD`; asked at the start of every run, so a long session
     /// does not go stale.
     pub today: fn() -> String,
+    /// The directory the Core keeps its data in, under which each plugin gets a directory of its
+    /// own; `None` means plugins have none.
+    pub data_dir: Option<PathBuf>,
 }
 
 impl Environment {
@@ -34,6 +33,7 @@ impl Environment {
             cwd: std::env::current_dir()?,
             home: std::env::home_dir(),
             today: || jiff::Zoned::now().date().to_string(),
+            data_dir: None,
         })
     }
 
@@ -43,28 +43,16 @@ impl Environment {
     }
 }
 
-/// A plugin subscribed to the `system_prompt` hook.
-pub(crate) struct PromptHook {
-    pub(crate) owner: String,
-    pub(crate) plugin: Arc<dyn Plugin>,
-}
-
 /// Builds the system prompt for each run.
 pub(crate) struct PromptPipeline {
     environment: Environment,
-    hooks: Vec<PromptHook>,
     instructions: Instructions,
 }
 
 impl PromptPipeline {
-    pub(crate) fn new(
-        environment: Environment,
-        hooks: Vec<PromptHook>,
-        instructions: Instructions,
-    ) -> Self {
+    pub(crate) fn new(environment: Environment, instructions: Instructions) -> Self {
         Self {
             environment,
-            hooks,
             instructions,
         }
     }
@@ -74,26 +62,12 @@ impl PromptPipeline {
         &self.instructions
     }
 
-    /// The base prompt, every subscribed plugin's sections in config order, then the skills and
-    /// the context files, separated by blank lines.
-    ///
-    /// A plugin whose hook fails is left out of this run and the Front-end is told.
-    pub(crate) async fn build(&self, events: &UnboundedSender<Event>) -> String {
+    /// The base prompt, every section the `system_prompt` hooks contribute in config order, then
+    /// the skills and the context files, separated by blank lines.
+    pub(crate) async fn build(&self, hooks: &Hooks, emit: &Emitter) -> String {
         let mut parts = vec![self.base()];
-        for hook in &self.hooks {
-            match hook.plugin.system_prompt().await {
-                Ok(sections) => parts.extend(sections.into_iter().map(|section| section.text)),
-                Err(error) => send(
-                    events,
-                    Event::Warning {
-                        text: format!(
-                            "plugin `{}`: system_prompt hook failed, its sections are left out of this run: {error}",
-                            hook.owner
-                        ),
-                    },
-                ),
-            }
-        }
+        let sections = hooks.system_prompt(emit).await;
+        parts.extend(sections.into_iter().map(|section| section.text));
         parts.extend(self.instructions.sections());
         parts.join("\n\n")
     }

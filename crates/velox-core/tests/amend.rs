@@ -106,7 +106,7 @@ async fn amending_in_the_middle_of_a_run_aborts_it_and_discards_the_steers() {
     let old_request = harness.provider.next_request().await.unwrap();
     old_request.text("half an ans");
     until(&mut old_events, "text_delta half an ans").await;
-    harness.core().steer("never mind").unwrap();
+    harness.core().steer("never mind").await.unwrap();
 
     let amended = harness.core().amend(1, "second, better").await.unwrap();
 

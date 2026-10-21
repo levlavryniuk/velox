@@ -1,7 +1,7 @@
 //! The methods of the stdio transport and the params each one takes.
 //!
-//! Requests go from the Core to the plugin; `initialize` and `system_prompt` take the data
-//! types of the same name from the rest of this crate. A plugin answers `stream` and `call_tool`
+//! Requests go from the Core to the plugin; `initialize`, `system_prompt` and the hooks take the
+//! data types of the same name from the rest of this crate. A plugin answers `stream` and `call_tool`
 //! with the notifications below, then with the response.
 
 use schemars::JsonSchema;
@@ -34,6 +34,16 @@ pub mod method {
     pub const COMPLETE: &str = "complete";
     /// Request, Core to plugin. No params; result: `PromptSection[]`.
     pub const SYSTEM_PROMPT: &str = "system_prompt";
+    /// Request, Core to plugin. Params: `Input`; result: `InputAction`.
+    pub const INPUT: &str = "input";
+    /// Request, Core to plugin. Params: `ContextParams`; result: `Message[]`.
+    pub const CONTEXT: &str = "context";
+    /// Request, Core to plugin. Params: `ToolCall`; result: `ToolCallAction`.
+    pub const TOOL_CALL: &str = "tool_call";
+    /// Request, Core to plugin. Params: `ToolResultParams`; result: `ToolResult`.
+    pub const TOOL_RESULT: &str = "tool_result";
+    /// Notification, Core to plugin. Params: `PluginEvent`.
+    pub const EVENT: &str = "event";
     /// Request, Core to plugin. Params: [`DisplayParams`](super::DisplayParams); result:
     /// `DisplayLines[]`, one per request.
     pub const DISPLAY: &str = "display";
@@ -43,6 +53,9 @@ pub mod method {
     pub const STREAM_EVENT: &str = "stream/event";
     /// Notification, plugin to Core. Params: [`ToolProgressParams`](super::ToolProgressParams).
     pub const TOOL_PROGRESS: &str = "tool/progress";
+    /// Request, plugin to Core. Params: [`CoreRequest`](crate::CoreRequest); the result depends
+    /// on the call.
+    pub const CORE: &str = "core";
 }
 
 /// Params of `models`.

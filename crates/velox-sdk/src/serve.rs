@@ -1,6 +1,7 @@
 //! The plugin side of the stdio transport: [`run`] serves a built plugin to the Core.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -13,14 +14,16 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::task::JoinSet;
 use velox_plugin::stdio::{FrameReader, ReadError, notify, write_frames};
-use velox_plugin::{Cancel, CommandCx, EventSink, Plugin, ProviderCx, ToolCx};
+use velox_plugin::{Cancel, CommandCx, CoreHandle, EventSink, HookCx, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
-    CallToolParams, CancelParams, CompleteParams, DisplayParams, Frame, InitializeParams,
-    ModelsParams, PROTOCOL_VERSION, PluginError, RefreshParams, RpcError, RunCommandParams,
-    StreamEventParams, StreamParams, ToolProgressParams, is_compatible, method,
+    CallToolParams, CancelParams, CompleteParams, ContextParams, DisplayParams, Frame,
+    InitializeParams, Input, ModelsParams, PROTOCOL_VERSION, PluginError, PluginEvent,
+    RefreshParams, RpcError, RunCommandParams, StreamEventParams, StreamParams, ToolCall,
+    ToolProgressParams, ToolResultParams, is_compatible, method,
 };
 
 use crate::PluginBuilder;
+use crate::core_rpc::CoreRpc;
 
 /// How long running calls get to wind down once the Core has closed the pipe.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -66,11 +69,17 @@ where
 {
     let (outgoing, queue) = unbounded_channel();
     let writer = tokio::spawn(write_frames(output, queue));
+    let core = Arc::new(CoreRpc::new(outgoing.clone()));
+    plugin.connect(CoreHandle::new(core.clone()));
+    let mut calls = JoinSet::new();
+    let events = deliver_events(&mut calls, Arc::clone(&plugin));
     let mut server = Server {
         plugin,
+        core,
         outgoing,
         in_flight: Arc::default(),
-        calls: JoinSet::new(),
+        calls,
+        events,
     };
     let ended = server.read_until_closed(&mut FrameReader::new(input)).await;
     server.finish().await;
@@ -89,9 +98,33 @@ fn lock(in_flight: &InFlight) -> MutexGuard<'_, HashMap<u64, Cancel>> {
 
 struct Server {
     plugin: Arc<dyn Plugin>,
+    /// Where the Core's answers to the plugin's own requests go.
+    core: Arc<CoreRpc>,
     outgoing: UnboundedSender<Frame>,
     in_flight: InFlight,
+    /// The running calls, and the task delivering events.
     calls: JoinSet<()>,
+    events: UnboundedSender<PluginEvent>,
+}
+
+/// Starts the task that hands the Core's events to the plugin one at a time, in the order they
+/// arrived, so a slow handler delays the next event and nothing else. It ends once the returned
+/// sender is dropped and the queue is empty.
+fn deliver_events(
+    calls: &mut JoinSet<()>,
+    plugin: Arc<dyn Plugin>,
+) -> UnboundedSender<PluginEvent> {
+    let (sender, mut queue) = unbounded_channel();
+    calls.spawn(async move {
+        while let Some(event) = queue.recv().await {
+            let plugin = Arc::clone(&plugin);
+            // A panic in a handler loses that event, not the ones after it.
+            tokio::spawn(async move { plugin.event(event).await })
+                .await
+                .ok();
+        }
+    });
+    sender
 }
 
 impl Server {
@@ -105,10 +138,12 @@ impl Server {
                 Frame::Notification { method, params } if method == method::CANCEL => {
                     self.cancel(params);
                 }
-                // A notification this plugin does not know is from a newer minor version; the
-                // Core sends this plugin no requests it would be waiting on, so a response
-                // has nothing to answer.
-                Frame::Notification { .. } | Frame::Response { .. } => {}
+                Frame::Notification { method, params } if method == method::EVENT => {
+                    self.event(params);
+                }
+                Frame::Response { id, outcome } => self.core.answer(id, outcome),
+                // A notification this plugin does not know is from a newer minor version.
+                Frame::Notification { .. } => {}
             }
             while self.calls.try_join_next().is_some() {}
         }
@@ -145,12 +180,30 @@ impl Server {
         }
     }
 
-    /// Cancels what is still running and gives it a moment to wind down.
-    async fn finish(mut self) {
-        for cancel in lock(&self.in_flight).values() {
+    fn event(&self, params: Value) {
+        // An event of a kind this plugin does not know is from a newer minor version.
+        if let Ok(event) = serde_json::from_value(params) {
+            self.events.send(event).ok();
+        }
+    }
+
+    /// Cancels what is still running and gives it, and the events already received, a moment to
+    /// wind down.
+    async fn finish(self) {
+        let Self {
+            in_flight,
+            mut calls,
+            events,
+            core,
+            ..
+        } = self;
+        // Nothing will answer a call to the Core now, so the calls waiting on one give up.
+        core.close();
+        for cancel in lock(&in_flight).values() {
             cancel.cancel();
         }
-        let drained = async { while self.calls.join_next().await.is_some() {} };
+        drop(events);
+        let drained = async { while calls.join_next().await.is_some() {} };
         tokio::time::timeout(SHUTDOWN_GRACE, drained).await.ok();
     }
 }
@@ -175,6 +228,10 @@ impl Call {
             method::RUN_COMMAND => self.run_command(decode(params)?).await,
             method::COMPLETE => self.complete(decode(params)?).await,
             method::SYSTEM_PROMPT => self.system_prompt().await,
+            method::INPUT => self.input(decode(params)?).await,
+            method::CONTEXT => self.context(decode(params)?).await,
+            method::TOOL_CALL => self.tool_call(decode(params)?).await,
+            method::TOOL_RESULT => self.tool_result(decode(params)?).await,
             other => Err(RpcError::method_not_found(other)),
         }
     }
@@ -277,6 +334,57 @@ impl Call {
             .await
             .map_err(|error| RpcError::from_plugin(&error))?;
         encode(&sections)
+    }
+}
+
+impl Call {
+    /// A context for a hook; the Core cancels it when it stops waiting.
+    fn hook_cx(&self) -> HookCx {
+        HookCx::new(self.cancel.clone())
+    }
+
+    /// Runs a hook until the Core stops waiting for it, then drops it: its answer would have
+    /// nobody to go to.
+    async fn until_cancelled<T>(
+        &self,
+        hook: impl Future<Output = Result<T, PluginError>>,
+    ) -> Result<T, RpcError> {
+        tokio::select! {
+            outcome = hook => outcome.map_err(|error| RpcError::from_plugin(&error)),
+            () = self.cancel.cancelled() => Err(RpcError::internal("the Core stopped waiting")),
+        }
+    }
+
+    async fn input(&self, input: Input) -> Result<Value, RpcError> {
+        let cx = self.hook_cx();
+        encode(&self.until_cancelled(self.plugin.input(input, &cx)).await?)
+    }
+
+    async fn context(&self, params: ContextParams) -> Result<Value, RpcError> {
+        let cx = self.hook_cx();
+        encode(
+            &self
+                .until_cancelled(self.plugin.context(params.messages, &cx))
+                .await?,
+        )
+    }
+
+    async fn tool_call(&self, call: ToolCall) -> Result<Value, RpcError> {
+        let cx = self.hook_cx();
+        encode(
+            &self
+                .until_cancelled(self.plugin.tool_call(call, &cx))
+                .await?,
+        )
+    }
+
+    async fn tool_result(&self, params: ToolResultParams) -> Result<Value, RpcError> {
+        let cx = self.hook_cx();
+        encode(
+            &self
+                .until_cancelled(self.plugin.tool_result(params.call, params.result, &cx))
+                .await?,
+        )
     }
 }
 

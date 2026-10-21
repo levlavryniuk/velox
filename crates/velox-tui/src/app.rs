@@ -573,7 +573,8 @@ impl App {
                 }
             }
             Event::MessageEnd(Message::User { text }) => self.input_taken(&text),
-            Event::RunStart | Event::MessageEnd(Message::ToolResult { .. }) => {}
+            Event::RunStart => self.run_started(),
+            Event::MessageEnd(Message::ToolResult { .. }) => {}
             Event::ToolStart { call, display } => {
                 self.end_stream();
                 self.cards.push(Card::started(&call, &display));
@@ -613,6 +614,18 @@ impl App {
                     self.restore_queued();
                 }
             }
+        }
+    }
+
+    /// A run began. One the user submitted is known already; one a plugin started is not, and its
+    /// input is not on screen, so it is shown when the run takes it.
+    fn run_started(&mut self) {
+        if self.run.is_none() {
+            self.run = Some(Run {
+                aborting: false,
+                awaiting_input: false,
+            });
+            self.spinner = 0;
         }
     }
 

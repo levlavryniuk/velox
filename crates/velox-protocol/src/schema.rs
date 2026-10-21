@@ -5,10 +5,12 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
 
 use crate::{
-    CallToolParams, CancelParams, CompleteParams, DisplayParams, InitializeParams, Manifest,
-    Message, Model, ModelsParams, PluginError, PromptSection, ProviderError, ProviderEvent,
-    Request, RpcError, RunCommandParams, StreamEventParams, StreamParams, StyledLine, ToolOutput,
-    ToolProgressParams, ToolResult,
+    ActiveModel, CallToolParams, CancelParams, CompleteParams, ContextParams, CoreRequest,
+    DisplayParams, HostInfo, InitializeParams, Input, InputAction, Manifest, Message, Model,
+    ModelsParams, PluginEntry, PluginError, PluginEvent, PromptSection, ProviderError,
+    ProviderEvent, Request, RpcError, RunCommandParams, StreamEventParams, StreamParams,
+    StyledLine, ToolCall, ToolCallAction, ToolOutput, ToolProgressParams, ToolResult,
+    ToolResultParams,
 };
 
 /// The JSON Schema (draft 2020-12) of the wire types, one `$defs` entry per type.
@@ -40,6 +42,17 @@ pub fn schema() -> Value {
     generator.subschema_for::<RunCommandParams>();
     generator.subschema_for::<CompleteParams>();
     generator.subschema_for::<CancelParams>();
+    generator.subschema_for::<Input>();
+    generator.subschema_for::<InputAction>();
+    generator.subschema_for::<ContextParams>();
+    generator.subschema_for::<ToolCall>();
+    generator.subschema_for::<ToolCallAction>();
+    generator.subschema_for::<ToolResultParams>();
+    generator.subschema_for::<PluginEvent>();
+    generator.subschema_for::<CoreRequest>();
+    generator.subschema_for::<PluginEntry>();
+    generator.subschema_for::<ActiveModel>();
+    generator.subschema_for::<HostInfo>();
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "velox plugin protocol",

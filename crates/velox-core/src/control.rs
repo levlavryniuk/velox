@@ -1,55 +1,107 @@
-//! What a Front-end can do to a run in progress: steer it, abort it, or take its place.
+//! What can be done to a run in progress: steer it, abort it, take its place, or queue the run
+//! that follows it.
 //!
 //! A run is steered by queueing messages, which the run drains at its boundaries, and aborted
 //! by cancelling a token, which the run checks at its checkpoints and hands to the provider and
-//! the tools it is waiting on.
+//! the tools it is waiting on. A plugin chains runs by queueing their input; the one that ends
+//! hands the place it held to the next, so the Core is never idle in between.
 
 use std::collections::VecDeque;
 use std::future::Future;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::Notify;
 use velox_plugin::Cancel;
+use velox_protocol::Input;
 
 use crate::error::SteerError;
+use crate::event::Emitter;
 
 /// How long a provider or a tool gets to return once it is told to stop. One that does not is
 /// abandoned, so a plugin that ignores the cancellation cannot hold an abort up.
 pub(crate) const CANCEL_GRACE: Duration = Duration::from_secs(5);
 
-/// The run in progress, if any: the single place that decides whether the Core is busy.
+/// The run in progress, if any, and the runs waiting for it to end: the single place that
+/// decides whether the Core is busy.
 #[derive(Default)]
 pub(crate) struct Control {
-    current: Mutex<Option<RunHandle>>,
+    slot: Mutex<Slot>,
     /// Woken whenever the run in progress ends.
     ended: Notify,
+    /// Counts the amends so far, so a message sent before one can be told from one sent after.
+    amends: AtomicU64,
 }
 
-impl Control {
-    /// Starts a run, or `None` when one is already in progress.
-    pub(crate) fn begin(&self) -> Option<RunHandle> {
-        let mut current = lock(&self.current);
-        if current.is_some() {
+#[derive(Default)]
+struct Slot {
+    current: Option<RunHandle>,
+    /// The input of the runs plugins queued, in the order they will run.
+    next: VecDeque<Input>,
+}
+
+impl Slot {
+    /// Takes the place for a run, or `None` when it is taken.
+    fn begin(&mut self) -> Option<RunHandle> {
+        if self.current.is_some() {
             return None;
         }
         let run = RunHandle::default();
-        *current = Some(run.clone());
+        self.current = Some(run.clone());
         Some(run)
+    }
+}
+
+impl Control {
+    /// How many amends have started. A message a plugin sent in an earlier epoch is discarded,
+    /// like the steers and queued runs an amend discards.
+    pub(crate) fn epoch(&self) -> u64 {
+        self.amends.load(Ordering::SeqCst)
+    }
+
+    /// Resolves once the run in progress has ended, and only for an end that comes after this
+    /// is called: enable it before looking and await it after, so an end in between is not
+    /// missed.
+    pub(crate) fn ended(&self) -> tokio::sync::futures::Notified<'_> {
+        self.ended.notified()
+    }
+
+    /// Starts a run, or `None` when one is already in progress.
+    pub(crate) fn begin(&self) -> Option<RunHandle> {
+        lock(&self.slot).begin()
+    }
+
+    /// Starts the run for `input` and returns its handle when none is in progress; otherwise
+    /// queues `input` to run once the ones before it have.
+    pub(crate) fn begin_or_queue(&self, input: Input) -> Option<(RunHandle, Input)> {
+        let mut slot = lock(&self.slot);
+        if let Some(run) = slot.begin() {
+            return Some((run, input));
+        }
+        slot.next.push_back(input);
+        None
     }
 
     /// Starts a run in place of the one in progress: aborts it, waits until it has unwound, and
-    /// starts. The steers the old run had not taken are discarded with it.
+    /// starts. The steers the old run had not taken are discarded with it, and so are the runs
+    /// plugins had queued.
     pub(crate) async fn take_over(&self) -> RunHandle {
+        self.amends.fetch_add(1, Ordering::SeqCst);
         loop {
             // Listen before looking, so an end that comes in between is not missed.
             let ended = self.ended.notified();
             tokio::pin!(ended);
             ended.as_mut().enable();
-            if let Some(run) = self.begin() {
-                return run;
-            }
-            if let Some(running) = self.current() {
+            let running = {
+                let mut slot = lock(&self.slot);
+                slot.next.clear();
+                match slot.begin() {
+                    Some(run) => return run,
+                    None => slot.current.clone(),
+                }
+            };
+            if let Some(running) = running {
                 running.abort();
             }
             ended.await;
@@ -58,13 +110,21 @@ impl Control {
 
     /// The run in progress.
     pub(crate) fn current(&self) -> Option<RunHandle> {
-        lock(&self.current).clone()
+        lock(&self.slot).current.clone()
     }
 
-    /// Ends the run in progress, discarding the steers it did not take.
-    pub(crate) fn end(&self) {
-        lock(&self.current).take();
+    /// Ends the run in progress, discarding the steers it did not take. When a plugin queued a
+    /// run, that one takes the place at once and is returned with its input.
+    pub(crate) fn end(&self) -> Option<(RunHandle, Input)> {
+        let next = {
+            let mut slot = lock(&self.slot);
+            slot.current.take();
+            slot.next
+                .pop_front()
+                .and_then(|input| slot.begin().map(|run| (run, input)))
+        };
         self.ended.notify_waiters();
+        next
     }
 }
 
@@ -76,6 +136,8 @@ pub(crate) struct RunHandle(Arc<Shared>);
 struct Shared {
     cancel: Cancel,
     steers: Mutex<Steers>,
+    /// Where the run reports to, once it has started.
+    emitter: OnceLock<Emitter>,
 }
 
 #[derive(Default)]
@@ -103,6 +165,16 @@ impl Skip {
 }
 
 impl RunHandle {
+    /// Says where the run reports to, so what is done to it from outside can report too.
+    pub(crate) fn attach(&self, emitter: Emitter) {
+        self.0.emitter.set(emitter).ok();
+    }
+
+    /// Where the run reports to; `None` until the run has started.
+    pub(crate) fn emitter(&self) -> Option<&Emitter> {
+        self.0.emitter.get()
+    }
+
     /// Queues `text` for the run to take at its next boundary.
     pub(crate) fn steer(&self, text: String) -> Result<(), SteerError> {
         let mut steers = lock(&self.0.steers);
@@ -111,6 +183,12 @@ impl RunHandle {
         }
         steers.queue.push_back(text);
         Ok(())
+    }
+
+    /// Whether the run still takes steers: it has not been aborted and is not past its last
+    /// look at the queue.
+    pub(crate) fn takes_steers(&self) -> bool {
+        !lock(&self.0.steers).closed
     }
 
     /// Takes every queued steer, in arrival order. With `closing`, a run that finds none is
@@ -170,6 +248,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
+    use velox_protocol::InputSource;
+
     use super::*;
 
     #[test]
@@ -179,6 +259,71 @@ mod tests {
         assert!(control.begin().is_none());
         control.end();
         assert!(control.begin().is_some());
+    }
+
+    fn input(text: &str) -> Input {
+        Input {
+            text: text.to_owned(),
+            source: InputSource::Plugin,
+        }
+    }
+
+    #[test]
+    fn a_queued_run_takes_the_place_of_the_one_that_ends_so_the_core_is_never_idle() {
+        let control = Control::default();
+        let _first = control.begin().unwrap();
+        assert!(control.begin_or_queue(input("one")).is_none());
+        assert!(control.begin_or_queue(input("two")).is_none());
+
+        let (_, next) = control.end().unwrap();
+
+        assert_eq!(next, input("one"));
+        assert!(control.begin().is_none(), "the next run holds the place");
+        let (_, after) = control.end().unwrap();
+        assert_eq!(after, input("two"));
+        assert!(control.end().is_none());
+        assert!(control.begin().is_some(), "now it is idle");
+    }
+
+    #[test]
+    fn input_queued_while_idle_starts_a_run_at_once() {
+        let control = Control::default();
+
+        let (_, started) = control.begin_or_queue(input("go")).unwrap();
+
+        assert_eq!(started, input("go"));
+        assert!(control.current().is_some());
+    }
+
+    #[tokio::test]
+    async fn taking_over_starts_a_new_amend_epoch_and_an_aborted_run_takes_no_steers() {
+        let control = Control::default();
+        let before = control.epoch();
+        let run = control.take_over().await;
+        assert!(run.takes_steers());
+
+        run.abort();
+
+        assert_eq!(control.epoch(), before + 1);
+        assert!(!run.takes_steers());
+    }
+
+    #[tokio::test]
+    async fn taking_over_discards_the_runs_that_were_queued() {
+        let control = Arc::new(Control::default());
+        let running = control.begin().unwrap();
+        assert!(control.begin_or_queue(input("queued")).is_none());
+        let unwinding = {
+            let control = Arc::clone(&control);
+            tokio::spawn(async move {
+                running.cancel().cancelled().await;
+                assert!(control.end().is_none(), "no queued run takes the place");
+            })
+        };
+
+        control.take_over().await;
+
+        unwinding.await.unwrap();
     }
 
     #[tokio::test]

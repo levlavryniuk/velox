@@ -2,9 +2,11 @@
 //! harness, the Core seam's third adapter.
 #![deny(missing_docs)]
 
+mod calls;
 mod commands;
 mod emulator;
 mod harness;
+mod hooks;
 mod plugins;
 mod prompts;
 mod provider;
@@ -13,11 +15,18 @@ mod scripted;
 mod tools;
 mod transport;
 
+pub use calls::{AMEND_ENTRY, CALLS_ID, INPUT_ENTRY, calls_plugin, run_calls_plugin};
 pub use commands::{commands_plugin, plugin_taking_a_reserved_name};
 pub use emulator::Emulator;
 pub use harness::{
     Harness, assistant_messages, check_transcript, collect, describe, describe_all, environment,
-    no_credentials, plain, tool_results, until,
+    no_credentials, plain, start_core, tool_results, until,
+};
+pub use hooks::{
+    CHECKED, CONTEXT_NOTE, EventLog, FORBIDDEN, HANG, HOOKS_ID, SWALLOW, context_plugin,
+    failing_hooks_plugin, fragile_observer_plugin, hanging_plugin, hooks_plugin, input_plugin,
+    observer_plugin, run_hooks_plugin, run_observer_plugin, stuck_observer_plugin,
+    tool_call_plugin, tool_result_plugin,
 };
 pub use plugins::{plugin_requiring_config, plugin_with_unreachable_catalog};
 pub use prompts::{counting_prompt_plugin, failing_prompt_plugin, prompt_plugin};

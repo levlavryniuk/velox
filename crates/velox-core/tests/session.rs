@@ -6,11 +6,12 @@
 use std::path::{Path, PathBuf};
 
 use proptest::prelude::*;
+use serde_json::json;
 use tempfile::TempDir;
 use velox_core::{ModelRef, Selection, Session, SessionError, SessionStore};
 use velox_protocol::{
-    AssistantBlock, AssistantMessage, Cost, Message, Origin, StopReason, ThinkingLevel, ToolCall,
-    ToolResult, Usage,
+    AssistantBlock, AssistantMessage, Cost, Message, Origin, PluginEntry, StopReason,
+    ThinkingLevel, ToolCall, ToolResult, Usage,
 };
 
 const CWD: &str = "/work/project";
@@ -438,6 +439,121 @@ fn an_amended_session_can_be_amended_again_and_reopened_then_amended() {
         ["one", "two, edited"],
         "{:?}",
         again.messages()
+    );
+}
+
+fn entry(kind: &str, data: serde_json::Value) -> PluginEntry {
+    PluginEntry {
+        kind: kind.to_owned(),
+        data,
+    }
+}
+
+#[test]
+fn a_plugin_entry_is_written_with_its_plugin_and_read_back_by_that_plugin_only() {
+    let dir = TempDir::new().unwrap();
+    let mut session = store(&dir).create(&cwd());
+    session.append_message(Message::user("hi")).unwrap();
+
+    session
+        .append_plugin_entry("todo", "item", json!({ "text": "ship" }))
+        .unwrap();
+    session
+        .append_plugin_entry("notes", "note", json!("remember"))
+        .unwrap();
+    session
+        .append_plugin_entry("todo", "done", json!(1))
+        .unwrap();
+
+    assert_eq!(
+        session.plugin_entries("todo"),
+        [
+            entry("item", json!({ "text": "ship" })),
+            entry("done", json!(1))
+        ]
+    );
+    assert_eq!(
+        session.plugin_entries("notes"),
+        [entry("note", json!("remember"))]
+    );
+    assert_eq!(session.plugin_entries("nobody"), []);
+    let lines: Vec<serde_json::Value> = std::fs::read_to_string(session_file(&dir))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        lines[2],
+        json!({ "type": "plugin", "plugin": "todo", "kind": "item", "data": { "text": "ship" } })
+    );
+    assert_eq!(session.messages(), [Message::user("hi")], "not a message");
+}
+
+#[test]
+fn plugin_entries_survive_reopening_including_those_of_a_plugin_that_is_not_asked() {
+    let dir = TempDir::new().unwrap();
+    let mut session = store(&dir).create(&cwd());
+    session.append_message(Message::user("hi")).unwrap();
+    session
+        .append_plugin_entry("todo", "item", json!("a"))
+        .unwrap();
+    session
+        .append_plugin_entry("away", "state", json!("kept"))
+        .unwrap();
+    let id = session.id().unwrap().to_owned();
+    drop(session);
+
+    let mut reopened = store(&dir).open(&id).unwrap();
+    reopened
+        .append_plugin_entry("todo", "item", json!("b"))
+        .unwrap();
+
+    assert_eq!(
+        reopened.plugin_entries("todo"),
+        [entry("item", json!("a")), entry("item", json!("b"))]
+    );
+    assert_eq!(
+        reopened.plugin_entries("away"),
+        [entry("state", json!("kept"))]
+    );
+}
+
+#[test]
+fn amending_discards_the_plugin_entries_written_after_the_message_and_keeps_earlier_ones() {
+    let dir = TempDir::new().unwrap();
+    let mut session = store(&dir).create(&cwd());
+    session
+        .append_plugin_entry("todo", "before everything", json!(0))
+        .unwrap();
+    session.append_message(Message::user("one")).unwrap();
+    session
+        .append_plugin_entry("todo", "after one", json!(1))
+        .unwrap();
+    session.append_message(Message::user("two")).unwrap();
+    session
+        .append_plugin_entry("todo", "after two", json!(2))
+        .unwrap();
+
+    session.amend(1).unwrap();
+
+    assert_eq!(
+        session.plugin_entries("todo"),
+        [
+            entry("before everything", json!(0)),
+            entry("after one", json!(1))
+        ]
+    );
+    session.amend(0).unwrap();
+    assert_eq!(
+        session.plugin_entries("todo"),
+        [entry("before everything", json!(0))]
+    );
+    let id = session.id().unwrap().to_owned();
+    drop(session);
+    assert_eq!(
+        store(&dir).open(&id).unwrap().plugin_entries("todo"),
+        [entry("before everything", json!(0))],
+        "the file was cut too"
     );
 }
 
