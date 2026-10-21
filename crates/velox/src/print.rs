@@ -3,9 +3,10 @@
 use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use velox_core::{
-    Config, Core, Environment, Event, ModelRef, RunOutcome, Session, StartError,
+    Config, Core, Environment, Event, Events, HostDirs, ModelRef, RunOutcome, Session, StartError,
     resolve_config_path,
 };
 use velox_protocol::{Message, ToolCall};
@@ -82,12 +83,13 @@ pub(crate) async fn start_core(cli: Cli, choice: SessionChoice) -> Result<Starte
     let (mut config, config_path) =
         load_config(cli.config).map_err(|message| (message, EXIT_USAGE))?;
     let saving = !matches!(choice, SessionChoice::Ephemeral);
-    let environment = Environment::detect().map_err(|error| {
+    let mut environment = Environment::detect().map_err(|error| {
         (
             format!("could not read the working directory: {error}"),
             EXIT_FAILURE,
         )
     })?;
+    environment.data_dir = config.data_dir(&HostDirs::from_process());
     let session = session::open(choice, &config, &environment.cwd)
         .map_err(|message| (message, EXIT_USAGE))?;
     config.model = chosen_model(model_flag, &session, config.model);
@@ -137,6 +139,7 @@ pub(crate) fn load_config(flag: Option<PathBuf>) -> Result<(Config, PathBuf), St
 
 /// Runs `prompt` to the end and returns the final assistant text.
 ///
+/// A run a plugin chains after it, with `NextRun`, is followed, and the answer is the last one's.
 /// With `verbose`, each tool call is reported on stderr as it starts. SIGINT or SIGTERM aborts
 /// the run, which is given the time it needs to stop; a second signal gives up on that.
 async fn answer(core: &Core, prompt: String, verbose: bool) -> Result<String, Stop> {
@@ -150,7 +153,17 @@ async fn answer(core: &Core, prompt: String, verbose: bool) -> Result<String, St
     loop {
         tokio::select! {
             next = events.recv() => {
-                let Some(event) = next else { return Ok(answer) };
+                let Some(event) = next else {
+                    // A plugin that queued a run has it started before this one's end is
+                    // announced, so it is there to be taken by now, or there is none.
+                    match chained(core).await {
+                        Some(next) => {
+                            events = next;
+                            continue;
+                        }
+                        None => return Ok(answer),
+                    }
+                };
                 if let Some(stop) = present(event, &mut answer, verbose) {
                     return Err(stop);
                 }
@@ -164,6 +177,13 @@ async fn answer(core: &Core, prompt: String, verbose: bool) -> Result<String, St
             }
         }
     }
+}
+
+/// The run a plugin chained after the one that just ended, if it did.
+async fn chained(core: &Core) -> Option<Events> {
+    tokio::time::timeout(Duration::ZERO, core.next_started_run())
+        .await
+        .ok()
 }
 
 /// Takes in one event of the run: keeps the answer, reports what stderr gets, and returns why
@@ -246,4 +266,39 @@ fn warn(message: &str) {
 pub(crate) fn fail(message: &str, code: u8) -> ExitCode {
     warn(&format!("velox: {message}"));
     ExitCode::from(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use velox_core::Cancel;
+    use velox_test_fakes::{CALLS_ID, Harness, calls_plugin};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_run_a_plugin_chains_is_followed_and_its_answer_is_the_one_printed() {
+        let mut harness = Harness::with_plugins(vec![(CALLS_ID, calls_plugin())]).await;
+        let (core, provider) = harness.parts();
+
+        let script = async {
+            let first = provider.next_request().await.unwrap();
+            core.run_command("next", "and again", &Cancel::new())
+                .await
+                .unwrap();
+            // The message is queued behind the run in progress, which is still streaming.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            first.text("first");
+            first.finish();
+            let second = provider.next_request().await.unwrap();
+            assert_eq!(
+                second.request().messages.last(),
+                Some(&Message::user("and again"))
+            );
+            second.text("second");
+            second.finish();
+        };
+        let (printed, ()) = tokio::join!(answer(core, "go".to_owned(), false), script);
+
+        assert!(matches!(printed.as_deref(), Ok("second")));
+    }
 }

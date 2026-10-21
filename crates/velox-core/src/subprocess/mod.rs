@@ -19,7 +19,9 @@ use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::task::JoinHandle;
 use velox_plugin::stdio::{FrameReader, write_frames};
-use velox_plugin::{BoxFuture, CommandCx, EventSink, HookCx, Plugin, ProviderCx, ToolCx};
+use velox_plugin::{
+    BoxFuture, CommandCx, CoreHandle, EventSink, HookCx, Plugin, ProviderCx, ToolCx,
+};
 use velox_protocol::{
     CallToolParams, CompleteParams, Completion, ContextParams, Credential, DisplayLines,
     DisplayParams, DisplayRequest, InitializeParams, Input, InputAction, Manifest, Message, Model,
@@ -108,6 +110,10 @@ fn take_pipe<T>(pipe: Option<T>) -> io::Result<T> {
 }
 
 impl Plugin for SubprocessPlugin {
+    fn connect(&self, core: CoreHandle) {
+        self.connection.connect(core);
+    }
+
     fn initialize(&self, params: InitializeParams) -> BoxFuture<'_, Result<Manifest, PluginError>> {
         Box::pin(async move {
             let manifest: Manifest = self

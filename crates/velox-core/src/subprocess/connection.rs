@@ -11,9 +11,9 @@ use tokio::io::AsyncRead;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 use velox_plugin::stdio::{FrameReader, notify};
-use velox_plugin::{Cancel, EventSink, ToolCx};
+use velox_plugin::{Cancel, CoreHandle, EventSink, ToolCx};
 use velox_protocol::{
-    CancelParams, Frame, PluginError, ProviderError, ProviderErrorKind, RpcError,
+    CancelParams, CoreRequest, Frame, PluginError, ProviderError, ProviderErrorKind, RpcError,
     StreamEventParams, ToolProgressParams, method,
 };
 
@@ -71,6 +71,8 @@ struct State {
     pending: HashMap<u64, Pending>,
     /// Why the plugin is disabled, once it is.
     closed: Option<String>,
+    /// What the plugin's own requests are answered through.
+    core: CoreHandle,
 }
 
 pub(super) struct Connection {
@@ -90,6 +92,11 @@ impl Connection {
 
     pub(super) fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Answers the plugin's requests of the Core through `core` from now on.
+    pub(super) fn connect(&self, core: CoreHandle) {
+        self.state().core = core;
     }
 
     /// Tells the plugin something, without waiting for it. A plugin that is gone has nothing
@@ -191,12 +198,24 @@ impl Connection {
                 }
             }
             Frame::Notification { method, params } => self.route(&method, params),
-            // Plugins have no Core methods to call yet; the answer says so.
-            Frame::Request { id, method, .. } => {
-                let outcome = Err(RpcError::method_not_found(&method));
-                self.outgoing.send(Frame::Response { id, outcome }).ok();
-            }
+            Frame::Request { id, method, params } => self.serve(id, &method, params),
         }
+    }
+
+    /// Answers a request of the plugin. A call to the Core can take a while, so it is answered
+    /// on a task of its own and the plugin's stdout keeps being read.
+    fn serve(&self, id: u64, name: &str, params: Value) {
+        let outgoing = self.outgoing.clone();
+        if name != method::CORE {
+            let outcome = Err(RpcError::method_not_found(name));
+            outgoing.send(Frame::Response { id, outcome }).ok();
+            return;
+        }
+        let core = self.state().core.clone();
+        tokio::spawn(async move {
+            let outcome = call_core(&core, params).await;
+            outgoing.send(Frame::Response { id, outcome }).ok();
+        });
     }
 
     /// Hands a notification to whoever is waiting on the request it belongs to.
@@ -256,6 +275,15 @@ impl Connection {
             self.name
         )
     }
+}
+
+/// Makes the call to the Core that `params` describe.
+async fn call_core(core: &CoreHandle, params: Value) -> Result<Value, RpcError> {
+    let request: CoreRequest = serde_json::from_value(params)
+        .map_err(|error| RpcError::invalid_params(error.to_string()))?;
+    core.call(request)
+        .await
+        .map_err(|error| RpcError::from_plugin(&error))
 }
 
 /// Forgets a request when its call ends, however it ends, so an answer that comes late has

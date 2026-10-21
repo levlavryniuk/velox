@@ -4,12 +4,15 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, mpsc};
 use velox_plugin::Cancel;
 use velox_protocol::{
-    Completion, InputSource, Message, Model, PluginEvent, SessionEndReason, SessionStartReason,
+    Completion, Delivery, Input, Message, Model, PluginEvent, SessionEndReason, SessionStartReason,
     ThinkingLevel,
 };
+
+use crate::calls::{self, Calls};
 
 use crate::commands::{CommandError, CommandInfo, CommandKind, split_command};
 use crate::config::{Config, ModelRef, Selection};
@@ -52,6 +55,9 @@ pub struct Amended {
 /// resulting [`Events`].
 pub struct Core {
     inner: Arc<Inner>,
+    /// The runs the Core started on its own, which [`next_started_run`](Self::next_started_run)
+    /// hands out.
+    started: Mutex<UnboundedReceiver<Events>>,
     warnings: Vec<String>,
     /// Where `/new` and `/resume` find sessions; without one, sessions are not saved.
     store: Option<SessionStore>,
@@ -61,10 +67,14 @@ pub struct Core {
 pub(crate) struct Inner {
     pub(crate) credentials: Credentials,
     pub(crate) session: Mutex<Session>,
-    environment: Environment,
+    pub(crate) environment: Environment,
     registry: Registry,
-    control: Control,
+    pub(crate) control: Control,
     state: StdMutex<State>,
+    /// Where the plugins' handles send their requests, which a reload gives to the new plugins.
+    calls: Calls,
+    /// Where the events of a run the Core started on its own go.
+    started: UnboundedSender<Events>,
 }
 
 /// What a reload replaces and a model change swaps.
@@ -87,6 +97,89 @@ impl Inner {
     fn state(&self) -> MutexGuard<'_, State> {
         // The state is two pointers, valid whatever a panicking holder was doing.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the one place a run (or a change a run must not overlap) can be, until the guard
+    /// drops. `None` when something holds it.
+    pub(crate) fn begin(self: &Arc<Self>) -> Option<(RunHandle, BusyGuard)> {
+        let handle = self.control.begin()?;
+        Some((handle, BusyGuard(Arc::clone(self))))
+    }
+
+    /// Spawns a run from `input` in the place `handle` and `busy` hold.
+    fn spawn_run(self: &Arc<Self>, input: Input, handle: RunHandle, busy: BusyGuard) -> Events {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let loaded = self.loaded();
+        let emitter = Emitter::new(sender, Arc::clone(&loaded.events));
+        handle.attach(emitter.clone());
+        tokio::spawn(run::run(
+            Arc::clone(self),
+            loaded,
+            input,
+            emitter,
+            handle,
+            busy,
+        ));
+        Events::new(receiver)
+    }
+
+    /// Runs `input` in the place `handle` holds, for a Front-end that did not ask for it: the
+    /// run's events wait for [`Core::next_started_run`].
+    pub(crate) fn run_unasked(self: &Arc<Self>, input: Input, handle: RunHandle) {
+        let events = self.spawn_run(input, handle, BusyGuard(Arc::clone(self)));
+        // The Core holds the receiver for as long as it holds this.
+        self.started.send(events).ok();
+    }
+
+    /// Makes `model` the active model from the next request on.
+    pub(crate) async fn set_model(
+        &self,
+        model: &ModelRef,
+        level: Option<ThinkingLevel>,
+    ) -> Result<(), SelectError> {
+        let offered = self.loaded().find(model)?;
+        self.credentials.required(&offered.provider).await?;
+        let level = level.unwrap_or_else(|| self.active().level);
+        self.state().active = Arc::new(Active::new(offered, level));
+        Ok(())
+    }
+
+    /// Steers the run in progress with `input`, once the `input` hooks have seen it.
+    pub(crate) async fn steer(&self, input: Input) -> Result<(), SteerError> {
+        let run = self.control.current().ok_or(SteerError::NotRunning)?;
+        // A run an amend is still setting up has nowhere to report to yet; it is not running.
+        let emit = run.emitter().ok_or(SteerError::NotRunning)?;
+        let loaded = self.loaded();
+        match loaded.hooks.input(input.text, input.source, emit).await {
+            Some(text) => run.steer(text),
+            None => Ok(()),
+        }
+    }
+
+    /// Delivers a message a plugin sent: it steers the run in progress or waits for the next.
+    pub(crate) async fn send_message(self: &Arc<Self>, input: Input, delivery: Delivery) {
+        match delivery {
+            Delivery::NextRun => {
+                if let Some((handle, input)) = self.control.begin_or_queue(input) {
+                    self.run_unasked(input, handle);
+                }
+            }
+            Delivery::Steer => self.steer_or_start(input).await,
+        }
+    }
+
+    /// Steers the run in progress, or starts one when there is none.
+    async fn steer_or_start(self: &Arc<Self>, input: Input) {
+        loop {
+            if let Some(handle) = self.control.begin() {
+                return self.run_unasked(input, handle);
+            }
+            match self.steer(input.clone()).await {
+                Ok(()) | Err(SteerError::Skill(_)) => return,
+                // The run is over, or not yet running: look again once it has moved on.
+                Err(SteerError::NotRunning) => tokio::task::yield_now().await,
+            }
+        }
     }
 }
 
@@ -123,7 +216,9 @@ pub(crate) struct BusyGuard(Arc<Inner>);
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
-        self.0.control.end();
+        if let Some((handle, input)) = self.0.control.end() {
+            self.0.run_unasked(input, handle);
+        }
     }
 }
 
@@ -149,8 +244,9 @@ impl Core {
             .model()
             .map_or(ThinkingLevel::Off, |used| used.level);
         let credentials = Credentials::new(credential_store);
+        let (calls, requests) = Calls::channel();
         let (loaded, mut warnings) =
-            Loaded::load(config, &registry, &environment, &credentials).await?;
+            Loaded::load(config, &registry, &environment, &credentials, &calls).await?;
         let offered = loaded.find(&selected)?;
         credentials.required(&offered.provider).await?;
         warnings.extend(session.warnings().iter().cloned());
@@ -161,18 +257,24 @@ impl Core {
         };
         loaded.events.publish(&PluginEvent::SessionStart { reason });
 
-        Ok(Self {
-            inner: Arc::new(Inner {
-                credentials,
-                session: Mutex::new(session),
-                environment,
-                registry,
-                control: Control::default(),
-                state: StdMutex::new(State {
-                    loaded: Arc::new(loaded),
-                    active: Arc::new(Active::new(offered, level)),
-                }),
+        let (started, runs) = unbounded_channel();
+        let inner = Arc::new(Inner {
+            credentials,
+            session: Mutex::new(session),
+            environment,
+            registry,
+            control: Control::default(),
+            state: StdMutex::new(State {
+                loaded: Arc::new(loaded),
+                active: Arc::new(Active::new(offered, level)),
             }),
+            calls,
+            started,
+        });
+        tokio::spawn(calls::serve(Arc::downgrade(&inner), requests));
+        Ok(Self {
+            inner,
+            started: Mutex::new(runs),
             warnings,
             store: None,
         })
@@ -232,11 +334,7 @@ impl Core {
         model: &ModelRef,
         level: Option<ThinkingLevel>,
     ) -> Result<(), SelectError> {
-        let offered = self.inner.loaded().find(model)?;
-        self.inner.credentials.required(&offered.provider).await?;
-        let level = level.unwrap_or_else(|| self.inner.active().level);
-        self.inner.state().active = Arc::new(Active::new(offered, level));
-        Ok(())
+        self.inner.set_model(model, level).await
     }
 
     /// Runs the active model at `level` from the next request on, or at the nearest level it
@@ -409,6 +507,7 @@ impl Core {
             &self.inner.registry,
             &self.inner.environment,
             &self.inner.credentials,
+            &self.inner.calls,
         )
         .await?;
         let current = self.inner.active();
@@ -447,7 +546,7 @@ impl Core {
         let Some((handle, busy)) = self.begin() else {
             return Err(SubmitError::Busy);
         };
-        Ok(self.spawn_run(text, handle, busy))
+        Ok(self.inner.spawn_run(Input::user(text), handle, busy))
     }
 
     /// Replaces the user message numbered `user_message` (counting from 0, in the order of
@@ -483,25 +582,23 @@ impl Core {
             });
         Ok(Amended {
             kept,
-            events: self.spawn_run(text, handle, busy),
+            events: self.inner.spawn_run(Input::user(text), handle, busy),
         })
     }
 
-    /// Spawns a run from `text` in the place `handle` and `busy` hold.
-    fn spawn_run(&self, text: String, handle: RunHandle, busy: BusyGuard) -> Events {
-        let (sender, receiver) = mpsc::unbounded_channel();
-        let loaded = self.inner.loaded();
-        let emitter = Emitter::new(sender, Arc::clone(&loaded.events));
-        handle.attach(emitter.clone());
-        tokio::spawn(run::run(
-            Arc::clone(&self.inner),
-            loaded,
-            text,
-            emitter,
-            handle,
-            busy,
-        ));
-        Events::new(receiver)
+    /// The events of the next run the Core started on its own: one a plugin started by sending a
+    /// message while the agent was idle, or by queueing one for after the run in progress. A
+    /// Front-end waits on this next to its own runs and presents what comes the way it does for
+    /// [`submit`](Self::submit), which fails with [`SubmitError::Busy`] meanwhile.
+    ///
+    /// Runs wait for their turn here, so a Front-end that does not call this never sees them, but
+    /// they run all the same.
+    pub async fn next_started_run(&self) -> Events {
+        match self.started.lock().await.recv().await {
+            Some(events) => events,
+            // The Core holds the sender for as long as it holds the receiver.
+            None => std::future::pending().await,
+        }
     }
 
     /// Steers the run in progress with `text`: the run takes it as a user message at its next
@@ -517,14 +614,7 @@ impl Core {
     /// file cannot be read.
     pub async fn steer(&self, text: impl Into<String>) -> Result<(), SteerError> {
         let text = self.expand(text.into())?;
-        let run = self.inner.control.current().ok_or(SteerError::NotRunning)?;
-        // A run an amend is still setting up has nowhere to report to yet; it is not running.
-        let emit = run.emitter().ok_or(SteerError::NotRunning)?;
-        let loaded = self.inner.loaded();
-        match loaded.hooks.input(text, InputSource::User, emit).await {
-            Some(text) => run.steer(text),
-            None => Ok(()),
-        }
+        self.inner.steer(Input::user(text)).await
     }
 
     /// Aborts the run in progress: its request is cancelled at once, running tools are told to
@@ -539,8 +629,7 @@ impl Core {
     /// Takes the one place a run (or a change a run must not overlap) can be, until the guard
     /// drops. `None` when something holds it.
     fn begin(&self) -> Option<(RunHandle, BusyGuard)> {
-        let handle = self.inner.control.begin()?;
-        Some((handle, BusyGuard(Arc::clone(&self.inner))))
+        self.inner.begin()
     }
 
     /// `text` as the message it stands for: the instructions of the skill it names, when it is

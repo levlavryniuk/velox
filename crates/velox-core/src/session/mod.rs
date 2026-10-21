@@ -12,7 +12,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use velox_protocol::Message;
+use velox_protocol::{Message, PluginEntry};
 
 use crate::config::{ModelRef, Selection};
 use format::{Entry, Header, Loaded, Located, Tail};
@@ -106,7 +106,17 @@ pub struct Session {
     len: usize,
     /// The user messages, oldest first, so that an amend knows where to cut.
     user_messages: Vec<UserMessage>,
+    /// What plugins stored, oldest first, whether or not the plugin is loaded.
+    plugin_entries: Vec<StoredEntry>,
     warnings: Vec<String>,
+}
+
+/// An entry a plugin appended, and where its line starts in the file.
+struct StoredEntry {
+    /// Bytes before the entry.
+    start: usize,
+    plugin: String,
+    entry: PluginEntry,
 }
 
 /// Where a user message sits in the file, and what the session looked like just before it.
@@ -142,6 +152,7 @@ impl Session {
             file,
             len: 0,
             user_messages: Vec::new(),
+            plugin_entries: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -196,6 +207,11 @@ impl Session {
                         level,
                     });
                 }
+                Entry::Plugin { plugin, kind, data } => self.plugin_entries.push(StoredEntry {
+                    start,
+                    plugin,
+                    entry: PluginEntry { kind, data },
+                }),
             }
         }
         self.messages = repair::answer_orphaned_calls(messages);
@@ -244,6 +260,46 @@ impl Session {
         Ok(())
     }
 
+    /// What `plugin` stored with [`append_plugin_entry`](Self::append_plugin_entry), oldest
+    /// first. A plugin sees only its own entries.
+    #[must_use]
+    pub fn plugin_entries(&self, plugin: &str) -> Vec<PluginEntry> {
+        self.plugin_entries
+            .iter()
+            .filter(|stored| stored.plugin == plugin)
+            .map(|stored| stored.entry.clone())
+            .collect()
+    }
+
+    /// Writes an entry of `kind` for `plugin`. It is never part of the conversation, and an
+    /// amend that cuts the session back before it discards it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionError`] when the file cannot be created or written; the entry is then
+    /// not added.
+    pub fn append_plugin_entry(
+        &mut self,
+        plugin: &str,
+        kind: &str,
+        data: serde_json::Value,
+    ) -> Result<(), SessionError> {
+        let start = self.write(&Entry::Plugin {
+            plugin: plugin.to_owned(),
+            kind: kind.to_owned(),
+            data: data.clone(),
+        })?;
+        self.plugin_entries.push(StoredEntry {
+            start,
+            plugin: plugin.to_owned(),
+            entry: PluginEntry {
+                kind: kind.to_owned(),
+                data,
+            },
+        });
+        Ok(())
+    }
+
     /// Goes back to just before the `n`th user message (counting from 0): it and everything
     /// after it is discarded, from the file too. The session is then as it was when that message
     /// was about to be written, so the edited message is appended like any other. This cannot be
@@ -267,14 +323,17 @@ impl Session {
             .nth(n)
             .map(|(position, _)| position)
             .ok_or_else(no_such_message)?;
+        let cut_start = cut_at.start;
         if let (Some(file), Some(location)) = (&self.file, &self.location) {
-            file.set_len(cut_at.start as u64)
+            file.set_len(cut_start as u64)
                 .map_err(SessionError::io(&location.path))?;
         }
-        self.len = cut_at.start;
+        self.len = cut_start;
         self.model = cut_at.model.clone();
         self.messages.truncate(first_discarded);
         self.user_messages.truncate(n);
+        self.plugin_entries
+            .retain(|stored| stored.start < cut_start);
         Ok(())
     }
 

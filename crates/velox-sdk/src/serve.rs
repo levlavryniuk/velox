@@ -14,7 +14,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::task::JoinSet;
 use velox_plugin::stdio::{FrameReader, ReadError, notify, write_frames};
-use velox_plugin::{Cancel, CommandCx, EventSink, HookCx, Plugin, ProviderCx, ToolCx};
+use velox_plugin::{Cancel, CommandCx, CoreHandle, EventSink, HookCx, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
     CallToolParams, CancelParams, CompleteParams, ContextParams, DisplayParams, Frame,
     InitializeParams, Input, ModelsParams, PROTOCOL_VERSION, PluginError, PluginEvent,
@@ -23,6 +23,7 @@ use velox_protocol::{
 };
 
 use crate::PluginBuilder;
+use crate::core_rpc::CoreRpc;
 
 /// How long running calls get to wind down once the Core has closed the pipe.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -68,10 +69,13 @@ where
 {
     let (outgoing, queue) = unbounded_channel();
     let writer = tokio::spawn(write_frames(output, queue));
+    let core = Arc::new(CoreRpc::new(outgoing.clone()));
+    plugin.connect(CoreHandle::new(core.clone()));
     let mut calls = JoinSet::new();
     let events = deliver_events(&mut calls, Arc::clone(&plugin));
     let mut server = Server {
         plugin,
+        core,
         outgoing,
         in_flight: Arc::default(),
         calls,
@@ -94,6 +98,8 @@ fn lock(in_flight: &InFlight) -> MutexGuard<'_, HashMap<u64, Cancel>> {
 
 struct Server {
     plugin: Arc<dyn Plugin>,
+    /// Where the Core's answers to the plugin's own requests go.
+    core: Arc<CoreRpc>,
     outgoing: UnboundedSender<Frame>,
     in_flight: InFlight,
     /// The running calls, and the task delivering events.
@@ -135,10 +141,9 @@ impl Server {
                 Frame::Notification { method, params } if method == method::EVENT => {
                     self.event(params);
                 }
-                // A notification this plugin does not know is from a newer minor version; the
-                // Core sends this plugin no requests it would be waiting on, so a response
-                // has nothing to answer.
-                Frame::Notification { .. } | Frame::Response { .. } => {}
+                Frame::Response { id, outcome } => self.core.answer(id, outcome),
+                // A notification this plugin does not know is from a newer minor version.
+                Frame::Notification { .. } => {}
             }
             while self.calls.try_join_next().is_some() {}
         }
@@ -189,8 +194,11 @@ impl Server {
             in_flight,
             mut calls,
             events,
+            core,
             ..
         } = self;
+        // Nothing will answer a call to the Core now, so the calls waiting on one give up.
+        core.close();
         for cancel in lock(&in_flight).values() {
             cancel.cancel();
         }

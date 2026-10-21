@@ -245,6 +245,8 @@ where
                 }
                 None => events = None,
             },
+            // A run a plugin started; only one run exists, so it comes after the one shown now.
+            started = core.next_started_run(), if events.is_none() => events = Some(started),
             (wanted, answers) = completing.next() => {
                 tui.app.completed(&wanted, answers);
                 if redraw {

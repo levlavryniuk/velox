@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use velox_plugin::{BoxFuture, HookCx};
+use velox_plugin::{BoxFuture, EventCx, HookCx};
 use velox_protocol::{
     EventKind, Hook, Input, InputAction, Message, PluginError, PluginEvent, PromptSection,
     ToolCall, ToolCallAction, ToolResult,
@@ -97,8 +97,9 @@ pub trait Observer: Send + Sync + 'static {
     /// The kinds of event to receive; [`EventKind::ALL`] for all of them.
     const EVENTS: &'static [EventKind];
 
-    /// Handles one event.
-    fn observe(&self, event: &PluginEvent) -> impl Future<Output = ()> + Send;
+    /// Handles one event. `cx` is what the observer may ask of the Core, such as the session's
+    /// messages when a session starts.
+    fn observe(&self, event: &PluginEvent, cx: &EventCx) -> impl Future<Output = ()> + Send;
 }
 
 /// A section whose text never changes.
@@ -246,11 +247,11 @@ impl HookSet {
         }
     }
 
-    pub(crate) async fn observe(&self, event: PluginEvent) {
+    pub(crate) async fn observe(&self, event: PluginEvent, cx: &EventCx) {
         let kind = event.kind();
         for observer in &self.observers {
             if observer.events().contains(&kind) {
-                observer.observe(&event).await;
+                observer.observe(&event, cx).await;
             }
         }
     }
@@ -348,7 +349,7 @@ impl<H: ToolResultHook> DynToolResult for H {
 /// Object-safe twin of [`Observer`].
 trait DynObserver: Send + Sync {
     fn events(&self) -> &'static [EventKind];
-    fn observe<'a>(&'a self, event: &'a PluginEvent) -> BoxFuture<'a, ()>;
+    fn observe<'a>(&'a self, event: &'a PluginEvent, cx: &'a EventCx) -> BoxFuture<'a, ()>;
 }
 
 impl<O: Observer> DynObserver for O {
@@ -356,8 +357,8 @@ impl<O: Observer> DynObserver for O {
         O::EVENTS
     }
 
-    fn observe<'a>(&'a self, event: &'a PluginEvent) -> BoxFuture<'a, ()> {
-        Box::pin(Observer::observe(self, event))
+    fn observe<'a>(&'a self, event: &'a PluginEvent, cx: &'a EventCx) -> BoxFuture<'a, ()> {
+        Box::pin(Observer::observe(self, event, cx))
     }
 }
 
@@ -385,7 +386,11 @@ mod tests {
             impl Observer for $name {
                 const EVENTS: &'static [EventKind] = $kinds;
 
-                fn observe(&self, _event: &PluginEvent) -> impl Future<Output = ()> + Send {
+                fn observe(
+                    &self,
+                    _event: &PluginEvent,
+                    _cx: &EventCx,
+                ) -> impl Future<Output = ()> + Send {
                     std::future::ready(())
                 }
             }

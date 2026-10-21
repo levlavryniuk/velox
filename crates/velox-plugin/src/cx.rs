@@ -4,7 +4,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use tokio::sync::watch;
-use velox_protocol::{Credential, ToolOutput};
+use velox_protocol::{Credential, InputSource, ToolOutput};
+
+use crate::handle::CoreHandle;
 
 /// Per-call context handed to a provider.
 #[derive(Debug, Clone, Default)]
@@ -48,6 +50,7 @@ impl ProviderCx {
 pub struct ToolCx {
     cancel: Cancel,
     progress: Arc<dyn Fn(ToolOutput) + Send + Sync>,
+    core: CoreHandle,
 }
 
 impl fmt::Debug for ToolCx {
@@ -66,7 +69,21 @@ impl ToolCx {
         Self {
             cancel,
             progress: Arc::new(on_progress),
+            core: CoreHandle::default(),
         }
+    }
+
+    /// The same context, with the plugin's connection to the Core.
+    #[must_use]
+    pub fn with_core(mut self, core: CoreHandle) -> Self {
+        self.core = core;
+        self
+    }
+
+    /// What the tool may ask of the Core.
+    #[must_use]
+    pub fn core(&self) -> &CoreHandle {
+        &self.core
     }
 
     /// The token signalling that the Core wants the call to stop.
@@ -85,13 +102,31 @@ impl ToolCx {
 #[derive(Debug, Clone, Default)]
 pub struct CommandCx {
     cancel: Cancel,
+    core: CoreHandle,
 }
 
 impl CommandCx {
     /// A context whose calls are cancelled through `cancel`.
     #[must_use]
     pub fn new(cancel: Cancel) -> Self {
-        Self { cancel }
+        Self {
+            cancel,
+            core: CoreHandle::default(),
+        }
+    }
+
+    /// The same context, with the plugin's connection to the Core. A message the command sends
+    /// reaches the `input` hook as coming from a command.
+    #[must_use]
+    pub fn with_core(mut self, core: CoreHandle) -> Self {
+        self.core = core.sending_as(InputSource::Command);
+        self
+    }
+
+    /// What the command may ask of the Core.
+    #[must_use]
+    pub fn core(&self) -> &CoreHandle {
+        &self.core
     }
 
     /// The token signalling that the Core wants the call to stop.
@@ -105,13 +140,30 @@ impl CommandCx {
 #[derive(Debug, Clone, Default)]
 pub struct HookCx {
     cancel: Cancel,
+    core: CoreHandle,
 }
 
 impl HookCx {
     /// A context whose call is cancelled through `cancel`.
     #[must_use]
     pub fn new(cancel: Cancel) -> Self {
-        Self { cancel }
+        Self {
+            cancel,
+            core: CoreHandle::default(),
+        }
+    }
+
+    /// The same context, with the plugin's connection to the Core.
+    #[must_use]
+    pub fn with_core(mut self, core: CoreHandle) -> Self {
+        self.core = core;
+        self
+    }
+
+    /// What the hook may ask of the Core.
+    #[must_use]
+    pub fn core(&self) -> &CoreHandle {
+        &self.core
     }
 
     /// The token signalling that the Core has stopped waiting for the hook, because it took
@@ -119,6 +171,26 @@ impl HookCx {
     #[must_use]
     pub fn cancel(&self) -> &Cancel {
         &self.cancel
+    }
+}
+
+/// Context handed to a plugin event handler: what it may ask of the Core.
+#[derive(Debug, Clone, Default)]
+pub struct EventCx {
+    core: CoreHandle,
+}
+
+impl EventCx {
+    /// A context with the plugin's connection to the Core.
+    #[must_use]
+    pub fn new(core: CoreHandle) -> Self {
+        Self { core }
+    }
+
+    /// What the handler may ask of the Core.
+    #[must_use]
+    pub fn core(&self) -> &CoreHandle {
+        &self.core
     }
 }
 

@@ -11,6 +11,7 @@ use velox_protocol::{
 
 use crate::cx::{CommandCx, HookCx, ProviderCx, ToolCx};
 use crate::events::EventSink;
+use crate::handle::CoreHandle;
 
 /// A boxed, sendable future: what the object-safe [`Plugin`] methods return.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -22,6 +23,15 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// which an adapter turns into messages. An in-process call and a JSON-RPC proxy are therefore
 /// interchangeable.
 pub trait Plugin: Send + Sync {
+    /// Gives the plugin its connection to the Core, before every [`initialize`](Self::initialize)
+    /// (a reload connects again). A plugin that makes calls to the Core keeps the handle and
+    /// passes it on in the contexts it hands its handlers.
+    ///
+    /// The default ignores it, for a plugin that never calls the Core.
+    fn connect(&self, core: CoreHandle) {
+        let _ = core;
+    }
+
     /// The handshake: validates the plugin's config section and reports what it contributes.
     /// Contributions are fixed until the next `initialize` (a reload).
     fn initialize(&self, params: InitializeParams) -> BoxFuture<'_, Result<Manifest, PluginError>>;

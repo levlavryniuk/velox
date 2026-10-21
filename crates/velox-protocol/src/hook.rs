@@ -49,6 +49,17 @@ pub struct Input {
     pub source: InputSource,
 }
 
+impl Input {
+    /// Text the user typed.
+    #[must_use]
+    pub fn user(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            source: InputSource::User,
+        }
+    }
+}
+
 /// What the `input` hook decides about the text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case")]
