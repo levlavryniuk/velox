@@ -6,10 +6,10 @@ use serde_json::{Value, json};
 
 use crate::{
     ActiveModel, CallToolParams, CancelParams, CompleteParams, ContextParams, CoreRequest,
-    DisplayParams, HostInfo, InitializeParams, Input, InputAction, Manifest, Message, Model,
-    ModelsParams, PluginEntry, PluginError, PluginEvent, PromptSection, ProviderError,
-    ProviderEvent, Request, RpcError, RunCommandParams, StreamEventParams, StreamParams,
-    StyledLine, ToolCall, ToolCallAction, ToolOutput, ToolProgressParams, ToolResult,
+    DialogOutcome, DisplayParams, HostInfo, InitializeParams, Input, InputAction, Manifest,
+    Message, Model, ModelsParams, PluginEntry, PluginError, PluginEvent, PromptSection,
+    ProviderError, ProviderEvent, Request, RpcError, RunCommandParams, StreamEventParams,
+    StreamParams, StyledLine, ToolCall, ToolCallAction, ToolOutput, ToolProgressParams, ToolResult,
     ToolResultParams,
 };
 
@@ -53,6 +53,7 @@ pub fn schema() -> Value {
     generator.subschema_for::<PluginEntry>();
     generator.subschema_for::<ActiveModel>();
     generator.subschema_for::<HostInfo>();
+    generator.subschema_for::<DialogOutcome>();
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "velox plugin protocol",

@@ -20,6 +20,7 @@ mod rpc;
 mod schema;
 mod styled;
 mod tool;
+mod ui;
 
 pub use command::{CommandDeclaration, Completion};
 pub use core_call::{ActiveModel, CoreRequest, Delivery, HostInfo, PluginEntry};
@@ -45,3 +46,4 @@ pub use rpc::{Frame, FrameError, RpcError};
 pub use schema::schema;
 pub use styled::{Role, StyledLine, StyledSpan};
 pub use tool::{ContentBlock, ExecutionMode, ToolCall, ToolDeclaration, ToolOutput, ToolResult};
+pub use ui::{Answer, Dialog, DialogOutcome, NotifyLevel};

@@ -66,6 +66,7 @@ impl<W: Write> Tui<W> {
             &options.displays,
             core.warnings(),
             core.commands(),
+            core.plugins(),
         );
         let mut tui = Self {
             app,
@@ -188,6 +189,7 @@ where
 {
     let mut tui = Tui::start(out, size, core, &options)?;
     let mut events: Option<Events> = None;
+    let mut ui = core.take_ui().unwrap_or_default();
     let mut completing = Completing::new(core);
     let mut commands = Commands::new(core);
     let mut spinner = interval(SPINNER_INTERVAL);
@@ -245,6 +247,12 @@ where
                 }
                 None => events = None,
             },
+            event = ui.next() => {
+                tui.app.on_ui(event);
+                if redraw {
+                    tui.present()?;
+                }
+            }
             // A run a plugin started; only one run exists, so it comes after the one shown now.
             started = core.next_started_run(), if events.is_none() => events = Some(started),
             (wanted, answers) = completing.next() => {

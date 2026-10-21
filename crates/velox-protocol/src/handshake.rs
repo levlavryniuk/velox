@@ -11,7 +11,7 @@ use crate::tool::ToolDeclaration;
 
 /// The protocol version spoken across the seam, as `major.minor`. A plugin whose major version
 /// differs is refused; see [`is_compatible`].
-pub const PROTOCOL_VERSION: &str = "1.6";
+pub const PROTOCOL_VERSION: &str = "1.7";
 
 /// Whether a plugin speaking protocol `version` can be loaded by a Core speaking
 /// [`PROTOCOL_VERSION`]: the major versions must match. Minor versions only add optional

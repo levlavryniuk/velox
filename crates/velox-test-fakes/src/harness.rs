@@ -12,6 +12,7 @@ use velox_protocol::{AssistantMessage, Credential, Message, StyledLine};
 use velox_sdk::Plugin;
 
 use crate::provider::{FakeProviderHandle, fake_plugin, keyed_fake_plugin};
+use crate::scripted_ui::{Respond, ScriptedUi};
 use crate::tools::{ToolLog, tools_plugin};
 
 const CONFIG: &str = r#"
@@ -262,6 +263,21 @@ impl Harness {
     /// while answering the provider's requests.
     pub fn parts(&mut self) -> (&Core, &mut FakeProviderHandle) {
         (&self.core, &mut self.provider)
+    }
+
+    /// Stands in for the user at the Core's UI points, who responds to the dialogs plugins open as
+    /// `script` says. Present the Core with this or with a Front-end, not both.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a Front-end already took the Core's UI; this is test support.
+    #[expect(
+        clippy::expect_used,
+        reason = "test support: a harness used twice should fail the test loudly"
+    )]
+    pub fn script_ui(&self, script: impl IntoIterator<Item = Respond>) -> ScriptedUi {
+        let ui = self.core.take_ui().expect("the Core's UI is not taken yet");
+        ScriptedUi::new(ui, script)
     }
 
     /// Submits input to the Core.

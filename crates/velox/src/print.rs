@@ -6,10 +6,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use velox_core::{
-    Config, Core, Environment, Event, Events, HostDirs, ModelRef, RunOutcome, Session, StartError,
-    resolve_config_path,
+    Config, Core, DialogRequest, Environment, Event, Events, HostDirs, ModelRef, RunOutcome,
+    Session, StartError, Ui, UiEvent, resolve_config_path,
 };
-use velox_protocol::{Message, ToolCall};
+use velox_protocol::{Dialog, Message, NotifyLevel, ToolCall};
 
 use crate::cli::{Cli, SessionChoice};
 use crate::credentials;
@@ -142,7 +142,11 @@ pub(crate) fn load_config(flag: Option<PathBuf>) -> Result<(Config, PathBuf), St
 /// A run a plugin chains after it, with `NextRun`, is followed, and the answer is the last one's.
 /// With `verbose`, each tool call is reported on stderr as it starts. SIGINT or SIGTERM aborts
 /// the run, which is given the time it needs to stop; a second signal gives up on that.
+///
+/// Print mode has no one to ask: a plugin's dialogs are cancelled, and what plugins show (apart
+/// from notifications, which go to stderr) is ignored.
 async fn answer(core: &Core, prompt: String, verbose: bool) -> Result<String, Stop> {
+    let mut ui = core.take_ui().unwrap_or_default();
     let mut interrupts = Interrupts::listen()
         .map_err(|error| Stop::Failed(format!("could not listen for signals: {error}")))?;
     let mut events = core
@@ -156,18 +160,18 @@ async fn answer(core: &Core, prompt: String, verbose: bool) -> Result<String, St
                 let Some(event) = next else {
                     // A plugin that queued a run has it started before this one's end is
                     // announced, so it is there to be taken by now, or there is none.
-                    match chained(core).await {
-                        Some(next) => {
-                            events = next;
-                            continue;
-                        }
-                        None => return Ok(answer),
-                    }
+                    let Some(next) = chained(core).await else {
+                        show_what_is_waiting(&mut ui, verbose);
+                        return Ok(answer);
+                    };
+                    events = next;
+                    continue;
                 };
                 if let Some(stop) = present(event, &mut answer, verbose) {
                     return Err(stop);
                 }
             }
+            event = ui.next() => show_ui(event, verbose),
             () = interrupts.next() => {
                 if aborting {
                     return Err(Stop::Aborted);
@@ -177,6 +181,53 @@ async fn answer(core: &Core, prompt: String, verbose: bool) -> Result<String, St
             }
         }
     }
+}
+
+/// Shows what plugins sent while the run was ending, which the loop had not got to yet.
+fn show_what_is_waiting(ui: &mut Ui, verbose: bool) {
+    while let Some(event) = ui.try_next() {
+        show_ui(event, verbose);
+    }
+}
+
+/// Reports a plugin's notification on stderr, and cancels its dialogs. Warnings and errors are
+/// always reported, and with `verbose` every level is. Statuses and widgets have no place on a
+/// stream and are dropped.
+fn show_ui(event: UiEvent, verbose: bool) {
+    match event {
+        UiEvent::Notify { level, text, .. } => {
+            if verbose || level != NotifyLevel::Info {
+                warn(&format!("{}: {text}", level_name(level)));
+            }
+        }
+        UiEvent::Ask(request) => {
+            warn(&cancelled_dialog_note(&request));
+            request.cancel();
+        }
+        UiEvent::Status { .. } | UiEvent::Widget { .. } => {}
+    }
+}
+
+fn level_name(level: NotifyLevel) -> &'static str {
+    match level {
+        NotifyLevel::Info => "info",
+        NotifyLevel::Warning => "warning",
+        NotifyLevel::Error => "error",
+    }
+}
+
+/// The stderr note for a dialog that print mode cancelled, so a run that behaved differently
+/// than the plugin hoped can be explained.
+fn cancelled_dialog_note(request: &DialogRequest) -> String {
+    let title = match &request.dialog {
+        Dialog::Select { title, .. }
+        | Dialog::Confirm { title, .. }
+        | Dialog::Input { title, .. } => title,
+    };
+    format!(
+        "note: plugin `{}` asked \"{title}\": cancelled, print mode cannot ask",
+        request.plugin
+    )
 }
 
 /// The run a plugin chained after the one that just ended, if it did.

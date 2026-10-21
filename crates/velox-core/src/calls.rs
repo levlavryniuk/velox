@@ -5,11 +5,17 @@
 //! behind a pipe, and it exists before the Core is complete, which is why the requests go through a
 //! queue: the service starts once the Core has what it needs to answer, and earlier requests wait.
 //!
+//! A dialog is the one request that waits, for the user: it is handed to the Front-end through
+//! the [`Ui`](crate::Ui) and answered when the user has. Everything else a plugin shows the user
+//! is handed over the same way and answered at once.
+//!
 //! `send_message` is acknowledged as soon as it is in line to be delivered, so a hook that sends
 //! a message cannot wait on the hook its message passes through. The other requests that change
 //! something (`abort`, `set_model`, `append_entry`) are applied at once and never wait for a run.
 
-use std::sync::{Arc, Weak};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -17,11 +23,13 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use velox_plugin::{BoxFuture, CoreHandle, CoreLink};
 use velox_protocol::{
-    ActiveModel, CoreRequest, Delivery, HostInfo, Input, InputSource, PluginError,
+    ActiveModel, CoreRequest, Delivery, Dialog, DialogOutcome, HostInfo, Input, InputSource,
+    PluginError,
 };
 
 use crate::config::ModelRef;
 use crate::core::Inner;
+use crate::ui::{DialogRequest, OpenDialogs, UiEvent};
 
 /// The directory of the Core's data dir where plugins keep their own state, one directory each.
 const PLUGIN_DATA: &str = "plugin-data";
@@ -37,13 +45,25 @@ pub(crate) struct Call {
 #[derive(Clone)]
 pub(crate) struct Calls {
     queue: UnboundedSender<Call>,
+    /// The dialogs each plugin has open, by plugin id. A plugin keeps its id across a reload.
+    dialogs: Arc<Mutex<HashMap<String, OpenDialogs>>>,
 }
 
 impl Calls {
     /// The queue the handles send to, and the end the service reads.
     pub(crate) fn channel() -> (Self, UnboundedReceiver<Call>) {
         let (queue, requests) = unbounded_channel();
-        (Self { queue }, requests)
+        let calls = Self {
+            queue,
+            dialogs: Arc::default(),
+        };
+        (calls, requests)
+    }
+
+    /// The dialogs the plugin called `plugin` has open.
+    pub(crate) fn dialogs_of(&self, plugin: &str) -> OpenDialogs {
+        let mut dialogs = self.dialogs.lock().unwrap_or_else(PoisonError::into_inner);
+        dialogs.entry(plugin.to_owned()).or_default().clone()
     }
 
     /// The handle of the plugin called `plugin`, which stamps what it writes with that name.
@@ -90,10 +110,16 @@ pub(crate) async fn serve(inner: Weak<Inner>, mut requests: UnboundedReceiver<Ca
             let Call {
                 plugin,
                 request,
-                reply,
+                mut reply,
             } = call;
-            let answer = answer(&inner, &plugin, request, &messages).await;
-            reply.send(answer).ok();
+            tokio::select! {
+                answer = answer(&inner, &plugin, request, &messages) => {
+                    reply.send(answer).ok();
+                }
+                // The plugin gave up on the call, so there is no one to answer; dropping the
+                // work closes a dialog it had open.
+                () = reply.closed() => {}
+            }
         });
     }
 }
@@ -182,7 +208,57 @@ async fn answer(
                 .map_err(|error| PluginError::new(error.to_string()))?;
             Ok(Value::Null)
         }
+        CoreRequest::Ask { dialog, timeout } => {
+            encode(&ask_user(inner, plugin, dialog, timeout).await)
+        }
+        CoreRequest::Notify { level, text } => Ok(show(
+            inner,
+            UiEvent::Notify {
+                plugin: plugin.to_owned(),
+                level,
+                text,
+            },
+        )),
+        CoreRequest::SetStatus { key, text } => Ok(show(
+            inner,
+            UiEvent::Status {
+                plugin: plugin.to_owned(),
+                key,
+                text,
+            },
+        )),
+        CoreRequest::SetWidget { key, lines } => Ok(show(
+            inner,
+            UiEvent::Widget {
+                plugin: plugin.to_owned(),
+                key,
+                lines,
+            },
+        )),
     }
+}
+
+/// Hands `event` to the Front-end. Without one there is no one to show it to, and that is not
+/// the plugin's concern.
+fn show(inner: &Inner, event: UiEvent) -> Value {
+    inner.ui.send(event).ok();
+    Value::Null
+}
+
+/// Puts `dialog` to the user and waits for the answer, which is a cancel when there is no one to
+/// ask. Meanwhile the plugin's hooks do not run out of time.
+async fn ask_user(
+    inner: &Inner,
+    plugin: &str,
+    dialog: Dialog,
+    timeout: Option<Duration>,
+) -> DialogOutcome {
+    let _open = inner.calls.dialogs_of(plugin).open();
+    let (request, outcome) = DialogRequest::new(plugin, dialog, timeout);
+    if inner.ui.send(UiEvent::Ask(request)).is_err() {
+        return DialogOutcome::Cancelled;
+    }
+    outcome.await.unwrap_or(DialogOutcome::Cancelled)
 }
 
 fn active_model(inner: &Inner) -> ActiveModel {

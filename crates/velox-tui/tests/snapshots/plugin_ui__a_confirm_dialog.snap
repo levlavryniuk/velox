@@ -1,0 +1,17 @@
+---
+source: crates/velox-tui/tests/plugin_ui.rs
+expression: "pictures.of(\"asking\")"
+---
+
+> go
+
+
+ * ask dialog={"kind":"confirm","message":"It cannot be
+   undone.\nReally?","title":"Delete it?"}
+
+ Delete it?
+ It cannot be undone.
+ Really?
+   Yes   ▸ No
+ y yes · n no · ←→ move · enter choose · esc cancel
+/work/project · fake/fake-1 (off) · 0/100k · $0.000

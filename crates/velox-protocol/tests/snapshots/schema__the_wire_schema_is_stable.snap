@@ -27,6 +27,25 @@ expression: "velox_protocol::schema()"
       ],
       "type": "object"
     },
+    "Answer": {
+      "anyOf": [
+        {
+          "description": "The index of the option chosen in a select.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "description": "The answer to a confirm.",
+          "type": "boolean"
+        },
+        {
+          "description": "The text entered in an input.",
+          "type": "string"
+        }
+      ],
+      "description": "What the user answered to a [`Dialog`]; the kind of the dialog says which variant to expect."
+    },
     "AssistantBlock": {
       "description": "One block of an assistant message.",
       "oneOf": [
@@ -253,7 +272,7 @@ expression: "velox_protocol::schema()"
       "type": "object"
     },
     "CoreRequest": {
-      "description": "Params of `core`: one thing a plugin asks of the Core, tagged by `call`.\n\nThe reads answer at once. `send_message` is queued: the answer only says the Core took it, and\nthe Core delivers it in turn, so a call cannot wait on the work it asked for. `abort` and\n`set_model` take effect at once but only matter at a boundary (the next checkpoint, the next\nrequest), and `append_entry` answers once the entry is written.",
+      "description": "Params of `core`: one thing a plugin asks of the Core, tagged by `call`.\n\nThe reads answer at once. `send_message` is queued: the answer only says the Core took it, and\nthe Core delivers it in turn, so a call cannot wait on the work it asked for. `abort` and\n`set_model` take effect at once but only matter at a boundary (the next checkpoint, the next\nrequest), and `append_entry` answers once the entry is written. `ask` is the one call that\nwaits, for the user; the others that show something answer at once.",
       "oneOf": [
         {
           "description": "The session's messages, oldest first. Answers `Message[]`.",
@@ -404,6 +423,109 @@ expression: "velox_protocol::schema()"
             "data"
           ],
           "type": "object"
+        },
+        {
+          "description": "Puts a dialog to the user and waits for the answer. Answers [`DialogOutcome`](crate::DialogOutcome). Dialogs\nfrom several plugins queue and are shown one at a time, and the time a plugin spends\nwaiting for one does not count towards the timeout of its hooks.",
+          "properties": {
+            "call": {
+              "const": "ask",
+              "type": "string"
+            },
+            "dialog": {
+              "$ref": "#/$defs/Dialog",
+              "description": "The question."
+            },
+            "timeout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Duration"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How long the user gets, counted from when the dialog is shown. Without one, as long as\nthey take."
+            }
+          },
+          "required": [
+            "call",
+            "dialog"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Tells the user something, as a line in the conversation. Not stored in the session.\nAnswers `null`.",
+          "properties": {
+            "call": {
+              "const": "notify",
+              "type": "string"
+            },
+            "level": {
+              "$ref": "#/$defs/NotifyLevel",
+              "description": "How much it matters."
+            },
+            "text": {
+              "description": "What to say.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "call",
+            "level",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Sets the text this plugin shows under `key` in the footer, or removes it when `text` is\nmissing. Answers `null`.",
+          "properties": {
+            "call": {
+              "const": "set_status",
+              "type": "string"
+            },
+            "key": {
+              "description": "Which of the plugin's statuses; setting the same key again replaces it.",
+              "type": "string"
+            },
+            "text": {
+              "description": "What to show.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "call",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Sets the block of lines this plugin shows under `key` above the editor, or removes it\nwhen `lines` is empty. Answers `null`.",
+          "properties": {
+            "call": {
+              "const": "set_widget",
+              "type": "string"
+            },
+            "key": {
+              "description": "Which of the plugin's widgets; setting the same key again replaces it.",
+              "type": "string"
+            },
+            "lines": {
+              "description": "What to show.",
+              "items": {
+                "$ref": "#/$defs/StyledLine"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "call",
+            "key",
+            "lines"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -525,6 +647,136 @@ expression: "velox_protocol::schema()"
           "const": "next_run",
           "description": "Once the run in progress has ended, as the input of a run of its own; at once when there\nis no run. The only way for a plugin to chain runs.",
           "type": "string"
+        }
+      ]
+    },
+    "Dialog": {
+      "description": "A question to put to the user, tagged by `kind`.",
+      "oneOf": [
+        {
+          "description": "Choose one of `options`; the user can narrow a long list by typing. Answered with the\nindex of the option chosen.",
+          "properties": {
+            "kind": {
+              "const": "select",
+              "type": "string"
+            },
+            "options": {
+              "description": "The choices, as the user reads them.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "description": "What is being chosen.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "title",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Yes or no. Answered with a boolean.",
+          "properties": {
+            "kind": {
+              "const": "confirm",
+              "type": "string"
+            },
+            "message": {
+              "description": "More to read before answering, such as what exactly will happen.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "description": "The question.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Free text. Answered with what was typed; a user with nothing to type dismisses the dialog.",
+          "properties": {
+            "kind": {
+              "const": "input",
+              "type": "string"
+            },
+            "placeholder": {
+              "description": "Shown while nothing is typed, to hint at what is expected.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "description": "What is being asked for.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DialogOutcome": {
+      "description": "How a dialog ended, tagged by `outcome`.",
+      "oneOf": [
+        {
+          "description": "The user answered.",
+          "properties": {
+            "outcome": {
+              "const": "answered",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Answer",
+              "description": "What they answered."
+            }
+          },
+          "required": [
+            "outcome",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The user dismissed the dialog, or nobody was there to ask. The run goes on: a plugin that\nguards something treats this as a refusal.",
+          "properties": {
+            "outcome": {
+              "const": "cancelled",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The dialog's timeout ran out first.",
+          "properties": {
+            "outcome": {
+              "const": "timed_out",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1090,6 +1342,26 @@ expression: "velox_protocol::schema()"
         "provider"
       ],
       "type": "object"
+    },
+    "NotifyLevel": {
+      "description": "How much a notification matters.",
+      "oneOf": [
+        {
+          "const": "info",
+          "description": "Something the user may want to know.",
+          "type": "string"
+        },
+        {
+          "const": "warning",
+          "description": "Something that needs attention.",
+          "type": "string"
+        },
+        {
+          "const": "error",
+          "description": "Something failed.",
+          "type": "string"
+        }
+      ]
     },
     "Origin": {
       "description": "The provider and model an assistant message came from.",

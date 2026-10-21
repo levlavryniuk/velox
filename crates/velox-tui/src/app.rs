@@ -4,14 +4,17 @@
 //! Finished lines queue up in `commits` for the screen to write into scrollback. The rest of
 //! the state is the *live area*, rebuilt on demand by [`App::live`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use velox_core::{
     Builtin, CommandInfo, CommandKind, Event, ModelRef, RunOutcome, Selection, ToolDisplay,
-    split_command, split_skill_message,
+    UiEvent, split_command, split_skill_message,
 };
-use velox_protocol::{Completion, Message, Model, ThinkingLevel, ToolCall, ToolResult};
+use velox_protocol::{
+    Completion, Message, Model, NotifyLevel, ThinkingLevel, ToolCall, ToolResult,
+};
 
 use crate::amend;
 use crate::blocks;
@@ -21,7 +24,9 @@ use crate::dialog::{Dialog, Outcome};
 use crate::editor::Editor;
 use crate::footer::{self, Footer};
 use crate::markdown::{MarkdownStream, render_all};
+use crate::plugin_dialog::{Outcome as PluginOutcome, PluginDialog};
 use crate::screen::{Cursor, Live};
+use crate::shown::Shown;
 use crate::style::{Line, Role, Span, Style};
 use crate::wrap::wrap;
 
@@ -117,6 +122,11 @@ pub(crate) struct App {
     commands: Vec<CommandInfo>,
     /// A choice put to the user, which has the editor's place until it is answered.
     dialog: Option<Dialog>,
+    /// What plugins asked the user and is not answered yet, oldest first. The first has the
+    /// editor's place, once no choice of the TUI's own is open.
+    plugin_dialogs: VecDeque<PluginDialog>,
+    /// What plugins show: statuses in the footer, widgets above the queued steers.
+    shown: Shown,
     /// The candidates for what is being typed after a slash.
     completion: Option<Completions>,
     /// What the TUI wants a plugin to complete, which the loop asks for once typing pauses.
@@ -134,13 +144,15 @@ pub(crate) struct App {
 
 impl App {
     /// A TUI that starts by showing the `history` of a resumed session, its tool calls rendered
-    /// as `displays` say, and the Core's `warnings`.
+    /// as `displays` say, and the Core's `warnings`. `plugins` are the loaded plugins in config
+    /// order, which is the order their statuses and widgets are shown in.
     pub(crate) fn new(
         footer: Footer,
         history: &[Message],
         displays: &HashMap<String, ToolDisplay>,
         warnings: &[String],
         commands: Vec<CommandInfo>,
+        plugins: Vec<String>,
     ) -> Self {
         let mut app = Self {
             footer,
@@ -157,6 +169,8 @@ impl App {
             quit_armed: false,
             commands,
             dialog: None,
+            plugin_dialogs: VecDeque::new(),
+            shown: Shown::new(plugins),
             completion: None,
             wanted: None,
             dismissed: None,
@@ -208,9 +222,10 @@ impl App {
         self.run.is_some()
     }
 
-    /// Whether something is going on that the spinner shows.
+    /// Whether something is going on that the spinner shows, or that has to be looked at again
+    /// soon: a question to a user who may run out of time.
     pub(crate) fn needs_spinner(&self) -> bool {
-        self.is_running() || self.commanding.is_some()
+        self.is_running() || self.commanding.is_some() || !self.plugin_dialogs.is_empty()
     }
 
     /// The plugin command `name` is running.
@@ -227,9 +242,11 @@ impl App {
         }
     }
 
-    /// Advances the spinner.
+    /// Advances the spinner, and ends the questions that ran out of time or that nobody waits
+    /// for any more.
     pub(crate) fn tick(&mut self) {
         self.spinner = self.spinner.wrapping_add(1);
+        self.sync_plugin_dialogs();
     }
 
     /// The Core refused the text that was submitted.
@@ -244,6 +261,12 @@ impl App {
     }
 
     pub(crate) fn on_key(&mut self, key: KeyEvent, width: usize) -> Option<Action> {
+        let action = self.handle_key(key, width);
+        self.sync_plugin_dialogs();
+        action
+    }
+
+    fn handle_key(&mut self, key: KeyEvent, width: usize) -> Option<Action> {
         if key.kind == KeyEventKind::Release {
             return None;
         }
@@ -251,6 +274,10 @@ impl App {
         let escape_was_armed = std::mem::take(&mut self.escape_armed);
         if self.dialog.is_some() {
             return self.on_dialog_key(key);
+        }
+        if !self.plugin_dialogs.is_empty() {
+            self.on_plugin_dialog_key(key, width);
+            return None;
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if key.code == KeyCode::Char('c') {
@@ -357,6 +384,47 @@ impl App {
         None
     }
 
+    /// Keys for the question being asked, which gets all of them.
+    fn on_plugin_dialog_key(&mut self, key: KeyEvent, width: usize) {
+        let Some(front) = self.plugin_dialogs.front_mut() else {
+            return;
+        };
+        let outcome = front.handle(key, width);
+        match outcome {
+            PluginOutcome::Open => {}
+            PluginOutcome::Answered(answer) => {
+                self.finish_plugin_dialog(|dialog| dialog.answer(answer));
+            }
+            PluginOutcome::Cancelled => self.finish_plugin_dialog(PluginDialog::cancel),
+        }
+    }
+
+    /// Ends the question being asked with `how`, which is the next one's turn.
+    fn finish_plugin_dialog(&mut self, how: impl FnOnce(PluginDialog)) {
+        if let Some(dialog) = self.plugin_dialogs.pop_front() {
+            how(dialog);
+        }
+    }
+
+    /// Keeps the questions as they should be: those the plugin no longer waits on are dropped,
+    /// the one on show has its clock running, and it ends in a timeout when that runs out.
+    fn sync_plugin_dialogs(&mut self) {
+        self.plugin_dialogs.retain(|dialog| !dialog.is_abandoned());
+        let now = Instant::now();
+        loop {
+            // A question is on show once no choice of the TUI's own has the editor's place.
+            let on_show = self.dialog.is_none();
+            let Some(front) = self.plugin_dialogs.front_mut().filter(|_| on_show) else {
+                return;
+            };
+            front.start_clock(now);
+            if !front.is_timed_out(now) {
+                return;
+            }
+            self.finish_plugin_dialog(PluginDialog::time_out);
+        }
+    }
+
     /// Escape dismisses the candidates, else leaves amending, else cancels the command that is
     /// running, else aborts the run (asking twice does not abort it twice). With nothing going
     /// on, a second Escape right after the first, on an empty editor, opens the amend picker.
@@ -455,6 +523,10 @@ impl App {
             dialog.paste(text);
             return;
         }
+        if let Some(front) = self.plugin_dialogs.front_mut() {
+            front.paste(text);
+            return;
+        }
         self.editor.paste(text);
         self.refresh_completion();
     }
@@ -538,6 +610,40 @@ impl App {
     /// Puts `dialog` in the editor's place.
     pub(crate) fn open(&mut self, dialog: Dialog) {
         self.dialog = Some(dialog);
+    }
+
+    /// Takes in what a plugin asks the user or shows them.
+    pub(crate) fn on_ui(&mut self, event: UiEvent) {
+        match event {
+            UiEvent::Notify { level, text, .. } => self.notify(level, &text),
+            UiEvent::Status { plugin, key, text } => {
+                self.shown.set_status(plugin, key, text);
+                self.footer.show_statuses(self.shown.statuses());
+            }
+            UiEvent::Widget { plugin, key, lines } => self.shown.set_widget(plugin, key, &lines),
+            UiEvent::Ask(request) => {
+                self.plugin_dialogs.push_back(PluginDialog::new(request));
+                self.sync_plugin_dialogs();
+            }
+        }
+    }
+
+    /// The plugins are these now, in config order, and what the old ones showed is gone: the
+    /// ones that are still there show it again.
+    pub(crate) fn set_plugins(&mut self, plugins: Vec<String>) {
+        self.shown.set_order(plugins);
+        self.shown.clear();
+        self.footer.show_statuses(Vec::new());
+    }
+
+    /// Tells the user what a plugin says, as a line in the conversation.
+    fn notify(&mut self, level: NotifyLevel, text: &str) {
+        let line = match level {
+            NotifyLevel::Info => blocks::notice,
+            NotifyLevel::Warning => blocks::warning,
+            NotifyLevel::Error => blocks::failure,
+        };
+        self.commit(Kind::Notice, text.lines().map(line).collect());
     }
 
     /// Tells the user something that is not an error.
@@ -811,6 +917,12 @@ impl App {
         } else if let Some(name) = &self.commanding {
             rows.push(self.command_status(name));
         }
+        rows.extend(
+            self.shown
+                .widgets()
+                .iter()
+                .flat_map(|line| wrap(line, width)),
+        );
         rows.extend(self.queue(width));
         let cursor = self.input(&mut rows, width, height);
         rows.push(self.bottom_line(width));
@@ -820,11 +932,18 @@ impl App {
         }
     }
 
-    /// The editor between its rules, with the candidates under it, or the dialog in their place.
+    /// The editor between its rules, with the candidates under it, or a dialog in their place.
     /// Returns where the cursor goes.
     fn input(&self, rows: &mut Vec<Line>, width: usize, height: usize) -> Cursor {
-        if let Some(dialog) = &self.dialog {
-            let view = dialog.view(width, height.saturating_sub(rows.len()));
+        let room = height.saturating_sub(rows.len());
+        let dialog = match (&self.dialog, self.plugin_dialogs.front()) {
+            (Some(dialog), _) => Some(dialog.view(width, room)),
+            (None, Some(front)) => {
+                Some(front.view(width, room, 1, self.plugin_dialogs.len(), Instant::now()))
+            }
+            (None, None) => None,
+        };
+        if let Some(view) = dialog {
             let cursor = Cursor {
                 row: rows.len() + view.cursor_row,
                 col: view.cursor_col,
@@ -954,7 +1073,7 @@ mod tests {
             command("review", CommandKind::Skill),
             command("echo", CommandKind::Plugin),
         ];
-        App::new(footer, &[], &HashMap::new(), &[], commands)
+        App::new(footer, &[], &HashMap::new(), &[], commands, Vec::new())
     }
 
     #[test]

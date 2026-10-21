@@ -1,0 +1,18 @@
+---
+source: crates/velox-tui/tests/plugin_ui.rs
+expression: "pictures.of(\"asking\")"
+---
+
+> go
+
+
+ * select options=["main","dev","next"] title=Pick a
+   branch
+
+ Pick a branch  3 of 3
+ >
+ ▸ main
+   dev
+   next
+ ↑↓ move · type to filter · enter choose · esc cancel
+/work/project · fake/fake-1 (off) · 0/100k · $0.000

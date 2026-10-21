@@ -1,12 +1,15 @@
 //! What a plugin asks of the Core: the `core` request and what it answers.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::hook::InputSource;
 use crate::model::{Model, ThinkingLevel};
+use crate::styled::StyledLine;
+use crate::ui::{Dialog, NotifyLevel};
 
 /// When a message a plugin sends is taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -57,7 +60,8 @@ pub struct HostInfo {
 /// The reads answer at once. `send_message` is queued: the answer only says the Core took it, and
 /// the Core delivers it in turn, so a call cannot wait on the work it asked for. `abort` and
 /// `set_model` take effect at once but only matter at a boundary (the next checkpoint, the next
-/// request), and `append_entry` answers once the entry is written.
+/// request), and `append_entry` answers once the entry is written. `ask` is the one call that
+/// waits, for the user; the others that show something answer at once.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "call", rename_all = "snake_case")]
 pub enum CoreRequest {
@@ -105,6 +109,42 @@ pub enum CoreRequest {
         kind: String,
         /// What to store.
         data: serde_json::Value,
+    },
+    /// Puts a dialog to the user and waits for the answer. Answers [`DialogOutcome`](crate::DialogOutcome). Dialogs
+    /// from several plugins queue and are shown one at a time, and the time a plugin spends
+    /// waiting for one does not count towards the timeout of its hooks.
+    Ask {
+        /// The question.
+        dialog: Dialog,
+        /// How long the user gets, counted from when the dialog is shown. Without one, as long as
+        /// they take.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout: Option<Duration>,
+    },
+    /// Tells the user something, as a line in the conversation. Not stored in the session.
+    /// Answers `null`.
+    Notify {
+        /// How much it matters.
+        level: NotifyLevel,
+        /// What to say.
+        text: String,
+    },
+    /// Sets the text this plugin shows under `key` in the footer, or removes it when `text` is
+    /// missing. Answers `null`.
+    SetStatus {
+        /// Which of the plugin's statuses; setting the same key again replaces it.
+        key: String,
+        /// What to show.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// Sets the block of lines this plugin shows under `key` above the editor, or removes it
+    /// when `lines` is empty. Answers `null`.
+    SetWidget {
+        /// Which of the plugin's widgets; setting the same key again replaces it.
+        key: String,
+        /// What to show.
+        lines: Vec<StyledLine>,
     },
 }
 

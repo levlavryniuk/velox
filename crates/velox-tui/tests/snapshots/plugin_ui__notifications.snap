@@ -1,0 +1,12 @@
+---
+source: crates/velox-tui/tests/plugin_ui.rs
+expression: "pictures.of(\"notified\")"
+---
+
+the build is green
+warning: the disk is nearly full
+error: the deploy failed
+────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────
+/work/project · fake/fake-1 (off) · 0/100k · $0.000

@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use assert_cmd::Command;
+use serde_json::json;
 use tempfile::TempDir;
 use velox_test_fakes::example_binary;
 
@@ -13,6 +14,46 @@ const SAYS_HELLO: &str = r#"
 [plugin.config]
 turns = [{ events = [{ type = "text_delta", text = "Hello" }, { type = "done", stop_reason = "stop" }] }]
 "#;
+
+/// `value` as a TOML inline value, which for the JSON a test builds is the same with `=` between
+/// keys and values.
+fn toml_of(value: &serde_json::Value) -> String {
+    use serde_json::Value;
+    match value {
+        Value::Object(fields) => {
+            let fields: Vec<_> = fields
+                .iter()
+                .map(|(key, value)| format!("{key} = {}", toml_of(value)))
+                .collect();
+            format!("{{ {} }}", fields.join(", "))
+        }
+        Value::Array(items) => {
+            let items: Vec<_> = items.iter().map(toml_of).collect();
+            format!("[{}]", items.join(", "))
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value.to_string(),
+    }
+}
+
+/// A model that calls the tools of the UI plugin, one after the other, and then says "Done".
+fn calls_ui_tools(calls: &[(&str, serde_json::Value)]) -> String {
+    let turn = |events: [serde_json::Value; 2]| toml_of(&json!({ "events": events }));
+    let mut turns: Vec<String> = calls
+        .iter()
+        .enumerate()
+        .map(|(index, (name, args))| {
+            turn([
+                json!({ "type": "tool_call", "id": format!("c{index}"), "name": name, "args": args }),
+                json!({ "type": "done", "stop_reason": "tool_use" }),
+            ])
+        })
+        .collect();
+    turns.push(turn([
+        json!({ "type": "text_delta", "text": "Done" }),
+        json!({ "type": "done", "stop_reason": "stop" }),
+    ]));
+    format!("[plugin.config]\nturns = [{}]\n", turns.join(",\n"))
+}
 
 const CRASHES_ON_TOOL_CALL: &str = r#"
 [plugin.config]
@@ -46,19 +87,37 @@ impl Home {
         std::fs::copy(example_binary("fake-provider"), bin.join("velox-fake")).unwrap();
     }
 
+    /// Installs the UI plugin where `velox plugin add` would have put a crate `velox-ui`.
+    fn install_ui_plugin(&self) {
+        let bin = self.data_dir().join("plugins/ui/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::copy(example_binary("ui-plugin"), bin.join("velox-ui")).unwrap();
+    }
+
     fn write_config(&self, plugin_config: &str) -> std::path::PathBuf {
+        self.write_config_after(plugin_config, "")
+    }
+
+    /// A config of the fake plugin with `plugin_config`, followed by the entries in `more`.
+    fn write_config_after(&self, plugin_config: &str, more: &str) -> std::path::PathBuf {
         let path = self.dir.path().join("config.toml");
         let config = format!(
-            "model = \"fake/fake-1\"\n\n[[plugin]]\nid = \"fake\"\nsource = {{ crate = \"velox-fake\" }}\n{plugin_config}"
+            "model = \"fake/fake-1\"\n\n[[plugin]]\nid = \"fake\"\nsource = {{ crate = \"velox-fake\" }}\n{plugin_config}\n{more}"
         );
         std::fs::write(&path, config).unwrap();
         path
     }
 
     fn velox(&self, config: &Path) -> std::process::Output {
+        self.velox_with(config, &[])
+    }
+
+    fn velox_with(&self, config: &Path, flags: &[&str]) -> std::process::Output {
         Command::cargo_bin("velox")
             .unwrap()
-            .args(["-p", "hi", "--no-session", "--config"])
+            .args(["-p", "hi", "--no-session"])
+            .args(flags)
+            .arg("--config")
             .arg(config)
             .env_clear()
             .env("HOME", self.dir.path())
@@ -114,4 +173,75 @@ fn a_plugin_that_crashes_mid_run_fails_the_run_and_says_why() {
         "{stderr}"
     );
     assert!(stderr.contains("crash tool: going down"), "{stderr}");
+}
+
+const UI_PLUGIN: &str = "[[plugin]]\nid = \"ui\"\nsource = { crate = \"velox-ui\" }\n";
+
+fn with_ui_plugin(home: &Home, calls: &[(&str, serde_json::Value)]) -> std::path::PathBuf {
+    home.install_fake_plugin();
+    home.install_ui_plugin();
+    home.write_config_after(&calls_ui_tools(calls), UI_PLUGIN)
+}
+
+#[test]
+fn print_mode_cancels_a_dialog_with_a_note_and_the_run_goes_on() {
+    let home = Home::new();
+    let config = with_ui_plugin(
+        &home,
+        &[(
+            "select",
+            json!({ "title": "Pick a branch", "options": ["main", "dev"] }),
+        )],
+    );
+
+    let output = home.velox(&config);
+
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "Done\n");
+    assert_eq!(
+        text(&output.stderr),
+        "note: plugin `ui` asked \"Pick a branch\": cancelled, print mode cannot ask\n"
+    );
+}
+
+#[test]
+fn print_mode_reports_warnings_and_errors_and_ignores_status_and_widgets() {
+    let home = Home::new();
+    let config = with_ui_plugin(
+        &home,
+        &[
+            ("notify", json!({ "level": "info", "text": "fyi" })),
+            ("notify", json!({ "level": "warning", "text": "careful" })),
+            ("status", json!({ "key": "git", "text": "main" })),
+            ("widget", json!({ "key": "todo", "lines": ["one"] })),
+            ("notify", json!({ "level": "error", "text": "broke" })),
+        ],
+    );
+
+    let output = home.velox(&config);
+
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "Done\n");
+    assert_eq!(text(&output.stderr), "warning: careful\nerror: broke\n");
+}
+
+#[test]
+fn verbose_print_mode_reports_every_level() {
+    let home = Home::new();
+    let config = with_ui_plugin(
+        &home,
+        &[
+            ("notify", json!({ "level": "info", "text": "fyi" })),
+            ("status", json!({ "key": "git", "text": "main" })),
+        ],
+    );
+
+    let output = home.velox_with(&config, &["-v"]);
+
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("info: fyi\n"), "{stderr}");
+    assert!(
+        !stderr.contains("main\n"),
+        "a status is not a line: {stderr}"
+    );
 }
