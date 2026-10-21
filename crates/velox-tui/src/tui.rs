@@ -218,6 +218,11 @@ where
                             }
                         }
                         Some(Action::Abort) => core.abort(),
+                        Some(Action::Amend { index, text }) => {
+                            if let Some(started) = tui.amend(core, index, text).await? {
+                                events = Some(started);
+                            }
+                        }
                         Some(Action::CancelCommand) => commands.cancel(),
                         Some(Action::Command { name, args }) => {
                             tui.start_command(&mut commands, name, args);

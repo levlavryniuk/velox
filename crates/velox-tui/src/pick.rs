@@ -58,7 +58,7 @@ where
             Input::Key(key) => match dialog.handle(key) {
                 Outcome::Chose(Action::Resume(id)) => break Some(id),
                 Outcome::Closed => break None,
-                Outcome::Open | Outcome::Chose(_) | Outcome::Next(_) => {}
+                Outcome::Open | Outcome::Chose(_) | Outcome::Next(_) | Outcome::Amend { .. } => {}
             },
             Input::Resize(width, height) => screen.resize(Size { width, height }),
             Input::Paste(_) | Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}

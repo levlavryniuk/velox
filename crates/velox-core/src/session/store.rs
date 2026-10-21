@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use jiff::Timestamp;
 use velox_protocol::Message;
 
-use super::format::{self, Entry, Header};
+use super::format::{self, Header};
 use super::{Session, SessionError};
 
 /// How many characters of the first user message a [`SessionInfo`] previews.
@@ -170,7 +170,12 @@ fn read_candidate(path: PathBuf) -> Option<Candidate> {
 fn describe(candidate: &Candidate) -> Option<SessionInfo> {
     let bytes = fs::read(&candidate.path).ok()?;
     let loaded = format::parse(&candidate.path, &bytes).ok()?;
-    let messages = || loaded.entries.iter().filter_map(Entry::message);
+    let messages = || {
+        loaded
+            .entries
+            .iter()
+            .filter_map(|located| located.entry.message())
+    };
     Some(SessionInfo {
         id: loaded.header.id.clone(),
         started: loaded.header.timestamp,

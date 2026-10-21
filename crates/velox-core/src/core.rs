@@ -13,7 +13,8 @@ use crate::control::{Control, RunHandle};
 use crate::credentials::{CredentialStore, Credentials};
 use crate::display::{self, ToolDisplay};
 use crate::error::{
-    ExpandError, ReloadError, SelectError, StartError, SteerError, SubmitError, SwitchError,
+    AmendError, ExpandError, ReloadError, SelectError, StartError, SteerError, SubmitError,
+    SwitchError,
 };
 use crate::event::Events;
 use crate::load::{Loaded, Offered, ProviderHandle, Registry};
@@ -28,6 +29,15 @@ pub struct ModelChoice {
     pub reference: ModelRef,
     /// What the provider says about it.
     pub model: Model,
+}
+
+/// What an amend leaves: the conversation that was kept, and the run that goes on from the edit.
+#[derive(Debug)]
+pub struct Amended {
+    /// The messages before the amended one, which the Front-end shows again.
+    pub kept: Vec<Message>,
+    /// The events of the run that started from the edited message.
+    pub events: Events,
 }
 
 /// The headless Core. A Front-end drives it with [`submit`](Self::submit) and presents the
@@ -398,6 +408,42 @@ impl Core {
         let Some((handle, busy)) = self.begin() else {
             return Err(SubmitError::Busy);
         };
+        Ok(self.spawn_run(text, handle, busy))
+    }
+
+    /// Replaces the user message numbered `user_message` (counting from 0, in the order of
+    /// [`history`](Self::history)) with `text` and runs again from there: that message and
+    /// everything after it is discarded from the session, and its file is cut back. Cannot be
+    /// undone. A `/skill-name` is first expanded to the skill's instructions.
+    ///
+    /// A run in progress is aborted and waited for, and the steers it had not taken are
+    /// discarded. The model and thinking level in use stay.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AmendError::Skill`] when a skill's file cannot be read, and
+    /// [`AmendError::Session`] when there is no such message or the session file cannot be cut.
+    pub async fn amend(
+        &self,
+        user_message: usize,
+        text: impl Into<String>,
+    ) -> Result<Amended, AmendError> {
+        let text = self.expand(text.into())?;
+        let handle = self.inner.control.take_over().await;
+        let busy = BusyGuard(Arc::clone(&self.inner));
+        let kept = {
+            let mut session = self.inner.session.lock().await;
+            session.amend(user_message)?;
+            session.messages().to_vec()
+        };
+        Ok(Amended {
+            kept,
+            events: self.spawn_run(text, handle, busy),
+        })
+    }
+
+    /// Spawns a run from `text` in the place `handle` and `busy` hold.
+    fn spawn_run(&self, text: String, handle: RunHandle, busy: BusyGuard) -> Events {
         let (sender, receiver) = mpsc::unbounded_channel();
         tokio::spawn(run::run(
             Arc::clone(&self.inner),
@@ -406,7 +452,7 @@ impl Core {
             handle,
             busy,
         ));
-        Ok(Events::new(receiver))
+        Events::new(receiver)
     }
 
     /// Steers the run in progress with `text`: the run takes it as a user message at its next

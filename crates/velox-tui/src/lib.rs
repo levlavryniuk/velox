@@ -6,6 +6,7 @@
 #![deny(missing_docs)]
 
 mod actions;
+mod amend;
 mod app;
 mod background;
 mod blocks;

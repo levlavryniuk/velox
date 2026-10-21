@@ -631,6 +631,200 @@ async fn reload_without_a_config_file_says_so() {
     );
 }
 
+/// Answers the requests with "answer 1", "answer 2" and so on.
+async fn answer_numbered(provider: &mut FakeProviderHandle) {
+    let mut count = 0;
+    while let Ok(Some(request)) =
+        tokio::time::timeout(Duration::from_secs(3), provider.next_request()).await
+    {
+        count += 1;
+        request.text(&format!("answer {count}"));
+        request.finish();
+    }
+}
+
+/// Two exchanges, then `/amend` and its picker with the newest message under the cursor.
+fn two_questions_then_amend() -> Vec<Step> {
+    let mut steps = command("first question");
+    steps.extend(command("second question"));
+    steps.extend(command("/amend"));
+    steps
+}
+
+#[tokio::test]
+async fn amend_lists_the_messages_newest_first_and_replays_what_is_kept_before_the_edit() {
+    let mut harness = Harness::new().await;
+    let mut steps = two_questions_then_amend();
+    steps.extend([
+        Shot("picker"),
+        enter(),
+        Shot("amending"),
+        Type(" again"),
+        enter(),
+        Wait(300),
+        Shot("replayed"),
+    ]);
+    steps.extend(quit());
+
+    let (terminal, pictures) = play(&mut harness, options(), steps, answer_numbered).await;
+
+    insta::assert_snapshot!("the_amend_picker", pictures.of("picker"));
+    insta::assert_snapshot!("amending_a_message", pictures.of("amending"));
+    insta::assert_snapshot!("after_amending_replays_the_rest", pictures.of("replayed"));
+    assert_eq!(
+        terminal.scrollback_text().matches("first question").count(),
+        0,
+        "the screen was replaced, not added to"
+    );
+    let requests = harness.provider.recorded().await;
+    let sent = &requests.last().unwrap().messages;
+    assert_eq!(
+        (sent.len(), sent.last()),
+        (
+            3,
+            Some(&velox_protocol::Message::user("second question again"))
+        )
+    );
+}
+
+#[tokio::test]
+async fn escape_twice_on_an_empty_editor_opens_the_amend_picker() {
+    let mut harness = Harness::new().await;
+    let mut steps = command("first question");
+    steps.extend([
+        Key(KeyCode::Esc),
+        Shot("armed"),
+        Key(KeyCode::Esc),
+        Shot("picker"),
+    ]);
+    steps.extend([Key(KeyCode::Esc)]);
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, options(), steps, answer_numbered).await;
+
+    assert!(
+        pictures.of("armed").contains("Press Esc again to amend"),
+        "{}",
+        pictures.of("armed")
+    );
+    let picker = pictures.of("picker");
+    assert!(
+        picker.contains("Amend a message") && picker.contains("first question"),
+        "{picker}"
+    );
+}
+
+#[tokio::test]
+async fn one_escape_or_escapes_with_text_in_the_editor_open_nothing() {
+    let mut harness = Harness::new().await;
+    let mut steps = command("first question");
+    steps.extend([
+        Key(KeyCode::Esc),
+        Type("draft"),
+        Key(KeyCode::Esc),
+        Shot("typed"),
+    ]);
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, options(), steps, answer_numbered).await;
+
+    let typed = pictures.of("typed");
+    assert!(
+        !typed.contains("Amend a message") && !typed.contains("Press Esc again"),
+        "{typed}"
+    );
+    assert!(typed.contains("draft"), "{typed}");
+}
+
+#[tokio::test]
+async fn escape_leaves_amending_with_nothing_changed() {
+    let mut harness = Harness::new().await;
+    let mut steps = two_questions_then_amend();
+    steps.extend([enter(), Shot("amending"), Key(KeyCode::Esc), Shot("left")]);
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, options(), steps, answer_numbered).await;
+
+    assert!(pictures.of("amending").contains("amending message 2"));
+    assert!(
+        !pictures.of("left").contains("amending message"),
+        "{}",
+        pictures.of("left")
+    );
+    assert!(
+        pictures.of("left").contains("answer 2"),
+        "the conversation is as it was: {}",
+        pictures.of("left")
+    );
+    assert_eq!(harness.core().history().await.len(), 4);
+}
+
+#[tokio::test]
+async fn amending_in_the_middle_of_a_run_aborts_it_and_runs_again_from_the_edit() {
+    let mut harness = Harness::new().await;
+    let mut steps = vec![Type("go"), enter(), Wait(200)];
+    steps.extend(command("/amend"));
+    steps.extend([
+        Shot("picker"),
+        enter(),
+        Type(" better"),
+        enter(),
+        Wait(400),
+        Shot("amended"),
+    ]);
+    steps.extend(quit());
+    let script = async |provider: &mut FakeProviderHandle| {
+        provider
+            .next_request()
+            .await
+            .unwrap()
+            .text("half an answer");
+        let second = provider.next_request().await.unwrap();
+        second.text("a better answer");
+        second.finish();
+    };
+
+    let (_, pictures) = play(&mut harness, options(), steps, script).await;
+
+    assert!(
+        pictures.of("picker").contains("Amend a message"),
+        "/amend runs while the agent works: {}",
+        pictures.of("picker")
+    );
+    let amended = pictures.of("amended");
+    assert!(
+        amended.contains("go better") && amended.contains("a better answer"),
+        "{amended}"
+    );
+    assert!(
+        !amended.contains("half an answer") && !amended.contains("Aborted"),
+        "the aborted run left no trace: {amended}"
+    );
+    let requests = harness.provider.recorded().await;
+    assert_eq!(
+        requests.last().unwrap().messages,
+        [velox_protocol::Message::user("go better")]
+    );
+}
+
+#[tokio::test]
+async fn amend_says_so_when_there_is_nothing_to_amend() {
+    let mut harness = Harness::new().await;
+    let mut steps = command("/amend");
+    steps.push(Shot("nothing"));
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, options(), steps, silent).await;
+
+    assert!(
+        pictures
+            .of("nothing")
+            .contains("there is no message to amend yet"),
+        "{}",
+        pictures.of("nothing")
+    );
+}
+
 #[tokio::test]
 async fn quit_leaves_velox() {
     let mut harness = Harness::new().await;

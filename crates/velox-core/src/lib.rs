@@ -28,12 +28,12 @@ pub use config::{
     Config, ConfigError, HostDirs, ModelRef, PluginEntry, PluginSource, Selection,
     resolve_config_path,
 };
-pub use core::{Core, ModelChoice};
+pub use core::{Amended, Core, ModelChoice};
 pub use credentials::{CredentialError, CredentialStore};
 pub use display::ToolDisplay;
 pub use error::{
-    ExpandError, ReloadError, RunError, SelectError, StartError, SteerError, SubmitError,
-    SwitchError,
+    AmendError, ExpandError, ReloadError, RunError, SelectError, StartError, SteerError,
+    SubmitError, SwitchError,
 };
 pub use event::{Event, Events, RunOutcome};
 pub use instructions::split_skill_message;

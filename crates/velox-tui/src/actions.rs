@@ -4,7 +4,7 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use velox_core::{Config, Core, ModelRef, Selection};
+use velox_core::{Config, Core, Events, ModelRef, Selection};
 use velox_protocol::ThinkingLevel;
 
 use crate::app::Action;
@@ -24,6 +24,7 @@ impl<W: Write> Tui<W> {
             Action::OpenModels => self.open_models(core),
             Action::OpenThinking => self.open_thinking(core),
             Action::OpenSessions => self.open_sessions(core).await,
+            Action::OpenAmend => self.app.open_amend(&core.history().await),
             Action::NewSession => {
                 let started = core.new_session().await;
                 self.start_over(core, started.map(|()| Vec::new())).await?;
@@ -43,10 +44,34 @@ impl<W: Write> Tui<W> {
             | Action::Abort
             | Action::Page(_)
             | Action::Quit
+            | Action::Amend { .. }
             | Action::Command { .. }
             | Action::CancelCommand => {}
         }
         self.present()
+    }
+
+    /// Amends message `index` of the session into `text`, which aborts the run in progress. On
+    /// success the screen is wiped and shows what was kept and the edit, and the events of the
+    /// run that goes on from it are returned; on failure the edit goes back to the editor.
+    pub(crate) async fn amend(
+        &mut self,
+        core: &Core,
+        index: usize,
+        text: String,
+    ) -> io::Result<Option<Events>> {
+        let amended = match core.amend(index, text.clone()).await {
+            Ok(amended) => amended,
+            Err(error) => {
+                self.app.amend_failed(index, &text, &error.to_string());
+                return Ok(None);
+            }
+        };
+        let displays = core.tool_displays(&amended.kept).await;
+        self.screen.wipe();
+        self.app.amended(&amended.kept, &displays, &text);
+        self.present()?;
+        Ok(Some(amended.events))
     }
 
     fn open_models(&mut self, core: &Core) {
