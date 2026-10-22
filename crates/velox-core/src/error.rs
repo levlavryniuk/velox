@@ -116,6 +116,29 @@ impl From<SelectError> for StartError {
     }
 }
 
+/// Why logging in to a provider or out of it did not work.
+#[derive(Debug, thiserror::Error)]
+pub enum AuthError {
+    /// No loaded provider has this id.
+    #[error("unknown provider `{provider}`")]
+    UnknownProvider {
+        /// The id that was asked for.
+        provider: String,
+    },
+    /// The provider does not declare this way to log in.
+    #[error("provider `{provider}` does not offer that way to log in")]
+    UnknownMethod {
+        /// The provider id.
+        provider: String,
+    },
+    /// The provider could not log the user in, or the user gave up.
+    #[error("{}", .0.message)]
+    Failed(ProviderError),
+    /// The credential store could not be read or written.
+    #[error(transparent)]
+    Credentials(#[from] CredentialError),
+}
+
 /// Why the plugins could not be reloaded. Whatever the reason, nothing changed.
 #[derive(Debug, thiserror::Error)]
 pub enum ReloadError {

@@ -92,7 +92,9 @@ impl Provider for OpenAiCompat {
 
     fn auth(&self) -> Vec<AuthMethod> {
         if self.requires_api_key {
-            vec![AuthMethod::ApiKey]
+            vec![AuthMethod::ApiKey {
+                env_vars: Vec::new(),
+            }]
         } else {
             Vec::new()
         }

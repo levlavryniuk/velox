@@ -1,12 +1,12 @@
 //! Work the TUI waits on while it keeps drawing and reading keys: the arguments a plugin is asked
-//! to complete as the user types, and a plugin command that is running.
+//! to complete as the user types, and a plugin command or a login that is running.
 
 use std::pin::Pin;
 use std::time::Duration;
 
 use tokio::time::{Instant, sleep_until};
-use velox_core::{Cancel, CommandError, Core};
-use velox_protocol::Completion;
+use velox_core::{AuthError, Cancel, CommandError, Core};
+use velox_protocol::{AuthMethod, Completion};
 
 use crate::completion::Wanted;
 
@@ -95,13 +95,23 @@ impl<'a> Completing<'a> {
     }
 }
 
-/// A plugin command that is running.
-struct Running<'a> {
-    cancel: Cancel,
-    result: Boxed<'a, Result<(), CommandError>>,
+/// How a plugin command or a login ended.
+pub(crate) enum Finished {
+    Command(Result<(), CommandError>),
+    Login {
+        provider: String,
+        result: Result<(), AuthError>,
+    },
 }
 
-/// Runs plugin commands one at a time.
+/// A plugin command or a login that is running.
+struct Running<'a> {
+    cancel: Cancel,
+    result: Boxed<'a, Finished>,
+}
+
+/// Runs plugin commands and logins, one at a time: both talk to the user while they run, so
+/// the TUI keeps reading keys and drawing meanwhile.
 pub(crate) struct Commands<'a> {
     core: &'a Core,
     running: Option<Running<'a>>,
@@ -115,35 +125,53 @@ impl<'a> Commands<'a> {
         }
     }
 
-    /// Starts `name` with `args`. Returns `false`, and starts nothing, while a command is
+    /// Starts `name` with `args`. Returns `false`, and starts nothing, while something is
     /// already running.
     pub(crate) fn start(&mut self, name: String, args: String) -> bool {
+        self.begin(|core, cancel| {
+            Box::pin(
+                async move { Finished::Command(core.run_command(&name, &args, &cancel).await) },
+            )
+        })
+    }
+
+    /// Starts logging in to `provider` by `method`. Returns `false`, and starts nothing, while
+    /// something is already running.
+    pub(crate) fn start_login(&mut self, provider: String, method: AuthMethod) -> bool {
+        self.begin(|core, cancel| {
+            Box::pin(async move {
+                let result = core.login(&provider, &method, &cancel).await;
+                Finished::Login { provider, result }
+            })
+        })
+    }
+
+    fn begin(&mut self, work: impl FnOnce(&'a Core, Cancel) -> Boxed<'a, Finished>) -> bool {
         if self.running.is_some() {
             return false;
         }
         let cancel = Cancel::new();
-        let (core, token) = (self.core, cancel.clone());
         self.running = Some(Running {
+            result: work(self.core, cancel.clone()),
             cancel,
-            result: Box::pin(async move { core.run_command(&name, &args, &token).await }),
         });
         true
     }
 
-    /// Tells the running command to stop; it still gets to finish.
+    /// Tells what is running to stop; it still gets to finish.
     pub(crate) fn cancel(&self) {
         if let Some(running) = &self.running {
             running.cancel.cancel();
         }
     }
 
-    /// How the running command ended. Waits for ever when none is running.
-    pub(crate) async fn finished(&mut self) -> Result<(), CommandError> {
+    /// How what is running ended. Waits for ever when nothing is.
+    pub(crate) async fn finished(&mut self) -> Finished {
         let Some(running) = &mut self.running else {
             return std::future::pending().await;
         };
-        let result = running.result.as_mut().await;
+        let finished = running.result.as_mut().await;
         self.running = None;
-        result
+        finished
     }
 }

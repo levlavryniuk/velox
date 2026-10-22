@@ -4,12 +4,12 @@ use std::future::Future;
 use std::pin::Pin;
 
 use velox_protocol::{
-    Completion, Credential, DisplayLines, DisplayRequest, InitializeParams, Input, InputAction,
-    Manifest, Message, Model, PluginError, PluginEvent, PromptSection, ProviderError, Request,
-    ToolCall, ToolCallAction, ToolResult,
+    AuthMethod, Completion, Credential, DisplayLines, DisplayRequest, InitializeParams, Input,
+    InputAction, Manifest, Message, Model, PluginError, PluginEvent, PromptSection, ProviderError,
+    Request, ToolCall, ToolCallAction, ToolResult,
 };
 
-use crate::cx::{CommandCx, HookCx, ProviderCx, ToolCx};
+use crate::cx::{CommandCx, HookCx, LoginCx, ProviderCx, ToolCx};
 use crate::events::EventSink;
 use crate::handle::CoreHandle;
 
@@ -42,6 +42,15 @@ pub trait Plugin: Send + Sync {
         provider: &'a str,
         cx: &'a ProviderCx,
     ) -> BoxFuture<'a, Result<Vec<Model>, ProviderError>>;
+
+    /// Logs the user in to one of this plugin's providers by `method`, one the provider declared,
+    /// talking to the user through `cx`. The Core stores the credential it answers.
+    fn login<'a>(
+        &'a self,
+        provider: &'a str,
+        method: &'a AuthMethod,
+        cx: &'a LoginCx,
+    ) -> BoxFuture<'a, Result<Credential, ProviderError>>;
 
     /// Renews `credential` of one of this plugin's providers, which the Core calls shortly
     /// before it expires and once after the provider answered `Auth`. The Core stores the result.

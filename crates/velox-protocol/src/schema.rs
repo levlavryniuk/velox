@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use crate::{
     ActiveModel, CallToolParams, CancelParams, CompleteParams, ContextParams, CoreRequest,
-    DialogOutcome, DisplayParams, HostInfo, InitializeParams, Input, InputAction, Manifest,
-    Message, Model, ModelsParams, PluginEntry, PluginError, PluginEvent, PromptSection,
+    DialogOutcome, DisplayParams, HostInfo, InitializeParams, Input, InputAction, LoginParams,
+    Manifest, Message, Model, ModelsParams, PluginEntry, PluginError, PluginEvent, PromptSection,
     ProviderError, ProviderEvent, Request, RpcError, RunCommandParams, StreamEventParams,
     StreamParams, StyledLine, ToolCall, ToolCallAction, ToolOutput, ToolProgressParams, ToolResult,
     ToolResultParams,
@@ -33,6 +33,7 @@ pub fn schema() -> Value {
     generator.subschema_for::<ToolResult>();
     generator.subschema_for::<RpcError>();
     generator.subschema_for::<ModelsParams>();
+    generator.subschema_for::<LoginParams>();
     generator.subschema_for::<StreamParams>();
     generator.subschema_for::<StreamEventParams>();
     generator.subschema_for::<CallToolParams>();

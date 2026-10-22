@@ -23,6 +23,13 @@ pub const RENEWED_API_KEY: &str = "renewed";
 /// The API key of a credential a keyed fake provider's `refresh` refuses to renew.
 pub const UNRENEWABLE_API_KEY: &str = "unrenewable";
 
+/// The way a keyed fake provider logs in: with an API key, from no environment variable.
+pub(crate) fn api_key_method() -> AuthMethod {
+    AuthMethod::ApiKey {
+        env_vars: Vec::new(),
+    }
+}
+
 /// The model every fake provider offers first. It does not reason. Its tokens cost $1 per
 /// million in, $2 out and $0.125 read from the cache.
 pub(crate) fn fake_model() -> Model {
@@ -107,7 +114,7 @@ fn fake_provider_with(auth: Vec<AuthMethod>) -> (FakeProvider, FakeProviderHandl
 /// [`RENEWED_API_KEY`], except for [`UNRENEWABLE_API_KEY`], which it refuses.
 #[must_use]
 pub fn keyed_fake_plugin() -> (Arc<dyn Plugin>, FakeProviderHandle) {
-    let (provider, handle) = fake_provider_with(vec![AuthMethod::ApiKey]);
+    let (provider, handle) = fake_provider_with(vec![api_key_method()]);
     (PluginBuilder::new(ID).provider(provider).build(), handle)
 }
 

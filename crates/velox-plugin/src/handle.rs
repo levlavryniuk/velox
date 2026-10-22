@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use velox_protocol::{
     ActiveModel, Answer, CoreRequest, Delivery, Dialog, DialogOutcome, HostInfo, InputSource,
-    Message, NotifyLevel, PluginEntry, PluginError, StyledLine, ThinkingLevel,
+    LoginNotice, Message, NotifyLevel, PluginEntry, PluginError, StyledLine, ThinkingLevel,
 };
 
 use crate::plugin::BoxFuture;
@@ -247,11 +247,23 @@ impl CoreHandle {
             title: title.into(),
             placeholder: None,
         };
-        self.answer_to(dialog, timeout, |answer| match answer {
-            Answer::Entered(text) => Some(text),
-            Answer::Selected(_) | Answer::Confirmed(_) => None,
-        })
-        .await
+        self.entered(dialog, timeout).await
+    }
+
+    /// Asks the user for text that is not to be shown as they type it, such as an API key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the Core cannot be reached.
+    pub async fn secret(
+        &self,
+        title: impl Into<String>,
+        timeout: Option<Duration>,
+    ) -> Result<Reply<String>, PluginError> {
+        let dialog = Dialog::Secret {
+            title: title.into(),
+        };
+        self.entered(dialog, timeout).await
     }
 
     /// Puts any `dialog` to the user, for the ones the shorthands above leave out a field of (a
@@ -283,6 +295,15 @@ impl CoreHandle {
             text: text.into(),
         })
         .await
+    }
+
+    /// Tells the user how a login is going. It is not stored in the session.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the Core cannot be reached.
+    pub async fn notify_login(&self, notice: LoginNotice) -> Result<(), PluginError> {
+        self.ask(CoreRequest::NotifyLogin { notice }).await
     }
 
     /// Shows `text` in the footer under `key`, replacing what this plugin showed there before.
@@ -351,6 +372,19 @@ impl CoreHandle {
             DialogOutcome::Cancelled => Ok(Reply::Cancelled),
             DialogOutcome::TimedOut => Ok(Reply::TimedOut),
         }
+    }
+
+    /// Puts a `dialog` that is answered with text to the user.
+    async fn entered(
+        &self,
+        dialog: Dialog,
+        timeout: Option<Duration>,
+    ) -> Result<Reply<String>, PluginError> {
+        self.answer_to(dialog, timeout, |answer| match answer {
+            Answer::Entered(text) => Some(text),
+            Answer::Selected(_) | Answer::Confirmed(_) => None,
+        })
+        .await
     }
 
     async fn ask<T: DeserializeOwned>(&self, request: CoreRequest) -> Result<T, PluginError> {

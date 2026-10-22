@@ -35,6 +35,10 @@ impl Terminal for Keys {
         self.paged.lock().unwrap().push(text.to_owned());
         std::future::ready(Ok(()))
     }
+
+    fn open(&mut self, _url: &str) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Stream for Keys {

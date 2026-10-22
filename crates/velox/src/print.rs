@@ -192,7 +192,7 @@ fn show_what_is_waiting(ui: &mut Ui, verbose: bool) {
 
 /// Reports a plugin's notification on stderr, and cancels its dialogs. Warnings and errors are
 /// always reported, and with `verbose` every level is. Statuses and widgets have no place on a
-/// stream and are dropped.
+/// stream and are dropped, as are the notices of a login that print mode never starts.
 fn show_ui(event: UiEvent, verbose: bool) {
     match event {
         UiEvent::Notify { level, text, .. } => {
@@ -204,7 +204,7 @@ fn show_ui(event: UiEvent, verbose: bool) {
             warn(&cancelled_dialog_note(&request));
             request.cancel();
         }
-        UiEvent::Status { .. } | UiEvent::Widget { .. } => {}
+        UiEvent::Status { .. } | UiEvent::Widget { .. } | UiEvent::Login { .. } => {}
     }
 }
 

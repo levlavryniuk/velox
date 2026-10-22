@@ -407,7 +407,8 @@ velox_test_fakes::over_both_transports! {
         let ids: Vec<_> = manifest.providers.iter().map(|provider| provider.id.as_str()).collect();
         assert_eq!(ids, ["a", "b"]);
         let auth: Vec<_> = manifest.providers.iter().map(|provider| provider.auth.clone()).collect();
-        assert_eq!(auth, [vec![], vec![AuthMethod::ApiKey]]);
+        let api_key = AuthMethod::ApiKey { env_vars: Vec::new() };
+        assert_eq!(auth, [vec![], vec![api_key]]);
         let cx = ProviderCx::default();
         let m1 = plugin.models("a", &cx).await.unwrap();
         assert_eq!((m1[0].id.as_str(), m1[0].name.as_str()), ("m1", "m1"));

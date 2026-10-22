@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::{oneshot, watch};
-use velox_protocol::{Answer, Dialog, DialogOutcome, NotifyLevel, StyledLine};
+use velox_protocol::{Answer, Dialog, DialogOutcome, LoginNotice, NotifyLevel, StyledLine};
 
 /// Something a plugin wants the user to see or answer.
 #[derive(Debug)]
@@ -42,6 +42,13 @@ pub enum UiEvent {
         key: String,
         /// What to show.
         lines: Vec<StyledLine>,
+    },
+    /// A provider tells the user how a login is going.
+    Login {
+        /// The plugin whose provider it is.
+        plugin: String,
+        /// What to tell them.
+        notice: LoginNotice,
     },
     /// A question to put to the user.
     Ask(DialogRequest),

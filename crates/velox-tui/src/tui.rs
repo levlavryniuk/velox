@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 use crossterm::event::Event as Input;
 use futures_util::{Stream, StreamExt};
 use tokio::time::{MissedTickBehavior, interval};
-use velox_core::{CommandError, Core, Event, Events, SteerError, ToolDisplay};
-use velox_protocol::Message;
+use velox_core::{AuthError, Core, Event, Events, SteerError, ToolDisplay, UiEvent};
+use velox_protocol::{AuthMethod, LoginNotice, Message, ProviderErrorKind};
 
 use crate::app::{Action, App};
-use crate::background::{Commands, Completing};
+use crate::background::{Commands, Completing, Finished};
 use crate::footer::Footer;
 use crate::screen::{Screen, Size};
 use crate::style::Line;
@@ -44,6 +44,13 @@ pub trait Terminal: Stream<Item = io::Result<Input>> + Unpin {
     /// Shows `text` in a pager, which has the terminal until it exits. `text` carries ANSI
     /// styling and has no line wrapping of its own.
     fn page(&mut self, text: &str) -> impl Future<Output = io::Result<()>>;
+
+    /// Opens `url` in the user's browser, without waiting for it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no browser could be started.
+    fn open(&mut self, url: &str) -> io::Result<()>;
 }
 
 /// The app and the screen it draws on.
@@ -107,10 +114,48 @@ impl<W: Write> Tui<W> {
         self.app.submit_failed(reason);
     }
 
-    /// A plugin command ended: the user is told if it failed.
-    fn command_finished(&mut self, result: Result<(), CommandError>) {
-        self.app
-            .command_finished(result.err().map(|error| error.to_string()));
+    /// A plugin command or a login ended: the user is told how.
+    fn finished(&mut self, finished: Finished) {
+        match finished {
+            Finished::Command(result) => self
+                .app
+                .command_finished(result.err().map(|error| error.to_string())),
+            Finished::Login { provider, result } => self.login_finished(&provider, result),
+        }
+    }
+
+    fn login_finished(&mut self, provider: &str, result: Result<(), AuthError>) {
+        match result {
+            Ok(()) => {
+                self.app.command_finished(None);
+                self.app.notice(&format!("Logged in to {provider}"));
+            }
+            // A user who gave up knows it.
+            Err(AuthError::Failed(cause)) if cause.kind == ProviderErrorKind::Cancelled => {
+                self.app.command_finished(None);
+                self.app.notice("Login cancelled");
+            }
+            Err(error) => self.app.command_finished(Some(error.to_string())),
+        }
+    }
+
+    /// Takes in what a plugin shows or asks. A page to sign in at is opened in the browser as
+    /// well as shown, which is no use to a user who has no browser here, so it stays on screen.
+    fn on_ui(&mut self, terminal: &mut impl Terminal, event: UiEvent) {
+        let opened = if let UiEvent::Login {
+            notice: LoginNotice::AuthUrl { url, .. },
+            ..
+        } = &event
+        {
+            terminal.open(url).err()
+        } else {
+            None
+        };
+        self.app.on_ui(event);
+        if let Some(error) = opened {
+            self.app
+                .warn(&format!("could not open the browser: {error}"));
+        }
     }
 
     /// Shows `lines` in the pager, with the live area out of the way, and brings it back after.
@@ -136,8 +181,18 @@ impl<W: Write> Tui<W> {
     /// Starts the plugin command `name`, or says one is already running.
     fn start_command(&mut self, commands: &mut Commands<'_>, name: String, args: String) {
         let started = name.clone();
-        if commands.start(name, args) {
-            self.app.command_started(&started);
+        self.started(commands.start(name, args), &started);
+    }
+
+    /// Starts logging in, or says a command is already running.
+    fn start_login(&mut self, commands: &mut Commands<'_>, provider: String, method: AuthMethod) {
+        self.started(commands.start_login(provider, method), "login");
+    }
+
+    /// Shows that the command `name` runs, if it was started, and otherwise why not.
+    fn started(&mut self, started: bool, name: &str) {
+        if started {
+            self.app.command_started(name);
         } else {
             self.app
                 .fail("a command is already running: Esc cancels it");
@@ -229,6 +284,9 @@ where
                         Some(Action::Command { name, args }) => {
                             tui.start_command(&mut commands, name, args);
                         }
+                        Some(Action::Login { provider, method }) => {
+                            tui.start_login(&mut commands, provider, method);
+                        }
                         Some(action) => tui.carry_out(core, options.config_path.as_deref(), action).await?,
                         None => {}
                     }
@@ -248,7 +306,7 @@ where
                 None => events = None,
             },
             event = ui.next() => {
-                tui.app.on_ui(event);
+                tui.on_ui(&mut terminal, event);
                 if redraw {
                     tui.present()?;
                 }
@@ -261,8 +319,12 @@ where
                     tui.present()?;
                 }
             }
-            result = commands.finished() => {
-                tui.command_finished(result);
+            finished = commands.finished() => {
+                // What the command or login said before it ended is shown before how it ended.
+                while let Some(event) = ui.try_next() {
+                    tui.on_ui(&mut terminal, event);
+                }
+                tui.finished(finished);
                 if redraw {
                     tui.present()?;
                 }

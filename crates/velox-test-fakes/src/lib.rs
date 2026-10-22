@@ -7,6 +7,7 @@ mod commands;
 mod emulator;
 mod harness;
 mod hooks;
+mod login;
 mod plugins;
 mod prompts;
 mod provider;
@@ -29,6 +30,9 @@ pub use hooks::{
     failing_hooks_plugin, fragile_observer_plugin, hanging_plugin, hooks_plugin, input_plugin,
     observer_plugin, run_hooks_plugin, run_observer_plugin, stuck_observer_plugin,
     tool_call_plugin, tool_result_plugin,
+};
+pub use login::{
+    AUTH_URL, IDP, IDP_MODEL, LOGIN_ID, credential_for, login_plugin, run_login_plugin,
 };
 pub use plugins::{plugin_requiring_config, plugin_with_unreachable_catalog};
 pub use prompts::{counting_prompt_plugin, failing_prompt_plugin, prompt_plugin};

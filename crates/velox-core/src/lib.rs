@@ -5,6 +5,7 @@
 //! back. The Core knows nothing about the terminal.
 #![deny(missing_docs)]
 
+mod auth;
 mod calls;
 mod commands;
 mod config;
@@ -27,6 +28,7 @@ mod tool_exec;
 mod tools;
 mod ui;
 
+pub use auth::ProviderLogin;
 pub use commands::{Builtin, CommandError, CommandInfo, CommandKind, split_command};
 pub use config::{
     Config, ConfigError, HostDirs, ModelRef, PluginEntry, PluginSource, Selection,
@@ -36,7 +38,7 @@ pub use core::{Amended, Core, ModelChoice};
 pub use credentials::{CredentialError, CredentialStore};
 pub use display::ToolDisplay;
 pub use error::{
-    AmendError, ExpandError, ReloadError, RunError, SelectError, StartError, SteerError,
+    AmendError, AuthError, ExpandError, ReloadError, RunError, SelectError, StartError, SteerError,
     SubmitError, SwitchError,
 };
 pub use event::{Event, Events, RunOutcome};

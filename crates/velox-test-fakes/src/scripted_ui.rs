@@ -6,7 +6,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use velox_core::{DialogRequest, Ui, UiEvent};
-use velox_protocol::{Answer, Dialog, NotifyLevel, StyledLine};
+use velox_protocol::{Answer, Dialog, LoginNotice, NotifyLevel, StyledLine};
 
 /// What the user does with one dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +17,8 @@ pub enum Respond {
     Confirm(bool),
     /// Types this into an input.
     Input(String),
+    /// Types this into a secret input.
+    Secret(String),
     /// Dismisses the dialog.
     Cancel,
     /// Answers that the dialog's timeout ran out, without waiting for the clock.
@@ -45,6 +47,13 @@ pub enum Shown {
         level: NotifyLevel,
         /// What it said.
         text: String,
+    },
+    /// A provider said how its login was going.
+    Login {
+        /// The plugin whose provider it is.
+        plugin: String,
+        /// What it said.
+        notice: LoginNotice,
     },
     /// A status was set, or removed when `text` is `None`.
     Status {
@@ -131,7 +140,7 @@ impl ScriptedUi {
             .iter()
             .filter_map(|shown| match shown {
                 Shown::Notify { text, .. } => Some(text.as_str()),
-                Shown::Status { .. } | Shown::Widget { .. } => None,
+                Shown::Login { .. } | Shown::Status { .. } | Shown::Widget { .. } => None,
             })
             .collect()
     }
@@ -153,6 +162,9 @@ impl ScriptedUi {
                 level,
                 text,
             }),
+            UiEvent::Login { plugin, notice } => {
+                self.shown.push(Shown::Login { plugin, notice });
+            }
             UiEvent::Status { plugin, key, text } => {
                 self.shown.push(Shown::Status { plugin, key, text });
             }
@@ -198,6 +210,7 @@ impl Respond {
             (Dialog::Select { .. }, Self::Select(_))
                 | (Dialog::Confirm { .. }, Self::Confirm(_))
                 | (Dialog::Input { .. }, Self::Input(_))
+                | (Dialog::Secret { .. }, Self::Secret(_))
                 | (_, Self::Cancel | Self::TimeOut)
         );
         assert!(fits, "{self:?} does not answer {dialog:?}");
@@ -207,7 +220,7 @@ impl Respond {
         match self {
             Self::Select(index) => request.answer(Answer::Selected(index)),
             Self::Confirm(yes) => request.answer(Answer::Confirmed(yes)),
-            Self::Input(text) => request.answer(Answer::Entered(text)),
+            Self::Input(text) | Self::Secret(text) => request.answer(Answer::Entered(text)),
             Self::Cancel => request.cancel(),
             Self::TimeOut => request.time_out(),
         }

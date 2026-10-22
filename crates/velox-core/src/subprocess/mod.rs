@@ -20,14 +20,14 @@ use tokio::sync::mpsc::unbounded_channel;
 use tokio::task::JoinHandle;
 use velox_plugin::stdio::{FrameReader, write_frames};
 use velox_plugin::{
-    BoxFuture, CommandCx, CoreHandle, EventSink, HookCx, Plugin, ProviderCx, ToolCx,
+    BoxFuture, CommandCx, CoreHandle, EventSink, HookCx, LoginCx, Plugin, ProviderCx, ToolCx,
 };
 use velox_protocol::{
-    CallToolParams, CompleteParams, Completion, ContextParams, Credential, DisplayLines,
-    DisplayParams, DisplayRequest, InitializeParams, Input, InputAction, Manifest, Message, Model,
-    ModelsParams, PROTOCOL_VERSION, PluginError, PluginEvent, PromptSection, ProviderError,
-    RefreshParams, Request, RunCommandParams, StreamParams, ToolCall, ToolCallAction, ToolResult,
-    ToolResultParams, is_compatible, method,
+    AuthMethod, CallToolParams, CompleteParams, Completion, ContextParams, Credential,
+    DisplayLines, DisplayParams, DisplayRequest, InitializeParams, Input, InputAction, LoginParams,
+    Manifest, Message, Model, ModelsParams, PROTOCOL_VERSION, PluginError, PluginEvent,
+    PromptSection, ProviderError, RefreshParams, Request, RunCommandParams, StreamParams, ToolCall,
+    ToolCallAction, ToolResult, ToolResultParams, is_compatible, method,
 };
 
 use self::connection::{CallError, Connection, Listener};
@@ -141,6 +141,24 @@ impl Plugin for SubprocessPlugin {
             };
             self.connection
                 .call(method::MODELS, &params, Listener::Silent, Some(cx.cancel()))
+                .await
+                .map_err(CallError::into_provider_error)
+        })
+    }
+
+    fn login<'a>(
+        &'a self,
+        provider: &'a str,
+        auth: &'a AuthMethod,
+        cx: &'a LoginCx,
+    ) -> BoxFuture<'a, Result<Credential, ProviderError>> {
+        Box::pin(async move {
+            let params = LoginParams {
+                provider: provider.to_owned(),
+                method: auth.clone(),
+            };
+            self.connection
+                .call(method::LOGIN, &params, Listener::Silent, Some(cx.cancel()))
                 .await
                 .map_err(CallError::into_provider_error)
         })

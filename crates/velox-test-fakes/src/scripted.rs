@@ -15,7 +15,7 @@ use velox_sdk::{
 };
 
 use crate::commands::{Echo as EchoCommand, Fail, Hang};
-use crate::provider::{ID, RENEWED_API_KEY, fake_model};
+use crate::provider::{ID, RENEWED_API_KEY, api_key_method, fake_model};
 use crate::tools::{Chatty, Crash, Echo, Panic, ToolLog, Wait};
 
 /// The plugin's `[plugin.config]`: what each successive request to the provider does.
@@ -64,7 +64,7 @@ impl Provider for Scripted {
 
     fn auth(&self) -> Vec<AuthMethod> {
         if self.needs_key {
-            vec![AuthMethod::ApiKey]
+            vec![api_key_method()]
         } else {
             Vec::new()
         }

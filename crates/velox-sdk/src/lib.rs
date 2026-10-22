@@ -14,6 +14,7 @@ mod command;
 mod core_rpc;
 pub mod cost;
 mod hooks;
+pub mod login;
 mod provider;
 pub mod replay;
 mod serve;
@@ -29,14 +30,14 @@ pub use sse::SseParser;
 pub use tool::{Tool, ToolError};
 pub use velox_plugin::{
     BoxFuture, Cancel, CommandCx, CoreHandle, CoreLink, EventCx, EventSink, EventStream, HookCx,
-    Plugin, ProviderCx, Reply, ToolCx,
+    LoginCx, Plugin, ProviderCx, Reply, ToolCx,
 };
 pub use velox_protocol::{
     ActiveModel, Answer, AssistantBlock, AssistantMessage, AuthMethod, CommandDeclaration,
     Completion, ContentBlock, CoreRequest, Cost, CostRates, CostTier, Credential, Delivery, Dialog,
     DialogOutcome, DisplayLines, DisplayRequest, EventKind, ExecutionMode, Hook, HostInfo,
-    InitializeParams, Input, InputAction, InputSource, Manifest, Message, Modality, Model,
-    ModelCost, NotifyLevel, Origin, PROTOCOL_VERSION, PluginEntry, PluginError, PluginEvent,
+    InitializeParams, Input, InputAction, InputSource, LoginNotice, Manifest, Message, Modality,
+    Model, ModelCost, NotifyLevel, Origin, PROTOCOL_VERSION, PluginEntry, PluginError, PluginEvent,
     PromptSection, ProviderDeclaration, ProviderError, ProviderErrorKind, ProviderEvent, Request,
     Role, RunStatus, SessionEndReason, SessionStartReason, StopReason, StyledLine, StyledSpan,
     ThinkingLevel, ToolCall, ToolCallAction, ToolDeclaration, ToolOutput, ToolResult, Usage,

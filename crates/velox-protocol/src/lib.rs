@@ -37,7 +37,7 @@ pub use hook::{
 pub use message::{AssistantBlock, AssistantMessage, Message, Origin, StopReason, Usage};
 pub use methods::{
     CallToolParams, CancelParams, CompleteParams, DisplayLines, DisplayParams, DisplayRequest,
-    ModelsParams, RefreshParams, RunCommandParams, StreamEventParams, StreamParams,
+    LoginParams, ModelsParams, RefreshParams, RunCommandParams, StreamEventParams, StreamParams,
     ToolProgressParams, method,
 };
 pub use model::{Modality, Model, ThinkingLevel};
@@ -46,4 +46,4 @@ pub use rpc::{Frame, FrameError, RpcError};
 pub use schema::schema;
 pub use styled::{Role, StyledLine, StyledSpan};
 pub use tool::{ContentBlock, ExecutionMode, ToolCall, ToolDeclaration, ToolOutput, ToolResult};
-pub use ui::{Answer, Dialog, DialogOutcome, NotifyLevel};
+pub use ui::{Answer, Dialog, DialogOutcome, LoginNotice, NotifyLevel};

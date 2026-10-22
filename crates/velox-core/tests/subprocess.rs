@@ -143,7 +143,12 @@ async fn the_handshake_declares_how_a_provider_logs_in() {
     let [provider] = manifest.providers.as_slice() else {
         panic!("one provider expected, got {:?}", manifest.providers);
     };
-    assert_eq!(provider.auth, [AuthMethod::ApiKey]);
+    assert_eq!(
+        provider.auth,
+        [AuthMethod::ApiKey {
+            env_vars: Vec::new()
+        }]
+    );
     assert!(provider.needs_credential());
 }
 

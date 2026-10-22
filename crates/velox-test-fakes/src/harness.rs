@@ -182,6 +182,12 @@ impl Harness {
     }
 
     /// The credential stored for the fake provider.
+    #[must_use]
+    pub fn stored_credential(&self) -> Option<Credential> {
+        self.stored_credential_of("fake")
+    }
+
+    /// The credential stored for `provider`.
     ///
     /// # Panics
     ///
@@ -191,9 +197,9 @@ impl Harness {
         reason = "test support: a broken harness should fail the test loudly"
     )]
     #[must_use]
-    pub fn stored_credential(&self) -> Option<Credential> {
+    pub fn stored_credential_of(&self, provider: &str) -> Option<Credential> {
         Self::credential_store_in(&self.dir)
-            .get("fake")
+            .get(provider)
             .expect("read the credential store")
     }
 

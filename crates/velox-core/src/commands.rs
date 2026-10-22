@@ -12,15 +12,13 @@ use velox_protocol::{CommandDeclaration, Completion};
 
 use crate::load::collision_warning;
 
-/// The names the Core keeps for itself, including those of commands that have not been built
-/// yet, so that no plugin takes one a later release needs.
-const RESERVED: [&str; 9] = [
-    "amend", "login", "logout", "model", "new", "quit", "reload", "resume", "thinking",
-];
-
 /// The reserved commands a Front-end can carry out today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
+    /// Log in to a provider.
+    Login,
+    /// Forget a provider's credential.
+    Logout,
     /// Switch the model and its thinking level.
     Model,
     /// Set the thinking level.
@@ -38,20 +36,29 @@ pub enum Builtin {
 }
 
 impl Builtin {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 9] = [
         Self::Model,
         Self::Thinking,
         Self::New,
         Self::Resume,
         Self::Amend,
         Self::Reload,
+        Self::Login,
+        Self::Logout,
         Self::Quit,
     ];
+
+    /// Whether the Core keeps `name` for itself, so that no plugin takes it.
+    fn is_reserved(name: &str) -> bool {
+        Self::ALL.iter().any(|builtin| builtin.name() == name)
+    }
 
     /// What the user types after the slash.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
+            Self::Login => "login",
+            Self::Logout => "logout",
             Self::Model => "model",
             Self::Thinking => "thinking",
             Self::New => "new",
@@ -66,6 +73,8 @@ impl Builtin {
     #[must_use]
     pub fn description(self) -> &'static str {
         match self {
+            Self::Login => "Log in to a provider",
+            Self::Logout => "Forget a provider's credential",
             Self::Model => "Switch the model and its thinking level",
             Self::Thinking => "Set the thinking level",
             Self::New => "Start a new session",
@@ -157,7 +166,7 @@ impl Commands {
         plugin: &Arc<dyn Plugin>,
         declaration: CommandDeclaration,
     ) -> Option<String> {
-        if RESERVED.contains(&declaration.name.as_str()) {
+        if Builtin::is_reserved(&declaration.name) {
             return Some(format!(
                 "plugin `{owner}`: command `{}` dropped, velox reserves the name",
                 declaration.name
@@ -187,7 +196,7 @@ impl Commands {
 
     /// Whether `name` is a reserved or plugin command, so that a skill of that name is hidden.
     pub(crate) fn shadows_skill(&self, name: &str) -> bool {
-        RESERVED.contains(&name) || self.get(name).is_some()
+        Builtin::is_reserved(name) || self.get(name).is_some()
     }
 
     /// The reserved commands, then the plugins', each in its own order.

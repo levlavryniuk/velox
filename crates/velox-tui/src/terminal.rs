@@ -1,4 +1,4 @@
-//! The real terminal: raw mode, the keyboard, and the pager.
+//! The real terminal: raw mode, the keyboard, the pager and the browser.
 
 use std::io::{self, Write};
 use std::pin::Pin;
@@ -19,6 +19,13 @@ use crate::tui::Terminal;
 
 /// The pager when `$PAGER` is not set.
 const DEFAULT_PAGER: &str = "less";
+
+/// The program that opens a URL in the user's browser.
+const BROWSER_OPENER: &str = if cfg!(target_os = "macos") {
+    "open"
+} else {
+    "xdg-open"
+};
 
 /// What `less` should do when `$LESS` says nothing: pass ANSI styling through.
 const LESS_OPTIONS: &str = "R";
@@ -113,6 +120,17 @@ impl Terminal for StdTerminal {
         let entered = enter();
         self.events = Some(EventStream::new());
         shown.and(entered)
+    }
+
+    fn open(&mut self, url: &str) -> io::Result<()> {
+        let mut command = Command::new(BROWSER_OPENER);
+        command
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // Not waited for: the opener may stay until the browser exits. The runtime reaps it.
+        command.spawn().map(drop)
     }
 }
 

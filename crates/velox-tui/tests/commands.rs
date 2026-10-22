@@ -702,7 +702,7 @@ async fn the_session_picker_of_r_returns_the_chosen_id_before_any_core_exists() 
     let terminal = Emulator::new(SIZE.height, SIZE.width);
     let shown = RefCell::new(String::new());
 
-    let picking = pick_session_with(&sessions, SIZE, Keys { receiver }, terminal.clone());
+    let picking = pick_session_with(&sessions, SIZE, Keys::new(receiver), terminal.clone());
     let typing = async {
         tokio::time::sleep(Duration::from_millis(100)).await;
         *shown.borrow_mut() = calm(&terminal.transcript());
@@ -733,7 +733,8 @@ async fn giving_up_on_the_session_picker_chooses_nothing() {
         .send(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)))
         .unwrap();
 
-    let picked = pick_session_with(&sessions, SIZE, Keys { receiver }, Emulator::new(10, 40)).await;
+    let picked =
+        pick_session_with(&sessions, SIZE, Keys::new(receiver), Emulator::new(10, 40)).await;
 
     assert_eq!(picked.unwrap(), None);
 }
