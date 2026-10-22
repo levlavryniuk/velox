@@ -1,0 +1,140 @@
+---
+source: plugins/velox-plugin-openai/tests/responses.rs
+expression: sent_body(&endpoint).await
+---
+{
+  "include": [
+    "reasoning.encrypted_content"
+  ],
+  "input": [
+    {
+      "content": [
+        {
+          "text": "hi",
+          "type": "input_text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "content": [
+        {
+          "text": "their reasoning",
+          "type": "output_text"
+        }
+      ],
+      "role": "assistant",
+      "type": "message"
+    },
+    {
+      "content": [
+        {
+          "text": "Sure.",
+          "type": "output_text"
+        }
+      ],
+      "role": "assistant",
+      "type": "message"
+    },
+    {
+      "arguments": "{\"path\":\"c.txt\"}",
+      "call_id": "toolu_9_x",
+      "name": "read",
+      "type": "function_call"
+    },
+    {
+      "call_id": "toolu_9_x",
+      "output": "c",
+      "type": "function_call_output"
+    },
+    {
+      "content": [
+        {
+          "text": "now the others",
+          "type": "input_text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "encrypted_content": "ENCRYPTED",
+      "summary": [
+        {
+          "text": "Look at the file.",
+          "type": "summary_text"
+        }
+      ],
+      "type": "reasoning"
+    },
+    {
+      "content": [
+        {
+          "text": "Reading both.",
+          "type": "output_text"
+        }
+      ],
+      "role": "assistant",
+      "type": "message"
+    },
+    {
+      "arguments": "{\"path\":\"a.txt\"}",
+      "call_id": "call_abc",
+      "name": "read",
+      "type": "function_call"
+    },
+    {
+      "arguments": "{\"path\": \"b.t",
+      "call_id": "call_bad",
+      "name": "read",
+      "type": "function_call"
+    },
+    {
+      "call_id": "call_abc",
+      "output": "a",
+      "type": "function_call_output"
+    },
+    {
+      "call_id": "call_bad",
+      "output": "bad arguments",
+      "type": "function_call_output"
+    },
+    {
+      "content": [
+        {
+          "text": "carry on",
+          "type": "input_text"
+        }
+      ],
+      "role": "user"
+    }
+  ],
+  "instructions": "You are terse.",
+  "model": "gpt-5.2",
+  "parallel_tool_calls": true,
+  "reasoning": {
+    "effort": "high",
+    "summary": "auto"
+  },
+  "store": false,
+  "stream": true,
+  "tool_choice": "auto",
+  "tools": [
+    {
+      "description": "Read a file.",
+      "name": "read",
+      "parameters": {
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "strict": false,
+      "type": "function"
+    }
+  ]
+}

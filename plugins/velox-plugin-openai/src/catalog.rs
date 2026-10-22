@@ -1,0 +1,265 @@
+//! The models this provider offers.
+//!
+//! Neither backend lists capabilities: the API's models list holds ids and nothing else, and the
+//! subscription backend has no public list. So the catalog is a snapshot built into velox,
+//! which `[plugin.config]` adds to.
+
+use velox_sdk::ThinkingLevel::{High, Low, Medium, Minimal, Off, Xhigh};
+use velox_sdk::{CostRates, Modality, Model, ModelCost, ThinkingLevel};
+
+/// How a model's tokens are paid for: the list prices of the API, or the flat rate of a
+/// ChatGPT subscription, which has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Billing {
+    /// By the token, at the API's list prices.
+    PerToken,
+    /// Included in the subscription.
+    Subscription,
+}
+
+/// Which backends serve a model.
+#[derive(Clone, Copy)]
+enum Served {
+    Both,
+    ApiOnly,
+    SubscriptionOnly,
+}
+
+/// One row of the built-in table.
+struct Row {
+    id: &'static str,
+    name: &'static str,
+    served: Served,
+    context_window: u32,
+    max_output: u32,
+    vision: bool,
+    levels: &'static [ThinkingLevel],
+    /// Dollars per million tokens: input, output and cache reads. Unknown for the newest models.
+    price: Option<(f64, f64, f64)>,
+}
+
+const GPT5_CONTEXT: u32 = 400_000;
+const GPT5_OUTPUT: u32 = 128_000;
+/// The window the newest models are known to give in Codex; the API may allow more.
+const CODEX_CONTEXT: u32 = 272_000;
+
+const fn row(
+    id: &'static str,
+    name: &'static str,
+    served: Served,
+    levels: &'static [ThinkingLevel],
+    price: Option<(f64, f64, f64)>,
+) -> Row {
+    Row {
+        id,
+        name,
+        served,
+        context_window: GPT5_CONTEXT,
+        max_output: GPT5_OUTPUT,
+        vision: true,
+        levels,
+        price,
+    }
+}
+
+/// A row for a model whose window is the Codex one.
+const fn codex_row(
+    id: &'static str,
+    name: &'static str,
+    served: Served,
+    levels: &'static [ThinkingLevel],
+    price: Option<(f64, f64, f64)>,
+) -> Row {
+    Row {
+        context_window: CODEX_CONTEXT,
+        ..row(id, name, served, levels, price)
+    }
+}
+
+/// Prices are dollars per million tokens, from <https://openai.com/api/pricing/>. The reasoning
+/// levels are the `reasoning.effort` values each model accepts.
+const BUILT_IN: &[Row] = &[
+    codex_row(
+        "gpt-5.5",
+        "GPT-5.5",
+        Served::Both,
+        &[Off, Low, Medium, High, Xhigh],
+        None,
+    ),
+    codex_row(
+        "gpt-5.4",
+        "GPT-5.4",
+        Served::Both,
+        &[Off, Low, Medium, High, Xhigh],
+        None,
+    ),
+    codex_row(
+        "gpt-5.4-mini",
+        "GPT-5.4 mini",
+        Served::Both,
+        &[Off, Low, Medium, High, Xhigh],
+        None,
+    ),
+    codex_row(
+        "gpt-5.3-codex",
+        "GPT-5.3 Codex",
+        Served::Both,
+        &[Low, Medium, High, Xhigh],
+        None,
+    ),
+    Row {
+        context_window: 128_000,
+        vision: false,
+        ..row(
+            "gpt-5.3-codex-spark",
+            "GPT-5.3 Codex Spark",
+            Served::SubscriptionOnly,
+            &[Low, Medium, High, Xhigh],
+            None,
+        )
+    },
+    row(
+        "gpt-5.2",
+        "GPT-5.2",
+        Served::Both,
+        &[Off, Low, Medium, High, Xhigh],
+        Some((1.75, 14.0, 0.175)),
+    ),
+    row(
+        "gpt-5.2-codex",
+        "GPT-5.2 Codex",
+        Served::Both,
+        &[Low, Medium, High, Xhigh],
+        Some((1.75, 14.0, 0.175)),
+    ),
+    row(
+        "gpt-5.1",
+        "GPT-5.1",
+        Served::Both,
+        &[Off, Low, Medium, High],
+        Some((1.25, 10.0, 0.125)),
+    ),
+    row(
+        "gpt-5.1-codex-max",
+        "GPT-5.1 Codex Max",
+        Served::Both,
+        &[Low, Medium, High, Xhigh],
+        Some((1.25, 10.0, 0.125)),
+    ),
+    row(
+        "gpt-5.1-codex-mini",
+        "GPT-5.1 Codex mini",
+        Served::Both,
+        &[Medium, High],
+        Some((0.25, 2.0, 0.025)),
+    ),
+    row(
+        "gpt-5.1-codex",
+        "GPT-5.1 Codex",
+        Served::ApiOnly,
+        &[Low, Medium, High],
+        Some((1.25, 10.0, 0.125)),
+    ),
+    row(
+        "gpt-5",
+        "GPT-5",
+        Served::ApiOnly,
+        &[Minimal, Low, Medium, High],
+        Some((1.25, 10.0, 0.125)),
+    ),
+    row(
+        "gpt-5-mini",
+        "GPT-5 mini",
+        Served::ApiOnly,
+        &[Minimal, Low, Medium, High],
+        Some((0.25, 2.0, 0.025)),
+    ),
+    row(
+        "gpt-5-nano",
+        "GPT-5 nano",
+        Served::ApiOnly,
+        &[Minimal, Low, Medium, High],
+        Some((0.05, 0.4, 0.005)),
+    ),
+    Row {
+        context_window: 1_047_576,
+        max_output: 32_768,
+        ..row(
+            "gpt-4.1",
+            "GPT-4.1",
+            Served::ApiOnly,
+            &[],
+            Some((2.0, 8.0, 0.5)),
+        )
+    },
+    Row {
+        context_window: 1_047_576,
+        max_output: 32_768,
+        ..row(
+            "gpt-4.1-mini",
+            "GPT-4.1 mini",
+            Served::ApiOnly,
+            &[],
+            Some((0.4, 1.6, 0.1)),
+        )
+    },
+];
+
+impl Row {
+    fn served_with(&self, billing: Billing) -> bool {
+        match (self.served, billing) {
+            (Served::Both, _)
+            | (Served::ApiOnly, Billing::PerToken)
+            | (Served::SubscriptionOnly, Billing::Subscription) => true,
+            (Served::ApiOnly, Billing::Subscription)
+            | (Served::SubscriptionOnly, Billing::PerToken) => false,
+        }
+    }
+
+    fn model(&self, billing: Billing) -> Model {
+        let mut input = vec![Modality::Text];
+        if self.vision {
+            input.push(Modality::Image);
+        }
+        let cost = match billing {
+            Billing::PerToken => self.price,
+            Billing::Subscription => None,
+        };
+        Model {
+            id: self.id.to_owned(),
+            name: self.name.to_owned(),
+            context_window: self.context_window,
+            max_output: self.max_output,
+            input,
+            thinking_levels: self.levels.to_vec(),
+            cost: cost.map(|(input, output, cache_read)| ModelCost {
+                rates: CostRates {
+                    input,
+                    output,
+                    cache_read,
+                    // OpenAI caches on its own and reports no cache writes.
+                    cache_write: 0.0,
+                    cache_write_1h: 0.0,
+                },
+                tiers: Vec::new(),
+            }),
+        }
+    }
+}
+
+/// The models offered for `billing`: the built-in ones, with `added` replacing any of them that
+/// has the same id and the rest following.
+pub(crate) fn models(billing: Billing, added: &[Model]) -> Vec<Model> {
+    let mut models: Vec<Model> = BUILT_IN
+        .iter()
+        .filter(|row| row.served_with(billing))
+        .map(|row| row.model(billing))
+        .collect();
+    for model in added {
+        match models.iter_mut().find(|known| known.id == model.id) {
+            Some(known) => *known = model.clone(),
+            None => models.push(model.clone()),
+        }
+    }
+    models
+}

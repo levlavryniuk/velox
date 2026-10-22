@@ -79,6 +79,40 @@ cache_write_1h = 6.0
 
 Prompt caching is on by default. Thinking follows what the API says each model accepts (an effort level where it takes one, a token budget otherwise); there is no way to pick a level yet.
 
+## OpenAI
+
+The `openai` plugin talks to OpenAI models through the Responses API, and you log in with either an API key or your ChatGPT subscription (the plan Codex is included in):
+
+```toml
+model = "openai/gpt-5.2"
+
+[[plugin]]
+id = "openai"
+```
+
+`/login` offers the choice. An API key (the one in `$OPENAI_API_KEY` is offered if you have exported it) goes to `api.openai.com`. The subscription signs in with your browser: velox shows a link, and the browser comes back to `localhost:1455` when you are done. On a machine with no browser, open the link elsewhere and paste the address it ends up at into the prompt. Tokens renew themselves. The subscription goes to ChatGPT's Codex backend, which is not a documented public API and may change; its models cost nothing per token, so velox shows no cost for them.
+
+OpenAI lists no model capabilities, so the model list is a snapshot built into velox (the subscription offers fewer models than the API). A model released after velox is added in the config; so are different endpoints (these are the defaults):
+
+```toml
+[plugin.config]
+base_url = "https://api.openai.com/v1"                    # a proxy or gateway, for an API key
+subscription_url = "https://chatgpt.com/backend-api/codex"
+auth_url = "https://auth.openai.com"                      # the subscription's sign-in service
+callback_port = 1455                                      # the only port OpenAI's sign-in accepts
+
+# Adds a model, or replaces the built-in one with the same id. Cost is dollars per million tokens.
+[[plugin.config.models]]
+id = "gpt-9"
+context_window = 1000000
+max_output = 128000
+thinking_levels = ["low", "medium", "high"]   # none for a model that does not reason
+vision = true
+cost = { rates = { input = 2.0, output = 8.0, cache_read = 0.5 } }
+```
+
+Thinking levels follow what each model accepts, and the model's reasoning summary is shown as its thinking. Conversations are never stored on OpenAI's side.
+
 ## Credentials and retries
 
 A provider that needs a key gets it from velox's credential store, `<data dir>/credentials.json` (the data dir is described under Sessions). Plugins never read the file; velox hands each provider its credential with every request. `/login` writes it for you (the setup wizard comes later). Without `/login` (print mode has none), write the file by hand, owner-readable only (`chmod 600`):
