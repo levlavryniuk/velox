@@ -46,7 +46,7 @@ fn login_builder() -> PluginBuilder {
 
 /// The credential [`login_plugin`]'s OAuth login stores for `code`.
 #[must_use]
-pub fn token_for(code: &str) -> Credential {
+pub fn credential_for(code: &str) -> Credential {
     Credential {
         expires_at: None,
         data: Map::from_iter([(
@@ -79,7 +79,7 @@ impl Provider for Idp {
                     .await?;
                 let code = cx.text("Code from the page").await?;
                 cx.show_progress("Exchanging the code").await?;
-                Ok(token_for(&code))
+                Ok(credential_for(&code))
             }
             AuthMethod::ApiKey { env_vars } => velox_sdk::login::api_key(cx, env_vars).await,
         }

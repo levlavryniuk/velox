@@ -7,7 +7,7 @@ mod common;
 
 use crossterm::event::KeyCode;
 use velox_protocol::Credential;
-use velox_test_fakes::{AUTH_URL, Harness, IDP, LOGIN_ID, login_plugin, token_for};
+use velox_test_fakes::{AUTH_URL, Harness, IDP, LOGIN_ID, credential_for, login_plugin};
 
 use common::{Key, Shot, Type, Wait, command, enter, options, play, quit, silent};
 
@@ -37,7 +37,10 @@ async fn an_oauth_login_shows_the_page_opens_it_and_asks_for_the_code() {
     insta::assert_snapshot!("login_code", pictures.of("code"));
     insta::assert_snapshot!("login_done", pictures.of("done"));
     assert_eq!(pictures.of("browser"), AUTH_URL);
-    assert_eq!(harness.stored_credential_of(IDP), Some(token_for("abc")));
+    assert_eq!(
+        harness.stored_credential_of(IDP),
+        Some(credential_for("abc"))
+    );
 }
 
 #[tokio::test]

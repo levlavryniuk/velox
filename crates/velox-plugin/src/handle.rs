@@ -247,11 +247,7 @@ impl CoreHandle {
             title: title.into(),
             placeholder: None,
         };
-        self.answer_to(dialog, timeout, |answer| match answer {
-            Answer::Entered(text) => Some(text),
-            Answer::Selected(_) | Answer::Confirmed(_) => None,
-        })
-        .await
+        self.entered(dialog, timeout).await
     }
 
     /// Asks the user for text that is not to be shown as they type it, such as an API key.
@@ -267,11 +263,7 @@ impl CoreHandle {
         let dialog = Dialog::Secret {
             title: title.into(),
         };
-        self.answer_to(dialog, timeout, |answer| match answer {
-            Answer::Entered(text) => Some(text),
-            Answer::Selected(_) | Answer::Confirmed(_) => None,
-        })
-        .await
+        self.entered(dialog, timeout).await
     }
 
     /// Puts any `dialog` to the user, for the ones the shorthands above leave out a field of (a
@@ -380,6 +372,19 @@ impl CoreHandle {
             DialogOutcome::Cancelled => Ok(Reply::Cancelled),
             DialogOutcome::TimedOut => Ok(Reply::TimedOut),
         }
+    }
+
+    /// Puts a `dialog` that is answered with text to the user.
+    async fn entered(
+        &self,
+        dialog: Dialog,
+        timeout: Option<Duration>,
+    ) -> Result<Reply<String>, PluginError> {
+        self.answer_to(dialog, timeout, |answer| match answer {
+            Answer::Entered(text) => Some(text),
+            Answer::Selected(_) | Answer::Confirmed(_) => None,
+        })
+        .await
     }
 
     async fn ask<T: DeserializeOwned>(&self, request: CoreRequest) -> Result<T, PluginError> {

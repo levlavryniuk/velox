@@ -9,7 +9,7 @@ use velox_core::{AuthError, Cancel, ProviderLogin};
 use velox_protocol::{AuthMethod, Credential, Dialog, LoginNotice, ProviderErrorKind};
 use velox_test_fakes::{
     AUTH_URL, Harness, IDP, IDP_MODEL, LOGIN_ID, Respond, ScriptedUi, Shown, Transport,
-    example_binary, login_plugin, token_for,
+    credential_for, example_binary, login_plugin,
 };
 
 async fn harness(transport: Transport) -> Harness {
@@ -47,7 +47,7 @@ velox_test_fakes::over_both_transports! {
 
         log_in(&harness, &mut ui, &AuthMethod::OAuth).await.unwrap();
 
-        assert_eq!(harness.stored_credential_of(IDP), Some(token_for("abc")));
+        assert_eq!(harness.stored_credential_of(IDP), Some(credential_for("abc")));
         assert_eq!(ui.asked().len(), 1);
         assert_eq!(
             ui.asked()[0].dialog,

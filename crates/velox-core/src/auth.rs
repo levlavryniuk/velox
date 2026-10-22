@@ -4,6 +4,8 @@
 //! the Core; all the Core does is store what comes back and list the provider's models again,
 //! since what a provider offers may depend on who is logged in.
 
+use std::sync::Arc;
+
 use velox_plugin::{Cancel, LoginCx};
 use velox_protocol::AuthMethod;
 
@@ -70,7 +72,7 @@ pub(crate) async fn logout(inner: &Inner, provider: &str) -> Result<(), AuthErro
     Ok(())
 }
 
-fn find(inner: &Inner, provider: &str) -> Result<std::sync::Arc<ProviderHandle>, AuthError> {
+fn find(inner: &Inner, provider: &str) -> Result<Arc<ProviderHandle>, AuthError> {
     inner
         .loaded()
         .provider(provider)

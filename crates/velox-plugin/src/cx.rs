@@ -50,7 +50,7 @@ impl ProviderCx {
 }
 
 /// Per-call context handed to a provider's `login`: the interaction through which the provider
-/// talks to the user, whichever Front-end that is, and the token that ends the login.
+/// talks to the user, whichever Front-end that is, and the cancel that ends it.
 ///
 /// Every prompt fails with a [`Cancelled`](ProviderErrorKind::Cancelled) error when the user
 /// dismisses it or the login is cancelled, so a provider can `?` its way through a flow.
@@ -77,7 +77,7 @@ impl LoginCx {
         self
     }
 
-    /// The token signalling that the user gave up on the login.
+    /// The cancel signalling that the user gave up on the login.
     #[must_use]
     pub fn cancel(&self) -> &Cancel {
         &self.cancel
@@ -170,7 +170,7 @@ impl LoginCx {
     }
 
     async fn notify(&self, notice: LoginNotice) -> Result<(), ProviderError> {
-        self.core.notify_login(notice).await.map_err(unreachable)
+        self.core.notify_login(notice).await.map_err(core_gone)
     }
 
     /// Waits for the user's reply to a prompt, which ends in an error when they give up.
@@ -179,7 +179,7 @@ impl LoginCx {
         asked: impl Future<Output = Result<Reply<T>, PluginError>>,
     ) -> Result<T, ProviderError> {
         tokio::select! {
-            reply = asked => reply.map_err(unreachable)?.answered().ok_or_else(gave_up),
+            reply = asked => reply.map_err(core_gone)?.answered().ok_or_else(gave_up),
             () = self.cancel.cancelled() => Err(gave_up()),
         }
     }
@@ -189,7 +189,7 @@ fn gave_up() -> ProviderError {
     ProviderError::new(ProviderErrorKind::Cancelled, "login cancelled")
 }
 
-fn unreachable(error: PluginError) -> ProviderError {
+fn core_gone(error: PluginError) -> ProviderError {
     ProviderError::new(ProviderErrorKind::Other, error.message)
 }
 

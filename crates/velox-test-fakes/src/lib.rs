@@ -31,7 +31,9 @@ pub use hooks::{
     observer_plugin, run_hooks_plugin, run_observer_plugin, stuck_observer_plugin,
     tool_call_plugin, tool_result_plugin,
 };
-pub use login::{AUTH_URL, IDP, IDP_MODEL, LOGIN_ID, login_plugin, run_login_plugin, token_for};
+pub use login::{
+    AUTH_URL, IDP, IDP_MODEL, LOGIN_ID, credential_for, login_plugin, run_login_plugin,
+};
 pub use plugins::{plugin_requiring_config, plugin_with_unreachable_catalog};
 pub use prompts::{counting_prompt_plugin, failing_prompt_plugin, prompt_plugin};
 pub use provider::{
