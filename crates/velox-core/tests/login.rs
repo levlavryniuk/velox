@@ -78,7 +78,7 @@ velox_test_fakes::over_both_transports! {
         log_in(&harness, &mut ui, &api_key()).await.unwrap();
 
         assert_eq!(harness.stored_credential_of(IDP), Some(Credential::api_key("sk-123")));
-        assert_eq!(ui.asked()[0].dialog, Dialog::Secret { title: "API key".to_owned() });
+        assert_eq!(ui.asked()[0].dialog, Dialog::Secret { title: "idp API key".to_owned() });
     }
 
     async fn the_models_of_a_provider_are_listed_again_after_logging_in_and_out(transport) {

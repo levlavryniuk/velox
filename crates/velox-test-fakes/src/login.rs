@@ -81,7 +81,7 @@ impl Provider for Idp {
                 cx.show_progress("Exchanging the code").await?;
                 Ok(credential_for(&code))
             }
-            AuthMethod::ApiKey { env_vars } => velox_sdk::login::api_key(cx, env_vars).await,
+            AuthMethod::ApiKey { env_vars } => velox_sdk::login::api_key(cx, IDP, env_vars).await,
         }
     }
 

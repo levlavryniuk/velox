@@ -3,7 +3,7 @@
 use velox_plugin::LoginCx;
 use velox_protocol::{Credential, ProviderError, ProviderErrorKind};
 
-/// Logs in with an API key: offers the one in the first of `env_vars` that is set, and asks the
+/// Logs in to `provider` with an API key: offers the one in the first of `env_vars` that is set, and asks the
 /// user to type one otherwise, or when they decline it. The key is asked for as a secret, so it
 /// is not echoed.
 ///
@@ -13,13 +13,19 @@ use velox_protocol::{Credential, ProviderError, ProviderErrorKind};
 /// # Errors
 ///
 /// Fails when the user dismisses a prompt or gives an empty key.
-pub async fn api_key(cx: &LoginCx, env_vars: &[String]) -> Result<Credential, ProviderError> {
+pub async fn api_key(
+    cx: &LoginCx,
+    provider: &str,
+    env_vars: &[String],
+) -> Result<Credential, ProviderError> {
     if let Some((name, key)) = exported(env_vars, |name| std::env::var(name).ok())
-        && cx.confirm(format!("Use the API key in ${name}?")).await?
+        && cx
+            .confirm(format!("Use the {provider} API key in ${name}?"))
+            .await?
     {
         return Ok(Credential::api_key(key));
     }
-    let typed = cx.secret("API key").await?;
+    let typed = cx.secret(format!("{provider} API key")).await?;
     let key = typed.trim();
     if key.is_empty() {
         return Err(ProviderError::new(

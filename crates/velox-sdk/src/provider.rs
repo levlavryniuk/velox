@@ -35,7 +35,9 @@ pub trait Provider: Send + Sync + 'static {
         let provider = self.id().to_owned();
         async move {
             match method {
-                AuthMethod::ApiKey { env_vars } => crate::login::api_key(cx, env_vars).await,
+                AuthMethod::ApiKey { env_vars } => {
+                    crate::login::api_key(cx, &provider, env_vars).await
+                }
                 AuthMethod::OAuth => Err(ProviderError::new(
                     ProviderErrorKind::InvalidRequest,
                     format!("provider `{provider}` does not implement OAuth login"),
