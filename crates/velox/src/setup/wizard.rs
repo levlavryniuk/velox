@@ -47,6 +47,13 @@ pub(crate) enum Stop {
     Failed(String),
 }
 
+impl Stop {
+    /// A failure for the user to fix, saying `cause`.
+    pub(super) fn failed(cause: impl std::fmt::Display) -> Self {
+        Self::Failed(cause.to_string())
+    }
+}
+
 impl From<io::Error> for Stop {
     fn from(error: io::Error) -> Self {
         Self::Failed(format!("the terminal failed: {error}"))
@@ -110,7 +117,7 @@ async fn pick_provider<'a>(
             }
         })
         .collect();
-    interface.note("One provider is enough: add more later with /login or in the config.")?;
+    interface.note("One provider is enough: add more later in the config.")?;
     let picked = select(interface, "Provider", labels).await?;
     order
         .get(picked)
@@ -140,14 +147,14 @@ async fn meet(
         (Err(StartError::PluginLoad { source, .. }), None) if source.config_schema.is_some() => {
             source.config_schema.unwrap_or_default()
         }
-        (Err(error), _) => return Err(Stop::Failed(error.to_string())),
+        (Err(error), _) => return Err(Stop::failed(error)),
     };
     interface.note(&format!("{} needs some settings first.", provider.label))?;
     let section = schema::fill(&schema, interface).await?;
     let plugin = setup
         .load(provider.id, section.clone())
         .await
-        .map_err(|error| Stop::Failed(error.to_string()))?;
+        .map_err(Stop::failed)?;
     Ok((plugin, Some(section)))
 }
 
@@ -160,9 +167,7 @@ async fn log_in(
     interface: &mut impl Interface,
     plugin: &SetupPlugin,
 ) -> Result<(), Stop> {
-    let logins = setup
-        .logins(plugin)
-        .map_err(|error| Stop::Failed(error.to_string()))?;
+    let logins = setup.logins(plugin).map_err(Stop::failed)?;
     for login in logins {
         let provider = &login.provider;
         if login.logged_in {
@@ -212,7 +217,10 @@ async fn pick_method(
             return Ok(methods.swap_remove(picked));
         }
     }
-    methods.into_iter().next().ok_or(Stop::Cancelled)
+    methods
+        .into_iter()
+        .next()
+        .ok_or_else(|| Stop::failed(format!("{provider} offers no way to log in")))
 }
 
 /// The default model and thinking level, from the models the user can use now.

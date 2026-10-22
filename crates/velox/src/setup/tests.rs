@@ -362,9 +362,8 @@ async fn config_the_plugin_refuses_is_reported_and_never_overwritten() {
 }
 
 #[tokio::test]
-async fn a_number_that_is_not_one_is_asked_again() {
-    // `providers` of a plugin whose schema wants a number is the compat `context_window`, which
-    // is optional; the schema walk is exercised directly on a schema that needs one.
+async fn the_schema_walk_asks_for_each_required_property_and_asks_again_for_a_bad_number() {
+    // Walked directly: no first-party plugin needs a number, a flag or a choice.
     let schema = serde_json::json!({
         "type": "object",
         "required": ["port", "tls", "mode"],

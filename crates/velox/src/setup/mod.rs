@@ -63,7 +63,8 @@ pub(crate) async fn run(cli: &Cli) -> ExitCode {
 }
 
 /// What a first run does: the wizard, when there is no config yet and a person to ask. `None`
-/// when the run can go on, with the config the wizard wrote or the one that was there. Without a
+/// when the run can go on, with the config the wizard wrote or the one that was there; `Some`
+/// when the wizard did not finish, with the exit code to stop with. Without a
 /// terminal there is no one to ask, and the run goes on to fail on the missing config with a
 /// message that points to `velox setup`.
 pub(crate) async fn first_run(cli: &Cli) -> Option<ExitCode> {
@@ -73,9 +74,13 @@ pub(crate) async fn first_run(cli: &Cli) -> Option<ExitCode> {
         return None;
     }
     print::warn("velox: no config yet, so let's set one up");
-    run(cli).await;
-    // A wizard that did not finish leaves no config, and the run fails on that in the usual way.
-    None
+    match configure_on_terminal(cli).await {
+        Ok(path) => {
+            print::warn(&format!("velox: wrote {}", path.display()));
+            None
+        }
+        Err(stop) => Some(stopped(&stop)),
+    }
 }
 
 fn on_a_terminal() -> bool {
@@ -84,7 +89,10 @@ fn on_a_terminal() -> bool {
 
 fn stopped(stop: &Stop) -> ExitCode {
     match stop {
-        Stop::Cancelled => print::fail("setup cancelled, nothing was written", print::EXIT_FAILURE),
+        Stop::Cancelled => print::fail(
+            "setup cancelled, the config was not written",
+            print::EXIT_FAILURE,
+        ),
         Stop::Failed(message) => print::fail(message, print::EXIT_FAILURE),
     }
 }
@@ -96,7 +104,7 @@ async fn configure_on_terminal(cli: &Cli) -> Result<PathBuf, Stop> {
         ));
     }
     let path = config_path(cli.config.as_deref()).map_err(Stop::Failed)?;
-    let config = current_config(&path).map_err(|error| Stop::Failed(error.to_string()))?;
+    let config = current_config(&path).map_err(Stop::failed)?;
     let store = credentials::store(&config).map_err(Stop::Failed)?;
     let (setup, mut ui) = Setup::new(plugins::registry(&config), store);
     let mut prompter = Prompter::open()?;
@@ -140,9 +148,9 @@ async fn configure(
     offered: &[ProviderPlugin],
 ) -> Result<(), Stop> {
     let chosen = wizard::choose(setup, ui, interface, config, offered).await?;
-    let mut file = ConfigFile::open(path).map_err(|error| Stop::Failed(error.to_string()))?;
+    let mut file = ConfigFile::open(path).map_err(Stop::failed)?;
     apply(&mut file, &chosen);
-    file.save().map_err(|error| Stop::Failed(error.to_string()))
+    file.save().map_err(Stop::failed)
 }
 
 /// What the wizard owns of the config: the base plugins and the provider's entry, and the default

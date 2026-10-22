@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use velox_plugin::Cancel;
-use velox_protocol::{AuthMethod, Manifest, ProviderDeclaration};
+use velox_protocol::AuthMethod;
 
 use crate::auth::{self, ProviderLogin};
 use crate::calls::{self, Calls};
@@ -29,7 +29,6 @@ pub struct Setup {
 
 /// A plugin that has been through its handshake during setup.
 pub struct SetupPlugin {
-    manifest: Manifest,
     providers: Vec<Arc<ProviderHandle>>,
 }
 
@@ -88,10 +87,7 @@ impl Setup {
                 })
             })
             .collect();
-        Ok(SetupPlugin {
-            manifest,
-            providers,
-        })
+        Ok(SetupPlugin { providers })
     }
 
     /// The providers of `plugin` that declare a way to log in, and whether each has a credential.
@@ -174,19 +170,5 @@ impl Setup {
     /// Whether `provider` can be called: it needs no credential, or has one.
     fn usable(&self, provider: &ProviderHandle) -> Result<bool, CredentialError> {
         Ok(!provider.declaration.needs_credential() || self.credentials.is_stored(provider)?)
-    }
-}
-
-impl SetupPlugin {
-    /// What the plugin reported in its handshake.
-    #[must_use]
-    pub fn manifest(&self) -> &Manifest {
-        &self.manifest
-    }
-
-    /// The providers the plugin contributes.
-    #[must_use]
-    pub fn providers(&self) -> &[ProviderDeclaration] {
-        &self.manifest.providers
     }
 }

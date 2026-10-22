@@ -222,7 +222,7 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
                         return Ok(done);
                     }
                 }
-                interrupted = self.interrupted() => {
+                interrupted = self.interrupted(), if !cancel.is_cancelled() => {
                     interrupted?;
                     cancel.cancel();
                 }

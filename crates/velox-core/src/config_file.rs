@@ -120,8 +120,15 @@ impl ConfigFile {
             if let Some(parent) = self.path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            // Written in place, so a config that is a symlink into a dotfiles repo stays one.
-            std::fs::write(&self.path, document.to_string())
+            // Written beside the file and renamed over it, so a failed write never leaves half a
+            // config. A symlink into a dotfiles repo is followed, so it stays one.
+            let target = self
+                .path
+                .canonicalize()
+                .unwrap_or_else(|_| self.path.clone());
+            let scratch = target.with_extension("toml.tmp");
+            std::fs::write(&scratch, document.to_string())?;
+            std::fs::rename(&scratch, &target)
         };
         write().map_err(|source| ConfigError::Read {
             path: self.path.clone(),
