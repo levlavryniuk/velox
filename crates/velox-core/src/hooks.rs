@@ -3,7 +3,8 @@
 //! Each plugin sees what the one before it returned. A hook that fails or takes longer than its
 //! timeout is skipped and the user is told; for `tool_call` it blocks the call instead, so a guard
 //! that cannot answer never waves a call through. Time a plugin spends is its own: the Core waits
-//! for one plugin at a time.
+//! for one plugin at a time. Time the user spends in the plugin's dialogs is not the plugin's, so
+//! it does not count towards the timeout.
 
 use std::fmt;
 use std::sync::Arc;
@@ -16,12 +17,15 @@ use velox_protocol::{
 };
 
 use crate::event::Emitter;
+use crate::ui::OpenDialogs;
 
 /// A plugin subscribed to a hook, and how long its calls get.
 struct Subscriber {
     owner: String,
     plugin: Arc<dyn Plugin>,
     timeout: Duration,
+    /// The dialogs the plugin has open, during which its calls are not timed.
+    dialogs: OpenDialogs,
 }
 
 /// Why a hook did not answer.
@@ -42,14 +46,19 @@ impl fmt::Display for Failure {
 }
 
 impl Subscriber {
-    /// Calls the hook `call` makes on this plugin. Once the timeout passes the call is dropped,
-    /// which for a subprocess tells the plugin to stop, and the hook's context is cancelled.
+    /// Calls the hook `call` makes on this plugin. Once the timeout passes, not counting the time
+    /// the plugin waits on the user, the call is dropped, which for a subprocess tells the plugin
+    /// to stop, and the hook's context is cancelled.
     async fn call<T>(
         &self,
         call: impl for<'a> FnOnce(&'a dyn Plugin, &'a HookCx) -> BoxFuture<'a, Result<T, PluginError>>,
     ) -> Result<T, Failure> {
         let cx = HookCx::default();
-        let Ok(outcome) = tokio::time::timeout(self.timeout, call(&*self.plugin, &cx)).await else {
+        let Some(outcome) = self
+            .dialogs
+            .within(self.timeout, call(&*self.plugin, &cx))
+            .await
+        else {
             cx.cancel().cancel();
             return Err(Failure::TimedOut(self.timeout));
         };
@@ -76,13 +85,15 @@ pub(crate) struct Hooks {
 }
 
 impl Hooks {
-    /// Subscribes `plugin`, called `owner` in the config, to `hooks`. Its calls get `timeout`.
+    /// Subscribes `plugin`, called `owner` in the config, to `hooks`. Its calls get `timeout`,
+    /// which does not run while `dialogs` has one open.
     pub(crate) fn subscribe(
         &mut self,
         owner: &str,
         plugin: &Arc<dyn Plugin>,
         hooks: &[Hook],
         timeout: Duration,
+        dialogs: &OpenDialogs,
     ) {
         for hook in hooks {
             let chain = match hook {
@@ -96,6 +107,7 @@ impl Hooks {
                 owner: owner.to_owned(),
                 plugin: Arc::clone(plugin),
                 timeout,
+                dialogs: dialogs.clone(),
             });
         }
     }

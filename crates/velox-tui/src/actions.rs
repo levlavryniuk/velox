@@ -170,6 +170,7 @@ impl<W: Write> Tui<W> {
                     self.app.warn(warning);
                 }
                 self.app.set_commands(core.commands());
+                self.app.set_plugins(core.plugins());
                 self.app.select(&core.selection(), &core.model());
                 self.app.notice("Reloaded the config and the plugins");
             }

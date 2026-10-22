@@ -12,9 +12,11 @@ mod cx;
 mod events;
 mod handle;
 mod plugin;
+mod reply;
 pub mod stdio;
 
 pub use cx::{Cancel, CommandCx, EventCx, HookCx, ProviderCx, ToolCx};
 pub use events::{EventSink, EventStream};
 pub use handle::{CoreHandle, CoreLink};
 pub use plugin::{BoxFuture, Plugin};
+pub use reply::Reply;

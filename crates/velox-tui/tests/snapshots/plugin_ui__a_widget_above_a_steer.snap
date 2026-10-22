@@ -1,0 +1,14 @@
+---
+source: crates/velox-tui/tests/plugin_ui.rs
+expression: "pictures.of(\"widget\")"
+---
+
+> go
+* Working… (Esc to abort)
+write tests
+ship it
+↳ steer me
+────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────
+/work/project · fake/fake-1 (off) · 0/100k · $0.000

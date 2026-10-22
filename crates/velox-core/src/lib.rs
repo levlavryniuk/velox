@@ -25,6 +25,7 @@ mod session;
 mod subprocess;
 mod tool_exec;
 mod tools;
+mod ui;
 
 pub use commands::{Builtin, CommandError, CommandInfo, CommandKind, split_command};
 pub use config::{
@@ -45,4 +46,5 @@ pub use prompt::Environment;
 pub use retry::RetryPolicy;
 pub use session::{Session, SessionError, SessionInfo, SessionStore};
 pub use subprocess::SubprocessPlugin;
+pub use ui::{DialogRequest, Ui, UiEvent};
 pub use velox_plugin::Cancel;

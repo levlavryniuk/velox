@@ -12,7 +12,8 @@ use crate::style::{Line, Role, Span, Style};
 const SEPARATOR: &str = " · ";
 const ELLIPSIS: &str = "…";
 
-/// What the footer says. `cwd · model (level) · context used/window · session cost`.
+/// What the footer says. `cwd · model (level) · context used/window · session cost`, then what
+/// plugins say.
 pub(crate) struct Footer {
     cwd: String,
     model: String,
@@ -26,6 +27,8 @@ pub(crate) struct Footer {
     /// Whether the model has cost rates; a session on one that has none shows no cost until
     /// something it used was priced.
     priced: bool,
+    /// What plugins say, which follows the rest.
+    statuses: Vec<String>,
 }
 
 impl Footer {
@@ -43,6 +46,7 @@ impl Footer {
             context_used: 0,
             cost: 0.0,
             priced: false,
+            statuses: Vec::new(),
         };
         footer.select(selection, model);
         footer
@@ -54,6 +58,11 @@ impl Footer {
         self.thinking = (!model.thinking_levels.is_empty()).then_some(selection.level);
         self.context_window = model.context_window;
         self.priced = model.cost.is_some();
+    }
+
+    /// Shows `statuses` after the rest, where they are cut first when there is no room.
+    pub(crate) fn show_statuses(&mut self, statuses: Vec<String>) {
+        self.statuses = statuses;
     }
 
     /// Starts counting from nothing, for a session that has just begun.
@@ -85,6 +94,7 @@ impl Footer {
         if self.priced || self.cost > 0.0 {
             segments.push(format!("${:.3}", self.cost));
         }
+        segments.extend(self.statuses.iter().cloned());
         muted(&truncate(&segments.join(SEPARATOR), width))
     }
 }

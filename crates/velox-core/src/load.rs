@@ -138,6 +138,8 @@ pub(crate) struct Loaded {
     pub(crate) commands: Commands,
     pub(crate) hooks: Hooks,
     pub(crate) events: Arc<PluginEvents>,
+    /// The ids of the plugins that were loaded, in config order.
+    pub(crate) plugins: Vec<String>,
     providers: Vec<LoadedProvider>,
 }
 
@@ -153,6 +155,7 @@ impl Loaded {
     ) -> Result<(Self, Vec<String>), StartError> {
         let entries: Vec<PluginEntry> = config.plugins.into_iter().filter(|e| e.enabled).collect();
         reject_repeated_ids(&entries)?;
+        let plugins = entries.iter().map(|entry| entry.id.clone()).collect();
 
         let mut contributions = Contributions::new(config.hook_timeout, calls.clone());
         for entry in entries {
@@ -171,6 +174,7 @@ impl Loaded {
             commands: contributions.commands,
             hooks: contributions.hooks,
             events: Arc::new(contributions.events),
+            plugins,
             providers: contributions.providers,
         };
         Ok((loaded, warnings))
@@ -299,8 +303,9 @@ impl Contributions {
             self.warnings.extend(dropped);
         }
         let timeout = entry.hook_timeout.unwrap_or(self.hook_timeout);
+        let dialogs = self.calls.dialogs_of(&entry.id);
         self.hooks
-            .subscribe(&entry.id, &plugin, &manifest.hooks, timeout);
+            .subscribe(&entry.id, &plugin, &manifest.hooks, timeout, &dialogs);
         self.events.subscribe(Arc::clone(&plugin), manifest.events);
         self.add_providers(&entry.id, &plugin, manifest.providers, credentials)
             .await;

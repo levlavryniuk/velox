@@ -12,7 +12,7 @@ const MAX_LIST_ROWS: usize = 8;
 const RESERVED_ROWS: usize = 2;
 /// How many entries Page Up and Page Down move by.
 const PAGE: usize = 5;
-const GUTTER: &str = " ";
+pub(crate) const GUTTER: &str = " ";
 /// The columns the selection marker takes.
 const MARKER_WIDTH: usize = 2;
 
@@ -121,13 +121,18 @@ impl<T: Clone> Picker<T> {
 
     /// The picker as rows for a terminal `width` columns wide and `height` rows tall.
     pub(crate) fn view(&self, width: usize, height: usize) -> View {
+        self.view_noted(width, height, "")
+    }
+
+    /// Like [`view`](Self::view), with `note` at the end of the title line.
+    pub(crate) fn view_noted(&self, width: usize, height: usize, note: &str) -> View {
         let detail = self.detail();
         let hint = hint(width);
         let fixed = 2 + usize::from(!detail.is_empty()) + detail.len() + 1;
         let room = height.saturating_sub(RESERVED_ROWS + fixed);
         let list_rows = room.clamp(1, MAX_LIST_ROWS);
 
-        let mut rows = vec![self.title_line(), self.query_line()];
+        let mut rows = vec![self.title_line(note), self.query_line()];
         let (start, end) = self.window(list_rows);
         for position in start..end {
             rows.extend(self.row(position, width));
@@ -153,15 +158,9 @@ impl<T: Clone> Picker<T> {
         }
     }
 
-    fn title_line(&self) -> Line {
-        Line::new(vec![
-            Span::new(GUTTER, Style::PLAIN),
-            Span::new(&self.title, Style::of(Role::Accent).bold()),
-            Span::new(
-                &format!("  {} of {}", self.visible.len(), self.entries.len()),
-                Style::of(Role::Dim),
-            ),
-        ])
+    fn title_line(&self, note: &str) -> Line {
+        let counts = format!("{} of {}", self.visible.len(), self.entries.len());
+        title_line(&self.title, &[&counts, note])
     }
 
     fn query_line(&self) -> Line {
@@ -214,6 +213,27 @@ impl<T: Clone> Picker<T> {
                 .collect()
         })
     }
+}
+
+/// The title of a dialog, with the dim `notes` that matter beside it (the ones that are empty
+/// are left out).
+pub(crate) fn title_line(title: &str, notes: &[&str]) -> Line {
+    let notes: Vec<&str> = notes
+        .iter()
+        .copied()
+        .filter(|note| !note.is_empty())
+        .collect();
+    let mut spans = vec![
+        Span::new(GUTTER, Style::PLAIN),
+        Span::new(title, Style::of(Role::Accent).bold()),
+    ];
+    if !notes.is_empty() {
+        spans.push(Span::new(
+            &format!("  {}", notes.join(" · ")),
+            Style::of(Role::Dim),
+        ));
+    }
+    Line::new(spans)
 }
 
 fn hint(width: usize) -> Line {

@@ -2,7 +2,7 @@
 
 What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json) (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
 
-Status: **draft, protocol version `1.6`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). The parts marked *provisional* may still change when the UI points arrive. `schema.json` holds the data shapes, including the params of every method below.
+Status: **draft, protocol version `1.7`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
 
 ## Transport
 
@@ -32,8 +32,8 @@ Every method below is a request from the Core to the plugin, except `event`, whi
 
 | | |
 |---|---|
-| params | `InitializeParams`: `{ "protocol": "1.6", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.6", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
+| params | `InitializeParams`: `{ "protocol": "1.7", "config": { ... } }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.7", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start |
 
 Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; `[{ "type": "api_key" }]` makes the Core refuse to run the provider until it has a stored credential for it.
@@ -155,7 +155,7 @@ Like every hook below, it gets a timeout (see [Hooks](#hooks)), and a plugin tha
 
 A hook is a request the Core sends to a plugin whose manifest lists the hook in `hooks`: `system_prompt` (above), `input`, `context`, `tool_call` and `tool_result`. The plugins subscribed to a hook form a chain in config order, and each sees what the one before it answered. A plugin is subscribed to a hook once: it has one handler for each.
 
-**Timeouts.** A hook gets `[hooks] timeout` from the config (10 seconds by default), or the `hook_timeout` of the plugin's `[[plugin]]` entry. When it runs out the Core stops waiting, sends `cancel` for the request, and treats the hook as failed. A failed hook (an error response, or a timeout) is skipped and the user is told, except for `tool_call`, where it blocks the call. A plugin in the middle of a hook is not disabled; later requests are sent as usual. Time the user spends in a dialog will not count towards the timeout once plugins can open dialogs.
+**Timeouts.** A hook gets `[hooks] timeout` from the config (10 seconds by default), or the `hook_timeout` of the plugin's `[[plugin]]` entry. When it runs out the Core stops waiting, sends `cancel` for the request, and treats the hook as failed. A failed hook (an error response, or a timeout) is skipped and the user is told, except for `tool_call`, where it blocks the call. A plugin in the middle of a hook is not disabled; later requests are sent as usual. Time the plugin spends waiting for the user in a dialog (an `ask` call, below) does not count towards the timeout: the clock stops while any of the plugin's dialogs is open.
 
 #### `input`
 
@@ -218,7 +218,7 @@ Tells the plugin that something happened in the session. The manifest's `events`
 | result | depends on the call |
 | error | `PluginError`: the Core refused the call |
 
-What a plugin asks of the Core, from inside any request it is handling and from an event handler. A call never waits for the work it causes, so a handler can make any of them without deadlocking: `send_message` is queued and its answer only says the Core took it, `abort` and `set_model` take effect at once but only matter at a boundary (the next checkpoint, the next request), and `append_entry` answers once the entry is written. The calls:
+What a plugin asks of the Core, from inside any request it is handling and from an event handler. A call never waits for the work it causes, so a handler can make any of them without deadlocking: `send_message` is queued and its answer only says the Core took it, `abort` and `set_model` take effect at once but only matter at a boundary (the next checkpoint, the next request), and `append_entry` answers once the entry is written. The one call that waits is `ask`, which waits for the user. The calls:
 
 | `call` | other fields | answers |
 |---|---|---|
@@ -230,6 +230,10 @@ What a plugin asks of the Core, from inside any request it is handling and from 
 | `abort` | | `null` |
 | `set_model` | `provider`, `model`, `thinking` | `null`, or an error when the Core does not offer the model |
 | `append_entry` | `kind`, `data` | `null` |
+| `ask` | `dialog`, `timeout` | `DialogOutcome` |
+| `notify` | `level`, `text` | `null` |
+| `set_status` | `key`, `text` | `null` |
+| `set_widget` | `key`, `lines` | `null` |
 
 - **`send_message`** sends `text` as a user message, which goes through the `input` hook first (with `source` `command` when a command sends it, otherwise `plugin`; `user` counts as `plugin`). `delivery` `steer` hands it to the run in progress, which takes it at its next boundary, and starts a run when there is none. `next_run` queues it until the run in progress has ended and then starts a run from it, at once when there is none; it is the only way a plugin chains runs. Messages are delivered in the order the Core acknowledged them. An amend discards the ones not yet delivered.
 - **`abort`** aborts the run in progress at the next checkpoint: right after the hook or tool in progress returns, or mid-stream if the model is streaming. It does nothing when no run is in progress.
@@ -237,6 +241,15 @@ What a plugin asks of the Core, from inside any request it is handling and from 
 - **`append_entry`** writes an entry into the session file. The model never sees it, and it is discarded, with everything after it, when the user amends an earlier message, so a plugin's state stays consistent with the conversation. Entries of a plugin that is not loaded stay in the file untouched.
 
 The session's entries are how a plugin restores state: read `entries` when a `session_start` event arrives.
+
+**Talking to the user.** The UI points are plain data; how they look is up to the Front-end.
+
+- **`ask`** puts a `dialog` to the user, tagged by `kind`: `select` (`title`, `options`; answered with the index of the option chosen), `confirm` (`title`, optional `message`; answered with a boolean) or `input` (`title`, optional `placeholder`; answered with the text typed). The answer is a `DialogOutcome`, tagged by `outcome`: `{ "outcome": "answered", "value": 1 }`, `{ "outcome": "cancelled" }` when the user dismissed the dialog (the run is *not* aborted) or there was nobody to ask, or `{ "outcome": "timed_out" }` when the optional `timeout` (a `Duration`, counted from when the dialog is shown) ran out first. A plugin that guards something treats a cancel and a timeout as a refusal. Dialogs from several plugins, or from tools running in parallel, queue and are shown one at a time in the order they were asked. `ask` is the one call that is not answered at once, so a plugin should not hold a lock across it.
+- **`notify`** says something as a line in the conversation, at `level` `info`, `warning` or `error`. It is not stored in the session.
+- **`set_status`** shows `text` in the footer under `key`, after the Core's own information and in config order of the plugins, cut to fit. Setting the same `key` again replaces it; a missing `text` removes it. Keys are the plugin's own.
+- **`set_widget`** shows `lines` (`StyledLine[]`) as a block above the editor under `key`. An empty `lines` removes it.
+
+In print mode there is no one to ask: every dialog is answered `cancelled` (with a note on stderr), warnings and errors from `notify` go to stderr (all levels with `-v`), and statuses and widgets are dropped.
 
 ### Cancelling
 
@@ -271,7 +284,7 @@ A `Credential` is a JSON object the Core stores per provider id in a 0600 file t
 
 ## Not specified yet
 
-UI contributions and login are not in the protocol yet. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
+Login is not in the protocol yet. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
 
 ## Keeping this in sync
 

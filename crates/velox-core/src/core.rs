@@ -28,6 +28,7 @@ use crate::load::{Loaded, Offered, ProviderHandle, Registry};
 use crate::prompt::Environment;
 use crate::run;
 use crate::session::{Session, SessionError, SessionInfo, SessionStore};
+use crate::ui::{Ui, UiEvent};
 
 /// How long a reload waits for the plugins it replaces to hear that the session ended, before it
 /// tells the new ones that it started.
@@ -58,6 +59,8 @@ pub struct Core {
     /// The runs the Core started on its own, which [`next_started_run`](Self::next_started_run)
     /// hands out.
     unasked_runs: Mutex<UnboundedReceiver<Events>>,
+    /// What plugins show and ask the user, until the Front-end takes it.
+    ui: StdMutex<Option<Ui>>,
     warnings: Vec<String>,
     /// Where `/new` and `/resume` find sessions; without one, sessions are not saved.
     store: Option<SessionStore>,
@@ -72,9 +75,11 @@ pub(crate) struct Inner {
     pub(crate) control: Control,
     state: StdMutex<State>,
     /// Where the plugins' handles send their requests, which a reload gives to the new plugins.
-    calls: Calls,
+    pub(crate) calls: Calls,
     /// Where the events of a run the Core started on its own go.
     unasked_runs: UnboundedSender<Events>,
+    /// Where what plugins show and ask the user goes.
+    pub(crate) ui: UnboundedSender<UiEvent>,
 }
 
 /// What a reload replaces and a model change swaps.
@@ -266,6 +271,7 @@ impl Core {
         loaded.events.publish(&PluginEvent::SessionStart { reason });
 
         let (unasked_runs, runs) = unbounded_channel();
+        let (ui_events, ui) = unbounded_channel();
         let inner = Arc::new(Inner {
             credentials,
             session: Mutex::new(session),
@@ -278,11 +284,13 @@ impl Core {
             }),
             calls,
             unasked_runs,
+            ui: ui_events,
         });
         tokio::spawn(calls::serve(Arc::downgrade(&inner), requests));
         Ok(Self {
             inner,
             unasked_runs: Mutex::new(runs),
+            ui: StdMutex::new(Some(Ui::new(ui))),
             warnings,
             store: None,
         })
@@ -300,6 +308,25 @@ impl Core {
     #[must_use]
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// What plugins show and ask the user, for the Front-end to present. There is one: the first
+    /// call takes it, and later calls get `None`.
+    ///
+    /// A Front-end that never takes it leaves every dialog a plugin opens unanswered, and the
+    /// plugin waiting; one that drops it cancels them.
+    #[must_use]
+    pub fn take_ui(&self) -> Option<Ui> {
+        self.ui
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    /// The ids of the loaded plugins, in config order: the order their statuses are shown in.
+    #[must_use]
+    pub fn plugins(&self) -> Vec<String> {
+        self.inner.loaded().plugins.clone()
     }
 
     /// The active model, as the provider described it.

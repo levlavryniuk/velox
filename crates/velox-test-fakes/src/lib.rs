@@ -12,8 +12,10 @@ mod prompts;
 mod provider;
 mod rogue;
 mod scripted;
+mod scripted_ui;
 mod tools;
 mod transport;
+mod ui;
 
 pub use calls::{AMEND_ENTRY, CALLS_ID, INPUT_ENTRY, calls_plugin, run_calls_plugin};
 pub use commands::{commands_plugin, plugin_taking_a_reserved_name};
@@ -36,5 +38,7 @@ pub use provider::{
 };
 pub use rogue::run_rogue_plugin;
 pub use scripted::run_fake_plugin;
+pub use scripted_ui::{Asked, Respond, ScriptedUi, Shown};
 pub use tools::{ToolLog, bash_plugin, read_plugin, tools_plugin};
 pub use transport::{Transport, example_binary};
+pub use ui::{GUARDED, UI_ID, run_ui_plugin, ui_plugin};

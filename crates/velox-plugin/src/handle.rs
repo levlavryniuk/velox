@@ -8,14 +8,16 @@
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use velox_protocol::{
-    ActiveModel, CoreRequest, Delivery, HostInfo, InputSource, Message, PluginEntry, PluginError,
-    ThinkingLevel,
+    ActiveModel, Answer, CoreRequest, Delivery, Dialog, DialogOutcome, HostInfo, InputSource,
+    Message, NotifyLevel, PluginEntry, PluginError, StyledLine, ThinkingLevel,
 };
 
 use crate::plugin::BoxFuture;
+use crate::reply::Reply;
 
 /// Where a plugin's calls to the Core go: one request, one answer.
 pub trait CoreLink: Send + Sync {
@@ -28,7 +30,9 @@ pub trait CoreLink: Send + Sync {
 /// The reads answer at once. [`send_message`](Self::send_message), [`abort`](Self::abort) and
 /// [`set_model`](Self::set_model) return as soon as the Core has taken the request and never wait
 /// for the work: the Core applies them at the next safe boundary, so a handler that makes one
-/// cannot deadlock on the work it asked for.
+/// cannot deadlock on the work it asked for. What shows something to the user answers at once
+/// too, except the dialogs ([`select`](Self::select), [`confirm`](Self::confirm),
+/// [`input`](Self::input), [`dialog`](Self::dialog)), which wait for the user.
 #[derive(Clone)]
 pub struct CoreHandle {
     link: Option<Arc<dyn CoreLink>>,
@@ -185,6 +189,138 @@ impl CoreHandle {
         .await
     }
 
+    /// Asks the user to choose one of `options`, who can narrow a long list by typing. Answers
+    /// the index of the option chosen. Without a `timeout` the user takes as long as they like.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the Core cannot be reached.
+    pub async fn select(
+        &self,
+        title: impl Into<String>,
+        options: impl IntoIterator<Item = impl Into<String>>,
+        timeout: Option<Duration>,
+    ) -> Result<Reply<usize>, PluginError> {
+        let dialog = Dialog::Select {
+            title: title.into(),
+            options: options.into_iter().map(Into::into).collect(),
+        };
+        self.answer_to(dialog, timeout, |answer| match answer {
+            Answer::Selected(index) => Some(index),
+            Answer::Confirmed(_) | Answer::Entered(_) => None,
+        })
+        .await
+    }
+
+    /// Asks the user a yes or no question.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the Core cannot be reached.
+    pub async fn confirm(
+        &self,
+        title: impl Into<String>,
+        timeout: Option<Duration>,
+    ) -> Result<Reply<bool>, PluginError> {
+        let dialog = Dialog::Confirm {
+            title: title.into(),
+            message: None,
+        };
+        self.answer_to(dialog, timeout, |answer| match answer {
+            Answer::Confirmed(yes) => Some(yes),
+            Answer::Selected(_) | Answer::Entered(_) => None,
+        })
+        .await
+    }
+
+    /// Asks the user for a line of text.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the Core cannot be reached.
+    pub async fn input(
+        &self,
+        title: impl Into<String>,
+        timeout: Option<Duration>,
+    ) -> Result<Reply<String>, PluginError> {
+        let dialog = Dialog::Input {
+            title: title.into(),
+            placeholder: None,
+        };
+        self.answer_to(dialog, timeout, |answer| match answer {
+            Answer::Entered(text) => Some(text),
+            Answer::Selected(_) | Answer::Confirmed(_) => None,
+        })
+        .await
+    }
+
+    /// Puts any `dialog` to the user, for the ones the shorthands above leave out a field of (a
+    /// confirm's message, an input's placeholder).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the Core cannot be reached.
+    pub async fn dialog(
+        &self,
+        dialog: Dialog,
+        timeout: Option<Duration>,
+    ) -> Result<DialogOutcome, PluginError> {
+        self.ask(CoreRequest::Ask { dialog, timeout }).await
+    }
+
+    /// Tells the user something, as a line in the conversation. It is not stored in the session.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the Core cannot be reached.
+    pub async fn notify(
+        &self,
+        level: NotifyLevel,
+        text: impl Into<String>,
+    ) -> Result<(), PluginError> {
+        self.ask(CoreRequest::Notify {
+            level,
+            text: text.into(),
+        })
+        .await
+    }
+
+    /// Shows `text` in the footer under `key`, replacing what this plugin showed there before.
+    /// `None` removes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the Core cannot be reached.
+    pub async fn set_status(
+        &self,
+        key: impl Into<String>,
+        text: Option<String>,
+    ) -> Result<(), PluginError> {
+        self.ask(CoreRequest::SetStatus {
+            key: key.into(),
+            text,
+        })
+        .await
+    }
+
+    /// Shows `lines` above the editor under `key`, replacing what this plugin showed there
+    /// before. No lines removes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the Core cannot be reached.
+    pub async fn set_widget(
+        &self,
+        key: impl Into<String>,
+        lines: Vec<StyledLine>,
+    ) -> Result<(), PluginError> {
+        self.ask(CoreRequest::SetWidget {
+            key: key.into(),
+            lines,
+        })
+        .await
+    }
+
     /// Makes `request` and returns the JSON the Core answers, as [`CoreRequest`] documents. The
     /// typed methods are this with the answer decoded; a transport that carries requests for a
     /// plugin uses this one.
@@ -198,6 +334,23 @@ impl CoreHandle {
             .as_ref()
             .ok_or_else(|| PluginError::new("this plugin is not connected to a Core"))?;
         link.call(request).await
+    }
+
+    /// Puts `dialog` to the user and reads the answer with `pick`, which says what an answer of
+    /// the right kind holds.
+    async fn answer_to<T>(
+        &self,
+        dialog: Dialog,
+        timeout: Option<Duration>,
+        pick: impl FnOnce(Answer) -> Option<T>,
+    ) -> Result<Reply<T>, PluginError> {
+        match self.dialog(dialog, timeout).await? {
+            DialogOutcome::Answered { value } => pick(value)
+                .map(Reply::Answered)
+                .ok_or_else(|| PluginError::new("the Core answered a dialog with the wrong kind")),
+            DialogOutcome::Cancelled => Ok(Reply::Cancelled),
+            DialogOutcome::TimedOut => Ok(Reply::TimedOut),
+        }
     }
 
     async fn ask<T: DeserializeOwned>(&self, request: CoreRequest) -> Result<T, PluginError> {
