@@ -12,6 +12,7 @@ tokio = { version = "1.53.3", features = ["rt", "signal"] }
 velox-core = { version = "0.1.0", path = "../velox-core" }
 velox-plugin-anthropic = { version = "0.1.0", path = "../../plugins/velox-plugin-anthropic" }
 velox-plugin-files = { version = "0.1.0", path = "../../plugins/velox-plugin-files" }
+velox-plugin-openai = { version = "0.1.0", path = "../../plugins/velox-plugin-openai" }
 velox-plugin-openai-compat = { version = "0.1.0", path = "../../plugins/velox-plugin-openai-compat" }
 velox-plugin-shell = { version = "0.1.0", path = "../../plugins/velox-plugin-shell" }
 velox-protocol = { version = "0.1.0", path = "../velox-protocol" }

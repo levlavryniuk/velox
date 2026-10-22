@@ -30,6 +30,24 @@ id = "fake"
 id = "tools"
 "#;
 
+/// A plugin a harness loads besides the fake provider and the tools.
+struct Extra {
+    id: String,
+    /// The TOML after its `[[plugin]]` entry, which gives the plugin its config.
+    config: String,
+    plugin: Arc<dyn Plugin>,
+}
+
+impl Extra {
+    fn new(id: &str, config: &str, plugin: Arc<dyn Plugin>) -> Self {
+        Self {
+            id: id.to_owned(),
+            config: config.to_owned(),
+            plugin,
+        }
+    }
+}
+
 /// A Core wired to the fake provider and the [`tools_plugin`], with its config, session files
 /// and credentials in a tempdir. A request is tried up to 3 times, waiting 1s, then 2s between tries.
 pub struct Harness {
@@ -38,7 +56,7 @@ pub struct Harness {
     /// Whether the fake provider needs an API key.
     keyed: bool,
     /// The plugins started after the fake provider and the tools, as `(id, plugin)`.
-    extra: Vec<(String, Arc<dyn Plugin>)>,
+    extra: Vec<Extra>,
     /// Drives the fake provider.
     pub provider: FakeProviderHandle,
     /// What the timed fake tools logged.
@@ -77,7 +95,27 @@ impl Harness {
         let session = Self::store_in(&dir).create(&environment().cwd);
         let extra = plugins
             .into_iter()
-            .map(|(id, plugin)| (id.to_owned(), plugin))
+            .map(|(id, plugin)| Extra::new(id, "", plugin))
+            .collect();
+        Self::start(dir, session, false, extra).await
+    }
+
+    /// Like [`with_plugins`](Self::with_plugins), with the `[plugin.config]` of each plugin given
+    /// as the TOML that follows its `[[plugin]]` entry, as `(id, config, plugin)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the tempdir or the Core cannot be set up; this is test support.
+    #[expect(
+        clippy::expect_used,
+        reason = "test support: a broken harness should fail the test loudly"
+    )]
+    pub async fn with_configured_plugins(plugins: Vec<(&str, &str, Arc<dyn Plugin>)>) -> Self {
+        let dir = TempDir::new().expect("create tempdir");
+        let session = Self::store_in(&dir).create(&environment().cwd);
+        let extra = plugins
+            .into_iter()
+            .map(|(id, config, plugin)| Extra::new(id, config, plugin))
             .collect();
         Self::start(dir, session, false, extra).await
     }
@@ -139,16 +177,11 @@ impl Harness {
         clippy::expect_used,
         reason = "test support: a broken harness should fail the test loudly"
     )]
-    async fn start(
-        dir: TempDir,
-        session: Session,
-        keyed: bool,
-        extra: Vec<(String, Arc<dyn Plugin>)>,
-    ) -> Self {
+    async fn start(dir: TempDir, session: Session, keyed: bool, extra: Vec<Extra>) -> Self {
         let path = dir.path().join("config.toml");
         let mut source = CONFIG.to_owned();
-        for (id, _) in &extra {
-            writeln!(source, "\n[[plugin]]\nid = \"{id}\"").expect("write to a string");
+        for Extra { id, config, .. } in &extra {
+            writeln!(source, "\n[[plugin]]\nid = \"{id}\"\n{config}").expect("write to a string");
         }
         std::fs::write(&path, source).expect("write config");
         let config = Config::load(&path).expect("load config");
@@ -160,7 +193,7 @@ impl Harness {
         let (tools, tool_log) = tools_plugin("tools");
         let registry = extra.iter().fold(
             Registry::new().with("fake", plugin).with("tools", tools),
-            |registry, (id, plugin)| registry.with(id.as_str(), Arc::clone(plugin)),
+            |registry, extra| registry.with(extra.id.as_str(), Arc::clone(&extra.plugin)),
         );
         let credentials = Self::credential_store_in(&dir);
         let environment = Environment {

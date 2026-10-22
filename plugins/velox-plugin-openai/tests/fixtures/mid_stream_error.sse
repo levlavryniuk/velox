@@ -1,0 +1,6 @@
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"Part"}
+
+event: error
+data: {"type":"error","code":"rate_limit_exceeded","message":"Rate limit reached","param":null}
+
