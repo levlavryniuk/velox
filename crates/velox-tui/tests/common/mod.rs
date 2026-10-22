@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -21,11 +22,27 @@ pub(crate) const SIZE: Size = Size {
 /// A keyboard that yields what a test sends it.
 pub(crate) struct Keys {
     pub(crate) receiver: mpsc::UnboundedReceiver<Event>,
+    /// The pages the TUI opened in the browser.
+    pub(crate) opened: Arc<Mutex<Vec<String>>>,
+}
+
+impl Keys {
+    pub(crate) fn new(receiver: mpsc::UnboundedReceiver<Event>) -> Self {
+        Self {
+            receiver,
+            opened: Arc::default(),
+        }
+    }
 }
 
 impl Terminal for Keys {
     fn page(&mut self, _text: &str) -> impl Future<Output = io::Result<()>> {
         std::future::ready(Ok(()))
+    }
+
+    fn open(&mut self, url: &str) -> io::Result<()> {
+        self.opened.lock().unwrap().push(url.to_owned());
+        Ok(())
     }
 }
 
@@ -116,6 +133,8 @@ pub(crate) async fn play(
     let pictures = RefCell::new(Vec::new());
     let (core, provider) = harness.parts();
     let (sender, receiver) = mpsc::unbounded_channel();
+    let keyboard = Keys::new(receiver);
+    let opened = Arc::clone(&keyboard.opened);
     let typing = async {
         for step in steps {
             match step {
@@ -144,7 +163,7 @@ pub(crate) async fn play(
     let playing = script(provider);
     let running = async {
         let (result, (), ()) = tokio::join!(
-            run_with(core, options, SIZE, Keys { receiver }, terminal.clone()),
+            run_with(core, options, SIZE, keyboard, terminal.clone()),
             typing,
             playing,
         );
@@ -166,7 +185,11 @@ pub(crate) async fn play(
             terminal.transcript()
         );
     }
-    (terminal, Pictures(pictures.into_inner()))
+    // What the browser was asked to open, one page to a line, is the last picture.
+    let browser = opened.lock().unwrap().join("\n");
+    let mut shots = pictures.into_inner();
+    shots.push(("browser", browser));
+    (terminal, Pictures(shots))
 }
 
 /// A script for scenarios in which the model is never asked anything.

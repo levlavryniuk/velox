@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use velox_plugin::{Plugin, ProviderCx};
@@ -112,7 +112,19 @@ impl ProviderHandle {
 struct LoadedProvider {
     owner: String,
     handle: Arc<ProviderHandle>,
-    models: Result<Vec<Model>, ProviderError>,
+    /// Listed again when the user logs in or out, since what a provider offers may depend on its
+    /// credential.
+    models: Mutex<Result<Vec<Model>, ProviderError>>,
+}
+
+impl LoadedProvider {
+    fn models(&self) -> Result<Vec<Model>, ProviderError> {
+        // The list is replaced whole, so it is valid whatever a panicking holder was doing.
+        self.models
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 /// A model and the provider that serves it.
@@ -190,31 +202,61 @@ impl Loaded {
             .iter()
             .find(|provider| provider.handle.id() == selected.provider)
             .ok_or_else(unknown)?;
-        let models = provider
-            .models
-            .as_ref()
-            .map_err(|source| SelectError::ModelList {
-                provider: selected.provider.clone(),
-                source: source.clone(),
-            })?;
+        let models = provider.models().map_err(|source| SelectError::ModelList {
+            provider: selected.provider.clone(),
+            source,
+        })?;
         let model = models
-            .iter()
+            .into_iter()
             .find(|model| model.id == selected.model)
             .ok_or_else(unknown)?;
         Ok(Offered {
             provider: Arc::clone(&provider.handle),
-            model: model.clone(),
+            model,
         })
     }
 
     /// Every model the loaded providers list, in config order.
     pub(crate) fn offered(&self) -> impl Iterator<Item = Offered> {
         self.providers.iter().flat_map(|provider| {
-            provider.models.iter().flatten().map(|model| Offered {
-                provider: Arc::clone(&provider.handle),
-                model: model.clone(),
-            })
+            provider
+                .models()
+                .into_iter()
+                .flatten()
+                .map(|model| Offered {
+                    provider: Arc::clone(&provider.handle),
+                    model,
+                })
         })
+    }
+
+    /// The loaded provider with this id.
+    pub(crate) fn provider(&self, id: &str) -> Option<Arc<ProviderHandle>> {
+        self.providers
+            .iter()
+            .find(|provider| provider.handle.id() == id)
+            .map(|provider| Arc::clone(&provider.handle))
+    }
+
+    /// The providers that can be logged in to, which are those that declare a way to.
+    pub(crate) fn loginable(&self) -> impl Iterator<Item = &Arc<ProviderHandle>> {
+        self.providers
+            .iter()
+            .map(|provider| &provider.handle)
+            .filter(|handle| handle.declaration.needs_credential())
+    }
+
+    /// Asks `provider` for its models again, with the credential it has now.
+    pub(crate) async fn relist_models(&self, provider: &ProviderHandle, credentials: &Credentials) {
+        let Some(listed) = self
+            .providers
+            .iter()
+            .find(|listed| listed.handle.id() == provider.id())
+        else {
+            return;
+        };
+        let models = list_models(provider, credentials).await;
+        *listed.models.lock().unwrap_or_else(PoisonError::into_inner) = models;
     }
 }
 
@@ -366,7 +408,7 @@ impl Contributions {
             self.providers.push(LoadedProvider {
                 owner: owner.to_owned(),
                 handle,
-                models,
+                models: Mutex::new(models),
             });
         }
     }

@@ -45,5 +45,14 @@ impl Credential {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AuthMethod {
     /// A static API key.
-    ApiKey,
+    ApiKey {
+        /// The environment variables that may already hold the key, most preferred first. Login
+        /// offers the first one that is set, so nobody has to paste a key they have exported.
+        #[serde(default)]
+        env_vars: Vec<String>,
+    },
+    /// OAuth: the provider runs the whole flow in `login`, through the interaction, and renews
+    /// the tokens in `refresh`.
+    #[serde(rename = "oauth")]
+    OAuth,
 }

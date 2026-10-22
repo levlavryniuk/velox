@@ -8,20 +8,21 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, mpsc};
 use velox_plugin::Cancel;
 use velox_protocol::{
-    Completion, Delivery, Input, Message, Model, PluginEvent, SessionEndReason, SessionStartReason,
-    ThinkingLevel,
+    AuthMethod, Completion, Delivery, Input, Message, Model, PluginEvent, SessionEndReason,
+    SessionStartReason, ThinkingLevel,
 };
 
+use crate::auth::{self, ProviderLogin};
 use crate::calls::{self, Calls};
 
 use crate::commands::{CommandError, CommandInfo, CommandKind, split_command};
 use crate::config::{Config, ModelRef, Selection};
 use crate::control::{Control, RunHandle};
-use crate::credentials::{CredentialStore, Credentials};
+use crate::credentials::{CredentialError, CredentialStore, Credentials};
 use crate::display::{self, ToolDisplay};
 use crate::error::{
-    AmendError, ExpandError, ReloadError, SelectError, StartError, SteerError, SubmitError,
-    SwitchError,
+    AmendError, AuthError, ExpandError, ReloadError, SelectError, StartError, SteerError,
+    SubmitError, SwitchError,
 };
 use crate::event::{Emitter, Events};
 use crate::load::{Loaded, Offered, ProviderHandle, Registry};
@@ -370,6 +371,45 @@ impl Core {
         level: Option<ThinkingLevel>,
     ) -> Result<(), SelectError> {
         self.inner.set_model(model, level).await
+    }
+
+    /// The providers the user can log in to, in config order: those that declare a way to.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CredentialError`] when the credential store cannot be read.
+    pub fn logins(&self) -> Result<Vec<ProviderLogin>, CredentialError> {
+        auth::logins(&self.inner)
+    }
+
+    /// Logs in to `provider` by `method`, one it declared, and stores the credential. The
+    /// provider talks to the user meanwhile, through the dialogs and notices the Front-end takes
+    /// with [`take_ui`](Self::take_ui), so a Front-end keeps presenting them while this runs.
+    /// `cancel` ends the login, which then fails.
+    ///
+    /// Once it is stored, the models the provider offers are listed again.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuthError`] when the provider is unknown or does not declare `method`, when it
+    /// fails or the user gives up, and when the credential cannot be stored.
+    pub async fn login(
+        &self,
+        provider: &str,
+        method: &AuthMethod,
+        cancel: &Cancel,
+    ) -> Result<(), AuthError> {
+        auth::login(&self.inner, provider, method, cancel).await
+    }
+
+    /// Forgets the credential stored for `provider`, and lists its models again. A run that
+    /// needs it fails from then on until the user logs in.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuthError`] when the provider is unknown or the store cannot be written.
+    pub async fn logout(&self, provider: &str) -> Result<(), AuthError> {
+        auth::logout(&self.inner, provider).await
     }
 
     /// Runs the active model at `level` from the next request on, or at the nearest level it

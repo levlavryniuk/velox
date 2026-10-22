@@ -14,10 +14,12 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::task::JoinSet;
 use velox_plugin::stdio::{FrameReader, ReadError, notify, write_frames};
-use velox_plugin::{Cancel, CommandCx, CoreHandle, EventSink, HookCx, Plugin, ProviderCx, ToolCx};
+use velox_plugin::{
+    Cancel, CommandCx, CoreHandle, EventSink, HookCx, LoginCx, Plugin, ProviderCx, ToolCx,
+};
 use velox_protocol::{
     CallToolParams, CancelParams, CompleteParams, ContextParams, DisplayParams, Frame,
-    InitializeParams, Input, ModelsParams, PROTOCOL_VERSION, PluginError, PluginEvent,
+    InitializeParams, Input, LoginParams, ModelsParams, PROTOCOL_VERSION, PluginError, PluginEvent,
     RefreshParams, RpcError, RunCommandParams, StreamEventParams, StreamParams, ToolCall,
     ToolProgressParams, ToolResultParams, is_compatible, method,
 };
@@ -221,6 +223,7 @@ impl Call {
         match name {
             method::INITIALIZE => self.initialize(decode(params)?).await,
             method::MODELS => self.models(decode(params)?).await,
+            method::LOGIN => self.login(decode(params)?).await,
             method::REFRESH => self.refresh(decode(params)?).await,
             method::STREAM => self.stream(decode(params)?).await,
             method::CALL_TOOL => self.call_tool(decode(params)?).await,
@@ -260,6 +263,16 @@ impl Call {
             .await
             .map_err(|error| RpcError::from_provider(&error))?;
         encode(&models)
+    }
+
+    async fn login(&self, params: LoginParams) -> Result<Value, RpcError> {
+        let cx = LoginCx::new(self.cancel.clone());
+        let credential = self
+            .plugin
+            .login(&params.provider, &params.method, &cx)
+            .await
+            .map_err(|error| RpcError::from_provider(&error))?;
+        encode(&credential)
     }
 
     async fn refresh(&self, params: RefreshParams) -> Result<Value, RpcError> {

@@ -143,8 +143,29 @@
         {
           "description": "A static API key.",
           "properties": {
+            "env_vars": {
+              "default": [],
+              "description": "The environment variables that may already hold the key, most preferred first. Login\noffers the first one that is set, so nobody has to paste a key they have exported.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "type": {
               "const": "api_key",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "OAuth: the provider runs the whole flow in `login`, through the interaction, and renews\nthe tokens in `refresh`.",
+          "properties": {
+            "type": {
+              "const": "oauth",
               "type": "string"
             }
           },
@@ -473,6 +494,24 @@
           "type": "object"
         },
         {
+          "description": "Tells the user how a login is going: where to sign in, a code to enter, or progress. Not\nstored in the session. Answers `null`.",
+          "properties": {
+            "call": {
+              "const": "notify_login",
+              "type": "string"
+            },
+            "notice": {
+              "$ref": "#/$defs/LoginNotice",
+              "description": "What to tell them."
+            }
+          },
+          "required": [
+            "call",
+            "notice"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Sets the text this plugin shows under `key` in the footer, or removes it when `text` is\nmissing. Answers `null`.",
           "properties": {
             "call": {
@@ -713,6 +752,24 @@
                 "string",
                 "null"
               ]
+            },
+            "title": {
+              "description": "What is being asked for.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Free text that is not to be read over a shoulder, such as an API key: what is typed is\nmasked and never echoed. Answered like an input.",
+          "properties": {
+            "kind": {
+              "const": "secret",
+              "type": "string"
             },
             "title": {
               "description": "What is being asked for.",
@@ -1085,6 +1142,95 @@
           "type": "string"
         }
       ]
+    },
+    "LoginNotice": {
+      "description": "What a provider tells the user while a login is under way, tagged by `type`.\n\nThe Front-end shows it as lines in the conversation; a graphical one may do more with it, such\nas open the browser at an [`AuthUrl`](Self::AuthUrl).",
+      "oneOf": [
+        {
+          "description": "A page the user has to visit to sign in.",
+          "properties": {
+            "instructions": {
+              "description": "What to do there, such as which account to pick.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "auth_url",
+              "type": "string"
+            },
+            "url": {
+              "description": "Where to go.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A code to enter on a page, for a login that has no browser to come back to.",
+          "properties": {
+            "code": {
+              "description": "The code to enter.",
+              "type": "string"
+            },
+            "type": {
+              "const": "device_code",
+              "type": "string"
+            },
+            "url": {
+              "description": "The page to enter the code on.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "url",
+            "code"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "How the login is getting on, such as that tokens are being exchanged.",
+          "properties": {
+            "message": {
+              "description": "What is happening.",
+              "type": "string"
+            },
+            "type": {
+              "const": "progress",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LoginParams": {
+      "description": "Params of `login`.",
+      "properties": {
+        "method": {
+          "$ref": "#/$defs/AuthMethod",
+          "description": "The way to log in, one the provider declared."
+        },
+        "provider": {
+          "description": "The provider to log in to.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "method"
+      ],
+      "type": "object"
     },
     "Manifest": {
       "description": "What a plugin reports in the handshake.",

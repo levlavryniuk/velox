@@ -13,7 +13,7 @@ use velox_core::{
     UiEvent, split_command, split_skill_message,
 };
 use velox_protocol::{
-    Completion, Message, Model, NotifyLevel, ThinkingLevel, ToolCall, ToolResult,
+    AuthMethod, Completion, Message, Model, NotifyLevel, ThinkingLevel, ToolCall, ToolResult,
 };
 
 use crate::amend;
@@ -53,6 +53,17 @@ pub(crate) enum Action {
     OpenThinking,
     /// `/resume`: put the saved sessions to the user.
     OpenSessions,
+    /// `/login`: put the providers that can be logged in to to the user.
+    OpenLogin,
+    /// `/logout`: put the providers that have a credential to the user.
+    OpenLogout,
+    /// Log in to this provider this way.
+    Login {
+        provider: String,
+        method: AuthMethod,
+    },
+    /// Forget the credential of this provider.
+    Logout(String),
     /// `/new`: start a new session.
     NewSession,
     /// `/reload`: load the config and the plugins again.
@@ -354,6 +365,8 @@ impl App {
                 args: args.to_owned(),
             }),
             CommandKind::Reserved(builtin) => Some(match builtin {
+                Builtin::Login => Action::OpenLogin,
+                Builtin::Logout => Action::OpenLogout,
                 Builtin::Model => Action::OpenModels,
                 Builtin::Thinking => Action::OpenThinking,
                 Builtin::Resume => Action::OpenSessions,
@@ -623,6 +636,7 @@ impl App {
                 self.show_statuses();
             }
             UiEvent::Widget { plugin, key, lines } => self.shown.set_widget(plugin, key, &lines),
+            UiEvent::Login { notice, .. } => self.commit(Kind::Notice, blocks::login(&notice)),
             UiEvent::Ask(request) => {
                 self.plugin_dialogs.push_back(PluginDialog::new(request));
                 self.sync_plugin_dialogs();

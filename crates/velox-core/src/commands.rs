@@ -12,8 +12,7 @@ use velox_protocol::{CommandDeclaration, Completion};
 
 use crate::load::collision_warning;
 
-/// The names the Core keeps for itself, including those of commands that have not been built
-/// yet, so that no plugin takes one a later release needs.
+/// The names the Core keeps for itself, one for each [`Builtin`], so that no plugin takes one.
 const RESERVED: [&str; 9] = [
     "amend", "login", "logout", "model", "new", "quit", "reload", "resume", "thinking",
 ];
@@ -21,6 +20,10 @@ const RESERVED: [&str; 9] = [
 /// The reserved commands a Front-end can carry out today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
+    /// Log in to a provider.
+    Login,
+    /// Forget a provider's credential.
+    Logout,
     /// Switch the model and its thinking level.
     Model,
     /// Set the thinking level.
@@ -38,13 +41,15 @@ pub enum Builtin {
 }
 
 impl Builtin {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 9] = [
         Self::Model,
         Self::Thinking,
         Self::New,
         Self::Resume,
         Self::Amend,
         Self::Reload,
+        Self::Login,
+        Self::Logout,
         Self::Quit,
     ];
 
@@ -52,6 +57,8 @@ impl Builtin {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
+            Self::Login => "login",
+            Self::Logout => "logout",
             Self::Model => "model",
             Self::Thinking => "thinking",
             Self::New => "new",
@@ -66,6 +73,8 @@ impl Builtin {
     #[must_use]
     pub fn description(self) -> &'static str {
         match self {
+            Self::Login => "Log in to a provider",
+            Self::Logout => "Forget a provider's credential",
             Self::Model => "Switch the model and its thinking level",
             Self::Thinking => "Set the thinking level",
             Self::New => "Start a new session",

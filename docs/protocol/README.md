@@ -2,7 +2,7 @@
 
 What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json) (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
 
-Status: **draft, protocol version `1.7`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
+Status: **draft, protocol version `1.8`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
 
 ## Transport
 
@@ -32,11 +32,11 @@ Every method below is a request from the Core to the plugin, except `event`, whi
 
 | | |
 |---|---|
-| params | `InitializeParams`: `{ "protocol": "1.7", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.7", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
+| params | `InitializeParams`: `{ "protocol": "1.8", "config": { ... } }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.8", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start |
 
-Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; `[{ "type": "api_key" }]` makes the Core refuse to run the provider until it has a stored credential for it.
+Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; a provider that declares any method makes the Core refuse to run it until it has a stored credential. A method is `{ "type": "api_key", "env_vars": ["MY_API_KEY"] }` (a static key; `env_vars` are the variables that may already hold it, which login offers) or `{ "type": "oauth" }` (the plugin runs the whole flow in `login`).
 
 `config` is the plugin's `[plugin.config]` TOML section as JSON, an empty object when absent. The plugin validates it and should reject unknown keys. `Manifest.config_schema` is a JSON Schema of that section (`null` for a plugin that takes none); the setup wizard prompts from it. `Manifest.id` must equal the id of the plugin's config entry, or the Core refuses it.
 
@@ -49,6 +49,16 @@ Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the w
 | error | `ProviderError` |
 
 The models one of the plugin's providers offers. The Core addresses a model as `provider_id/model_id` and calls this when it starts and on reload.
+
+### `login`
+
+| | |
+|---|---|
+| params | `{ "provider": "<provider id>", "method": AuthMethod }` |
+| result | the `Credential` to store |
+| error | `ProviderError`; kind `cancelled` means the user gave up |
+
+Logs the user in by one of the methods the provider declared. The Core stores the result and then calls `models` again, since what a provider offers may depend on who is logged in. While it runs the plugin talks to the user through `core` requests: `ask` for prompts (a `secret` dialog for text that must not be echoed, `input` for a code the user pastes, `select`, `confirm`) and `notify_login` for what the user is to read (a page to sign in at, a code to enter, progress). The Core sends `cancel` when the user gives up while no prompt is open. A provider may bind its own localhost callback server during `login`.
 
 ### `refresh`
 
@@ -232,6 +242,7 @@ What a plugin asks of the Core, from inside any request it is handling and from 
 | `append_entry` | `kind`, `data` | `null` |
 | `ask` | `dialog`, `timeout` | `DialogOutcome` |
 | `notify` | `level`, `text` | `null` |
+| `notify_login` | `notice` | `null` |
 | `set_status` | `key`, `text` | `null` |
 | `set_widget` | `key`, `lines` | `null` |
 
@@ -244,8 +255,9 @@ The session's entries are how a plugin restores state: read `entries` when a `se
 
 **Talking to the user.** The UI points are plain data; how they look is up to the Front-end.
 
-- **`ask`** puts a `dialog` to the user, tagged by `kind`: `select` (`title`, `options`; answered with the index of the option chosen), `confirm` (`title`, optional `message`; answered with a boolean) or `input` (`title`, optional `placeholder`; answered with the text typed). The answer is a `DialogOutcome`, tagged by `outcome`: `{ "outcome": "answered", "value": 1 }`, `{ "outcome": "cancelled" }` when the user dismissed the dialog (the run is *not* aborted) or there was nobody to ask, or `{ "outcome": "timed_out" }` when the optional `timeout` (a `Duration`, counted from when the dialog is shown) ran out first. A plugin that guards something treats a cancel and a timeout as a refusal. Dialogs from several plugins, or from tools running in parallel, queue and are shown one at a time in the order they were asked. `ask` is the one call that is not answered at once, so a plugin should not hold a lock across it.
+- **`ask`** puts a `dialog` to the user, tagged by `kind`: `select` (`title`, `options`; answered with the index of the option chosen), `confirm` (`title`, optional `message`; answered with a boolean) `input` (`title`, optional `placeholder`; answered with the text typed) or `secret` (`title`; like `input`, but what is typed is masked and never echoed). The answer is a `DialogOutcome`, tagged by `outcome`: `{ "outcome": "answered", "value": 1 }`, `{ "outcome": "cancelled" }` when the user dismissed the dialog (the run is *not* aborted) or there was nobody to ask, or `{ "outcome": "timed_out" }` when the optional `timeout` (a `Duration`, counted from when the dialog is shown) ran out first. A plugin that guards something treats a cancel and a timeout as a refusal. Dialogs from several plugins, or from tools running in parallel, queue and are shown one at a time in the order they were asked. `ask` is the one call that is not answered at once, so a plugin should not hold a lock across it.
 - **`notify`** says something as a line in the conversation, at `level` `info`, `warning` or `error`. It is not stored in the session.
+- **`notify_login`** tells the user how a login is going, as a `notice` tagged by `type`: `auth_url` (`url`, optional `instructions`: a page to sign in at, which a Front-end that can opens in the browser), `device_code` (`url`, `code`) or `progress` (`message`). It is not stored in the session.
 - **`set_status`** shows `text` in the footer under `key`, after the Core's own information and in config order of the plugins, cut to fit. Setting the same `key` again replaces it; a missing `text` removes it. Keys are the plugin's own.
 - **`set_widget`** shows `lines` (`StyledLine[]`) as a block above the editor under `key`. An empty `lines` removes it.
 
@@ -280,11 +292,11 @@ The partial answer of a request that failed is kept in the conversation as an as
 
 ## Credentials
 
-A `Credential` is a JSON object the Core stores per provider id in a 0600 file the plugin never touches, and sends with every `models` and `stream` request, so a plugin keeps no auth state. Its only key the Core reads is `expires_at` (Unix seconds, optional); the rest is the provider's own shape. An API key is `{"api_key": "<key>"}`. `null` means the Core has none stored, which for a provider that declared `auth` only happens when listing models. How a credential is obtained (`login`) is not in protocol `1.0` yet.
+A `Credential` is a JSON object the Core stores per provider id in a 0600 file the plugin never touches, and sends with every `models` and `stream` request, so a plugin keeps no auth state. Its only key the Core reads is `expires_at` (Unix seconds, optional); the rest is the provider's own shape. An API key is `{"api_key": "<key>"}`. `null` means the Core has none stored, which for a provider that declared `auth` only happens when listing models. How a credential is obtained is [`login`](#login).
 
 ## Not specified yet
 
-Login is not in the protocol yet. They are added by later slices as new methods and types, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
+Nothing about login. Further methods and types are added by later slices, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
 
 ## Keeping this in sync
 

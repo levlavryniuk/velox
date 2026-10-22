@@ -23,6 +23,9 @@ impl<W: Write> Tui<W> {
         match action {
             Action::OpenModels => self.open_models(core),
             Action::OpenThinking => self.open_thinking(core),
+            Action::OpenLogin => self.open_logins(core),
+            Action::OpenLogout => self.open_logouts(core),
+            Action::Logout(provider) => self.log_out(core, &provider).await,
             Action::OpenSessions => self.open_sessions(core).await,
             Action::OpenAmend => self.app.open_amend(&core.history().await),
             Action::NewSession => {
@@ -46,6 +49,7 @@ impl<W: Write> Tui<W> {
             | Action::Quit
             | Action::Amend { .. }
             | Action::Command { .. }
+            | Action::Login { .. }
             | Action::CancelCommand => {}
         }
         self.present()
@@ -78,6 +82,33 @@ impl<W: Write> Tui<W> {
         match Dialog::models(core.models(), &core.selection()) {
             Some(dialog) => self.app.open(dialog),
             None => self.app.fail("no provider offers any model"),
+        }
+    }
+
+    fn open_logins(&mut self, core: &Core) {
+        match core.logins() {
+            Ok(logins) => match Dialog::logins(logins) {
+                Some(dialog) => self.app.open(dialog),
+                None => self.app.notice("no provider needs a login"),
+            },
+            Err(error) => self.app.fail(&error.to_string()),
+        }
+    }
+
+    fn open_logouts(&mut self, core: &Core) {
+        match core.logins() {
+            Ok(logins) => match Dialog::logouts(logins) {
+                Some(dialog) => self.app.open(dialog),
+                None => self.app.notice("you are not logged in to any provider"),
+            },
+            Err(error) => self.app.fail(&error.to_string()),
+        }
+    }
+
+    async fn log_out(&mut self, core: &Core, provider: &str) {
+        match core.logout(provider).await {
+            Ok(()) => self.app.notice(&format!("Logged out of {provider}")),
+            Err(error) => self.app.fail(&error.to_string()),
         }
     }
 

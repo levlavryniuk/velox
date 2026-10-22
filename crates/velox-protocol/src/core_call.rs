@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::hook::InputSource;
 use crate::model::{Model, ThinkingLevel};
 use crate::styled::StyledLine;
-use crate::ui::{Dialog, NotifyLevel};
+use crate::ui::{Dialog, LoginNotice, NotifyLevel};
 
 /// When a message a plugin sends is taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -128,6 +128,12 @@ pub enum CoreRequest {
         level: NotifyLevel,
         /// What to say.
         text: String,
+    },
+    /// Tells the user how a login is going: where to sign in, a code to enter, or progress. Not
+    /// stored in the session. Answers `null`.
+    NotifyLogin {
+        /// What to tell them.
+        notice: LoginNotice,
     },
     /// Sets the text this plugin shows under `key` in the footer, or removes it when `text` is
     /// missing. Answers `null`.

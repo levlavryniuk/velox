@@ -19,6 +19,35 @@ pub enum NotifyLevel {
     Error,
 }
 
+/// What a provider tells the user while a login is under way, tagged by `type`.
+///
+/// The Front-end shows it as lines in the conversation; a graphical one may do more with it, such
+/// as open the browser at an [`AuthUrl`](Self::AuthUrl).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LoginNotice {
+    /// A page the user has to visit to sign in.
+    AuthUrl {
+        /// Where to go.
+        url: String,
+        /// What to do there, such as which account to pick.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instructions: Option<String>,
+    },
+    /// A code to enter on a page, for a login that has no browser to come back to.
+    DeviceCode {
+        /// The page to enter the code on.
+        url: String,
+        /// The code to enter.
+        code: String,
+    },
+    /// How the login is getting on, such as that tokens are being exchanged.
+    Progress {
+        /// What is happening.
+        message: String,
+    },
+}
+
 /// A question to put to the user, tagged by `kind`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -47,6 +76,12 @@ pub enum Dialog {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         placeholder: Option<String>,
     },
+    /// Free text that is not to be read over a shoulder, such as an API key: what is typed is
+    /// masked and never echoed. Answered like an input.
+    Secret {
+        /// What is being asked for.
+        title: String,
+    },
 }
 
 impl Dialog {
@@ -56,7 +91,8 @@ impl Dialog {
         match self {
             Self::Select { title, .. }
             | Self::Confirm { title, .. }
-            | Self::Input { title, .. } => title,
+            | Self::Input { title, .. }
+            | Self::Secret { title } => title,
         }
     }
 }

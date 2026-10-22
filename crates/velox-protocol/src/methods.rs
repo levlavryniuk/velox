@@ -7,7 +7,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::credential::Credential;
+use crate::credential::{AuthMethod, Credential};
 use crate::provider::{ProviderEvent, Request};
 use crate::styled::StyledLine;
 use crate::tool::{ToolOutput, ToolResult};
@@ -21,6 +21,10 @@ pub mod method {
     /// Request, Core to plugin. Params: [`RefreshParams`](super::RefreshParams); result:
     /// `Credential`.
     pub const REFRESH: &str = "refresh";
+    /// Request, Core to plugin. Params: [`LoginParams`](super::LoginParams); result: `Credential`.
+    /// While it runs the plugin talks to the user through `core` requests (`ask`,
+    /// `notify_login`). The error is a `ProviderError`; kind `cancelled` is a user who gave up.
+    pub const LOGIN: &str = "login";
     /// Request, Core to plugin. Params: [`StreamParams`](super::StreamParams); result: `null`.
     pub const STREAM: &str = "stream";
     /// Request, Core to plugin. Params: [`CallToolParams`](super::CallToolParams); result:
@@ -75,6 +79,15 @@ pub struct RefreshParams {
     pub provider: String,
     /// The credential to renew.
     pub credential: Credential,
+}
+
+/// Params of `login`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LoginParams {
+    /// The provider to log in to.
+    pub provider: String,
+    /// The way to log in, one the provider declared.
+    pub method: AuthMethod,
 }
 
 /// Params of `stream`.

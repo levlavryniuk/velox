@@ -2,7 +2,7 @@
 
 use std::future::Future;
 
-use velox_plugin::{EventSink, ProviderCx};
+use velox_plugin::{EventSink, LoginCx, ProviderCx};
 use velox_protocol::{AuthMethod, Credential, Model, ProviderError, ProviderErrorKind, Request};
 
 /// A connection from the Core to an LLM service: its models and streaming.
@@ -19,6 +19,29 @@ pub trait Provider: Send + Sync + 'static {
     /// no credential; any other makes the Core refuse to start a run without a stored one.
     fn auth(&self) -> Vec<AuthMethod> {
         Vec::new()
+    }
+
+    /// Logs the user in by `method`, one of the methods [`auth`](Self::auth) declared, and
+    /// answers the credential for the Core to store. It talks to the user through `cx`, however
+    /// the Front-end shows it.
+    ///
+    /// The default asks for an API key (see [`login::api_key`](crate::login::api_key)) and cannot
+    /// do OAuth, so a provider that declares [`AuthMethod::OAuth`] implements this.
+    fn login(
+        &self,
+        method: &AuthMethod,
+        cx: &LoginCx,
+    ) -> impl Future<Output = Result<Credential, ProviderError>> + Send {
+        let provider = self.id().to_owned();
+        async move {
+            match method {
+                AuthMethod::ApiKey { env_vars } => crate::login::api_key(cx, env_vars).await,
+                AuthMethod::OAuth => Err(ProviderError::new(
+                    ProviderErrorKind::InvalidRequest,
+                    format!("provider `{provider}` does not implement OAuth login"),
+                )),
+            }
+        }
     }
 
     /// Renews `credential`, which the Core calls shortly before it expires and once after this

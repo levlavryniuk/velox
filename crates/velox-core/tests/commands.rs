@@ -28,12 +28,12 @@ async fn the_reserved_commands_come_first_then_the_plugins_in_config_order() {
     assert_eq!(
         names(&harness),
         [
-            "model", "thinking", "new", "resume", "amend", "reload", "quit", "echo", "fail",
-            "hang", "dawdle"
+            "model", "thinking", "new", "resume", "amend", "reload", "login", "logout", "quit",
+            "echo", "fail", "hang", "dawdle"
         ]
     );
     assert_eq!(
-        kinds[..7],
+        kinds[..9],
         [
             CommandKind::Reserved(Builtin::Model),
             CommandKind::Reserved(Builtin::Thinking),
@@ -41,13 +41,15 @@ async fn the_reserved_commands_come_first_then_the_plugins_in_config_order() {
             CommandKind::Reserved(Builtin::Resume),
             CommandKind::Reserved(Builtin::Amend),
             CommandKind::Reserved(Builtin::Reload),
+            CommandKind::Reserved(Builtin::Login),
+            CommandKind::Reserved(Builtin::Logout),
             CommandKind::Reserved(Builtin::Quit),
         ]
     );
-    assert_eq!(kinds[7..], [CommandKind::Plugin; 4]);
-    let echo = &commands[7];
+    assert_eq!(kinds[9..], [CommandKind::Plugin; 4]);
+    let echo = &commands[9];
     assert_eq!(echo.description, "Repeats its arguments");
-    assert!(echo.completes && !commands[8].completes);
+    assert!(echo.completes && !commands[10].completes);
 }
 
 #[tokio::test]

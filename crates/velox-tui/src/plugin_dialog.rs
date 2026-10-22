@@ -37,7 +37,20 @@ enum Form {
         title: String,
         placeholder: Option<String>,
         editor: Editor,
+        /// Whether what is typed is shown as dots: a secret.
+        masked: bool,
     },
+}
+
+impl Form {
+    fn input(title: &str, placeholder: Option<String>, masked: bool) -> Self {
+        Self::Input {
+            title: title.to_owned(),
+            placeholder,
+            editor: Editor::default(),
+            masked,
+        }
+    }
 }
 
 /// A question a plugin is waiting on.
@@ -70,11 +83,8 @@ impl PluginDialog {
                 message: message.clone(),
                 yes: false,
             },
-            Dialog::Input { title, placeholder } => Form::Input {
-                title: title.clone(),
-                placeholder: placeholder.clone(),
-                editor: Editor::default(),
-            },
+            Dialog::Input { title, placeholder } => Form::input(title, placeholder.clone(), false),
+            Dialog::Secret { title } => Form::input(title, None, true),
         };
         Self {
             request,
@@ -166,7 +176,8 @@ impl PluginDialog {
                 title,
                 placeholder,
                 editor,
-            } => input_view(title, placeholder.as_deref(), editor, &note, width),
+                masked,
+            } => input_view(title, placeholder.as_deref(), editor, *masked, &note, width),
         }
     }
 }
@@ -244,16 +255,24 @@ fn confirm_view(title: &str, message: Option<&str>, yes: bool, note: &str, width
     }
 }
 
+/// What a secret shows in place of each character typed.
+const MASK: char = '•';
+
 fn input_view(
     title: &str,
     placeholder: Option<&str>,
     editor: &Editor,
+    masked: bool,
     note: &str,
     width: usize,
 ) -> View {
     let rule = Line::styled(&"─".repeat(width), Style::of(Role::Muted));
     let mut rows = vec![title_line(title, &[note]), rule.clone()];
-    let mut view = editor.view(width);
+    let mut view = if masked {
+        masked_view(editor, width)
+    } else {
+        editor.view(width)
+    };
     if let (true, Some(placeholder)) = (editor.text().is_empty(), placeholder) {
         view.rows = vec![Line::new(vec![
             Span::new(GUTTER, Style::PLAIN),
@@ -269,6 +288,13 @@ fn input_view(
         cursor_row,
         cursor_col: view.cursor_col,
     }
+}
+
+/// The rows of `editor` with every character shown as a dot, and the cursor at the end.
+fn masked_view(editor: &Editor, width: usize) -> crate::editor::View {
+    let mut dots = Editor::default();
+    dots.replace(&MASK.to_string().repeat(editor.text().chars().count()));
+    dots.view(width)
 }
 
 /// The line of keys at the bottom of a dialog: `long`, or `short` where there is no room.

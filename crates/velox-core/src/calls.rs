@@ -219,6 +219,13 @@ async fn answer(
                 text,
             },
         )),
+        CoreRequest::NotifyLogin { notice } => Ok(show(
+            inner,
+            UiEvent::Login {
+                plugin: plugin.to_owned(),
+                notice,
+            },
+        )),
         CoreRequest::SetStatus { key, text } => Ok(show(
             inner,
             UiEvent::Status {

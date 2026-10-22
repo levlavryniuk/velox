@@ -29,7 +29,9 @@ pub struct ApiKey;
 
 impl Authenticate for ApiKey {
     fn methods(&self) -> Vec<AuthMethod> {
-        vec![AuthMethod::ApiKey]
+        vec![AuthMethod::ApiKey {
+            env_vars: vec!["ANTHROPIC_API_KEY".to_owned()],
+        }]
     }
 
     fn headers(

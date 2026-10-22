@@ -97,6 +97,19 @@ impl CredentialStore {
         self.write_all(&all)
     }
 
+    /// Forgets the credential stored for `provider`; a provider with none is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CredentialError`] when the file cannot be read or written.
+    pub fn remove(&self, provider: &str) -> Result<(), CredentialError> {
+        let mut all = self.read_all()?;
+        if all.remove(provider).is_some() {
+            self.write_all(&all)?;
+        }
+        Ok(())
+    }
+
     fn read_all(&self) -> Result<BTreeMap<String, Credential>, CredentialError> {
         let bytes = match std::fs::read(&self.path) {
             Ok(bytes) => bytes,
@@ -195,6 +208,25 @@ impl Credentials {
             Some(stored) if is_stale(&stored) => self.renew(provider, stored).await.map(Some),
             stored => Ok(stored),
         }
+    }
+
+    /// Whether a credential is stored for `provider`.
+    pub(crate) fn is_stored(&self, provider: &ProviderHandle) -> Result<bool, CredentialError> {
+        Ok(self.store.get(provider.id())?.is_some())
+    }
+
+    /// Stores `credential` as the one for `provider`.
+    pub(crate) fn store(
+        &self,
+        provider: &ProviderHandle,
+        credential: Credential,
+    ) -> Result<(), CredentialError> {
+        self.store.put(provider.id(), credential)
+    }
+
+    /// Forgets the credential of `provider`.
+    pub(crate) fn forget(&self, provider: &ProviderHandle) -> Result<(), CredentialError> {
+        self.store.remove(provider.id())
     }
 
     /// Like [`current`](Self::current), but a provider that needs a credential and has none is

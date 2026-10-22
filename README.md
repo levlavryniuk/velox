@@ -58,7 +58,7 @@ model = "anthropic/claude-sonnet-4-6"
 id = "anthropic"
 ```
 
-and store the key under the provider id in the credential store described below: `{ "anthropic": { "api_key": "sk-ant-..." } }`.
+and log in with `/login`, which offers the key in `$ANTHROPIC_API_KEY` if you have exported one and asks for it otherwise. It is stored under the provider id in the credential store described below.
 
 The model list is fetched from the API when velox starts, so new Claude models need no velox release; `anthropic/<id>` is any id the API lists. The API reports no prices, so velox ships a table of them, which the optional `[plugin.config]` keys can adjust (these are the defaults):
 
@@ -81,7 +81,7 @@ Prompt caching is on by default. Thinking follows what the API says each model a
 
 ## Credentials and retries
 
-A provider that needs a key gets it from velox's credential store, `<data dir>/credentials.json` (the data dir is described under Sessions). Plugins never read the file; velox hands each provider its credential with every request. There is no login yet (the setup wizard and `/login` come later), so write the file by hand, owner-readable only (`chmod 600`):
+A provider that needs a key gets it from velox's credential store, `<data dir>/credentials.json` (the data dir is described under Sessions). Plugins never read the file; velox hands each provider its credential with every request. `/login` writes it for you (the setup wizard comes later). Without `/login` (print mode has none), write the file by hand, owner-readable only (`chmod 600`):
 
 ```json
 { "openrouter": { "api_key": "sk-or-..." } }
@@ -147,7 +147,9 @@ Typing `/` in the interactive mode completes the commands: velox's own, the ones
 | `/new` | Start a new session; the screen is cleared and the old session stays in its file. |
 | `/resume` | Pick an earlier session of this directory (one open in another velox is marked) and replace the screen with it. |
 | `/amend` | Pick an earlier message of yours (newest first) and edit it; submitting discards that message and everything after it, then runs the agent again from the edit. Works while the agent is running, which it aborts. `Esc` `Esc` on an empty editor does the same. The discarded messages are removed from the session file and cannot be brought back. File changes the agent made are not undone. |
+| `/login` | Pick a provider, and a way to log in when it has several, then answer what the provider asks: an API key (typed as dots; the one in the environment is offered first), or a page to sign in at, which velox opens in the browser. The credential is stored and the provider's models are listed again. `Esc` gives up. |
+| `/logout` | Pick a provider you are logged in to and forget its credential. |
 | `/reload` | Read the config again and run every plugin's handshake again: new tools, commands, models and skills apply from the next run. If anything fails, the old config and plugins are kept. |
 | `/quit` | Leave velox. |
 
-`/model`, `/thinking` and `/amend` work while the agent is running; the first two apply to its next request. `/new`, `/resume` and `/reload` wait for it to finish. A plugin cannot take these names, nor `/login` and `/logout`, which are reserved for later. When two plugins offer the same command, the one first in the config keeps it and a warning names both. A command that matches nothing is sent to the model as text, and print mode, which has no editor to complete in, takes only skills this way.
+`/model`, `/thinking`, `/amend`, `/login` and `/logout` work while the agent is running; the first two apply to its next request. `/new`, `/resume` and `/reload` wait for it to finish. A plugin cannot take these names. When two plugins offer the same command, the one first in the config keeps it and a warning names both. A command that matches nothing is sent to the model as text, and print mode, which has no editor to complete in, takes only skills this way.

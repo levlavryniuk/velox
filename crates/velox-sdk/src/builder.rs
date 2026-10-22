@@ -7,7 +7,8 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 
 use velox_plugin::{
-    BoxFuture, CommandCx, CoreHandle, EventCx, EventSink, HookCx, Plugin, ProviderCx, ToolCx,
+    BoxFuture, CommandCx, CoreHandle, EventCx, EventSink, HookCx, LoginCx, Plugin, ProviderCx,
+    ToolCx,
 };
 use velox_protocol::{
     AuthMethod, CommandDeclaration, Completion, Credential, DisplayLines, DisplayRequest,
@@ -342,6 +343,18 @@ impl<C: 'static> Plugin for Built<C> {
         Box::pin(async move { self.provider(provider)?.models(cx).await })
     }
 
+    fn login<'a>(
+        &'a self,
+        provider: &'a str,
+        method: &'a AuthMethod,
+        cx: &'a LoginCx,
+    ) -> BoxFuture<'a, Result<Credential, ProviderError>> {
+        Box::pin(async move {
+            let cx = cx.clone().with_core(self.core());
+            self.provider(provider)?.login(method, &cx).await
+        })
+    }
+
     fn refresh<'a>(
         &'a self,
         provider: &'a str,
@@ -467,6 +480,11 @@ impl<C: 'static> Plugin for Built<C> {
 trait DynProvider: Send + Sync {
     fn id(&self) -> &str;
     fn auth(&self) -> Vec<AuthMethod>;
+    fn login<'a>(
+        &'a self,
+        method: &'a AuthMethod,
+        cx: &'a LoginCx,
+    ) -> BoxFuture<'a, Result<Credential, ProviderError>>;
     fn refresh(&self, credential: Credential) -> BoxFuture<'_, Result<Credential, ProviderError>>;
     fn models<'a>(&'a self, cx: &'a ProviderCx)
     -> BoxFuture<'a, Result<Vec<Model>, ProviderError>>;
@@ -485,6 +503,14 @@ impl<P: Provider> DynProvider for P {
 
     fn auth(&self) -> Vec<AuthMethod> {
         Provider::auth(self)
+    }
+
+    fn login<'a>(
+        &'a self,
+        method: &'a AuthMethod,
+        cx: &'a LoginCx,
+    ) -> BoxFuture<'a, Result<Credential, ProviderError>> {
+        Box::pin(Provider::login(self, method, cx))
     }
 
     fn refresh(&self, credential: Credential) -> BoxFuture<'_, Result<Credential, ProviderError>> {

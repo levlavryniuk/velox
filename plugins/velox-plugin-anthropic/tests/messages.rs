@@ -558,7 +558,8 @@ velox_test_fakes::over_both_transports! {
         let schema = manifest.config_schema.unwrap();
         assert!(schema["properties"]["cache_retention"].is_object(), "{schema}");
         let providers: Vec<_> = manifest.providers.iter().map(|p| (p.id.as_str(), p.auth.clone())).collect();
-        assert_eq!(providers, [("anthropic", vec![AuthMethod::ApiKey])]);
+        let api_key = AuthMethod::ApiKey { env_vars: vec!["ANTHROPIC_API_KEY".to_owned()] };
+        assert_eq!(providers, [("anthropic", vec![api_key])]);
     }
 
     async fn invalid_config_fails_the_handshake(transport) {

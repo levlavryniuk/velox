@@ -1,5 +1,7 @@
 //! The blocks of the conversation, as styled lines: what each kind of message looks like.
 
+use velox_protocol::LoginNotice;
+
 use crate::style::{Line, Role, Span, Style};
 
 fn indent() -> Vec<Span> {
@@ -73,6 +75,27 @@ pub(crate) fn warning(text: &str) -> Line {
 /// Something the user asked for was done.
 pub(crate) fn notice(text: &str) -> Line {
     Line::styled(text, Style::of(Role::Muted))
+}
+
+/// What a provider says while the user logs in: the page to sign in at, a code to enter there,
+/// or how it is going.
+pub(crate) fn login(said: &LoginNotice) -> Vec<Line> {
+    match said {
+        LoginNotice::AuthUrl { url, instructions } => {
+            let mut lines = vec![notice("Open this page to sign in:"), link(url)];
+            lines.extend(instructions.as_deref().map(notice));
+            lines
+        }
+        LoginNotice::DeviceCode { url, code } => vec![
+            notice(&format!("Open {url} and enter this code:")),
+            Line::styled(code, Style::of(Role::Accent).bold()),
+        ],
+        LoginNotice::Progress { message } => vec![notice(message)],
+    }
+}
+
+fn link(url: &str) -> Line {
+    Line::styled(url, Style::of(Role::Accent).underline())
 }
 
 /// The run was aborted.
