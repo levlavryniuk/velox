@@ -55,6 +55,19 @@ nested = { ok = true }
 }
 
 #[test]
+fn the_default_thinking_level_is_read_and_must_be_a_level() {
+    assert_eq!(
+        load("thinking = \"high\"").unwrap().thinking,
+        Some(velox_protocol::ThinkingLevel::High)
+    );
+    assert_eq!(load("").unwrap().thinking, None);
+    assert!(matches!(
+        load("thinking = \"loud\""),
+        Err(ConfigError::Parse { .. })
+    ));
+}
+
+#[test]
 fn a_model_id_may_contain_slashes() {
     let config = load("model = \"openrouter/anthropic/claude\"").unwrap();
     let model = config.model.unwrap();
@@ -67,7 +80,7 @@ fn unknown_top_level_keys_are_errors_with_file_and_line() {
     let error = load("model = \"a/b\"\n\nbogus = 1\n").unwrap_err();
     assert_eq!(
         message(&error),
-        "config.toml:3:1: unknown field `bogus`, expected one of `model`, `data_dir`, `sessions_dir`, `retry`, `hooks`, `plugin`"
+        "config.toml:3:1: unknown field `bogus`, expected one of `model`, `thinking`, `data_dir`, `sessions_dir`, `retry`, `hooks`, `plugin`"
     );
 }
 

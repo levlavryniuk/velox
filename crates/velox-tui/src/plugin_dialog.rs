@@ -24,7 +24,7 @@ pub(crate) enum Outcome {
 }
 
 /// What the form of a dialog holds while the user works on it.
-enum Form {
+pub(crate) enum Form {
     /// A choice, as the index of the option in the plugin's list.
     Select(Picker<usize>),
     Confirm {
@@ -43,12 +43,86 @@ enum Form {
 }
 
 impl Form {
+    /// The form that puts `dialog` to the user.
+    pub(crate) fn new(dialog: &Dialog) -> Self {
+        match dialog {
+            Dialog::Select { title, options } => {
+                let entries = options
+                    .iter()
+                    .enumerate()
+                    .map(|(index, option)| Entry {
+                        label: option.clone(),
+                        note: String::new(),
+                        detail: Vec::new(),
+                        value: index,
+                    })
+                    .collect();
+                Self::Select(Picker::new(title, entries, 0))
+            }
+            Dialog::Confirm { title, message } => Self::Confirm {
+                title: title.clone(),
+                message: message.clone(),
+                yes: false,
+            },
+            Dialog::Input { title, placeholder } => Self::input(title, placeholder.clone(), false),
+            Dialog::Secret { title } => Self::input(title, None, true),
+        }
+    }
+
     fn input(title: &str, placeholder: Option<String>, masked: bool) -> Self {
         Self::Input {
             title: title.to_owned(),
             placeholder,
             editor: Editor::default(),
             masked,
+        }
+    }
+
+    pub(crate) fn handle(&mut self, key: KeyEvent, width: usize) -> Outcome {
+        match self {
+            Self::Select(picker) => match picker.handle(key) {
+                Pick::Open => Outcome::Open,
+                Pick::Cancelled => Outcome::Cancelled,
+                Pick::Chosen(index) => Outcome::Answered(Answer::Selected(index)),
+            },
+            Self::Confirm { yes, .. } => confirm_key(key, yes),
+            Self::Input { editor, .. } => {
+                if is_cancel(key) {
+                    return Outcome::Cancelled;
+                }
+                match editor.handle(key, width) {
+                    Some(text) => Outcome::Answered(Answer::Entered(text)),
+                    None => Outcome::Open,
+                }
+            }
+        }
+    }
+
+    /// Adds pasted text to the filter or the input; a confirm has no use for it.
+    pub(crate) fn paste(&mut self, text: &str) {
+        match self {
+            Self::Select(picker) => picker.paste(text),
+            Self::Input { editor, .. } => editor.paste(text),
+            Self::Confirm { .. } => {}
+        }
+    }
+
+    /// The form as rows for a terminal `width` columns wide and `height` rows tall, with `note`
+    /// beside the title.
+    pub(crate) fn view(&self, width: usize, height: usize, note: &str) -> View {
+        match self {
+            Self::Select(picker) => picker.view_noted(width, height, note),
+            Self::Confirm {
+                title,
+                message,
+                yes,
+            } => confirm_view(title, message.as_deref(), *yes, note, width),
+            Self::Input {
+                title,
+                placeholder,
+                editor,
+                masked,
+            } => input_view(title, placeholder.as_deref(), editor, *masked, note, width),
         }
     }
 }
@@ -64,31 +138,9 @@ pub(crate) struct PluginDialog {
 
 impl PluginDialog {
     pub(crate) fn new(request: DialogRequest) -> Self {
-        let form = match &request.dialog {
-            Dialog::Select { title, options } => {
-                let entries = options
-                    .iter()
-                    .enumerate()
-                    .map(|(index, option)| Entry {
-                        label: option.clone(),
-                        note: String::new(),
-                        detail: Vec::new(),
-                        value: index,
-                    })
-                    .collect();
-                Form::Select(Picker::new(title, entries, 0))
-            }
-            Dialog::Confirm { title, message } => Form::Confirm {
-                title: title.clone(),
-                message: message.clone(),
-                yes: false,
-            },
-            Dialog::Input { title, placeholder } => Form::input(title, placeholder.clone(), false),
-            Dialog::Secret { title } => Form::input(title, None, true),
-        };
         Self {
+            form: Form::new(&request.dialog),
             request,
-            form,
             deadline: None,
         }
     }
@@ -125,32 +177,11 @@ impl PluginDialog {
     }
 
     pub(crate) fn handle(&mut self, key: KeyEvent, width: usize) -> Outcome {
-        match &mut self.form {
-            Form::Select(picker) => match picker.handle(key) {
-                Pick::Open => Outcome::Open,
-                Pick::Cancelled => Outcome::Cancelled,
-                Pick::Chosen(index) => Outcome::Answered(Answer::Selected(index)),
-            },
-            Form::Confirm { yes, .. } => confirm_key(key, yes),
-            Form::Input { editor, .. } => {
-                if is_cancel(key) {
-                    return Outcome::Cancelled;
-                }
-                match editor.handle(key, width) {
-                    Some(text) => Outcome::Answered(Answer::Entered(text)),
-                    None => Outcome::Open,
-                }
-            }
-        }
+        self.form.handle(key, width)
     }
 
-    /// Adds pasted text to the filter or the input; a confirm has no use for it.
     pub(crate) fn paste(&mut self, text: &str) {
-        match &mut self.form {
-            Form::Select(picker) => picker.paste(text),
-            Form::Input { editor, .. } => editor.paste(text),
-            Form::Confirm { .. } => {}
-        }
+        self.form.paste(text);
     }
 
     /// The dialog as rows for a terminal `width` columns wide and `height` rows tall, the
@@ -165,24 +196,11 @@ impl PluginDialog {
             .flatten()
             .collect::<Vec<_>>()
             .join(" · ");
-        match &self.form {
-            Form::Select(picker) => picker.view_noted(width, height, &note),
-            Form::Confirm {
-                title,
-                message,
-                yes,
-            } => confirm_view(title, message.as_deref(), *yes, &note, width),
-            Form::Input {
-                title,
-                placeholder,
-                editor,
-                masked,
-            } => input_view(title, placeholder.as_deref(), editor, *masked, &note, width),
-        }
+        self.form.view(width, height, &note)
     }
 }
 
-fn is_cancel(key: KeyEvent) -> bool {
+pub(crate) fn is_cancel(key: KeyEvent) -> bool {
     key.code == KeyCode::Esc
         || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
 }

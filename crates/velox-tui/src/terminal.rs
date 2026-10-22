@@ -81,7 +81,7 @@ fn leave() {
 }
 
 /// The process's terminal: keys from stdin, and a pager run through the shell.
-pub(crate) struct StdTerminal {
+pub struct StdTerminal {
     /// `None` while a pager has the terminal: a reader of stdin would take keys meant for it.
     events: Option<EventStream>,
     pager: String,

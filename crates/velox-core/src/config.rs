@@ -19,6 +19,9 @@ pub(crate) const GLOBAL_DIR: &str = ".config/velox";
 pub struct Config {
     /// The default active model.
     pub model: Option<ModelRef>,
+    /// The thinking level the default model runs at, which a model that does not support it
+    /// clamps to the nearest it does. A resumed session keeps the level it last used.
+    pub thinking: Option<ThinkingLevel>,
     /// Where velox keeps its data, sessions included; see [`Config::sessions_dir`].
     pub data_dir: Option<PathBuf>,
     /// Where sessions are stored; overrides the `sessions` folder of the data directory.
@@ -34,6 +37,21 @@ pub struct Config {
 /// How long a hook gets to answer when neither `[hooks] timeout` nor the plugin's `hook_timeout`
 /// says.
 const DEFAULT_HOOK_TIMEOUT: Duration = Duration::from_secs(10);
+
+impl Default for Config {
+    /// The config of a file that says nothing: no model and no plugins.
+    fn default() -> Self {
+        Self {
+            model: None,
+            thinking: None,
+            data_dir: None,
+            sessions_dir: None,
+            retry: RetryPolicy::default(),
+            hook_timeout: DEFAULT_HOOK_TIMEOUT,
+            plugins: Vec::new(),
+        }
+    }
+}
 
 /// One `[[plugin]]` entry.
 #[derive(Debug, Clone, PartialEq)]
@@ -162,7 +180,7 @@ pub struct Selection {
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     /// There is no file at the path.
-    #[error("no config found at {}; see the README for an example", .path.display())]
+    #[error("no config found at {}: run `velox setup`, or see the README for an example", .path.display())]
     NotFound {
         /// The path that was looked up.
         path: PathBuf,
@@ -201,6 +219,7 @@ pub enum ConfigError {
 #[serde(deny_unknown_fields)]
 struct RawConfig {
     model: Option<ModelRef>,
+    thinking: Option<ThinkingLevel>,
     data_dir: Option<PathBuf>,
     sessions_dir: Option<PathBuf>,
     #[serde(default)]
@@ -325,6 +344,7 @@ impl Config {
             .collect::<Result<_, ConfigError>>()?;
         Ok(Self {
             model: raw.model,
+            thinking: raw.thinking,
             data_dir: raw.data_dir,
             sessions_dir: raw.sessions_dir,
             retry: raw.retry.into_policy(),
@@ -410,7 +430,7 @@ impl HostDirs {
     }
 }
 
-fn line_and_column(source: &str, offset: usize) -> (usize, usize) {
+pub(crate) fn line_and_column(source: &str, offset: usize) -> (usize, usize) {
     let before = source.get(..offset).unwrap_or(source);
     let line = before.matches('\n').count() + 1;
     let column = before

@@ -56,3 +56,14 @@ pub enum AuthMethod {
     #[serde(rename = "oauth")]
     OAuth,
 }
+
+impl AuthMethod {
+    /// How the way to log in is named to the user.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::ApiKey { .. } => "API key",
+            Self::OAuth => "OAuth",
+        }
+    }
+}

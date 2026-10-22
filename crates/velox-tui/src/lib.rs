@@ -21,6 +21,7 @@ mod markdown;
 mod pick;
 mod picker;
 mod plugin_dialog;
+mod prompter;
 mod screen;
 mod shown;
 mod style;
@@ -29,5 +30,7 @@ mod tui;
 mod wrap;
 
 pub use pick::{pick_session, pick_session_with};
+pub use prompter::Prompter;
 pub use screen::Size;
+pub use terminal::StdTerminal;
 pub use tui::{Options, Terminal, run, run_with};

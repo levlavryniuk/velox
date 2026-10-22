@@ -2,13 +2,16 @@
 
 use std::path::PathBuf;
 
-use clap::{Args, Parser};
+use clap::{Args, Parser, Subcommand};
 use velox_core::ModelRef;
 
 /// A pi-inspired coding agent.
 #[derive(Parser)]
-#[command(version)]
+#[command(version, args_conflicts_with_subcommands = true)]
 pub(crate) struct Cli {
+    #[command(subcommand)]
+    pub(crate) command: Option<Command>,
+
     /// Run the prompt once and print the answer to stdout (print mode).
     #[arg(short, long)]
     pub(crate) print: bool,
@@ -21,7 +24,7 @@ pub(crate) struct Cli {
     pub(crate) session: SessionArgs,
 
     /// Config file; overrides `VELOX_CONFIG`.
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", global = true)]
     pub(crate) config: Option<PathBuf>,
 
     /// Model for this process, as `provider_id/model_id`; overrides the config's `model` and the
@@ -31,6 +34,14 @@ pub(crate) struct Cli {
 
     /// The prompt. Piped stdin, when present, comes first.
     pub(crate) prompt: Option<String>,
+}
+
+/// What velox does instead of running the agent.
+#[derive(Subcommand)]
+pub(crate) enum Command {
+    /// Choose a provider, log in and pick the default model, then write the config. Run it again
+    /// to change them; what you wrote in the config yourself is kept.
+    Setup,
 }
 
 /// The flags that pick the session; at most one applies.

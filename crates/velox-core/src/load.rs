@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use velox_plugin::{Plugin, ProviderCx};
 use velox_protocol::{
-    InitializeParams, Model, PROTOCOL_VERSION, ProviderDeclaration, ProviderError,
+    InitializeParams, Manifest, Model, PROTOCOL_VERSION, ProviderDeclaration, ProviderError,
     ProviderErrorKind, ToolDeclaration,
 };
 
@@ -62,7 +62,7 @@ impl Registry {
     /// The plugin `entry` names: started if it is third-party, taken from the first-party ones
     /// otherwise. A reload asks again, so a third-party plugin gets a fresh process and a
     /// first-party one is handshaken a second time.
-    fn load(&self, entry: &PluginEntry) -> Result<Arc<dyn Plugin>, StartError> {
+    pub(crate) fn load(&self, entry: &PluginEntry) -> Result<Arc<dyn Plugin>, StartError> {
         match &entry.source {
             Some(source) => self.start_installed(&entry.id, source),
             None => self
@@ -322,23 +322,7 @@ impl Contributions {
         plugin: Arc<dyn Plugin>,
         credentials: &Credentials,
     ) -> Result<(), StartError> {
-        plugin.connect(self.calls.handle_for(&entry.id));
-        let manifest = plugin
-            .initialize(InitializeParams {
-                protocol: PROTOCOL_VERSION.to_owned(),
-                config: entry.config,
-            })
-            .await
-            .map_err(|source| StartError::PluginLoad {
-                id: entry.id.clone(),
-                source,
-            })?;
-        if manifest.id != entry.id {
-            return Err(StartError::PluginIdMismatch {
-                entry: entry.id,
-                reported: manifest.id,
-            });
-        }
+        let manifest = handshake(&plugin, &entry.id, entry.config, &self.calls).await?;
         self.add_tools(&entry.id, &plugin, manifest.tools)?;
         for declaration in manifest.commands {
             let dropped = self.commands.register(&entry.id, &plugin, declaration);
@@ -414,8 +398,36 @@ impl Contributions {
     }
 }
 
+/// Connects `plugin` to the Core and runs its handshake with the config section `config`. The
+/// plugin must report `id`, the id of its entry.
+pub(crate) async fn handshake(
+    plugin: &Arc<dyn Plugin>,
+    id: &str,
+    config: serde_json::Value,
+    calls: &Calls,
+) -> Result<Manifest, StartError> {
+    plugin.connect(calls.handle_for(id));
+    let manifest = plugin
+        .initialize(InitializeParams {
+            protocol: PROTOCOL_VERSION.to_owned(),
+            config,
+        })
+        .await
+        .map_err(|source| StartError::PluginLoad {
+            id: id.to_owned(),
+            source,
+        })?;
+    if manifest.id != id {
+        return Err(StartError::PluginIdMismatch {
+            entry: id.to_owned(),
+            reported: manifest.id,
+        });
+    }
+    Ok(manifest)
+}
+
 /// The models `provider` offers, called with its credential when one is stored.
-async fn list_models(
+pub(crate) async fn list_models(
     provider: &ProviderHandle,
     credentials: &Credentials,
 ) -> Result<Vec<Model>, ProviderError> {

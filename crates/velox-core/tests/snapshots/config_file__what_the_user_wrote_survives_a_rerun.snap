@@ -1,0 +1,27 @@
+---
+source: crates/velox-core/tests/config_file.rs
+expression: edited
+---
+# my velox
+model = "anthropic/claude-sonnet"   # my usual
+thinking = "high"
+
+[retry]
+attempts = 7
+
+[[plugin]]
+id = "shell"
+enabled = false   # no shell for me
+hook_timeout = "5s"
+
+[[plugin]]
+id = "third-party"
+source = { crate = "velox-plugin-lint", version = "0.2" }
+
+[[plugin]]
+id = "anthropic"
+[plugin.config]
+cache_retention = "long"
+
+[[plugin]]
+id = "files"

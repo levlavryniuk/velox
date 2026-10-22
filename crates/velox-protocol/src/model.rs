@@ -57,6 +57,19 @@ pub enum ThinkingLevel {
 }
 
 impl ThinkingLevel {
+    /// The level's name as the config file and the user's screen write it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Minimal => "minimal",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+        }
+    }
+
     /// The level a model that supports `supported` is run at when `self` is asked for: `self`
     /// when it is supported, else the supported level nearest to it (the lower one on a tie).
     /// A model that supports none does not reason, whatever is asked.

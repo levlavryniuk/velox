@@ -122,6 +122,14 @@ fn a_plugin_error_survives_the_rpc_error() {
 }
 
 #[test]
+fn the_config_schema_of_a_refused_handshake_survives_the_rpc_error() {
+    let error = PluginError::new("invalid config: missing field `providers`")
+        .with_config_schema(serde_json::json!({"type": "object", "required": ["providers"]}));
+
+    assert_eq!(RpcError::from_plugin(&error).into_plugin_error(), error);
+}
+
+#[test]
 fn an_rpc_error_without_our_data_still_reads_as_an_error_with_its_message() {
     let foreign = RpcError::method_not_found("ui/select");
 

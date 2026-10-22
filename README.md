@@ -6,13 +6,17 @@ Planning lives in the `wayfinder:map` issue. Vocabulary: [CONTEXT.md](CONTEXT.md
 
 ## Try it (work in progress)
 
-velox is being built slice by slice. Today `velox -p` sends a prompt to an OpenAI-compatible endpoint or to Claude, lets the model read, write and edit files with the `files` plugin and run commands with the `shell` plugin, and prints the final answer. There is no setup wizard yet, so the config is hand-written.
+velox is being built slice by slice. Today `velox -p` sends a prompt to an OpenAI-compatible endpoint or to Claude, lets the model read, write and edit files with the `files` plugin and run commands with the `shell` plugin, and prints the final answer.
 
-`~/.config/velox/config.toml` (override with `VELOX_CONFIG` or `--config`), here for a local [Ollama](https://ollama.com):
+The first time you run `velox` in a terminal with no config, the setup wizard starts: pick a provider, pick how to log in (an API key or a subscription), log in, and choose the default model and thinking level. `velox setup` runs it again whenever you like; it starts from your current choices and rewrites only what it owns (the `files` and `shell` entries, the provider's entry, `model` and `thinking`), so your comments and other entries stay as they are. One provider is enough to start; add more later with `/login` or in the config. Without a terminal (a script, `velox -p | cat`), a missing config exits `2` and points to `velox setup`.
+
+The wizard writes `~/.config/velox/config.toml` (override with `VELOX_CONFIG` or `--config`), which you can also write by hand, here for a local [Ollama](https://ollama.com):
 
 ```toml
-# The active model, as provider_id/model_id.
+# The active model, as provider_id/model_id, and how hard it thinks (off, minimal, low, medium,
+# high or xhigh; a model that does not support the level gets the nearest one it does).
 model = "ollama/llama3.2"
+thinking = "off"
 
 # Plugins load in file order.
 # `files` gives the model its read, write and edit tools.
@@ -115,7 +119,7 @@ Thinking levels follow what each model accepts, and the model's reasoning summar
 
 ## Credentials and retries
 
-A provider that needs a key gets it from velox's credential store, `<data dir>/credentials.json` (the data dir is described under Sessions). Plugins never read the file; velox hands each provider its credential with every request. `/login` writes it for you (the setup wizard comes later). Without `/login` (print mode has none), write the file by hand, owner-readable only (`chmod 600`):
+A provider that needs a key gets it from velox's credential store, `<data dir>/credentials.json` (the data dir is described under Sessions). Plugins never read the file; velox hands each provider its credential with every request. `velox setup` and `/login` write it for you. Without `/login` (print mode has none), write the file by hand, owner-readable only (`chmod 600`):
 
 ```json
 { "openrouter": { "api_key": "sk-or-..." } }

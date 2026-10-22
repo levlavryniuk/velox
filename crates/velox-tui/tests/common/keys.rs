@@ -1,0 +1,68 @@
+//! The keyboard and the screen of a virtual terminal, which every Front-end test needs.
+
+use std::io;
+use std::sync::{Arc, Mutex};
+
+use crossterm::event::Event;
+use futures_util::stream::Stream;
+use tokio::sync::mpsc;
+use velox_tui::{Size, Terminal};
+
+pub(crate) const SIZE: Size = Size {
+    width: 56,
+    height: 22,
+};
+
+/// A keyboard that yields what a test sends it.
+pub(crate) struct Keys {
+    pub(crate) receiver: mpsc::UnboundedReceiver<Event>,
+    /// The pages the TUI opened in the browser.
+    pub(crate) opened: Arc<Mutex<Vec<String>>>,
+}
+
+impl Keys {
+    pub(crate) fn new(receiver: mpsc::UnboundedReceiver<Event>) -> Self {
+        Self {
+            receiver,
+            opened: Arc::default(),
+        }
+    }
+}
+
+impl Terminal for Keys {
+    fn page(&mut self, _text: &str) -> impl Future<Output = io::Result<()>> {
+        std::future::ready(Ok(()))
+    }
+
+    fn open(&mut self, url: &str) -> io::Result<()> {
+        self.opened.lock().unwrap().push(url.to_owned());
+        Ok(())
+    }
+}
+
+impl Stream for Keys {
+    type Item = io::Result<Event>;
+
+    fn poll_next(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        self.get_mut()
+            .receiver
+            .poll_recv(cx)
+            .map(|next| next.map(Ok))
+    }
+}
+
+/// `text` with the spinner's frames, which depend on timing, all written as `*`.
+pub(crate) fn calm(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if ('\u{2800}'..='\u{28ff}').contains(&c) {
+                '*'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
