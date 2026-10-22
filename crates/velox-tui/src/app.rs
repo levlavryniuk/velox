@@ -935,7 +935,10 @@ impl App {
         }
         if self.is_running() && self.cards.is_empty() {
             rows.push(self.status());
-        } else if let Some(name) = &self.commanding {
+        } else if let Some(name) = &self.commanding
+            && self.plugin_dialogs.is_empty()
+        {
+            // A command that asks a question is waiting for the user, not working.
             rows.push(self.command_status(name));
         }
         rows.extend(

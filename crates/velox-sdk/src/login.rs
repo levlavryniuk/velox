@@ -25,7 +25,7 @@ pub async fn api_key(
     {
         return Ok(Credential::api_key(key));
     }
-    let typed = cx.secret(format!("{provider} API key")).await?;
+    let typed = cx.secret(format!("Enter {provider} API key")).await?;
     let key = typed.trim();
     if key.is_empty() {
         return Err(ProviderError::new(
