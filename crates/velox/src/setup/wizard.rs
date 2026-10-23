@@ -30,6 +30,10 @@ pub(crate) async fn choose(
 ) -> Result<Chosen, Stop> {
     let provider = pick_provider(interface, config, offered).await?;
     let (plugin, filled_in) = meet(setup, interface, config, provider).await?;
+    let plugin = match &provider.endpoint {
+        Some(endpoint) => plugin.only(endpoint.id),
+        None => plugin,
+    };
     log_in(setup, ui, interface, &plugin).await?;
     let selection = pick_model(setup, interface, config, &plugin).await?;
     Ok(Chosen {

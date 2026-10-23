@@ -182,9 +182,14 @@ id = "openai-compat"
 [[plugin.config.providers]]
 id = "mine"
 base_url = "http://localhost:1/v1"
+requires_api_key = true
 models = ["local-model"]
 "#,
     );
+    machine
+        .credentials()
+        .put("mine", Credential::api_key("sk-mine"))
+        .unwrap();
     let server = models_endpoint(&["vendor/big"], None).await;
     let router = ProviderPlugin {
         id: velox_plugin_openai_compat::ID,
@@ -203,6 +208,11 @@ models = ["local-model"]
     let written = machine.run(&mut user, &[router]).await.unwrap();
 
     insta::assert_snapshot!(anonymised(&written, &server));
+    assert_eq!(
+        user.titles(),
+        ["Provider"],
+        "the provider the user already logged in to is not asked about again"
+    );
 }
 
 #[tokio::test]

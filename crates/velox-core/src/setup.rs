@@ -43,6 +43,16 @@ pub struct Models {
     pub problems: Vec<String>,
 }
 
+impl SetupPlugin {
+    /// The plugin with only its provider `id`: for a choice of one provider among the several a
+    /// plugin contributes, which is then the only one logged in to and listed.
+    #[must_use]
+    pub fn only(mut self, id: &str) -> Self {
+        self.providers.retain(|provider| provider.id() == id);
+        self
+    }
+}
+
 impl Setup {
     /// A host that finds first-party plugins in `registry` and keeps credentials in `store`, and
     /// the [`Ui`] through which the plugins it loads show and ask the user things, to be
