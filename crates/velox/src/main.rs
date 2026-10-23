@@ -1,9 +1,12 @@
 //! The `velox` binary: CLI arguments, first-party plugin wiring, and the Front-ends.
 
+mod ask;
 mod cli;
+mod config;
 mod credentials;
 mod interactive;
 mod interrupt;
+mod plugin_cli;
 mod plugins;
 mod print;
 mod session;
@@ -29,8 +32,10 @@ fn main() -> ExitCode {
 
 /// The Front-end the arguments ask for.
 async fn front_end(cli: cli::Cli) -> ExitCode {
-    if let Some(cli::Command::Setup) = cli.command {
-        return setup::run(&cli).await;
+    match &cli.command {
+        Some(cli::Command::Setup) => return setup::run(&cli).await,
+        Some(cli::Command::Plugin(command)) => return plugin_cli::run(&cli, command).await,
+        None => {}
     }
     if let Some(code) = setup::first_run(&cli).await {
         return code;

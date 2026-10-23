@@ -17,7 +17,7 @@ use crate::load::ProviderHandle;
 /// Owner-only: a credential is as good as a password.
 const FILE_MODE: u32 = 0o600;
 /// A credential expiring within this long is renewed before it is used.
-const RENEW_MARGIN: Duration = Duration::from_secs(60);
+const RENEW_MARGIN: Duration = Duration::from_mins(1);
 /// How often a process waits for another one renewing the same credential.
 const LOCK_POLL: Duration = Duration::from_millis(50);
 

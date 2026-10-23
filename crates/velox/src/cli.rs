@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
-use velox_core::ModelRef;
+use velox_core::{ModelRef, PluginSource};
 
 /// A pi-inspired coding agent.
 #[derive(Parser)]
@@ -42,6 +42,106 @@ pub(crate) enum Command {
     /// Choose a provider, log in and pick the default model, then write the config. Run it again
     /// to change them; what you wrote in the config yourself is kept.
     Setup,
+
+    /// Install, update, remove and list third-party plugins.
+    #[command(subcommand)]
+    Plugin(PluginCommand),
+}
+
+/// What `velox plugin` does.
+#[derive(Subcommand)]
+pub(crate) enum PluginCommand {
+    /// Install a plugin with cargo, check that it starts, and enable it at the end of the plugin
+    /// list. If any step fails, nothing is kept.
+    Add(AddArgs),
+
+    /// Build the plugin again from the source it was installed from. Without a name, every
+    /// third-party plugin is updated.
+    Update {
+        /// The id of the plugin.
+        name: Option<String>,
+    },
+
+    /// Delete a third-party plugin and its config entry. A first-party plugin cannot be
+    /// removed, so it is turned off instead.
+    Remove {
+        /// The id of the plugin.
+        name: String,
+    },
+
+    /// Show every plugin of the config, with where it came from, its version and whether it is on.
+    List,
+}
+
+/// What to install a plugin from, as `cargo install` takes it.
+#[derive(Args, Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Origin {
+    /// The crate to install, from crates.io; with `--git`, the crate to pick in the repository,
+    /// which may be left out if it holds one.
+    #[arg(required_unless_present = "git")]
+    pub(crate) crate_name: Option<String>,
+
+    /// The version requirement of the crate, as `cargo install --version` takes it.
+    #[arg(long, value_name = "REQ", conflicts_with = "git")]
+    pub(crate) version: Option<String>,
+
+    /// Install from this git repository instead of crates.io.
+    #[arg(long, value_name = "URL")]
+    pub(crate) git: Option<String>,
+
+    /// The commit of the repository.
+    #[arg(long, requires = "git", conflicts_with_all = ["tag", "branch"])]
+    pub(crate) rev: Option<String>,
+
+    /// The tag of the repository.
+    #[arg(long, requires = "git", conflicts_with_all = ["rev", "branch"])]
+    pub(crate) tag: Option<String>,
+
+    /// The branch of the repository.
+    #[arg(long, requires = "git", conflicts_with_all = ["rev", "tag"])]
+    pub(crate) branch: Option<String>,
+}
+
+impl Origin {
+    /// What a plugin was installed from, when it was installed from somewhere cargo can build
+    /// again: a crate or a git repository.
+    pub(crate) fn from_source(source: &PluginSource) -> Option<Self> {
+        (source.crate_name.is_some() || source.git.is_some()).then(|| Self {
+            crate_name: source.crate_name.clone(),
+            version: source.version.clone(),
+            git: source.git.clone(),
+            rev: source.rev.clone(),
+            tag: source.tag.clone(),
+            branch: source.branch.clone(),
+        })
+    }
+
+    /// The `source` of a config entry for the plugin that this origin installed as the
+    /// executable `bin`.
+    pub(crate) fn into_source(self, bin: String) -> PluginSource {
+        PluginSource {
+            crate_name: self.crate_name,
+            version: self.version,
+            git: self.git,
+            rev: self.rev,
+            tag: self.tag,
+            branch: self.branch,
+            path: None,
+            bin,
+        }
+    }
+}
+
+/// The arguments of `velox plugin add`.
+#[derive(Args)]
+pub(crate) struct AddArgs {
+    #[command(flatten)]
+    pub(crate) origin: Origin,
+
+    /// The executable that is the plugin, for a crate with several. By default the crate's, or
+    /// the only one installed.
+    #[arg(long, value_name = "NAME")]
+    pub(crate) bin: Option<String>,
 }
 
 /// The flags that pick the session; at most one applies.

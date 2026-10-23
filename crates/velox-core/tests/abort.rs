@@ -153,7 +153,7 @@ async fn aborting_while_waiting_to_retry_ends_the_run_at_once() {
     let pending = harness.provider.next_request().await.unwrap();
     pending.fail(
         ProviderError::new(ProviderErrorKind::Overloaded, "busy")
-            .with_retry_after(Duration::from_secs(3600)),
+            .with_retry_after(Duration::from_hours(1)),
     );
     // The retry waits; nothing else happens until it is over.
     tokio::time::sleep(Duration::from_secs(1)).await;

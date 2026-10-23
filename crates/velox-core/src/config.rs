@@ -91,6 +91,16 @@ pub struct PluginSource {
     pub bin: String,
 }
 
+impl PluginSource {
+    /// Where the executable of the plugin `id` is, when third-party plugins are installed in
+    /// `plugins_dir`: `<plugins_dir>/<id>/bin/<bin>`, which is where `cargo install --root`
+    /// puts it.
+    #[must_use]
+    pub fn program_in(&self, plugins_dir: &Path, id: &str) -> PathBuf {
+        plugins_dir.join(id).join("bin").join(&self.bin)
+    }
+}
+
 /// A [`PluginSource`] as written in the file.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

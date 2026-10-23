@@ -1,64 +1,12 @@
 //! The setup wizard's flow, which does not care how its questions reach the user: pick a
 //! provider, meet its plugin (asking for the config it needs), log in, pick the model.
 
-use std::io;
-
 use serde_json::{Value, json};
-use velox_core::{
-    AuthError, Cancel, Config, ModelChoice, Selection, Setup, SetupPlugin, StartError, Ui,
-};
-use velox_protocol::{Answer, AuthMethod, Dialog};
+use velox_core::{AuthError, Cancel, Config, Selection, Setup, SetupPlugin, StartError, Ui};
+use velox_protocol::AuthMethod;
 
-use super::schema;
+use crate::ask::{Interface, Stop, confirm, schema, select};
 use crate::plugins::ProviderPlugin;
-
-/// How the wizard talks to the user.
-pub(crate) trait Interface {
-    /// Puts `dialog` to the user; `None` when they give up.
-    async fn ask(&mut self, dialog: &Dialog) -> io::Result<Option<Answer>>;
-
-    /// Has the user choose among `choices`, and the thinking level for the model they pick,
-    /// starting from `current`; `None` when they give up.
-    async fn choose_model(
-        &mut self,
-        choices: Vec<ModelChoice>,
-        current: Option<Selection>,
-    ) -> io::Result<Option<Selection>>;
-
-    /// Runs `work` while the user is shown and asked what the plugins it talks to send on `ui`;
-    /// the user ending it early cancels `cancel`.
-    async fn serve<R>(
-        &mut self,
-        ui: &mut Ui,
-        cancel: &Cancel,
-        work: impl Future<Output = R>,
-    ) -> io::Result<R>;
-
-    /// Tells the user something.
-    fn note(&mut self, text: &str) -> io::Result<()>;
-}
-
-/// Why the wizard ended without a setup.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Stop {
-    /// The user gave up.
-    Cancelled,
-    /// Something is wrong that the user has to fix first.
-    Failed(String),
-}
-
-impl Stop {
-    /// A failure for the user to fix, saying `cause`.
-    pub(super) fn failed(cause: impl std::fmt::Display) -> Self {
-        Self::Failed(cause.to_string())
-    }
-}
-
-impl From<io::Error> for Stop {
-    fn from(error: io::Error) -> Self {
-        Self::Failed(format!("the terminal failed: {error}"))
-    }
-}
 
 /// What the user chose.
 #[derive(Debug)]
@@ -247,48 +195,4 @@ async fn pick_model(
         .choose_model(models.choices, current)
         .await?
         .ok_or(Stop::Cancelled)
-}
-
-/// The index of the option the user chose.
-pub(super) async fn select(
-    interface: &mut impl Interface,
-    title: &str,
-    options: Vec<String>,
-) -> Result<usize, Stop> {
-    let dialog = Dialog::Select {
-        title: title.to_owned(),
-        options,
-    };
-    match interface.ask(&dialog).await? {
-        Some(Answer::Selected(index)) => Ok(index),
-        Some(Answer::Confirmed(_) | Answer::Entered(_)) | None => Err(Stop::Cancelled),
-    }
-}
-
-/// Whether the user said yes.
-pub(super) async fn confirm(interface: &mut impl Interface, title: &str) -> Result<bool, Stop> {
-    let dialog = Dialog::Confirm {
-        title: title.to_owned(),
-        message: None,
-    };
-    match interface.ask(&dialog).await? {
-        Some(Answer::Confirmed(yes)) => Ok(yes),
-        Some(Answer::Selected(_) | Answer::Entered(_)) | None => Err(Stop::Cancelled),
-    }
-}
-
-/// What the user typed.
-pub(super) async fn text(
-    interface: &mut impl Interface,
-    title: &str,
-    placeholder: Option<String>,
-) -> Result<String, Stop> {
-    let dialog = Dialog::Input {
-        title: title.to_owned(),
-        placeholder,
-    };
-    match interface.ask(&dialog).await? {
-        Some(Answer::Entered(text)) => Ok(text),
-        Some(Answer::Selected(_) | Answer::Confirmed(_)) | None => Err(Stop::Cancelled),
-    }
 }

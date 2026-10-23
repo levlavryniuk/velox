@@ -7,7 +7,7 @@ use std::pin::Pin;
 
 use serde_json::{Map, Value, json};
 
-use super::wizard::{Interface, Stop, confirm, select, text};
+use super::{Interface, Stop, confirm, select, text};
 
 /// How far a `$ref` chain is followed before the schema is taken to loop.
 const MAX_DEPTH: usize = 16;
@@ -16,13 +16,42 @@ const MAX_DEPTH: usize = 16;
 type Asking<'a> = Pin<Box<dyn Future<Output = Result<Value, Stop>> + 'a>>;
 
 /// The config section that satisfies `schema`, as the user answers for each required property.
-pub(super) async fn fill(schema: &Value, interface: &mut impl Interface) -> Result<Value, Stop> {
+pub(crate) async fn fill(schema: &Value, interface: &mut impl Interface) -> Result<Value, Stop> {
     Filler {
         root: schema,
         interface,
     }
     .ask(schema, "")
     .await
+}
+
+/// The names of the properties `fill` would ask for, nested ones as `outer.inner`: what a
+/// section must have for the plugin to start.
+pub(crate) fn required_fields(schema: &Value) -> Vec<String> {
+    let mut names = Vec::new();
+    collect_required(schema, schema, "", &mut names);
+    names
+}
+
+fn collect_required(root: &Value, schema: &Value, prefix: &str, names: &mut Vec<String>) {
+    let schema = resolve(root, schema);
+    let properties = schema.get("properties").and_then(Value::as_object);
+    let required = schema.get("required").and_then(Value::as_array);
+    for name in required.into_iter().flatten().filter_map(Value::as_str) {
+        let path = if prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{prefix}.{name}")
+        };
+        let property = properties.and_then(|properties| properties.get(name));
+        let nested = property.map(|property| resolve(root, property));
+        match nested {
+            Some(nested) if nested.get("required").is_some() => {
+                collect_required(root, nested, &path, names);
+            }
+            Some(_) | None => names.push(path),
+        }
+    }
 }
 
 struct Filler<'a, I> {
@@ -200,4 +229,32 @@ fn display(option: &Value) -> String {
     option
         .as_str()
         .map_or_else(|| option.to_string(), str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_required_fields_are_named_down_to_the_nested_ones() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "token": { "type": "string" },
+                "region": { "type": "string" },
+                "server": { "$ref": "#/$defs/server" },
+                "retries": { "type": "integer" },
+            },
+            "required": ["token", "server"],
+            "$defs": {
+                "server": {
+                    "type": "object",
+                    "properties": { "host": { "type": "string" } },
+                    "required": ["host"],
+                },
+            },
+        });
+
+        assert_eq!(required_fields(&schema), ["token", "server.host"]);
+    }
 }
