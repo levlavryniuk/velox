@@ -7,6 +7,7 @@ mod interrupt;
 mod plugins;
 mod print;
 mod session;
+mod setup;
 
 use std::process::ExitCode;
 
@@ -28,6 +29,12 @@ fn main() -> ExitCode {
 
 /// The Front-end the arguments ask for.
 async fn front_end(cli: cli::Cli) -> ExitCode {
+    if let Some(cli::Command::Setup) = cli.command {
+        return setup::run(&cli).await;
+    }
+    if let Some(code) = setup::first_run(&cli).await {
+        return code;
+    }
     if cli.print {
         print::run(cli).await
     } else {

@@ -1543,6 +1543,9 @@
     "PluginError": {
       "description": "A plugin call failed. At the handshake, most often an invalid config section.",
       "properties": {
+        "config_schema": {
+          "description": "The JSON Schema of the plugin's `[plugin.config]` section, when the plugin refused its\n`initialize` because that section is invalid. A plugin that cannot start without config\nhas no manifest to report the schema in, and the setup wizard needs it to ask for the\nfields."
+        },
         "message": {
           "description": "Human-readable detail.",
           "type": "string"

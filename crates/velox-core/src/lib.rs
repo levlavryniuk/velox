@@ -9,6 +9,7 @@ mod auth;
 mod calls;
 mod commands;
 mod config;
+mod config_file;
 mod control;
 mod core;
 mod credentials;
@@ -23,6 +24,7 @@ mod prompt;
 mod retry;
 mod run;
 mod session;
+mod setup;
 mod subprocess;
 mod tool_exec;
 mod tools;
@@ -34,6 +36,7 @@ pub use config::{
     Config, ConfigError, HostDirs, ModelRef, PluginEntry, PluginSource, Selection,
     resolve_config_path,
 };
+pub use config_file::ConfigFile;
 pub use core::{Amended, Core, ModelChoice};
 pub use credentials::{CredentialError, CredentialStore};
 pub use display::ToolDisplay;
@@ -47,6 +50,7 @@ pub use load::Registry;
 pub use prompt::Environment;
 pub use retry::RetryPolicy;
 pub use session::{Session, SessionError, SessionInfo, SessionStore};
+pub use setup::{Models, Setup, SetupPlugin};
 pub use subprocess::SubprocessPlugin;
 pub use ui::{DialogRequest, Ui, UiEvent};
 pub use velox_plugin::Cancel;

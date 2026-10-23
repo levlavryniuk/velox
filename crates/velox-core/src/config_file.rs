@@ -1,0 +1,208 @@
+//! Writing the config file without disturbing what the user wrote in it.
+//!
+//! The setup wizard and `velox plugin` own a few entries of the file; everything else (comments,
+//! formatting, third-party plugins, the order of the entries) stays as it is, which is why the
+//! file is edited as a document instead of being serialized again from a [`Config`].
+//!
+//! [`Config`]: crate::Config
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value as TomlValue, value};
+use velox_protocol::ThinkingLevel;
+
+use crate::config::{ConfigError, ModelRef, line_and_column};
+
+/// A config file open for editing.
+#[derive(Debug)]
+pub struct ConfigFile {
+    path: PathBuf,
+    document: DocumentMut,
+    /// The `[[plugin]]` entries, taken out of the document so that they can be looked up by id.
+    /// Each table remembers where in the file it was, so putting them back does not move them.
+    plugins: ArrayOfTables,
+}
+
+impl ConfigFile {
+    /// Opens the file at `path`; one that does not exist yet is an empty file, which
+    /// [`save`](Self::save) creates.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] when the file cannot be read, is not TOML, or has a `plugin` that
+    /// is not a list of tables.
+    pub fn open(path: &Path) -> Result<Self, ConfigError> {
+        let source = match std::fs::read_to_string(path) {
+            Ok(source) => source,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(source) => {
+                return Err(ConfigError::Read {
+                    path: path.to_owned(),
+                    source,
+                });
+            }
+        };
+        let mut document: DocumentMut = source.parse().map_err(|error: toml_edit::TomlError| {
+            let offset = error.span().map_or(0, |span| span.start);
+            let (line, column) = line_and_column(&source, offset);
+            ConfigError::Parse {
+                path: path.to_owned(),
+                line,
+                column,
+                message: error.message().to_owned(),
+            }
+        })?;
+        let plugins = match document.remove("plugin").map(Item::into_array_of_tables) {
+            None => ArrayOfTables::new(),
+            Some(Ok(plugins)) => plugins,
+            Some(Err(_)) => {
+                return Err(ConfigError::Invalid {
+                    path: path.to_owned(),
+                    message: "`plugin` must be a list of tables".to_owned(),
+                });
+            }
+        };
+        Ok(Self {
+            path: path.to_owned(),
+            document,
+            plugins,
+        })
+    }
+
+    /// Makes sure the plugin `id` has an entry, and leaves it as it is when it does: a plugin the
+    /// user turned off stays off. A new entry goes last.
+    pub fn ensure_plugin(&mut self, id: &str) {
+        self.edit_entry(id, |_| {});
+    }
+
+    /// Makes sure the plugin `id` has an entry and that it is enabled. An entry that exists keeps
+    /// its place, its config and everything else the user wrote in it.
+    pub fn enable_plugin(&mut self, id: &str) {
+        self.edit_entry(id, |entry| {
+            if entry.contains_key("enabled") {
+                set(entry, "enabled", true);
+            }
+        });
+    }
+
+    /// Replaces the `[plugin.config]` section of the plugin `id`, adding the entry if it has
+    /// none. `config` is a JSON object, as plugins take it; anything else is ignored.
+    pub fn set_plugin_config(&mut self, id: &str, config: &Value) {
+        let Value::Object(fields) = config else {
+            return;
+        };
+        let mut section = table_from(fields);
+        // Without values of its own, the section is only its sub-tables: no empty header.
+        section.set_implicit(true);
+        self.edit_entry(id, |entry| {
+            entry.insert("config", Item::Table(section));
+        });
+    }
+
+    /// Sets the default model and the thinking level it runs at.
+    pub fn set_default_model(&mut self, model: &ModelRef, level: ThinkingLevel) {
+        set(&mut self.document, "model", model.to_string());
+        set(&mut self.document, "thinking", level.name());
+    }
+
+    /// Writes the file, and the directories above it when they do not exist yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::Read`] when the file cannot be written.
+    pub fn save(&self) -> Result<(), ConfigError> {
+        let mut document = self.document.clone();
+        if !self.plugins.is_empty() {
+            document.insert("plugin", Item::ArrayOfTables(self.plugins.clone()));
+        }
+        let write = || -> std::io::Result<()> {
+            if let Some(parent) = self.path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            // Written beside the file and renamed over it, so a failed write never leaves half a
+            // config. A symlink into a dotfiles repo is followed, so it stays one.
+            let target = self
+                .path
+                .canonicalize()
+                .unwrap_or_else(|_| self.path.clone());
+            let scratch = target.with_extension("toml.tmp");
+            std::fs::write(&scratch, document.to_string())?;
+            std::fs::rename(&scratch, &target)
+        };
+        write().map_err(|source| ConfigError::Read {
+            path: self.path.clone(),
+            source,
+        })
+    }
+
+    /// Lets `edit` change the entry of the plugin `id`, which is added at the end first when the
+    /// file has none.
+    fn edit_entry(&mut self, id: &str, edit: impl FnOnce(&mut Table)) {
+        let found = self
+            .plugins
+            .iter_mut()
+            .find(|entry| entry.get("id").and_then(Item::as_str) == Some(id));
+        if let Some(entry) = found {
+            return edit(entry);
+        }
+        let mut entry = Table::new();
+        entry.insert("id", value(id));
+        edit(&mut entry);
+        self.plugins.push(entry);
+    }
+}
+
+/// Gives `key` of `table` the value `new`, keeping the comments and spacing around the key and
+/// the value it had.
+fn set(table: &mut Table, key: &str, new: impl Into<TomlValue>) {
+    let mut new = new.into();
+    let Some(item) = table.get_mut(key) else {
+        table.insert(key, Item::Value(new));
+        return;
+    };
+    if let Some(old) = item.as_value() {
+        *new.decor_mut() = old.decor().clone();
+    }
+    *item = Item::Value(new);
+}
+
+/// A JSON object as a TOML table: nested objects become sub-tables and arrays of objects become
+/// arrays of tables, so a config the wizard writes reads like one a person wrote.
+fn table_from(fields: &serde_json::Map<String, Value>) -> Table {
+    let mut table = Table::new();
+    for (key, field) in fields {
+        if let Some(item) = item_from(field) {
+            table.insert(key, item);
+        }
+    }
+    table
+}
+
+fn item_from(json: &Value) -> Option<Item> {
+    Some(match json {
+        Value::Null => return None,
+        Value::Bool(flag) => value(*flag),
+        Value::Number(number) => match (number.as_i64(), number.as_f64()) {
+            (Some(integer), _) => value(integer),
+            (None, Some(float)) => value(float),
+            (None, None) => return None,
+        },
+        Value::String(text) => value(text.as_str()),
+        Value::Object(fields) => Item::Table(table_from(fields)),
+        Value::Array(items) if !items.is_empty() && items.iter().all(Value::is_object) => {
+            let tables = items.iter().filter_map(Value::as_object).map(table_from);
+            Item::ArrayOfTables(tables.collect())
+        }
+        Value::Array(items) => {
+            let mut array = Array::new();
+            array.extend(
+                items
+                    .iter()
+                    .filter_map(item_from)
+                    .filter_map(|item| item.into_value().ok()),
+            );
+            value(array)
+        }
+    })
+}

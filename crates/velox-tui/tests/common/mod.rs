@@ -3,62 +3,18 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-use futures_util::stream::Stream;
 use tokio::sync::mpsc;
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness};
-use velox_tui::{Options, Size, Terminal, run_with};
+use velox_tui::{Options, run_with};
 
-pub(crate) const SIZE: Size = Size {
-    width: 56,
-    height: 22,
-};
+mod keys;
 
-/// A keyboard that yields what a test sends it.
-pub(crate) struct Keys {
-    pub(crate) receiver: mpsc::UnboundedReceiver<Event>,
-    /// The pages the TUI opened in the browser.
-    pub(crate) opened: Arc<Mutex<Vec<String>>>,
-}
-
-impl Keys {
-    pub(crate) fn new(receiver: mpsc::UnboundedReceiver<Event>) -> Self {
-        Self {
-            receiver,
-            opened: Arc::default(),
-        }
-    }
-}
-
-impl Terminal for Keys {
-    fn page(&mut self, _text: &str) -> impl Future<Output = io::Result<()>> {
-        std::future::ready(Ok(()))
-    }
-
-    fn open(&mut self, url: &str) -> io::Result<()> {
-        self.opened.lock().unwrap().push(url.to_owned());
-        Ok(())
-    }
-}
-
-impl Stream for Keys {
-    type Item = io::Result<Event>;
-
-    fn poll_next(
-        self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<Self::Item>> {
-        self.get_mut()
-            .receiver
-            .poll_recv(cx)
-            .map(|next| next.map(Ok))
-    }
-}
+pub(crate) use keys::{Keys, SIZE, calm};
 
 /// One thing a scenario does.
 pub(crate) enum Step {
@@ -96,19 +52,6 @@ impl Pictures {
         };
         picture
     }
-}
-
-/// `text` with the spinner's frames, which depend on timing, all written as `*`.
-pub(crate) fn calm(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            if ('\u{2800}'..='\u{28ff}').contains(&c) {
-                '*'
-            } else {
-                c
-            }
-        })
-        .collect()
 }
 
 pub(crate) fn options() -> Options {

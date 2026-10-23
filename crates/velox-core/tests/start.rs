@@ -3,6 +3,7 @@
 #![cfg(test)]
 
 use velox_core::{Config, Core, Registry, Session, StartError};
+use velox_protocol::ThinkingLevel;
 use velox_test_fakes::{
     environment, fake_plugin, fake_plugin_named, no_credentials, plugin_requiring_config,
     plugin_with_unreachable_catalog, tools_plugin,
@@ -41,6 +42,13 @@ async fn starts_with_the_configured_model() {
     .await
     .unwrap();
     assert_eq!(core.warnings(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn the_configured_thinking_level_is_where_the_model_starts() {
+    let source = "model = \"fake/fake-2\"\nthinking = \"high\"\n[[plugin]]\nid = \"fake\"\n";
+    let core = start(source, fake_registry()).await.unwrap();
+    assert_eq!(core.selection().level, ThinkingLevel::High);
 }
 
 #[tokio::test]

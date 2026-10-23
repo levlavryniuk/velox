@@ -2621,6 +2621,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 
@@ -2812,6 +2813,7 @@ version = "0.1.0"
 dependencies = [
  "assert_cmd",
  "clap",
+ "insta",
  "serde_json",
  "tempfile",
  "tokio",
@@ -2834,6 +2836,7 @@ dependencies = [
  "futures-util",
  "humantime",
  "ignore",
+ "insta",
  "jiff",
  "jsonschema",
  "proptest",
@@ -2844,6 +2847,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "toml",
+ "toml_edit",
  "uuid",
  "velox-plugin",
  "velox-protocol",

@@ -256,7 +256,9 @@ impl Core {
         let selected = config.model.clone().ok_or(StartError::NoModel)?;
         let level = session
             .model()
-            .map_or(ThinkingLevel::Off, |used| used.level);
+            .map(|used| used.level)
+            .or(config.thinking)
+            .unwrap_or_default();
         let credentials = Credentials::new(credential_store);
         let (calls, requests) = Calls::channel();
         let (loaded, mut warnings) =

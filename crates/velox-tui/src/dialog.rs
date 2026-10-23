@@ -9,7 +9,7 @@ use velox_protocol::{AuthMethod, Modality, Model, ThinkingLevel};
 
 use crate::amend::Candidate;
 use crate::app::Action;
-use crate::footer::{level_name, tokens};
+use crate::footer::tokens;
 use crate::picker::{Entry, Pick, Picker, View};
 use crate::style::{Line, Role, Span, Style};
 
@@ -98,7 +98,7 @@ impl Dialog {
         let entries = supported
             .iter()
             .map(|level| Entry {
-                label: level_name(*level).to_owned(),
+                label: level.name().to_owned(),
                 note: String::new(),
                 detail: Vec::new(),
                 value: *level,
@@ -188,7 +188,7 @@ impl Dialog {
         let entries = methods
             .into_iter()
             .map(|method| Entry {
-                label: method_name(&method).to_owned(),
+                label: method.name().to_owned(),
                 note: String::new(),
                 detail: Vec::new(),
                 value: method,
@@ -299,17 +299,9 @@ impl Dialog {
     }
 }
 
-/// How a way to log in is named to the user.
-fn method_name(method: &AuthMethod) -> &'static str {
-    match method {
-        AuthMethod::ApiKey { .. } => "API key",
-        AuthMethod::OAuth => "OAuth",
-    }
-}
-
 /// The ways to log in to a provider, and that the user already has.
 fn provider_note(login: &ProviderLogin) -> String {
-    let methods: Vec<_> = login.methods.iter().map(method_name).collect();
+    let methods: Vec<_> = login.methods.iter().map(AuthMethod::name).collect();
     let methods = methods.join(" · ");
     if login.logged_in {
         format!("logged in · {methods}")
@@ -345,11 +337,7 @@ fn model_detail(model: &Model) -> Vec<Line> {
     let levels = if model.thinking_levels.is_empty() {
         "no thinking".to_owned()
     } else {
-        let names: Vec<_> = model
-            .thinking_levels
-            .iter()
-            .map(|l| level_name(*l))
-            .collect();
+        let names: Vec<_> = model.thinking_levels.iter().map(|l| l.name()).collect();
         format!("thinking: {}", names.join(", "))
     };
     lines.push(line(format!("{vision} · {levels}")));

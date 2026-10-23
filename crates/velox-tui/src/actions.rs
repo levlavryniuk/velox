@@ -9,7 +9,6 @@ use velox_protocol::ThinkingLevel;
 
 use crate::app::Action;
 use crate::dialog::Dialog;
-use crate::footer::level_name;
 use crate::tui::Tui;
 
 impl<W: Write> Tui<W> {
@@ -152,7 +151,7 @@ impl<W: Write> Tui<W> {
         let level = if chosen.thinking_levels.is_empty() {
             String::new()
         } else {
-            format!(" ({})", level_name(level))
+            format!(" ({})", level.name())
         };
         self.app.notice(&format!("{what}: {model}{level}"));
     }

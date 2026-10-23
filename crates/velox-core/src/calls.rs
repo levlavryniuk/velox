@@ -14,6 +14,8 @@
 //! something (`abort`, `set_model`, `append_entry`) are applied at once and never wait for a run.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
@@ -110,17 +112,43 @@ pub(crate) async fn serve(inner: Weak<Inner>, mut requests: UnboundedReceiver<Ca
             let Call {
                 plugin,
                 request,
-                mut reply,
+                reply,
             } = call;
-            tokio::select! {
-                answer = answer(&inner, &plugin, request, &messages) => {
-                    reply.send(answer).ok();
-                }
-                // The plugin gave up on the call, so there is no one to answer; dropping the
-                // work closes a dialog it had open.
-                () = reply.closed() => {}
-            }
+            respond(reply, answer(&inner, &plugin, request, &messages)).await;
         });
+    }
+}
+
+/// Answers the requests of the plugins met during setup until every handle is gone. There is no
+/// session to read or run to drive, so all that is answered is what shows or asks the user.
+pub(crate) async fn serve_setup(
+    ui: UnboundedSender<UiEvent>,
+    mut requests: UnboundedReceiver<Call>,
+) {
+    while let Some(call) = requests.recv().await {
+        let ui = ui.clone();
+        tokio::spawn(async move {
+            let Call {
+                plugin,
+                request,
+                reply,
+            } = call;
+            respond(reply, answer_setup(&ui, &plugin, request)).await;
+        });
+    }
+}
+
+/// Sends `answer` to the plugin when it is ready, unless the plugin gave up on the call first:
+/// then there is no one to answer, and dropping the work closes a dialog it had open.
+async fn respond(
+    mut reply: oneshot::Sender<Result<Value, PluginError>>,
+    answer: impl Future<Output = Result<Value, PluginError>>,
+) {
+    tokio::select! {
+        answer = answer => {
+            reply.send(answer).ok();
+        }
+        () = reply.closed() => {}
     }
 }
 
@@ -155,6 +183,11 @@ async fn answer(
     request: CoreRequest,
     messages: &UnboundedSender<Sent>,
 ) -> Result<Value, PluginError> {
+    let dialogs = inner.calls.dialogs_of(plugin);
+    let request = match answer_ui(&inner.ui, Some(dialogs), plugin, request).await {
+        ControlFlow::Break(answer) => return answer,
+        ControlFlow::Continue(request) => request,
+    };
     match request {
         CoreRequest::Messages => encode(&inner.session.lock().await.messages()),
         CoreRequest::Entries => encode(&inner.session.lock().await.plugin_entries(plugin)),
@@ -208,61 +241,77 @@ async fn answer(
                 .map_err(|error| PluginError::new(error.to_string()))?;
             Ok(Value::Null)
         }
+        // Taken care of above; here for the match to cover every request.
+        CoreRequest::Ask { .. }
+        | CoreRequest::Notify { .. }
+        | CoreRequest::NotifyLogin { .. }
+        | CoreRequest::SetStatus { .. }
+        | CoreRequest::SetWidget { .. } => Err(PluginError::new("request for the user not routed")),
+    }
+}
+
+/// The ways of answering a plugin that need no session: the requests that show something to the
+/// user or ask them something, which are the same whatever else the Core is doing. Any other
+/// request is handed back.
+async fn answer_ui(
+    ui: &UnboundedSender<UiEvent>,
+    open_dialogs: Option<OpenDialogs>,
+    plugin: &str,
+    request: CoreRequest,
+) -> ControlFlow<Result<Value, PluginError>, CoreRequest> {
+    let plugin = plugin.to_owned();
+    let event = match request {
         CoreRequest::Ask { dialog, timeout } => {
-            encode(&ask_user(inner, plugin, dialog, timeout).await)
+            let _open = open_dialogs.as_ref().map(OpenDialogs::open);
+            let outcome = ask_user(ui, &plugin, dialog, timeout).await;
+            return ControlFlow::Break(encode(&outcome));
         }
-        CoreRequest::Notify { level, text } => Ok(show(
-            inner,
-            UiEvent::Notify {
-                plugin: plugin.to_owned(),
-                level,
-                text,
-            },
-        )),
-        CoreRequest::NotifyLogin { notice } => Ok(show(
-            inner,
-            UiEvent::Login {
-                plugin: plugin.to_owned(),
-                notice,
-            },
-        )),
-        CoreRequest::SetStatus { key, text } => Ok(show(
-            inner,
-            UiEvent::Status {
-                plugin: plugin.to_owned(),
-                key,
-                text,
-            },
-        )),
-        CoreRequest::SetWidget { key, lines } => Ok(show(
-            inner,
-            UiEvent::Widget {
-                plugin: plugin.to_owned(),
-                key,
-                lines,
-            },
+        CoreRequest::Notify { level, text } => UiEvent::Notify {
+            plugin,
+            level,
+            text,
+        },
+        CoreRequest::NotifyLogin { notice } => UiEvent::Login { plugin, notice },
+        CoreRequest::SetStatus { key, text } => UiEvent::Status { plugin, key, text },
+        CoreRequest::SetWidget { key, lines } => UiEvent::Widget { plugin, key, lines },
+        other @ (CoreRequest::Messages
+        | CoreRequest::Entries
+        | CoreRequest::Model
+        | CoreRequest::Info
+        | CoreRequest::SendMessage { .. }
+        | CoreRequest::Abort
+        | CoreRequest::SetModel { .. }
+        | CoreRequest::AppendEntry { .. }) => return ControlFlow::Continue(other),
+    };
+    // Without a Front-end there is no one to show it to, and that is not the plugin's concern.
+    ui.send(event).ok();
+    ControlFlow::Break(Ok(Value::Null))
+}
+
+/// Answers a request made while velox is being set up: there is a user, and nothing else.
+async fn answer_setup(
+    ui: &UnboundedSender<UiEvent>,
+    plugin: &str,
+    request: CoreRequest,
+) -> Result<Value, PluginError> {
+    match answer_ui(ui, None, plugin, request).await {
+        ControlFlow::Break(answer) => answer,
+        ControlFlow::Continue(_) => Err(PluginError::new(
+            "not available while velox is being set up",
         )),
     }
 }
 
-/// Hands `event` to the Front-end. Without one there is no one to show it to, and that is not
-/// the plugin's concern.
-fn show(inner: &Inner, event: UiEvent) -> Value {
-    inner.ui.send(event).ok();
-    Value::Null
-}
-
 /// Puts `dialog` to the user and waits for the answer, which is a cancel when there is no one to
-/// ask. Meanwhile the plugin's hooks do not run out of time.
+/// ask.
 async fn ask_user(
-    inner: &Inner,
+    ui: &UnboundedSender<UiEvent>,
     plugin: &str,
     dialog: Dialog,
     timeout: Option<Duration>,
 ) -> DialogOutcome {
-    let _open = inner.calls.dialogs_of(plugin).open();
     let (request, outcome) = DialogRequest::new(plugin, dialog, timeout);
-    if inner.ui.send(UiEvent::Ask(request)).is_err() {
+    if ui.send(UiEvent::Ask(request)).is_err() {
         return DialogOutcome::Cancelled;
     }
     outcome.await.unwrap_or(DialogOutcome::Cancelled)

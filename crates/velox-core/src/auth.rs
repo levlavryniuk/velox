@@ -10,7 +10,7 @@ use velox_plugin::{Cancel, LoginCx};
 use velox_protocol::AuthMethod;
 
 use crate::core::Inner;
-use crate::credentials::CredentialError;
+use crate::credentials::{CredentialError, Credentials};
 use crate::error::AuthError;
 use crate::load::ProviderHandle;
 
@@ -48,19 +48,30 @@ pub(crate) async fn login(
     cancel: &Cancel,
 ) -> Result<(), AuthError> {
     let handle = find(inner, provider)?;
-    if !handle.declaration.auth.contains(method) {
+    log_in(&inner.credentials, &handle, method, cancel).await?;
+    relist_models(inner, &handle).await;
+    Ok(())
+}
+
+/// Has `provider` log the user in by `method`, and stores the credential it gives.
+pub(crate) async fn log_in(
+    credentials: &Credentials,
+    provider: &ProviderHandle,
+    method: &AuthMethod,
+    cancel: &Cancel,
+) -> Result<(), AuthError> {
+    if !provider.declaration.auth.contains(method) {
         return Err(AuthError::UnknownMethod {
-            provider: provider.to_owned(),
+            provider: provider.id().to_owned(),
         });
     }
     let cx = LoginCx::new(cancel.clone());
-    let credential = handle
+    let credential = provider
         .plugin
-        .login(provider, method, &cx)
+        .login(provider.id(), method, &cx)
         .await
         .map_err(AuthError::Failed)?;
-    inner.credentials.store(&handle, credential)?;
-    relist_models(inner, &handle).await;
+    credentials.store(provider, credential)?;
     Ok(())
 }
 

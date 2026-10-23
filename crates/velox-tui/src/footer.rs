@@ -82,7 +82,7 @@ impl Footer {
     /// The footer as one line of at most `width` columns.
     pub(crate) fn line(&self, width: usize) -> Line {
         let model = match self.thinking {
-            Some(level) => format!("{} ({})", self.model, level_name(level)),
+            Some(level) => format!("{} ({})", self.model, level.name()),
             None => self.model.clone(),
         };
         let context = format!(
@@ -129,17 +129,6 @@ fn display_path(path: &Path, home: Option<&Path>) -> String {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
-    }
-}
-
-pub(crate) fn level_name(level: ThinkingLevel) -> &'static str {
-    match level {
-        ThinkingLevel::Off => "off",
-        ThinkingLevel::Minimal => "minimal",
-        ThinkingLevel::Low => "low",
-        ThinkingLevel::Medium => "medium",
-        ThinkingLevel::High => "high",
-        ThinkingLevel::Xhigh => "xhigh",
     }
 }
 

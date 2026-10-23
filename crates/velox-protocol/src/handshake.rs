@@ -11,7 +11,7 @@ use crate::tool::ToolDeclaration;
 
 /// The protocol version spoken across the seam, as `major.minor`. A plugin whose major version
 /// differs is refused; see [`is_compatible`].
-pub const PROTOCOL_VERSION: &str = "1.8";
+pub const PROTOCOL_VERSION: &str = "1.9";
 
 /// Whether a plugin speaking protocol `version` can be loaded by a Core speaking
 /// [`PROTOCOL_VERSION`]: the major versions must match. Minor versions only add optional
@@ -93,6 +93,12 @@ impl ProviderDeclaration {
 pub struct PluginError {
     /// Human-readable detail.
     pub message: String,
+    /// The JSON Schema of the plugin's `[plugin.config]` section, when the plugin refused its
+    /// `initialize` because that section is invalid. A plugin that cannot start without config
+    /// has no manifest to report the schema in, and the setup wizard needs it to ask for the
+    /// fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_schema: Option<serde_json::Value>,
 }
 
 impl PluginError {
@@ -101,6 +107,14 @@ impl PluginError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            config_schema: None,
         }
+    }
+
+    /// This error, saying that `schema` describes the config the plugin wants.
+    #[must_use]
+    pub fn with_config_schema(mut self, schema: serde_json::Value) -> Self {
+        self.config_schema = Some(schema);
+        self
     }
 }

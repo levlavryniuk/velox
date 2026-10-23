@@ -276,8 +276,16 @@ impl<C> Built<C> {
             .display(request)
     }
 
+    /// `error` that says what config the plugin wants, when it takes any.
+    fn with_schema(&self, error: PluginError) -> PluginError {
+        match &self.config_schema {
+            Some(schema) => error.with_config_schema(schema.clone()),
+            None => error,
+        }
+    }
+
     fn initialize_now(&self, params: InitializeParams) -> Result<Manifest, PluginError> {
-        let config = (self.parse_config)(params.config)?;
+        let config = (self.parse_config)(params.config).map_err(|error| self.with_schema(error))?;
         self.hooks.check()?;
         let mut providers = Vec::new();
         for source in &self.provider_sources {

@@ -1,0 +1,5 @@
+---
+source: crates/velox-tui/tests/prompter.rs
+expression: user.picture()
+---
+Provider: openai
