@@ -49,7 +49,7 @@ async fn pick_provider<'a>(
         .plugins
         .iter()
         .filter(|entry| entry.enabled)
-        .find_map(|entry| offered.iter().position(|provider| provider.id == entry.id));
+        .find_map(|entry| offered.iter().position(|provider| provider.serves(entry)));
     let mut order: Vec<usize> = (0..offered.len()).collect();
     if let Some(in_use) = in_use {
         order.sort_by_key(|&index| index != in_use);
@@ -73,8 +73,9 @@ async fn pick_provider<'a>(
         .ok_or(Stop::Cancelled)
 }
 
-/// Loads the plugin of `provider`. A plugin that cannot start without config says what it wants,
-/// and the user is asked for it; config the user already wrote is never replaced.
+/// Loads the plugin of `provider`. One that names an endpoint gets it added to the config. A
+/// plugin that cannot start without config says what it wants, and the user is asked for it;
+/// config the user already wrote is never replaced.
 async fn meet(
     setup: &Setup,
     interface: &mut impl Interface,
@@ -87,6 +88,17 @@ async fn meet(
         .find(|entry| entry.id == provider.id)
         .map(|entry| entry.config.clone())
         .filter(|section| section.as_object().is_some_and(|fields| !fields.is_empty()));
+    if let Some(extended) = provider
+        .endpoint
+        .as_ref()
+        .and_then(|endpoint| endpoint.added_to(written.clone().unwrap_or_else(|| json!({}))))
+    {
+        let plugin = setup
+            .load(provider.id, extended.clone())
+            .await
+            .map_err(Stop::failed)?;
+        return Ok((plugin, Some(extended)));
+    }
     let started = setup
         .load(provider.id, written.clone().unwrap_or_else(|| json!({})))
         .await;

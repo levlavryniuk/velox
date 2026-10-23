@@ -2,14 +2,17 @@
 
 use std::path::PathBuf;
 
+use serde_json::json;
 use velox_core::{Config, CredentialStore, Registry, Setup};
 use velox_protocol::{Credential, Dialog, ThinkingLevel};
 use velox_test_fakes::{IDP, LOGIN_ID, login_plugin};
+use wiremock::matchers::{header, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::{configure, current_config};
 use crate::ask::Stop;
 use crate::ask::script::{Do, User};
-use crate::plugins::ProviderPlugin;
+use crate::plugins::{Endpoint, ProviderPlugin};
 
 /// A machine: a config file that may or may not exist yet, and a credential store.
 struct Machine {
@@ -53,10 +56,12 @@ impl Machine {
 const IDP_PLUGIN: ProviderPlugin = ProviderPlugin {
     id: LOGIN_ID,
     label: "Idp",
+    endpoint: None,
 };
 const COMPAT_PLUGIN: ProviderPlugin = ProviderPlugin {
     id: velox_plugin_openai_compat::ID,
     label: "Compatible",
+    endpoint: None,
 };
 
 const API_KEY: usize = 1;
@@ -86,32 +91,118 @@ async fn a_first_run_logs_in_and_writes_a_whole_config() {
     assert!(Config::load(&machine.config_path()).is_ok(), "{written}");
 }
 
+/// A server that serves `ids` as its models at `/v1/models`, where `authorization` is `Some`
+/// only for a request that carries that header.
+async fn models_endpoint(ids: &[&str], authorization: Option<&str>) -> MockServer {
+    let server = MockServer::start().await;
+    let data: Vec<_> = ids.iter().map(|id| json!({ "id": id })).collect();
+    let mut mock = Mock::given(method("GET")).and(path("/v1/models"));
+    if let Some(authorization) = authorization {
+        mock = mock.and(header("authorization", authorization));
+    }
+    mock.respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": data })))
+        .mount(&server)
+        .await;
+    server
+}
+
+/// Text that lives as long as the process, for a script that wants what only a test knows.
+fn leaked(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
+/// What was written, with the address of the mock `server` made the same in every snapshot.
+fn anonymised(written: &str, server: &MockServer) -> String {
+    written.replace(&server.uri(), "http://[address]")
+}
+
 #[tokio::test]
 async fn a_plugin_that_needs_config_has_it_asked_for_from_its_schema() {
     let machine = Machine::new();
+    let server = models_endpoint(&["llama3.2", "qwen3"], None).await;
     let mut user = User::new([
         Do::Select(0),
         Do::Input("ollama"),
-        Do::Input("http://localhost:11434/v1"),
-        Do::Input("llama3.2, qwen3"),
+        Do::Input(leaked(format!("{}/v1", server.uri()))),
+        Do::Confirm(false),
         Do::Confirm(false),
         Do::Model("ollama/llama3.2", ThinkingLevel::Off),
     ]);
 
     let written = machine.run(&mut user, &[COMPAT_PLUGIN]).await.unwrap();
 
-    insta::assert_snapshot!(written);
+    insta::assert_snapshot!(anonymised(&written, &server));
     assert_eq!(
         user.titles(),
         [
             "Provider",
             "providers[1].id",
             "providers[1].base_url",
-            "providers[1].models (comma-separated)",
+            "providers[1].requires_api_key",
             "Add another to providers?"
-        ]
+        ],
+        "the models are not asked for: the endpoint lists them"
     );
     assert!(Config::load(&machine.config_path()).is_ok());
+}
+
+#[tokio::test]
+async fn a_well_known_endpoint_is_logged_in_to_and_its_models_listed_without_asking_for_config() {
+    let machine = Machine::new();
+    let server = models_endpoint(&["vendor/big", "vendor/small"], Some("Bearer sk-or")).await;
+    let router = ProviderPlugin {
+        id: velox_plugin_openai_compat::ID,
+        label: "Router",
+        endpoint: Some(Endpoint {
+            id: "router",
+            base_url: leaked(format!("{}/v1", server.uri())),
+            requires_api_key: true,
+        }),
+    };
+    let mut user = User::new([
+        Do::Select(0),
+        Do::Secret("sk-or"),
+        Do::Model("router/vendor/big", ThinkingLevel::Off),
+    ]);
+
+    let written = machine.run(&mut user, &[router]).await.unwrap();
+
+    insta::assert_snapshot!(anonymised(&written, &server));
+    assert_eq!(user.titles(), ["Provider", "Enter router API key"]);
+    assert!(Config::load(&machine.config_path()).is_ok(), "{written}");
+}
+
+#[tokio::test]
+async fn a_well_known_endpoint_joins_the_providers_the_user_already_has() {
+    let machine = Machine::new();
+    machine.write_config(
+        r#"[[plugin]]
+id = "openai-compat"
+
+[[plugin.config.providers]]
+id = "mine"
+base_url = "http://localhost:1/v1"
+models = ["local-model"]
+"#,
+    );
+    let server = models_endpoint(&["vendor/big"], None).await;
+    let router = ProviderPlugin {
+        id: velox_plugin_openai_compat::ID,
+        label: "Router",
+        endpoint: Some(Endpoint {
+            id: "router",
+            base_url: leaked(format!("{}/v1", server.uri())),
+            requires_api_key: false,
+        }),
+    };
+    let mut user = User::new([
+        Do::Select(0),
+        Do::Model("router/vendor/big", ThinkingLevel::Off),
+    ]);
+
+    let written = machine.run(&mut user, &[router]).await.unwrap();
+
+    insta::assert_snapshot!(anonymised(&written, &server));
 }
 
 #[tokio::test]

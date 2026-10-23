@@ -1,6 +1,6 @@
 ---
 source: crates/velox/src/setup/tests.rs
-expression: written
+expression: "anonymised(&written, &server)"
 ---
 model = "ollama/llama3.2"
 thinking = "off"
@@ -15,6 +15,6 @@ id = "shell"
 id = "openai-compat"
 
 [[plugin.config.providers]]
-base_url = "http://localhost:11434/v1"
+base_url = "http://[address]/v1"
 id = "ollama"
-models = ["llama3.2", "qwen3"]
+requires_api_key = false

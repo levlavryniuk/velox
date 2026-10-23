@@ -423,6 +423,106 @@ velox_test_fakes::over_both_transports! {
         );
     }
 
+    async fn the_endpoint_is_asked_for_its_models_when_the_config_names_none(transport) {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .and(header("authorization", "Bearer sk-1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [
+                    {"id": "plain"},
+                    {
+                        "id": "vendor/seer",
+                        "name": "Vendor: Seer",
+                        "context_length": 200_000,
+                        "architecture": {"input_modalities": ["text", "image"]},
+                        "top_provider": {"max_completion_tokens": 8_192}
+                    },
+                    {"id": "vendor/tiny", "context_length": 4_096, "top_provider": {"max_completion_tokens": null}}
+                ]
+            })))
+            .mount(&server)
+            .await;
+        let plugin = initialize(transport, json!({
+            "providers": [{
+                "id": "router",
+                "base_url": format!("{}/v1/", server.uri()),
+                "requires_api_key": true,
+            }]
+        }))
+        .await
+        .unwrap();
+        let cx = ProviderCx::default().with_credential(Some(Credential::api_key("sk-1")));
+
+        let models = plugin.models("router", &cx).await.unwrap();
+
+        let summary: Vec<_> = models
+            .iter()
+            .map(|model| {
+                (
+                    model.id.as_str(),
+                    model.name.as_str(),
+                    model.context_window,
+                    model.max_output,
+                    model.input.len(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("plain", "plain", 128_000, 16_384, 1),
+                ("vendor/seer", "Vendor: Seer", 200_000, 8_192, 2),
+                ("vendor/tiny", "vendor/tiny", 4_096, 4_096, 1),
+            ]
+        );
+    }
+
+    async fn models_the_config_names_are_not_replaced_by_the_endpoints(transport) {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let plugin = initialize(transport, json!({
+            "providers": [{
+                "id": "local",
+                "base_url": format!("{}/v1", server.uri()),
+                "models": ["mine"],
+            }]
+        }))
+        .await
+        .unwrap();
+
+        let models = plugin.models("local", &ProviderCx::default()).await.unwrap();
+
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "mine");
+    }
+
+    async fn an_endpoint_that_cannot_list_its_models_says_why(transport) {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+                "error": {"message": "no key"}
+            })))
+            .mount(&server)
+            .await;
+        let plugin = initialize(transport, json!({
+            "providers": [{"id": "router", "base_url": format!("{}/v1", server.uri())}]
+        }))
+        .await
+        .unwrap();
+
+        let error = plugin.models("router", &ProviderCx::default()).await.unwrap_err();
+
+        assert_eq!(error.kind, ProviderErrorKind::Auth);
+        assert!(error.message.contains("no key"), "{}", error.message);
+    }
+
     async fn invalid_config_fails_the_handshake(transport) {
         let provider = |extra: Value| {
             let mut provider = json!({"id": "a", "base_url": "http://localhost:1/v1", "models": ["m"]});
@@ -443,7 +543,6 @@ velox_test_fakes::over_both_transports! {
                 provider(json!({"base_url": "not a url"})),
                 "invalid base_url `not a url`",
             ),
-            (provider(json!({"models": []})), "lists no models"),
             (provider(json!({"id": "a/b"})), "no `/`"),
         ];
         for (config, expected) in cases {

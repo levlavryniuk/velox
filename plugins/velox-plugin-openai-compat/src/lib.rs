@@ -1,10 +1,11 @@
 //! First-party provider plugin for OpenAI-compatible Chat Completions endpoints.
 //!
 //! One plugin, many providers: each entry of its config is an endpoint (`Ollama`, `vLLM`,
-//! `OpenRouter`, ...) with a static model list. Requests are sent keyless; credentials arrive
-//! with the credential slice.
+//! `OpenRouter`, ...). Its models are the ones the config lists, or else the ones the endpoint
+//! says it serves.
 
 mod config;
+mod discovery;
 mod provider;
 
 use std::process::ExitCode;

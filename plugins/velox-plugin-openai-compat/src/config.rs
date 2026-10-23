@@ -1,11 +1,12 @@
 //! The plugin's `[plugin.config]` section.
 
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema};
 use serde::Deserialize;
+use serde_json::Value;
 use velox_sdk::{Modality, Model, PluginError, ThinkingLevel};
 
-const DEFAULT_CONTEXT_WINDOW: u32 = 128_000;
-const DEFAULT_MAX_OUTPUT: u32 = 16_384;
+pub(crate) const DEFAULT_CONTEXT_WINDOW: u32 = 128_000;
+pub(crate) const DEFAULT_MAX_OUTPUT: u32 = 16_384;
 
 /// The plugin's config: one entry per endpoint.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -17,6 +18,7 @@ pub(crate) struct Config {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = ask_whether_an_api_key_is_required)]
 pub(crate) struct ProviderConfig {
     pub(crate) id: String,
     pub(crate) base_url: String,
@@ -24,7 +26,17 @@ pub(crate) struct ProviderConfig {
     /// locally usually do not.
     #[serde(default)]
     pub(crate) requires_api_key: bool,
+    /// The models to offer. Left out, the endpoint is asked for its own list (`GET /models`).
+    #[serde(default)]
     models: Vec<ModelConfig>,
+}
+
+/// The file may leave `requires_api_key` out, but a user asked for this provider's config has to
+/// say, or an endpoint that wants a key would get none and no way to log in.
+fn ask_whether_an_api_key_is_required(schema: &mut Schema) {
+    if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
+        required.push(Value::from("requires_api_key"));
+    }
 }
 
 /// A model is either a bare id or a table with details.
@@ -58,12 +70,6 @@ impl Config {
                 return Err(PluginError::new(format!(
                     "provider `{}`: invalid base_url `{}`",
                     provider.id, provider.base_url
-                )));
-            }
-            if provider.models.is_empty() {
-                return Err(PluginError::new(format!(
-                    "provider `{}` lists no models",
-                    provider.id
                 )));
             }
         }

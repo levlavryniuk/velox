@@ -1,7 +1,6 @@
 //! The Chat Completions provider: request building, SSE decoding, error classification.
 
 use std::collections::BTreeMap;
-use std::future::Future;
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -14,14 +13,19 @@ use velox_sdk::{
 };
 
 use crate::config::ProviderConfig;
+use crate::discovery::Listing;
 
 /// How much of an error body is kept in an error message.
 const ERROR_BODY_LIMIT: usize = 500;
 
+/// How long an endpoint has to list its models.
+const LISTING_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub(crate) struct OpenAiCompat {
     id: String,
-    url: String,
+    base_url: String,
     requires_api_key: bool,
+    /// The models the config names; empty when the endpoint is asked.
     models: Vec<Model>,
     client: reqwest::Client,
 }
@@ -30,7 +34,7 @@ impl OpenAiCompat {
     pub(crate) fn new(config: &ProviderConfig) -> Self {
         Self {
             id: config.id.clone(),
-            url: format!("{}/chat/completions", config.base_url.trim_end_matches('/')),
+            base_url: config.base_url.trim_end_matches('/').to_owned(),
             requires_api_key: config.requires_api_key,
             models: config.models(),
             // Building only fails when the TLS backend cannot initialise; the default client
@@ -42,28 +46,39 @@ impl OpenAiCompat {
         }
     }
 
+    /// The models the endpoint says it serves.
+    async fn discover_models(&self, api_key: Option<&str>) -> Result<Vec<Model>, ProviderError> {
+        let mut call = self
+            .client
+            .get(format!("{}/models", self.base_url))
+            .timeout(LISTING_TIMEOUT);
+        if let Some(key) = api_key {
+            call = call.bearer_auth(key);
+        }
+        let response = checked(call.send().await.map_err(|error| network_error(&error))?).await?;
+        let listing: Listing = response.json().await.map_err(|error| {
+            ProviderError::new(
+                ProviderErrorKind::Other,
+                format!("the endpoint's model list is not one velox understands: {error}"),
+            )
+        })?;
+        Ok(listing.into_models())
+    }
+
     async fn request(
         &self,
         request: &Request,
         api_key: Option<&str>,
         sink: &EventSink,
     ) -> Result<(), ProviderError> {
-        let mut call = self.client.post(&self.url).json(&body(request));
+        let mut call = self
+            .client
+            .post(format!("{}/chat/completions", self.base_url))
+            .json(&body(request));
         if let Some(key) = api_key {
             call = call.bearer_auth(key);
         }
-        let response = call.send().await.map_err(|error| network_error(&error))?;
-        let status = response.status();
-        if !status.is_success() {
-            let retry_after = response
-                .headers()
-                .get(reqwest::header::RETRY_AFTER)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.trim().parse().ok())
-                .map(Duration::from_secs);
-            let text = response.text().await.unwrap_or_default();
-            return Err(http_error(status.as_u16(), &text, retry_after));
-        }
+        let response = checked(call.send().await.map_err(|error| network_error(&error))?).await?;
 
         let mut decoder = Decoder::default();
         let mut parser = SseParser::default();
@@ -100,11 +115,12 @@ impl Provider for OpenAiCompat {
         }
     }
 
-    fn models(
-        &self,
-        _cx: &ProviderCx,
-    ) -> impl Future<Output = Result<Vec<Model>, ProviderError>> + Send {
-        std::future::ready(Ok(self.models.clone()))
+    async fn models(&self, cx: &ProviderCx) -> Result<Vec<Model>, ProviderError> {
+        if !self.models.is_empty() {
+            return Ok(self.models.clone());
+        }
+        self.discover_models(cx.credential().and_then(Credential::as_api_key))
+            .await
     }
 
     async fn stream(
@@ -392,6 +408,22 @@ fn stop_reason(finish_reason: &str) -> StopReason {
         "tool_calls" | "function_call" => StopReason::ToolUse,
         _ => StopReason::Stop,
     }
+}
+
+/// The response itself when it succeeded, else the error its status and body stand for.
+async fn checked(response: reqwest::Response) -> Result<reqwest::Response, ProviderError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let retry_after = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse().ok())
+        .map(Duration::from_secs);
+    let text = response.text().await.unwrap_or_default();
+    Err(http_error(status.as_u16(), &text, retry_after))
 }
 
 fn network_error(error: &reqwest::Error) -> ProviderError {

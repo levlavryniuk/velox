@@ -8,7 +8,7 @@ Planning lives in the `wayfinder:map` issue. Vocabulary: [CONTEXT.md](CONTEXT.md
 
 velox is being built slice by slice. Today `velox -p` sends a prompt to an OpenAI-compatible endpoint or to Claude, lets the model read, write and edit files with the `files` plugin and run commands with the `shell` plugin, and prints the final answer.
 
-The first time you run `velox` in a terminal with no config, the setup wizard starts: pick a provider, pick how to log in (an API key or a subscription), log in, and choose the default model and thinking level. `velox setup` runs it again whenever you like; it starts from your current choices and rewrites only what it owns (the `files` and `shell` entries, the provider's entry, `model` and `thinking`), so your comments and other entries stay as they are. One provider is enough to start; add more later with `/login` or in the config. Without a terminal (a script, `velox -p | cat`), a missing config exits `2` and points to `velox setup`.
+The first time you run `velox` in a terminal with no config, the setup wizard starts: pick a provider (OpenRouter and Ollama need no config; any other OpenAI-compatible endpoint asks for its URL), pick how to log in (an API key or a subscription), log in, and choose the default model and thinking level. `velox setup` runs it again whenever you like; it starts from your current choices and rewrites only what it owns (the `files` and `shell` entries, the provider's entry, `model` and `thinking`), so your comments and other entries stay as they are. One provider is enough to start; add more later with `/login` or in the config. Without a terminal (a script, `velox -p | cat`), a missing config exits `2` and points to `velox setup`.
 
 The wizard writes `~/.config/velox/config.toml` (override with `VELOX_CONFIG` or `--config`), which you can also write by hand, here for a local [Ollama](https://ollama.com):
 
@@ -30,11 +30,10 @@ id = "shell"
 [[plugin]]
 id = "openai-compat"
 
-# One provider per endpoint; models are listed by hand for now.
+# One provider per endpoint. Without `models`, velox asks the endpoint (`GET <base_url>/models`).
 [[plugin.config.providers]]
 id = "ollama"
 base_url = "http://localhost:11434/v1"
-models = ["llama3.2"]
 ```
 
 ```sh
@@ -49,7 +48,7 @@ stdout is only the final answer; stderr stays empty unless something is wrong, o
 
 An endpoint that wants an API key says so with `requires_api_key = true` in its provider table; velox then sends the stored key as a bearer token (see [Credentials](#credentials-and-retries)).
 
-A model can also be given as a table to set its limits: `models = [{ id = "llama3.2", context_window = 131072, max_output = 8192 }]`.
+`models` is optional: leave it out and velox lists what the endpoint serves (with the stored key, when `requires_api_key` is set), taking the context window, output limit and image support from the endpoint when it says. Name models yourself to offer only those. A model can also be given as a table to set its limits: `models = [{ id = "llama3.2", context_window = 131072, max_output = 8192 }]`.
 
 ## Claude
 
