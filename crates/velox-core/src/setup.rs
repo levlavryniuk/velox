@@ -5,11 +5,12 @@
 //! own, much smaller host. It loads one plugin at a time, answers what the plugin asks of the
 //! user the way the Core does (through the [`Ui`]), and has nothing else to offer it.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::Value;
-use velox_plugin::Cancel;
-use velox_protocol::AuthMethod;
+use velox_plugin::{Cancel, Plugin};
+use velox_protocol::{AuthMethod, Manifest};
 
 use crate::auth::{self, ProviderLogin};
 use crate::calls::{self, Calls};
@@ -17,7 +18,8 @@ use crate::config::{ModelRef, PluginEntry};
 use crate::core::ModelChoice;
 use crate::credentials::{CredentialError, CredentialStore, Credentials};
 use crate::error::{AuthError, StartError};
-use crate::load::{ProviderHandle, Registry, handshake, list_models};
+use crate::load::{ProviderHandle, Registry, handshake, initialize, list_models};
+use crate::subprocess::SubprocessPlugin;
 use crate::ui::Ui;
 
 /// The host a plugin meets while velox is being set up.
@@ -88,6 +90,31 @@ impl Setup {
             })
             .collect();
         Ok(SetupPlugin { providers })
+    }
+
+    /// Starts the executable at `program` as a third-party plugin, runs its handshake with the
+    /// config section `config` and stops it again. This is how `velox plugin add` meets a plugin
+    /// that is not in the config yet, and so whose id is not known before it says it.
+    ///
+    /// A plugin that cannot start without config fails with [`StartError::PluginLoad`], whose
+    /// error carries the schema of the section it wants.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StartError`] when the executable cannot be started or its handshake fails.
+    pub async fn probe(&self, program: &Path, config: Value) -> Result<Manifest, StartError> {
+        let name = program
+            .file_name()
+            .map_or_else(|| "plugin".into(), |name| name.to_string_lossy());
+        let plugin: Arc<dyn Plugin> =
+            Arc::new(SubprocessPlugin::spawn(&name, program).map_err(|source| {
+                StartError::PluginSpawn {
+                    id: name.to_string(),
+                    program: program.to_owned(),
+                    source,
+                }
+            })?);
+        initialize(&plugin, &name, config, &self.calls).await
     }
 
     /// The providers of `plugin` that declare a way to log in, and whether each has a credential.

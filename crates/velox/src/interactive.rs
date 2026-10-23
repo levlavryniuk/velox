@@ -42,8 +42,8 @@ async fn resolve(choice: &SessionChoice, cli: &Cli) -> Result<Option<SessionChoi
     let SessionChoice::Pick = choice else {
         return Ok(Some(choice.clone()));
     };
-    let (config, _) =
-        print::load_config(cli.config.clone()).map_err(|message| (message, print::EXIT_USAGE))?;
+    let (config, _) = print::load_config(cli.config.as_deref())
+        .map_err(|message| (message, print::EXIT_USAGE))?;
     let cwd = std::env::current_dir().map_err(|error| {
         (
             format!("could not read the working directory: {error}"),

@@ -958,7 +958,7 @@ async fn eventually(what: &str, check: impl Fn() -> bool) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn sigint_aborts_a_request_in_flight_and_exits_130() {
-    let env = Env::new(answer().set_delay(Duration::from_secs(60))).await;
+    let env = Env::new(answer().set_delay(Duration::from_mins(1))).await;
     env.write_config("local/llama3.2");
     let running = env.start();
     while env.bodies().await.is_empty() {

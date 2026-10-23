@@ -84,7 +84,7 @@ impl Registry {
             .installed_in
             .as_ref()
             .ok_or_else(|| StartError::NoPluginsDir { id: id.to_owned() })?;
-        let program = root.join(id).join("bin").join(&source.bin);
+        let program = source.program_in(root, id);
         match SubprocessPlugin::spawn(id, &program) {
             Ok(plugin) => Ok(Arc::new(plugin)),
             Err(error) => Err(StartError::PluginSpawn {
@@ -406,8 +406,26 @@ pub(crate) async fn handshake(
     config: serde_json::Value,
     calls: &Calls,
 ) -> Result<Manifest, StartError> {
+    let manifest = initialize(plugin, id, config, calls).await?;
+    if manifest.id != id {
+        return Err(StartError::PluginIdMismatch {
+            entry: id.to_owned(),
+            reported: manifest.id,
+        });
+    }
+    Ok(manifest)
+}
+
+/// Connects `plugin` to the Core as `id`, which is what its calls to the Core are attributed to,
+/// and runs its handshake with the config section `config`, whatever id it reports.
+pub(crate) async fn initialize(
+    plugin: &Arc<dyn Plugin>,
+    id: &str,
+    config: serde_json::Value,
+    calls: &Calls,
+) -> Result<Manifest, StartError> {
     plugin.connect(calls.handle_for(id));
-    let manifest = plugin
+    plugin
         .initialize(InitializeParams {
             protocol: PROTOCOL_VERSION.to_owned(),
             config,
@@ -416,14 +434,7 @@ pub(crate) async fn handshake(
         .map_err(|source| StartError::PluginLoad {
             id: id.to_owned(),
             source,
-        })?;
-    if manifest.id != id {
-        return Err(StartError::PluginIdMismatch {
-            entry: id.to_owned(),
-            reported: manifest.id,
-        });
-    }
-    Ok(manifest)
+        })
 }
 
 /// The models `provider` offers, called with its credential when one is stored.

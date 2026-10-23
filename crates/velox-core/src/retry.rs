@@ -30,7 +30,7 @@ impl Default for RetryPolicy {
         Self {
             attempts: DEFAULT_ATTEMPTS,
             base_delay: Duration::from_secs(2),
-            max_delay: Duration::from_secs(60),
+            max_delay: Duration::from_mins(1),
         }
     }
 }

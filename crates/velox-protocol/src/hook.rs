@@ -28,6 +28,20 @@ pub enum Hook {
     ToolResult,
 }
 
+impl Hook {
+    /// The hook's name as the protocol writes it, which is also what `velox plugin` shows.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SystemPrompt => "system_prompt",
+            Self::Input => "input",
+            Self::Context => "context",
+            Self::ToolCall => "tool_call",
+            Self::ToolResult => "tool_result",
+        }
+    }
+}
+
 /// Where a piece of [`Input`] came from, which lets a hook ignore what it did not mean to catch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

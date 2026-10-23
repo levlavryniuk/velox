@@ -111,7 +111,7 @@ velox_test_fakes::over_both_transports! {
         let harness = harness(transport).await;
         let mut ui = harness
             .script_ui([Respond::Input("never".to_owned())])
-            .after(Duration::from_secs(3600));
+            .after(Duration::from_hours(1));
         let cancel = Cancel::new();
         let giving_up = cancel.clone();
         tokio::spawn(async move {

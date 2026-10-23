@@ -82,7 +82,7 @@ impl SubprocessPlugin {
     fn refuse_protocol(&self, manifest: &Manifest) -> PluginError {
         PluginError::new(format!(
             "plugin `{}` speaks protocol {}, but this velox speaks {PROTOCOL_VERSION}; the major \
-             versions must match, so update the plugin or velox",
+             versions must match, so update the plugin (`velox plugin update`) or velox",
             self.connection.name(),
             manifest.protocol
         ))

@@ -140,7 +140,7 @@ When a request fails for good, the part of the answer that arrived is kept in th
 
 ## Third-party plugins
 
-A `[[plugin]]` entry with a `source` is a third-party plugin: velox starts the executable `<data dir>/plugins/<id>/bin/<bin>` as a subprocess and speaks the [plugin protocol](docs/protocol/README.md) to it over stdio. `<bin>` is the `bin` key of the source, else its `crate`; `velox plugin add` (not built yet) installs plugins there, so for now you put the executable in place yourself.
+A `[[plugin]]` entry with a `source` is a third-party plugin: velox starts the executable `<data dir>/plugins/<id>/bin/<bin>` as a subprocess and speaks the [plugin protocol](docs/protocol/README.md) to it over stdio. `<bin>` is the `bin` key of the source, else its `crate`. `velox plugin add` installs plugins there.
 
 ```toml
 [[plugin]]
@@ -151,6 +151,20 @@ level = "strict"
 ```
 
 The `id` must be the one the plugin reports. A plugin that exits or breaks the protocol is disabled for the rest of the session, and its calls fail with the reason. velox kills the process when it exits.
+
+### Managing them
+
+```sh
+velox plugin add velox-plugin-lint --version 0.2          # from crates.io
+velox plugin add --git https://example.com/lint.git --tag v1 --bin lint
+velox plugin update [id]    # build again from the saved source; no id updates them all
+velox plugin remove <id>    # a first-party plugin is turned off instead (`enabled = false`)
+velox plugin list           # id, source, installed version, enabled or not
+```
+
+`add` needs `cargo` and a config (run `velox setup` first). It runs `cargo install` into a root of its own, `<data dir>/plugins/<id>/`, so nothing lands in `~/.cargo/bin`. It then starts the plugin, checks that it speaks this velox's protocol, prints what it contributes (providers, tools, commands, hooks), asks for any config the plugin cannot start without, and appends the entry to the end of the plugin list. If a step fails, the install is deleted and the config is left as it was. `--bin` names the executable when the crate has several; without it, the crate's own or the only one is used. Without a terminal, a plugin that needs config fails and names the fields.
+
+`update` builds the new version aside and starts it with the config the entry has, so a build that does not work leaves the old one in place. After a velox upgrade that changes the protocol's major version, a plugin that fails to load needs `velox plugin update`. `/reload` picks up what these commands change.
 
 ## Sessions
 

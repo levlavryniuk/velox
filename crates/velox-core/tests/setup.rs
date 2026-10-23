@@ -7,7 +7,7 @@ use serde_json::json;
 use velox_core::{Cancel, CredentialStore, Registry, Setup, StartError, Ui};
 use velox_protocol::{AuthMethod, Credential};
 use velox_test_fakes::{
-    IDP, IDP_MODEL, LOGIN_ID, Respond, ScriptedUi, fake_plugin, login_plugin,
+    IDP, IDP_MODEL, LOGIN_ID, Respond, ScriptedUi, example_binary, fake_plugin, login_plugin,
     plugin_requiring_config,
 };
 
@@ -113,4 +113,47 @@ async fn logging_in_to_a_provider_the_plugin_lacks_is_an_error() {
         .unwrap_err();
 
     assert_eq!(error.to_string(), "unknown provider `nope`");
+}
+
+#[tokio::test]
+async fn an_executable_is_met_by_the_id_it_reports_and_then_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (setup, _ui) = setup(&dir);
+
+    let manifest = setup
+        .probe(&example_binary("fake-plugin"), json!({}))
+        .await
+        .unwrap();
+
+    assert_eq!(manifest.id, "fake");
+    assert_eq!(manifest.providers.len(), 1);
+}
+
+#[tokio::test]
+async fn an_executable_that_speaks_another_protocol_major_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (setup, _ui) = setup(&dir);
+
+    let error = setup
+        .probe(
+            &example_binary("rogue-plugin"),
+            json!({"mode": "old_protocol"}),
+        )
+        .await
+        .unwrap_err();
+
+    assert!(error.to_string().contains("velox plugin update"), "{error}");
+}
+
+#[tokio::test]
+async fn an_executable_that_is_not_there_cannot_be_met() {
+    let dir = tempfile::tempdir().unwrap();
+    let (setup, _ui) = setup(&dir);
+
+    let error = setup
+        .probe(&dir.path().join("missing"), json!({}))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, StartError::PluginSpawn { .. }), "{error}");
 }

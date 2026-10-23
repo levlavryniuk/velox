@@ -148,7 +148,7 @@ impl Tool for Deaf {
     type Args = NoArgs;
 
     async fn call(&self, _args: NoArgs, _cx: &ToolCx) -> Result<ToolOutput, ToolError> {
-        tokio::time::sleep(Duration::from_secs(3600)).await;
+        tokio::time::sleep(Duration::from_hours(1)).await;
         Ok(ToolOutput::text("finally"))
     }
 }

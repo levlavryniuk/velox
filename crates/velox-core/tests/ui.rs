@@ -249,7 +249,7 @@ async fn core_with_hook_timeout(timeout: &str) -> (Core, FakeProviderHandle) {
 async fn the_time_the_user_takes_to_answer_does_not_count_against_a_hook() {
     let (core, mut provider) = core_with_hook_timeout("2s").await;
     let mut ui = ScriptedUi::new(core.take_ui().unwrap(), [Respond::Confirm(true)])
-        .after(Duration::from_secs(60));
+        .after(Duration::from_mins(1));
     let started = Instant::now();
 
     let events = ui
@@ -262,7 +262,7 @@ async fn the_time_the_user_takes_to_answer_does_not_count_against_a_hook() {
         })
         .await;
 
-    assert!(started.elapsed() >= Duration::from_secs(60));
+    assert!(started.elapsed() >= Duration::from_mins(1));
     assert_eq!(
         describe_all(&events).last().map(String::as_str),
         Some("run_end completed")

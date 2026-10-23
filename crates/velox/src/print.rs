@@ -1,17 +1,18 @@
 //! Print mode: one prompt in, the final answer on stdout, exit code for the outcome.
 
 use std::io::{IsTerminal, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use velox_core::{
     Config, Core, DialogRequest, Environment, Event, Events, HostDirs, ModelRef, RunOutcome,
-    Session, StartError, Ui, UiEvent, resolve_config_path,
+    Session, StartError, Ui, UiEvent,
 };
 use velox_protocol::{Message, NotifyLevel, ToolCall};
 
 use crate::cli::{Cli, SessionChoice};
+use crate::config;
 use crate::credentials;
 use crate::interrupt::Interrupts;
 use crate::plugins;
@@ -81,7 +82,7 @@ pub(crate) struct Started {
 pub(crate) async fn start_core(cli: Cli, choice: SessionChoice) -> Result<Started, (String, u8)> {
     let model_flag = cli.model;
     let (mut config, config_path) =
-        load_config(cli.config).map_err(|message| (message, EXIT_USAGE))?;
+        load_config(cli.config.as_deref()).map_err(|message| (message, EXIT_USAGE))?;
     let saving = !matches!(choice, SessionChoice::Ephemeral);
     let mut environment = Environment::detect().map_err(|error| {
         (
@@ -126,13 +127,8 @@ fn chosen_model(
 }
 
 /// The config named by `--config`, `VELOX_CONFIG` or the home default, and where it is.
-pub(crate) fn load_config(flag: Option<PathBuf>) -> Result<(Config, PathBuf), String> {
-    let path = resolve_config_path(
-        flag,
-        std::env::var_os("VELOX_CONFIG").map(Into::into),
-        std::env::home_dir(),
-    )
-    .ok_or("no config file: set HOME, VELOX_CONFIG or --config")?;
+pub(crate) fn load_config(flag: Option<&Path>) -> Result<(Config, PathBuf), String> {
+    let path = config::path(flag)?;
     let config = Config::load(&path).map_err(|error| error.to_string())?;
     Ok((config, path))
 }
@@ -307,6 +303,12 @@ fn write_answer(answer: &str) -> std::io::Result<()> {
 pub(crate) fn warn(message: &str) {
     // Nowhere left to report a failure to write to stderr.
     writeln!(std::io::stderr(), "{message}").ok();
+}
+
+/// Writes `text` and a newline to stdout, which is for what a command is run to get.
+pub(crate) fn out(text: &str) {
+    // Nowhere left to report a failure to write to stdout.
+    writeln!(std::io::stdout().lock(), "{text}").ok();
 }
 
 /// Reports `message` on stderr and returns `code`.

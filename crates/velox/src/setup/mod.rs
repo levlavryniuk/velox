@@ -3,53 +3,23 @@
 //! The flow is in [`wizard`], which asks through an [`Interface`]; here it is given the terminal,
 //! and what it chose is written into the config file.
 
-mod schema;
 #[cfg(test)]
 mod tests;
 mod wizard;
 
-use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use velox_core::{
-    Cancel, Config, ConfigError, ConfigFile, ModelChoice, Selection, Setup, Ui, resolve_config_path,
-};
-use velox_protocol::{Answer, Dialog};
-use velox_tui::{Prompter, Terminal};
+use velox_core::{Config, ConfigError, ConfigFile, Setup, Ui};
+use velox_tui::Prompter;
 
+use crate::ask::{Interface, Stop, on_a_terminal};
 use crate::cli::Cli;
+use crate::config;
 use crate::credentials;
 use crate::plugins::{self, BASE_PLUGINS, PROVIDER_PLUGINS, ProviderPlugin};
 use crate::print;
-use wizard::{Chosen, Interface, Stop};
-
-impl<T: Terminal, W: Write> Interface for Prompter<T, W> {
-    async fn ask(&mut self, dialog: &Dialog) -> io::Result<Option<Answer>> {
-        Prompter::ask(self, dialog).await
-    }
-
-    async fn choose_model(
-        &mut self,
-        choices: Vec<ModelChoice>,
-        current: Option<Selection>,
-    ) -> io::Result<Option<Selection>> {
-        Prompter::choose_model(self, choices, current).await
-    }
-
-    async fn serve<R>(
-        &mut self,
-        ui: &mut Ui,
-        cancel: &Cancel,
-        work: impl Future<Output = R>,
-    ) -> io::Result<R> {
-        Prompter::serve(self, ui, cancel, work).await
-    }
-
-    fn note(&mut self, text: &str) -> io::Result<()> {
-        Prompter::note(self, text)
-    }
-}
+use wizard::Chosen;
 
 /// `velox setup`: runs the wizard, whatever the config says now.
 pub(crate) async fn run(cli: &Cli) -> ExitCode {
@@ -68,7 +38,7 @@ pub(crate) async fn run(cli: &Cli) -> ExitCode {
 /// terminal there is no one to ask, and the run goes on to fail on the missing config with a
 /// message that points to `velox setup`.
 pub(crate) async fn first_run(cli: &Cli) -> Option<ExitCode> {
-    let path = config_path(cli.config.as_deref()).ok()?;
+    let path = config::path(cli.config.as_deref()).ok()?;
     let missing = matches!(path.try_exists(), Ok(false));
     if !missing || !on_a_terminal() {
         return None;
@@ -81,10 +51,6 @@ pub(crate) async fn first_run(cli: &Cli) -> Option<ExitCode> {
         }
         Err(stop) => Some(stopped(&stop)),
     }
-}
-
-fn on_a_terminal() -> bool {
-    io::stdin().is_terminal() && io::stdout().is_terminal()
 }
 
 fn stopped(stop: &Stop) -> ExitCode {
@@ -103,7 +69,7 @@ async fn configure_on_terminal(cli: &Cli) -> Result<PathBuf, Stop> {
             "setup asks questions, so it needs a terminal".to_owned(),
         ));
     }
-    let path = config_path(cli.config.as_deref()).map_err(Stop::Failed)?;
+    let path = config::path(cli.config.as_deref()).map_err(Stop::Failed)?;
     let config = current_config(&path).map_err(Stop::failed)?;
     let store = credentials::store(&config).map_err(Stop::Failed)?;
     let (setup, mut ui) = Setup::new(plugins::registry(&config), store);
@@ -118,15 +84,6 @@ async fn configure_on_terminal(cli: &Cli) -> Result<PathBuf, Stop> {
     )
     .await?;
     Ok(path)
-}
-
-fn config_path(flag: Option<&Path>) -> Result<PathBuf, String> {
-    resolve_config_path(
-        flag.map(Path::to_owned),
-        std::env::var_os("VELOX_CONFIG").map(Into::into),
-        std::env::home_dir(),
-    )
-    .ok_or_else(|| "no config file: set HOME, VELOX_CONFIG or --config".to_owned())
 }
 
 /// The config the wizard starts from: what the file says, or nothing yet when there is no file.

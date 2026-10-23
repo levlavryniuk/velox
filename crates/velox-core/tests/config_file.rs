@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use serde_json::json;
-use velox_core::{Config, ConfigFile, ModelRef};
+use velox_core::{Config, ConfigFile, ModelRef, PluginSource};
 use velox_protocol::ThinkingLevel;
 
 fn edit(source: &str, change: impl FnOnce(&mut ConfigFile)) -> String {
@@ -99,4 +99,92 @@ fn a_file_that_is_not_toml_is_an_error_with_a_line() {
     let error = ConfigFile::open(&path).unwrap_err();
 
     assert!(error.to_string().contains("config.toml:2:"), "{error}");
+}
+
+fn crate_source(name: &str, version: Option<&str>) -> PluginSource {
+    PluginSource {
+        crate_name: Some(name.to_owned()),
+        version: version.map(str::to_owned),
+        git: None,
+        rev: None,
+        tag: None,
+        branch: None,
+        path: None,
+        bin: name.to_owned(),
+    }
+}
+
+#[test]
+fn a_third_party_plugin_is_added_last_with_the_source_it_came_from() {
+    let source = "[[plugin]]\nid = \"files\"\n";
+
+    let edited = edit(source, |file| {
+        file.set_plugin_source("lint", &crate_source("velox-lint", Some("0.2")));
+        file.set_plugin_config("lint", &json!({"strict": true}));
+    });
+
+    assert_eq!(
+        edited,
+        "[[plugin]]\nid = \"files\"\n\n[[plugin]]\nid = \"lint\"\nsource = { crate = \"velox-lint\", version = \"0.2\" }\n\n[plugin.config]\nstrict = true\n"
+    );
+}
+
+#[test]
+fn a_source_names_its_executable_only_when_it_is_not_the_crate() {
+    let git = PluginSource {
+        crate_name: None,
+        git: Some("https://example.com/lint.git".to_owned()),
+        tag: Some("v1".to_owned()),
+        bin: "lint-plugin".to_owned(),
+        ..crate_source("unused", None)
+    };
+
+    let edited = edit("", |file| {
+        file.set_plugin_source("lint", &git);
+        file.set_plugin_source("other", &crate_source("velox-other", None));
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, &edited).unwrap();
+    let config = Config::load(&path).unwrap();
+    assert_eq!(config.plugins[0].source.as_ref(), Some(&git));
+    assert!(edited.contains("source = { git = \"https://example.com/lint.git\", tag = \"v1\", bin = \"lint-plugin\" }"), "{edited}");
+    assert!(
+        edited.contains("source = { crate = \"velox-other\" }"),
+        "{edited}"
+    );
+}
+
+#[test]
+fn removing_a_plugin_deletes_its_entry_and_nothing_else() {
+    let source = "model = \"a/b\"\n\n[[plugin]]\nid = \"files\"\n\n[[plugin]]\nid = \"lint\"\n[plugin.config]\nstrict = true\n\n[[plugin]]\nid = \"shell\"\n";
+
+    let mut removed = false;
+    let edited = edit(source, |file| {
+        removed = file.remove_plugin("lint");
+        assert!(!file.remove_plugin("lint"), "there is only one entry");
+    });
+
+    assert!(removed);
+    assert_eq!(
+        edited,
+        "model = \"a/b\"\n\n[[plugin]]\nid = \"files\"\n\n[[plugin]]\nid = \"shell\"\n"
+    );
+}
+
+#[test]
+fn disabling_a_plugin_keeps_its_place_and_config() {
+    let source = "[[plugin]]\nid = \"shell\"\n[plugin.config]\nshell = \"/bin/zsh\"\n";
+
+    let mut found = (false, false);
+    let edited = edit(source, |file| {
+        found = (file.disable_plugin("shell"), file.disable_plugin("ghost"));
+    });
+
+    assert_eq!(found, (true, false));
+    assert_eq!(
+        edited,
+        "[[plugin]]\nid = \"shell\"\nenabled = false\n[plugin.config]\nshell = \"/bin/zsh\"\n"
+    );
 }

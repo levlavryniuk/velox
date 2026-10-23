@@ -9,10 +9,12 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value as TomlValue, value};
+use toml_edit::{
+    Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value as TomlValue, value,
+};
 use velox_protocol::ThinkingLevel;
 
-use crate::config::{ConfigError, ModelRef, line_and_column};
+use crate::config::{ConfigError, ModelRef, PluginSource, line_and_column};
 
 /// A config file open for editing.
 #[derive(Debug)]
@@ -100,6 +102,33 @@ impl ConfigFile {
         });
     }
 
+    /// Sets where the third-party plugin `id` is installed from, adding the entry at the end when
+    /// the file has none. `bin` is written only when it is not the crate's name, which is what
+    /// reading it back assumes.
+    pub fn set_plugin_source(&mut self, id: &str, source: &PluginSource) {
+        let written = source_table(source);
+        self.edit_entry(id, |entry| {
+            entry.insert("source", value(written));
+        });
+    }
+
+    /// Turns the plugin `id` off. The entry keeps its place and its config. Returns whether the
+    /// file has such an entry.
+    pub fn disable_plugin(&mut self, id: &str) -> bool {
+        self.plugins
+            .iter_mut()
+            .find(|entry| is_entry_of(entry, id))
+            .map(|entry| set(entry, "enabled", false))
+            .is_some()
+    }
+
+    /// Deletes the entry of the plugin `id`, with its config. Returns whether there was one.
+    pub fn remove_plugin(&mut self, id: &str) -> bool {
+        let before = self.plugins.len();
+        self.plugins.retain(|entry| !is_entry_of(entry, id));
+        self.plugins.len() != before
+    }
+
     /// Sets the default model and the thinking level it runs at.
     pub fn set_default_model(&mut self, model: &ModelRef, level: ThinkingLevel) {
         set(&mut self.document, "model", model.to_string());
@@ -139,10 +168,7 @@ impl ConfigFile {
     /// Lets `edit` change the entry of the plugin `id`, which is added at the end first when the
     /// file has none.
     fn edit_entry(&mut self, id: &str, edit: impl FnOnce(&mut Table)) {
-        let found = self
-            .plugins
-            .iter_mut()
-            .find(|entry| entry.get("id").and_then(Item::as_str) == Some(id));
+        let found = self.plugins.iter_mut().find(|entry| is_entry_of(entry, id));
         if let Some(entry) = found {
             return edit(entry);
         }
@@ -151,6 +177,33 @@ impl ConfigFile {
         edit(&mut entry);
         self.plugins.push(entry);
     }
+}
+
+fn is_entry_of(entry: &Table, id: &str) -> bool {
+    entry.get("id").and_then(Item::as_str) == Some(id)
+}
+
+/// `source` as the inline table it is written as in the file.
+fn source_table(source: &PluginSource) -> InlineTable {
+    let mut table = InlineTable::new();
+    let text_fields = [
+        ("crate", source.crate_name.as_deref()),
+        ("version", source.version.as_deref()),
+        ("git", source.git.as_deref()),
+        ("rev", source.rev.as_deref()),
+        ("tag", source.tag.as_deref()),
+        ("branch", source.branch.as_deref()),
+        ("path", source.path.as_deref().and_then(Path::to_str)),
+    ];
+    for (key, field) in text_fields {
+        if let Some(field) = field {
+            table.insert(key, field.into());
+        }
+    }
+    if source.crate_name.as_deref() != Some(source.bin.as_str()) {
+        table.insert("bin", source.bin.as_str().into());
+    }
+    table
 }
 
 /// Gives `key` of `table` the value `new`, keeping the comments and spacing around the key and
