@@ -139,12 +139,12 @@ When a request fails for good, the part of the answer that arrived is kept in th
 
 ## Third-party plugins
 
-A `[[plugin]]` entry with a `source` is a third-party plugin: velox starts the executable `<data dir>/plugins/<id>/bin/<bin>` as a subprocess and speaks the [plugin protocol](docs/protocol/README.md) to it over stdio. `<bin>` is the `bin` key of the source, else its `crate`. `velox plugin add` installs plugins there.
+A `[[plugin]]` entry with a `source` is a third-party plugin: velox starts the executable `<data dir>/plugins/<id>/bin/<bin>` as a subprocess and speaks the [plugin protocol](docs/protocol/README.md) to it over stdio. `<bin>` is the `bin` key of the source, else its `crate`. `velox plugin add` installs plugins there. A source can also be [linked](#linked-plugins).
 
 ```toml
 [[plugin]]
 id = "my-lint"
-source = { crate = "velox-plugin-lint" }   # also: version, git, rev, tag, branch, path, bin
+source = { crate = "velox-plugin-lint" }   # also: version, git, rev, tag, branch, bin
 [plugin.config]                            # handed to the plugin at startup
 level = "strict"
 ```
@@ -164,6 +164,30 @@ velox plugin list           # id, source, installed version, enabled or not
 `add` needs `cargo` and a config (run `velox setup` first). It runs `cargo install` into a root of its own, `<data dir>/plugins/<id>/`, so nothing lands in `~/.cargo/bin`. It then starts the plugin, checks that it speaks this velox's protocol, prints what it contributes (providers, tools, commands, hooks), asks for any config the plugin cannot start without, and appends the entry to the end of the plugin list. If a step fails, the install is deleted and the config is left as it was. `--bin` names the executable when the crate has several; without it, the crate's own or the only one is used. Without a terminal, a plugin that needs config fails and names the fields.
 
 `update` builds the new version aside and starts it with the config the entry has, so a build that does not work leaves the old one in place. After a velox upgrade that changes the protocol's major version, a plugin that fails to load needs `velox plugin update`. `/reload` picks up what these commands change.
+
+### Linked plugins
+
+A linked plugin runs from where its source lives, so you edit it, run `/reload`, and the new version is live. Nothing is copied into the data directory, and `update` has nothing to do.
+
+```sh
+velox plugin new my-lint                                   # write a Rust plugin to ~/.config/velox/plugins/my-lint and link it
+velox plugin add --path ~/code/my-lint [--bin lint]        # link a crate you already have
+velox plugin add --command python3 ~/code/lint.py          # any executable that speaks the protocol
+```
+
+```toml
+[[plugin]]
+id = "my-lint"
+source = { path = "/home/me/code/my-lint" }                # an absolute path; `bin` picks one of several executables
+
+[[plugin]]
+id = "py-lint"
+source = { command = ["python3", "/home/me/code/lint.py"] }
+```
+
+A `path` is a crate that velox builds with `cargo build` every time it starts and on `/reload`, into one target directory (`<data dir>/plugins/.target`) that all linked plugins share, so the SDK compiles once and a rebuild only compiles what changed. If the build fails, the reload fails with cargo's errors and the plugin that was running keeps running; at startup, a plugin that does not build stops velox, so turn it off with `enabled = false` until it does. A `command` is run as written, with no build, in the directory velox runs in, so give absolute paths. It can be written in any language: it has to answer the [plugin protocol](docs/protocol/README.md) on stdin and stdout. `add` starts the plugin and checks the handshake before it writes the entry, and `remove` deletes only the entry, never your source.
+
+`plugin new` needs a name of lowercase letters, digits, `-` and `_`; it is the plugin's id, its crate's and its executable's. `--dir` writes the crate somewhere else. If the first build fails, the crate is kept and `velox plugin add --path` links it once it builds. Relative paths in `--command` are not resolved against the config, and `--command` takes everything after it, so put it last.
 
 ## Sessions
 

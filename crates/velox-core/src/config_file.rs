@@ -14,7 +14,7 @@ use toml_edit::{
 };
 use velox_protocol::ThinkingLevel;
 
-use crate::config::{ConfigError, ModelRef, PluginSource, line_and_column};
+use crate::config::{CargoSource, ConfigError, ModelRef, PluginSource, line_and_column};
 
 /// A config file open for editing.
 #[derive(Debug)]
@@ -102,9 +102,8 @@ impl ConfigFile {
         });
     }
 
-    /// Sets where the third-party plugin `id` is installed from, adding the entry at the end when
-    /// the file has none. `bin` is written only when it is not the crate's name, which is what
-    /// reading it back assumes.
+    /// Sets where the third-party plugin `id` comes from, adding the entry at the end when the
+    /// file has none.
     pub fn set_plugin_source(&mut self, id: &str, source: &PluginSource) {
         let written = source_table(source);
         self.edit_entry(id, |entry| {
@@ -186,6 +185,29 @@ fn is_entry_of(entry: &Table, id: &str) -> bool {
 /// `source` as the inline table it is written as in the file.
 fn source_table(source: &PluginSource) -> InlineTable {
     let mut table = InlineTable::new();
+    match source {
+        PluginSource::Cargo(cargo) => cargo_table(&mut table, cargo),
+        PluginSource::Path { path, bin } => {
+            // A path that is not UTF-8 cannot be written to TOML; the lossy name will not build,
+            // which says so at the first reload.
+            table.insert("path", path.to_string_lossy().as_ref().into());
+            if let Some(bin) = bin {
+                table.insert("bin", bin.as_str().into());
+            }
+        }
+        PluginSource::Command { program, args } => {
+            let words = std::iter::once(program).chain(args);
+            table.insert(
+                "command",
+                words.map(String::as_str).collect::<Array>().into(),
+            );
+        }
+    }
+    table
+}
+
+/// `bin` is written only when it is not the crate's name, which is what reading it back assumes.
+fn cargo_table(table: &mut InlineTable, source: &CargoSource) {
     let text_fields = [
         ("crate", source.crate_name.as_deref()),
         ("version", source.version.as_deref()),
@@ -193,7 +215,6 @@ fn source_table(source: &PluginSource) -> InlineTable {
         ("rev", source.rev.as_deref()),
         ("tag", source.tag.as_deref()),
         ("branch", source.branch.as_deref()),
-        ("path", source.path.as_deref().and_then(Path::to_str)),
     ];
     for (key, field) in text_fields {
         if let Some(field) = field {
@@ -203,7 +224,6 @@ fn source_table(source: &PluginSource) -> InlineTable {
     if source.crate_name.as_deref() != Some(source.bin.as_str()) {
         table.insert("bin", source.bin.as_str().into());
     }
-    table
 }
 
 /// Gives `key` of `table` the value `new`, keeping the comments and spacing around the key and

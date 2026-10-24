@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use velox_core::{Config, ConfigError, HostDirs, resolve_config_path};
+use velox_core::{Config, ConfigError, HostDirs, PluginSource, resolve_config_path};
 
 fn load(source: &str) -> Result<Config, ConfigError> {
     let dir = tempfile::tempdir().unwrap();
@@ -209,4 +209,54 @@ fn a_configured_sessions_dir_beats_every_data_dir() {
         config.sessions_dir(&host(Some("/env"), None, None)),
         Some(PathBuf::from("/elsewhere"))
     );
+}
+
+fn source_of(entry_source: &str) -> Result<PluginSource, ConfigError> {
+    let config = load(&format!(
+        "[[plugin]]\nid = \"p\"\nsource = {entry_source}\n"
+    ))?;
+    Ok(config.plugins[0].source.clone().unwrap())
+}
+
+#[test]
+fn a_source_is_a_crate_a_directory_or_a_command() {
+    let path = source_of(r#"{ path = "/home/me/lint", bin = "lint-plugin" }"#).unwrap();
+    let command = source_of(r#"{ command = ["python3", "/home/me/lint.py", "--fast"] }"#).unwrap();
+
+    assert_eq!(
+        path,
+        PluginSource::Path {
+            path: "/home/me/lint".into(),
+            bin: Some("lint-plugin".to_owned()),
+        }
+    );
+    assert_eq!(
+        command,
+        PluginSource::Command {
+            program: "python3".to_owned(),
+            args: vec!["/home/me/lint.py".to_owned(), "--fast".to_owned()],
+        }
+    );
+    assert!(path.is_linked() && command.is_linked());
+    assert!(
+        !source_of(r#"{ crate = "velox-lint" }"#)
+            .unwrap()
+            .is_linked()
+    );
+}
+
+#[test]
+fn a_source_that_mixes_where_a_plugin_comes_from_is_refused() {
+    let cases = [
+        (r#"{ path = "/a", command = ["x"] }"#, "not both"),
+        (r#"{ path = "/a", crate = "x" }"#, "cannot have `crate`"),
+        (r#"{ command = ["x"], git = "u" }"#, "cannot have `git`"),
+        (r#"{ command = ["x"], bin = "y" }"#, "cannot have `bin`"),
+        (r"{ command = [] }", "name the program"),
+        (r#"{ path = "lint" }"#, "absolute"),
+    ];
+    for (source, wanted) in cases {
+        let error = source_of(source).unwrap_err();
+        assert!(message(&error).contains(wanted), "{source}: {error}");
+    }
 }

@@ -1,9 +1,9 @@
 //! Command-line arguments.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::{Args, Parser, Subcommand};
-use velox_core::{ModelRef, PluginSource};
+use velox_core::{CargoSource, ModelRef, PluginSource};
 
 /// A pi-inspired coding agent.
 #[derive(Parser)]
@@ -53,7 +53,7 @@ pub(crate) enum Command {
 pub(crate) enum PluginCommand {
     /// Install a plugin with cargo, check that it starts, and enable it at the end of the plugin
     /// list. If any step fails, nothing is kept.
-    Add(AddArgs),
+    Add(Box<AddArgs>),
 
     /// Build the plugin again from the source it was installed from. Without a name, every
     /// third-party plugin is updated.
@@ -69,6 +69,17 @@ pub(crate) enum PluginCommand {
         name: String,
     },
 
+    /// Write the skeleton of a Rust plugin and link it: velox builds it where it lives, and
+    /// `/reload` builds it again after you edit it.
+    New {
+        /// The plugin's id, which is also its crate's and its executable's name.
+        name: String,
+
+        /// Where to write the crate, instead of `~/.config/velox/plugins/<name>`.
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+
     /// Show every plugin of the config, with where it came from, its version and whether it is on.
     List,
 }
@@ -78,7 +89,7 @@ pub(crate) enum PluginCommand {
 pub(crate) struct Origin {
     /// The crate to install, from crates.io; with `--git`, the crate to pick in the repository,
     /// which may be left out if it holds one.
-    #[arg(required_unless_present = "git")]
+    #[arg(required_unless_present_any = ["git", "path", "command"])]
     pub(crate) crate_name: Option<String>,
 
     /// The version requirement of the crate, as `cargo install --version` takes it.
@@ -105,7 +116,7 @@ pub(crate) struct Origin {
 impl Origin {
     /// What a plugin was installed from, when it was installed from somewhere cargo can build
     /// again: a crate or a git repository.
-    pub(crate) fn from_source(source: &PluginSource) -> Option<Self> {
+    pub(crate) fn from_source(source: &CargoSource) -> Option<Self> {
         (source.crate_name.is_some() || source.git.is_some()).then(|| Self {
             crate_name: source.crate_name.clone(),
             version: source.version.clone(),
@@ -119,16 +130,15 @@ impl Origin {
     /// The `source` of a config entry for the plugin that this origin installed as the
     /// executable `bin`.
     pub(crate) fn into_source(self, bin: String) -> PluginSource {
-        PluginSource {
+        PluginSource::Cargo(CargoSource {
             crate_name: self.crate_name,
             version: self.version,
             git: self.git,
             rev: self.rev,
             tag: self.tag,
             branch: self.branch,
-            path: None,
             bin,
-        }
+        })
     }
 }
 
@@ -138,10 +148,47 @@ pub(crate) struct AddArgs {
     #[command(flatten)]
     pub(crate) origin: Origin,
 
+    /// Link the crate in this directory instead of installing a copy: velox builds it there, on
+    /// every start and `/reload`.
+    #[arg(long, value_name = "DIR", conflicts_with_all = ["crate_name", "version", "git", "rev", "tag", "branch", "command"])]
+    path: Option<PathBuf>,
+
+    /// Run this command as the plugin: any executable that speaks the protocol, in any
+    /// language. Everything after it is the command, so give it last. Relative paths are
+    /// resolved from where velox runs, so prefer absolute ones.
+    #[arg(
+        long,
+        num_args = 1..,
+        allow_hyphen_values = true,
+        value_name = "PROGRAM [ARGS]",
+        conflicts_with_all = ["crate_name", "version", "git", "rev", "tag", "branch", "bin"]
+    )]
+    command: Vec<String>,
+
     /// The executable that is the plugin, for a crate with several. By default the crate's, or
-    /// the only one installed.
+    /// the only one built.
     #[arg(long, value_name = "NAME")]
     pub(crate) bin: Option<String>,
+}
+
+/// What `velox plugin add` was asked to add.
+pub(crate) enum AddSource<'a> {
+    /// A crate that cargo installs a copy of.
+    Cargo(&'a Origin),
+    /// A crate that is built in place.
+    Path(&'a Path),
+    /// A command to run.
+    Command(&'a [String]),
+}
+
+impl AddArgs {
+    pub(crate) fn source(&self) -> AddSource<'_> {
+        match (&self.path, self.command.as_slice()) {
+            (Some(path), _) => AddSource::Path(path),
+            (None, []) => AddSource::Cargo(&self.origin),
+            (None, command) => AddSource::Command(command),
+        }
+    }
 }
 
 /// The flags that pick the session; at most one applies.

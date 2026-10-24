@@ -21,21 +21,29 @@ use crate::credentials::Credentials;
 use crate::error::{SelectError, StartError};
 use crate::hooks::Hooks;
 use crate::instructions::Instructions;
+use crate::linked::{BuildOutput, Linker};
 use crate::plugin_events::PluginEvents;
 use crate::prompt::{Environment, PromptPipeline};
 use crate::retry::RetryPolicy;
-use crate::subprocess::SubprocessPlugin;
+use crate::subprocess::{Launch, SubprocessPlugin};
 use crate::tools::ToolRegistry;
 
 /// Where the Core finds the plugins a config names: the first-party plugins a binary was built
 /// with, by id, and the directory third-party plugins are installed in.
 ///
 /// A `[[plugin]]` entry without a `source` is looked up among the first-party plugins. One with
-/// a `source` is started as a subprocess from `<installed dir>/<id>/bin/`.
+/// a `source` is started as a subprocess: from `<installed dir>/<id>/bin/` if it was installed,
+/// and from where it lives if it is linked, a crate being built first.
 #[derive(Default)]
 pub struct Registry {
     plugins: HashMap<String, Arc<dyn Plugin>>,
-    installed_in: Option<PathBuf>,
+    installed: Option<Installed>,
+}
+
+/// Where third-party plugins are, and the means to build the linked ones.
+struct Installed {
+    dir: PathBuf,
+    linker: Linker,
 }
 
 impl Registry {
@@ -52,47 +60,71 @@ impl Registry {
         self
     }
 
-    /// Sets the directory third-party plugins are installed in.
+    /// Sets the directory third-party plugins are installed in, which linked plugins are built
+    /// in too.
     #[must_use]
     pub fn installed_in(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.installed_in = Some(dir.into());
+        let dir = dir.into();
+        self.installed = Some(Installed {
+            linker: Linker::in_plugins_dir(&dir),
+            dir,
+        });
         self
     }
 
     /// The plugin `entry` names: started if it is third-party, taken from the first-party ones
-    /// otherwise. A reload asks again, so a third-party plugin gets a fresh process and a
-    /// first-party one is handshaken a second time.
-    pub(crate) fn load(&self, entry: &PluginEntry) -> Result<Arc<dyn Plugin>, StartError> {
-        match &entry.source {
-            Some(source) => self.start_installed(&entry.id, source),
-            None => self
+    /// otherwise. A reload asks again, so a third-party plugin gets a fresh process, a linked
+    /// one is built again first, and a first-party one is handshaken a second time.
+    pub(crate) async fn load(&self, entry: &PluginEntry) -> Result<Arc<dyn Plugin>, StartError> {
+        let Some(source) = &entry.source else {
+            return self
                 .plugins
                 .get(&entry.id)
                 .cloned()
                 .ok_or_else(|| StartError::UnknownPlugin {
                     id: entry.id.clone(),
-                }),
-        }
-    }
-
-    fn start_installed(
-        &self,
-        id: &str,
-        source: &PluginSource,
-    ) -> Result<Arc<dyn Plugin>, StartError> {
-        let root = self
-            .installed_in
-            .as_ref()
-            .ok_or_else(|| StartError::NoPluginsDir { id: id.to_owned() })?;
-        let program = source.program_in(root, id);
-        match SubprocessPlugin::spawn(id, &program) {
+                });
+        };
+        let launch = self.launch(&entry.id, source).await?;
+        match SubprocessPlugin::spawn(&entry.id, &launch) {
             Ok(plugin) => Ok(Arc::new(plugin)),
             Err(error) => Err(StartError::PluginSpawn {
-                id: id.to_owned(),
-                program,
+                id: entry.id.clone(),
+                program: launch.program().to_owned(),
                 source: error,
             }),
         }
+    }
+
+    /// What to run to start the third-party plugin `id` from `source`.
+    async fn launch(&self, id: &str, source: &PluginSource) -> Result<Launch, StartError> {
+        match source {
+            PluginSource::Command { program, args } => {
+                Ok(Launch::new(program).with_args(args.iter().cloned()))
+            }
+            PluginSource::Cargo(cargo) => {
+                let installed = self.installed(id)?;
+                Ok(Launch::new(cargo.program_in(&installed.dir, id)))
+            }
+            PluginSource::Path { path, bin } => {
+                let installed = self.installed(id)?;
+                let program = installed
+                    .linker
+                    .build(path, bin.as_deref(), BuildOutput::Captured)
+                    .await
+                    .map_err(|source| StartError::PluginBuild {
+                        id: id.to_owned(),
+                        source,
+                    })?;
+                Ok(Launch::new(program))
+            }
+        }
+    }
+
+    fn installed(&self, id: &str) -> Result<&Installed, StartError> {
+        self.installed
+            .as_ref()
+            .ok_or_else(|| StartError::NoPluginsDir { id: id.to_owned() })
     }
 }
 
@@ -171,7 +203,7 @@ impl Loaded {
 
         let mut contributions = Contributions::new(config.hook_timeout, calls.clone());
         for entry in entries {
-            let plugin = registry.load(&entry)?;
+            let plugin = registry.load(&entry).await?;
             contributions.load(entry, plugin, credentials).await?;
         }
         let (instructions, instruction_warnings) =

@@ -4,7 +4,7 @@
 #![cfg(test)]
 
 use serde_json::json;
-use velox_core::{Cancel, CredentialStore, Registry, Setup, StartError, Ui};
+use velox_core::{Cancel, CredentialStore, Launch, Registry, Setup, StartError, Ui};
 use velox_protocol::{AuthMethod, Credential};
 use velox_test_fakes::{
     IDP, IDP_MODEL, LOGIN_ID, Respond, ScriptedUi, example_binary, fake_plugin, login_plugin,
@@ -121,7 +121,7 @@ async fn an_executable_is_met_by_the_id_it_reports_and_then_stopped() {
     let (setup, _ui) = setup(&dir);
 
     let manifest = setup
-        .probe(&example_binary("fake-plugin"), json!({}))
+        .probe(&Launch::new(example_binary("fake-plugin")), json!({}))
         .await
         .unwrap();
 
@@ -136,7 +136,7 @@ async fn an_executable_that_speaks_another_protocol_major_is_refused() {
 
     let error = setup
         .probe(
-            &example_binary("rogue-plugin"),
+            &Launch::new(example_binary("rogue-plugin")),
             json!({"mode": "old_protocol"}),
         )
         .await
@@ -151,7 +151,7 @@ async fn an_executable_that_is_not_there_cannot_be_met() {
     let (setup, _ui) = setup(&dir);
 
     let error = setup
-        .probe(&dir.path().join("missing"), json!({}))
+        .probe(&Launch::new(dir.path().join("missing")), json!({}))
         .await
         .unwrap_err();
 

@@ -6,6 +6,7 @@ use velox_protocol::{PluginError, ProviderError, ProviderErrorKind};
 
 use crate::config::{ConfigError, ModelRef};
 use crate::credentials::CredentialError;
+use crate::linked::BuildError;
 use crate::session::SessionError;
 
 /// Why the Core could not start.
@@ -48,6 +49,14 @@ pub enum StartError {
         program: PathBuf,
         /// What went wrong.
         source: std::io::Error,
+    },
+    /// A linked plugin's crate could not be built.
+    #[error("linked plugin `{id}` could not be built: {source}")]
+    PluginBuild {
+        /// The entry's id.
+        id: String,
+        /// What went wrong.
+        source: BuildError,
     },
     /// The selected model's provider needs a credential and has none, or the store is unusable.
     #[error(transparent)]

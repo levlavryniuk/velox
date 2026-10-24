@@ -8,7 +8,7 @@ use std::process::Output;
 
 use assert_cmd::Command;
 use tempfile::TempDir;
-use velox_core::Config;
+use velox_core::{Config, PluginSource};
 
 const PLUGIN_SOURCE: &str = include_str!("fixtures/plugin.rs");
 
@@ -196,7 +196,9 @@ fn a_plugin_is_added_listed_updated_and_removed() {
     );
     assert_eq!(home.plugin_ids(), ["files", "fixture"]);
     let config = Config::load(&home.config()).unwrap();
-    let source = config.plugins[1].source.as_ref().unwrap();
+    let Some(PluginSource::Cargo(source)) = config.plugins[1].source.as_ref() else {
+        panic!("not an installed plugin: {:?}", config.plugins[1].source);
+    };
     assert_eq!(source.git.as_deref(), Some(home.repo.url().as_str()));
     assert_eq!(source.bin, "velox-fixture");
 

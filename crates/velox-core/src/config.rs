@@ -60,7 +60,7 @@ pub struct PluginEntry {
     pub id: String,
     /// Whether the plugin loads. A disabled entry keeps its place and config.
     pub enabled: bool,
-    /// Where a third-party plugin was installed from; `None` for a first-party plugin.
+    /// Where a third-party plugin comes from; `None` for a first-party plugin.
     pub source: Option<PluginSource>,
     /// How long this plugin's hooks get to answer; `None` leaves it to `[hooks] timeout`.
     pub hook_timeout: Option<Duration>,
@@ -68,11 +68,47 @@ pub struct PluginEntry {
     pub config: serde_json::Value,
 }
 
-/// The `source` of a third-party `[[plugin]]` entry: a cargo dependency spec naming what
-/// `velox plugin add` installed, which lives in `<data dir>/plugins/<id>/`.
+/// The `source` of a third-party `[[plugin]]` entry: where its executable comes from.
+///
+/// An installed plugin is a copy that `velox plugin add` built with cargo. A *linked* plugin
+/// ([`Path`](Self::Path) and [`Command`](Self::Command)) is run from where it lives, so a
+/// reload picks up what changed.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "RawSource")]
-pub struct PluginSource {
+pub enum PluginSource {
+    /// A crate that `cargo install` put in `<data dir>/plugins/<id>/`.
+    Cargo(CargoSource),
+    /// A crate on disk that velox builds in place, and runs, on every start and reload.
+    Path {
+        /// The crate's directory.
+        path: PathBuf,
+        /// The executable that is the plugin, when the crate has several.
+        bin: Option<String>,
+    },
+    /// Any executable that speaks the protocol, started as written.
+    Command {
+        /// What is run.
+        program: String,
+        /// What it is given.
+        args: Vec<String>,
+    },
+}
+
+impl PluginSource {
+    /// Whether the plugin runs from where its source lives, instead of from a copy that was
+    /// installed.
+    #[must_use]
+    pub fn is_linked(&self) -> bool {
+        match self {
+            Self::Cargo(_) => false,
+            Self::Path { .. } | Self::Command { .. } => true,
+        }
+    }
+}
+
+/// What a plugin was installed from with `cargo install`: a cargo dependency spec.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CargoSource {
     /// The crates.io package.
     pub crate_name: Option<String>,
     /// The version requirement for `crate_name`.
@@ -85,13 +121,11 @@ pub struct PluginSource {
     pub tag: Option<String>,
     /// The git branch.
     pub branch: Option<String>,
-    /// A local path.
-    pub path: Option<PathBuf>,
     /// The installed executable: `bin` as written, else the crate name.
     pub bin: String,
 }
 
-impl PluginSource {
+impl CargoSource {
     /// Where the executable of the plugin `id` is, when third-party plugins are installed in
     /// `plugins_dir`: `<plugins_dir>/<id>/bin/<bin>`, which is where `cargo install --root`
     /// puts it.
@@ -113,28 +147,88 @@ struct RawSource {
     tag: Option<String>,
     branch: Option<String>,
     path: Option<PathBuf>,
+    command: Option<Vec<String>>,
     bin: Option<String>,
+}
+
+impl RawSource {
+    /// The keys that say what to `cargo install`.
+    fn cargo_keys(&self) -> Vec<&'static str> {
+        let keys = [
+            ("crate", self.crate_name.is_some()),
+            ("version", self.version.is_some()),
+            ("git", self.git.is_some()),
+            ("rev", self.rev.is_some()),
+            ("tag", self.tag.is_some()),
+            ("branch", self.branch.is_some()),
+        ];
+        keys.into_iter()
+            .filter_map(|(key, present)| present.then_some(key))
+            .collect()
+    }
 }
 
 impl TryFrom<RawSource> for PluginSource {
     type Error = String;
 
     fn try_from(raw: RawSource) -> Result<Self, Self::Error> {
-        let bin = raw
-            .bin
-            .or_else(|| raw.crate_name.clone())
-            .ok_or("`source` needs `crate` or `bin` to name the installed executable")?;
-        Ok(Self {
-            crate_name: raw.crate_name,
-            version: raw.version,
-            git: raw.git,
-            rev: raw.rev,
-            tag: raw.tag,
-            branch: raw.branch,
-            path: raw.path,
-            bin,
-        })
+        let cargo_keys = raw.cargo_keys();
+        match (raw.path, raw.command) {
+            (Some(_), Some(_)) => Err("`source` takes `path` or `command`, not both".to_owned()),
+            (Some(path), None) => linked_path(path, raw.bin, &cargo_keys),
+            (None, Some(command)) => linked_command(command, raw.bin.is_some(), &cargo_keys),
+            (None, None) => {
+                let bin = raw
+                    .bin
+                    .or_else(|| raw.crate_name.clone())
+                    .ok_or("`source` needs `crate` or `bin` to name the installed executable")?;
+                Ok(Self::Cargo(CargoSource {
+                    crate_name: raw.crate_name,
+                    version: raw.version,
+                    git: raw.git,
+                    rev: raw.rev,
+                    tag: raw.tag,
+                    branch: raw.branch,
+                    bin,
+                }))
+            }
+        }
     }
+}
+
+fn linked_path(
+    path: PathBuf,
+    bin: Option<String>,
+    cargo_keys: &[&str],
+) -> Result<PluginSource, String> {
+    if let Some(key) = cargo_keys.first() {
+        return Err(format!("`source` with a `path` cannot have `{key}`"));
+    }
+    if !path.is_absolute() {
+        return Err(format!(
+            "`path` must be an absolute path, and `{}` is not",
+            path.display()
+        ));
+    }
+    Ok(PluginSource::Path { path, bin })
+}
+
+fn linked_command(
+    command: Vec<String>,
+    has_bin: bool,
+    cargo_keys: &[&str],
+) -> Result<PluginSource, String> {
+    if let Some(key) = cargo_keys.first().copied().or(has_bin.then_some("bin")) {
+        return Err(format!("`source` with a `command` cannot have `{key}`"));
+    }
+    let mut words = command.into_iter();
+    let program = words
+        .next()
+        .ok_or("`command` must name the program to run")?;
+    Ok(PluginSource::Command {
+        program,
+        args: words.collect(),
+    })
 }
 
 /// A model addressed as `provider_id/model_id`.
@@ -424,6 +518,13 @@ impl HostDirs {
             xdg_data_home: path_var("XDG_DATA_HOME"),
             home: std::env::home_dir(),
         }
+    }
+
+    /// Where `velox plugin new` puts the source of a plugin unless told otherwise:
+    /// `~/.config/velox/plugins`, so that what is written for velox is in one place.
+    #[must_use]
+    pub fn plugin_sources_dir(&self) -> Option<PathBuf> {
+        Some(self.home.as_ref()?.join(GLOBAL_DIR).join("plugins"))
     }
 
     fn default_data_dir(&self) -> Option<PathBuf> {
