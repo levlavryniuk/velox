@@ -34,8 +34,7 @@ bump-sdk how:
         --body "Bumps every crate to $version with \`just bump-sdk\`. After it merges, \`just publish-sdk\` publishes the SDK crates from main and tags \`sdk-v$version\`."
 
 # A published version cannot be deleted, so this refuses to run from anything but a clean main that
-# matches origin, and asks before it uploads. Bump the version first: the workspace version and the
-# `version =` of the path dependencies.
+# matches origin, and asks before it uploads. Bump the version first with `just bump-sdk`.
 # Publish the plugin SDK and its dependencies at the version in Cargo.toml, and tag it `sdk-v<version>`.
 publish-sdk:
     #!/usr/bin/env bash
