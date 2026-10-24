@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use velox_sdk::{
     AuthMethod, Credential, EventSink, LoginCx, Model, ModelCost, Origin, PluginError, Provider,
     ProviderCx, ProviderError, ProviderErrorKind, Request, SseParser,
@@ -20,6 +21,8 @@ use crate::stream::Decoder;
 const API_VERSION: &str = "2023-06-01";
 /// How many models a page of the models list holds, at most.
 const MODELS_PAGE_SIZE: u32 = 1000;
+/// Headers only the Messages API transport chooses, never an [`Access`] implementation.
+const PROVIDER_OWNED_HEADERS: [&str; 3] = ["anthropic-version", "accept", "content-type"];
 
 /// Claude through the Messages API.
 ///
@@ -59,21 +62,35 @@ impl<A: Access> Anthropic<A> {
         })
     }
 
-    /// A request to `path` with the headers every call carries.
+    /// A request to `path` with the protocol headers `headers` needs, plus the access headers.
     fn call(
         &self,
         method: reqwest::Method,
         path: &str,
         cx: &ProviderCx,
+        headers: &[(&str, &str)],
     ) -> Result<reqwest::RequestBuilder, ProviderError> {
-        let mut call = self
+        let mut all = HeaderMap::new();
+        all.insert("anthropic-version", HeaderValue::from_static(API_VERSION));
+        for &(name, value) in headers {
+            insert_header(&mut all, name, value, HeaderSource::Protocol)?;
+        }
+        for (name, value) in self.auth.headers(cx.credential())? {
+            if PROVIDER_OWNED_HEADERS
+                .iter()
+                .any(|reserved| name.eq_ignore_ascii_case(reserved))
+            {
+                return Err(ProviderError::new(
+                    ProviderErrorKind::InvalidRequest,
+                    format!("access must not set the provider-owned `{name}` header"),
+                ));
+            }
+            insert_header(&mut all, &name, &value, HeaderSource::Access)?;
+        }
+        Ok(self
             .client
             .request(method, format!("{}{path}", self.base_url))
-            .header("anthropic-version", API_VERSION);
-        for (name, value) in self.auth.headers(cx.credential())? {
-            call = call.header(name, value);
-        }
-        Ok(call)
+            .headers(all))
     }
 
     /// Reads the whole models list, page by page, and remembers it.
@@ -84,7 +101,7 @@ impl<A: Access> Anthropic<A> {
             let mut query = vec![("limit", MODELS_PAGE_SIZE.to_string())];
             query.extend(cursor.map(|after| ("after_id", after)));
             let call = self
-                .call(reqwest::Method::GET, "/v1/models", cx)?
+                .call(reqwest::Method::GET, "/v1/models", cx, &[])?
                 .query(&query);
             let response = send(call).await?;
             let page: Page = response.json().await.map_err(|error| {
@@ -139,8 +156,12 @@ impl<A: Access> Anthropic<A> {
         );
         self.auth.shape_body(&mut body);
         let call = self
-            .call(reqwest::Method::POST, "/v1/messages", cx)?
-            .header("accept", "text/event-stream")
+            .call(
+                reqwest::Method::POST,
+                "/v1/messages",
+                cx,
+                &[("accept", "text/event-stream")],
+            )?
             .json(&body);
         let response = send(call).await?;
 
@@ -153,19 +174,29 @@ impl<A: Access> Anthropic<A> {
         let mut bytes = response.bytes_stream();
         while let Some(chunk) = bytes.next().await {
             let chunk = chunk.map_err(|error| network_error(&error))?;
-            for data in parser.push(&chunk) {
-                if decoder.handle(&data, sink)? {
-                    return Ok(());
-                }
-            }
-        }
-        for data in parser.finish() {
-            if decoder.handle(&data, sink)? {
+            if decoded(&mut decoder, parser.push(&chunk), sink)? {
                 return Ok(());
             }
         }
+        if decoded(&mut decoder, parser.finish(), sink)? {
+            return Ok(());
+        }
         Err(Decoder::end_of_stream())
     }
+}
+
+/// Hands complete SSE payloads to `decoder`; `true` means the stream completed.
+fn decoded(
+    decoder: &mut Decoder<'_>,
+    payloads: impl IntoIterator<Item = String>,
+    sink: &EventSink,
+) -> Result<bool, ProviderError> {
+    for payload in payloads {
+        if decoder.handle(&payload, sink)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 impl<A: Access> Provider for Anthropic<A> {
@@ -186,12 +217,10 @@ impl<A: Access> Provider for Anthropic<A> {
     }
 
     async fn models(&self, cx: &ProviderCx) -> Result<Vec<Model>, ProviderError> {
-        Ok(self
-            .fetch_catalog(cx)
-            .await?
-            .into_iter()
-            .map(|entry| entry.model)
-            .collect())
+        self.fetch_catalog(cx)
+            .await
+            .map(|entries| entries.into_iter().map(|entry| entry.model).collect())
+            .map_err(|error| self.auth.rejected(error))
     }
 
     async fn stream(
@@ -207,6 +236,69 @@ impl<A: Access> Provider for Anthropic<A> {
             result = self.request(&request, cx, &sink) => result.map_err(|error| self.auth.rejected(error)),
         }
     }
+}
+
+/// Where a header value came from, which decides what an invalid value means.
+#[derive(Clone, Copy)]
+enum HeaderSource {
+    /// The transport chose the header; a bad value is a programming error.
+    Protocol,
+    /// The access supplied the header; a bad value commonly means its credential is unusable.
+    Access,
+}
+
+impl HeaderSource {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Protocol => "protocol",
+            Self::Access => "access",
+        }
+    }
+
+    fn invalid_value_kind(self) -> ProviderErrorKind {
+        match self {
+            Self::Protocol => ProviderErrorKind::InvalidRequest,
+            Self::Access => ProviderErrorKind::Auth,
+        }
+    }
+}
+
+/// Inserts one header into `headers`, rejecting malformed names, malformed values and duplicates.
+fn insert_header(
+    headers: &mut HeaderMap,
+    name: &str,
+    value: &str,
+    source: HeaderSource,
+) -> Result<(), ProviderError> {
+    let name = HeaderName::from_bytes(name.as_bytes()).map_err(|error| {
+        ProviderError::new(
+            ProviderErrorKind::InvalidRequest,
+            format!(
+                "{} supplied an invalid header name `{name}`: {error}",
+                source.name()
+            ),
+        )
+    })?;
+    let value = HeaderValue::from_str(value).map_err(|error| {
+        ProviderError::new(
+            source.invalid_value_kind(),
+            format!(
+                "{} supplied an invalid value for `{name}`: {error}",
+                source.name()
+            ),
+        )
+    })?;
+    if headers.contains_key(&name) {
+        return Err(ProviderError::new(
+            ProviderErrorKind::InvalidRequest,
+            format!(
+                "{} supplied the `{name}` header more than once",
+                source.name()
+            ),
+        ));
+    }
+    headers.insert(name, value);
+    Ok(())
 }
 
 /// Sends `call`, and turns an unsuccessful answer into the error it describes.

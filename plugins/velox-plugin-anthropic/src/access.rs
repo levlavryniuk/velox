@@ -8,6 +8,9 @@ use velox_sdk::{
     AuthMethod, Credential, LoginCx, ProviderError, ProviderErrorKind, ToolDeclaration,
 };
 
+/// Turns a tool name between the name velox declared and the name the API uses.
+pub(crate) type ToolNameMapping<'a> = &'a (dyn Fn(&str) -> String + Sync);
+
 /// The ways one plugin's access to the Messages API differs from another's.
 ///
 /// The API-key plugin uses [`ApiKey`], which changes nothing about the wire protocol. A plugin
@@ -20,8 +23,9 @@ pub trait Access: Send + Sync + 'static {
     fn methods(&self) -> Vec<AuthMethod>;
 
     /// The headers, as name and value pairs, that authenticate a request made with
-    /// `credential`. They are sent in addition to the ones the provider sets itself
-    /// (`anthropic-version`, `content-type`, `accept`).
+    /// `credential`. They are sent in addition to the request's protocol headers. They must not
+    /// name `anthropic-version`, `accept` or `content-type`, which the provider owns. Header
+    /// names must be unique, case-insensitively.
     ///
     /// # Errors
     ///
@@ -61,7 +65,7 @@ pub trait Access: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Credential, ProviderError>> + Send {
         std::future::ready(Err(ProviderError::new(
             ProviderErrorKind::Auth,
-            "the credential was refused, and it cannot be renewed",
+            "this access cannot renew its credential",
         )))
     }
 
