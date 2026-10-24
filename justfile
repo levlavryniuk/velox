@@ -15,6 +15,24 @@ ci:
 publish-check:
     cargo publish --dry-run -p velox-protocol -p velox-plugin -p velox-sdk
 
+# Merge the PR it opens, then run `just publish-sdk`.
+# Bump every crate (patch, minor, major or X.Y.Z) on a release/v<version> branch cut from main, and open a PR.
+bump-sdk how:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fail() { echo "bump-sdk: $1" >&2; exit 1; }
+    [ "$(git branch --show-current)" = main ] || fail "run it from main"
+    git fetch --quiet origin main
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "main is not at origin/main"
+    version=$(scripts/bump-version {{ how }})
+    cargo update --workspace --quiet
+    git switch --quiet --create "release/v$version"
+    git add Cargo.toml Cargo.lock crates/*/Cargo.toml plugins/*/Cargo.toml crates/velox-sdk/README.md
+    git commit --quiet -m "chore: bump the crates to $version"
+    git push --quiet --set-upstream origin "release/v$version"
+    gh pr create --base main --title "chore: bump the crates to $version" \
+        --body "Bumps every crate to $version with \`just bump-sdk\`. After it merges, \`just publish-sdk\` publishes the SDK crates from main and tags \`sdk-v$version\`."
+
 # A published version cannot be deleted, so this refuses to run from anything but a clean main that
 # matches origin, and asks before it uploads. Bump the version first: the workspace version and the
 # `version =` of the path dependencies.
