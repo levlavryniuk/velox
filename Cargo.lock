@@ -2809,7 +2809,7 @@ dependencies = [
 
 [[package]]
 name = "velox"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -2831,7 +2831,7 @@ dependencies = [
 
 [[package]]
 name = "velox-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "humantime",
@@ -2856,7 +2856,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2867,7 +2867,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin-anthropic"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "insta",
@@ -2883,7 +2883,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin-files"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "schemars",
  "serde",
@@ -2896,7 +2896,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin-openai"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -2916,7 +2916,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin-openai-compat"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "insta",
@@ -2932,7 +2932,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin-shell"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nix",
  "schemars",
@@ -2946,7 +2946,7 @@ dependencies = [
 
 [[package]]
 name = "velox-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "insta",
  "schemars",
@@ -2957,7 +2957,7 @@ dependencies = [
 
 [[package]]
 name = "velox-sdk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "schemars",
  "serde",
@@ -2969,7 +2969,7 @@ dependencies = [
 
 [[package]]
 name = "velox-test-fakes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "schemars",
  "serde",
@@ -2984,7 +2984,7 @@ dependencies = [
 
 [[package]]
 name = "velox-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossterm",
  "futures-util",
