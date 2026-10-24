@@ -1,6 +1,7 @@
 //! Signing in with a ChatGPT account: OAuth with PKCE against OpenAI's sign-in service, as
 //! the Codex CLI does it, with the public client id the Codex CLI registered.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -15,9 +16,9 @@ use crate::config::Endpoints;
 use crate::credential::Subscription;
 
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
-const SCOPE: &str = "openid profile email offline_access";
-/// Names this client to the sign-in service and to the backend.
-pub(crate) const ORIGINATOR: &str = "velox";
+const SCOPE: &str = "openid profile email offline_access api.connectors.read api.connectors.invoke";
+/// OpenAI's registered Codex public client identifies its requests this way.
+pub(crate) const ORIGINATOR: &str = "codex_cli_rs";
 /// The claim of a token that holds the ChatGPT account's details.
 const AUTH_CLAIM: &str = "https://api.openai.com/auth";
 const INSTRUCTIONS: &str = "Sign in with your ChatGPT account. With no browser on this machine, \
@@ -47,22 +48,24 @@ impl OAuth {
     pub(crate) async fn login(&self, cx: &LoginCx) -> Result<Subscription, ProviderError> {
         let pkce = Pkce::generate()?;
         let state = random_token()?;
-        let callback = Callback::bind(self.callback_port).await;
-        let port = callback.as_ref().map_or(self.callback_port, Callback::port);
-        let redirect_uri = format!("http://localhost:{port}{}", Callback::PATH);
+        let (callback, port) = callback(self.callback_port).await;
+        let redirect_uri = format!("http://127.0.0.1:{port}{}", Callback::PATH);
 
         let url = self.authorize_url(&pkce, &state, &redirect_uri);
         cx.show_auth_url(url, Some(INSTRUCTIONS.to_owned())).await?;
         let code = authorization_code(cx, callback, &state).await?;
 
         cx.show_progress("Signing in").await?;
-        self.tokens(&[
-            ("grant_type", "authorization_code"),
-            ("client_id", CLIENT_ID),
-            ("code", &code),
-            ("code_verifier", &pkce.verifier),
-            ("redirect_uri", &redirect_uri),
-        ])
+        self.tokens(
+            TokenEncoding::Form,
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", CLIENT_ID),
+                ("code", &code),
+                ("code_verifier", &pkce.verifier),
+                ("redirect_uri", &redirect_uri),
+            ],
+        )
         .await?
         .into_subscription(None)
     }
@@ -73,11 +76,15 @@ impl OAuth {
         &self,
         current: &Subscription,
     ) -> Result<Subscription, ProviderError> {
-        self.tokens(&[
-            ("grant_type", "refresh_token"),
-            ("client_id", CLIENT_ID),
-            ("refresh_token", &current.refresh_token),
-        ])
+        self.tokens(
+            TokenEncoding::Json,
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", CLIENT_ID),
+                ("refresh_token", &current.refresh_token),
+                ("refresh_reason", "proactive_expiry"),
+            ],
+        )
         .await?
         .into_subscription(Some(current))
     }
@@ -100,12 +107,18 @@ impl OAuth {
         reqwest::Url::parse_with_params(&base, params).map_or(base, |url| url.to_string())
     }
 
-    /// `POST /oauth/token` with `form`.
-    async fn tokens(&self, form: &[(&str, &str)]) -> Result<Tokens, ProviderError> {
-        let response = self
-            .client
-            .post(format!("{}/oauth/token", self.issuer))
-            .form(form)
+    /// Sends `form` to `POST /oauth/token` using the encoding this grant requires.
+    async fn tokens(
+        &self,
+        encoding: TokenEncoding,
+        form: &[(&str, &str)],
+    ) -> Result<Tokens, ProviderError> {
+        let request = self.client.post(format!("{}/oauth/token", self.issuer));
+        let request = match encoding {
+            TokenEncoding::Form => request.form(form),
+            TokenEncoding::Json => request.json(&form.iter().copied().collect::<BTreeMap<_, _>>()),
+        };
+        let response = request
             .send()
             .await
             .map_err(|error| ProviderError::new(ProviderErrorKind::Network, error.to_string()))?;
@@ -120,6 +133,33 @@ impl OAuth {
                 format!("malformed token response: {error}"),
             )
         })
+    }
+}
+
+/// The token endpoint uses form data for the code exchange and JSON for ChatGPT refreshes.
+#[derive(Clone, Copy)]
+enum TokenEncoding {
+    Form,
+    Json,
+}
+
+/// Starts the local callback listener. OpenAI registers the fallback only for its default port.
+async fn callback(port: u16) -> (Option<Callback>, u16) {
+    if let Some(callback) = Callback::bind(port).await {
+        let port = callback.port();
+        return (Some(callback), port);
+    }
+    if let Some(fallback) = fallback_port(port) {
+        return (Callback::bind(fallback).await, fallback);
+    }
+    (None, port)
+}
+
+const fn fallback_port(port: u16) -> Option<u16> {
+    if port == crate::config::DEFAULT_CALLBACK_PORT {
+        Some(crate::config::FALLBACK_CALLBACK_PORT)
+    } else {
+        None
     }
 }
 
@@ -322,9 +362,18 @@ mod tests {
     }
 
     #[test]
+    fn the_registered_callback_port_falls_back_to_openais_other_registered_port() {
+        assert_eq!(
+            fallback_port(crate::config::DEFAULT_CALLBACK_PORT),
+            Some(crate::config::FALLBACK_CALLBACK_PORT)
+        );
+        assert_eq!(fallback_port(0), None);
+    }
+
+    #[test]
     fn a_pasted_address_a_query_or_a_bare_code_all_give_the_code() {
         for pasted in [
-            "http://localhost:1455/auth/callback?code=abc&state=s1",
+            "http://127.0.0.1:1455/auth/callback?code=abc&state=s1",
             " code=abc&state=s1 ",
             "abc",
         ] {
@@ -335,7 +384,7 @@ mod tests {
     #[test]
     fn a_pasted_address_from_another_sign_in_is_refused() {
         let error = pasted_code(
-            "http://localhost:1455/auth/callback?code=abc&state=other",
+            "http://127.0.0.1:1455/auth/callback?code=abc&state=other",
             "s1",
         )
         .unwrap_err();
@@ -346,7 +395,7 @@ mod tests {
     #[test]
     fn a_pasted_address_without_a_code_and_nothing_at_all_are_refused() {
         for pasted in [
-            "http://localhost:1455/auth/callback?error=access_denied",
+            "http://127.0.0.1:1455/auth/callback?error=access_denied",
             "",
             "  ",
         ] {

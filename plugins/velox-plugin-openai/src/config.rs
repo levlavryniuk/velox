@@ -7,9 +7,10 @@ use velox_sdk::{Modality, Model, ModelCost, PluginError, ThinkingLevel};
 const DEFAULT_API_URL: &str = "https://api.openai.com/v1";
 const DEFAULT_SUBSCRIPTION_URL: &str = "https://chatgpt.com/backend-api/codex";
 const DEFAULT_AUTH_URL: &str = "https://auth.openai.com";
-/// The port the sign-in page is allowed to send the browser back to: OpenAI allow-lists the
-/// redirect URIs of its public client id, so velox cannot choose another.
-const DEFAULT_CALLBACK_PORT: u16 = 1455;
+/// OpenAI registers this loopback port for the Codex client.
+pub(crate) const DEFAULT_CALLBACK_PORT: u16 = 1455;
+/// OpenAI registers this fallback loopback port for the Codex client too.
+pub(crate) const FALLBACK_CALLBACK_PORT: u16 = 1457;
 
 /// The plugin's config; every key is optional.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -25,7 +26,8 @@ pub struct Config {
     /// `https://auth.openai.com`.
     auth_url: Option<String>,
     /// The local port a subscription login listens on for the browser's return. Defaults to
-    /// 1455, the only one OpenAI's sign-in accepts; `0` picks a free one.
+    /// OpenAI's registered port 1455; when it is busy, velox tries its registered fallback 1457.
+    /// Configure another port only for a custom sign-in service.
     callback_port: Option<u16>,
     /// Models to offer next to the built-in ones, or instead of one with the same id. The
     /// built-in list is a snapshot, so this is how to use a model released after velox.

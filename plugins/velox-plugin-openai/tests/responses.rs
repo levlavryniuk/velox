@@ -507,7 +507,7 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(request.url.path(), CODEX_PATH);
         assert_eq!(header(&request, "authorization").as_deref(), Some("Bearer access-1"));
         assert_eq!(header(&request, "chatgpt-account-id").as_deref(), Some("acct-1"));
-        assert_eq!(header(&request, "originator").as_deref(), Some("velox"));
+        assert_eq!(header(&request, "originator").as_deref(), Some("codex_cli_rs"));
         assert_eq!(header(&request, "openai-beta").as_deref(), Some("responses=experimental"));
     }
 
@@ -588,14 +588,17 @@ velox_test_fakes::over_both_transports! {
 
         let find = |models: &[velox_sdk::Model], id: &str| models.iter().find(|model| model.id == id).cloned();
         assert!(find(&paid, "gpt-5-mini").is_some());
-        assert!(find(&paid, "gpt-5.3-codex-spark").is_none());
+        assert!(find(&paid, "gpt-6.1-sol").is_some());
         assert!(find(&included, "gpt-5-mini").is_none());
-        let spark = find(&included, "gpt-5.3-codex-spark").unwrap();
-        assert_eq!(spark.input, [Modality::Text]);
+        assert!(find(&included, "gpt-5.3-codex-spark").is_none());
+        assert!(find(&included, "gpt-5.1-codex-max").is_none());
+        let luna = find(&included, "gpt-6-luna").unwrap();
+        assert_eq!(luna.input, [Modality::Text, Modality::Image]);
+        assert_eq!(luna.thinking_levels, [Low, Medium, High, Xhigh]);
         let gpt52 = find(&paid, "gpt-5.2").unwrap();
         assert_eq!(gpt52.thinking_levels, [Off, Low, Medium, High, Xhigh]);
         assert!(gpt52.cost.is_some());
-        assert_eq!(find(&included, "gpt-5.2").unwrap().cost, None);
+        assert!(find(&included, "gpt-5.2").is_none());
         assert_eq!(find(&paid, "gpt-4.1").unwrap().thinking_levels, []);
     }
 
