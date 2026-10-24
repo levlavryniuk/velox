@@ -5,6 +5,7 @@ use velox_sdk::{
     AssistantBlock, AssistantMessage, Message, Origin, Request, ToolCall, ToolDeclaration, replay,
 };
 
+use crate::access::ToolNameMapping;
 use crate::catalog::Entry;
 use crate::config::CacheRetention;
 use crate::thinking::ThinkingData;
@@ -17,9 +18,6 @@ const DEFAULT_MAX_TOKENS_CAP: u32 = 32_000;
 /// The longest tool-call id the API accepts.
 const MAX_ID_LENGTH: usize = 64;
 
-/// Gives a tool the name the API knows it by, or the name velox knows it by.
-pub(crate) type Rename<'a> = &'a (dyn Fn(&str) -> String + Sync);
-
 /// What a request to `origin`'s model needs beyond the Core's [`Request`].
 pub(crate) struct Settings<'a> {
     /// The provider and model the request goes to.
@@ -29,7 +27,7 @@ pub(crate) struct Settings<'a> {
     /// Whether and how long to cache the prompt.
     pub(crate) cache: CacheRetention,
     /// The name the API is given for a tool, from the name velox knows it by.
-    pub(crate) tool_name: Rename<'a>,
+    pub(crate) tool_name: ToolNameMapping<'a>,
 }
 
 /// The body of `POST /v1/messages` for `request`, which asks for a stream.
@@ -94,7 +92,7 @@ fn normalize_id(id: &str) -> String {
     if id.is_empty() { "call".to_owned() } else { id }
 }
 
-fn wire_tools(tools: &[ToolDeclaration], tool_name: Rename<'_>) -> Value {
+fn wire_tools(tools: &[ToolDeclaration], tool_name: ToolNameMapping<'_>) -> Value {
     tools
         .iter()
         .map(|tool| {
@@ -114,7 +112,7 @@ struct WireMessage {
     content: Vec<Value>,
 }
 
-fn wire_messages(messages: &[Message], tool_name: Rename<'_>) -> Vec<Value> {
+fn wire_messages(messages: &[Message], tool_name: ToolNameMapping<'_>) -> Vec<Value> {
     let mut wire: Vec<WireMessage> = Vec::new();
     for message in messages {
         let (role, blocks) = match message {
@@ -156,7 +154,7 @@ fn text_block(text: &str) -> Option<Value> {
     (!text.is_empty()).then(|| json!({ "type": "text", "text": text }))
 }
 
-fn wire_assistant(assistant: &AssistantMessage, tool_name: Rename<'_>) -> Vec<Value> {
+fn wire_assistant(assistant: &AssistantMessage, tool_name: ToolNameMapping<'_>) -> Vec<Value> {
     assistant
         .content
         .iter()
@@ -184,7 +182,7 @@ fn wire_thinking(text: &str, provider_data: Option<&Value>) -> Option<Value> {
     }
 }
 
-fn wire_call(call: &ToolCall, tool_name: Rename<'_>) -> Value {
+fn wire_call(call: &ToolCall, tool_name: ToolNameMapping<'_>) -> Value {
     // The API wants an object. Arguments the model sent that were not valid JSON arrive as a
     // string and cannot be sent back as they were.
     let input = if call.args.is_object() {

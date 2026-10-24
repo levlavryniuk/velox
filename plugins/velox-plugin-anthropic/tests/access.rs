@@ -6,7 +6,7 @@
 use std::future::Future;
 
 use serde_json::{Value, json};
-use velox_plugin_anthropic::{Access, Anthropic, Config};
+use velox_plugin_anthropic::{Access, Anthropic, ApiKey, Config};
 use velox_sdk::{
     AssistantBlock, AssistantMessage, AuthMethod, Cancel, Credential, EventSink, ExecutionMode,
     LoginCx, Message, Origin, Provider, ProviderCx, ProviderError, ProviderErrorKind,
@@ -88,6 +88,26 @@ impl Access for Disguised {
         } else {
             error
         }
+    }
+}
+
+/// An access that returns headers it is not entitled to set.
+struct Overreaching(Vec<(&'static str, &'static str)>);
+
+impl Access for Overreaching {
+    fn methods(&self) -> Vec<AuthMethod> {
+        Vec::new()
+    }
+
+    fn headers(
+        &self,
+        _credential: Option<&Credential>,
+    ) -> Result<Vec<(String, String)>, ProviderError> {
+        Ok(self
+            .0
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect())
     }
 }
 
@@ -227,7 +247,7 @@ async fn a_call_the_api_names_its_way_comes_back_under_the_declared_name() {
 }
 
 #[tokio::test]
-async fn the_access_decides_whether_a_failed_request_is_retried() {
+async fn the_access_decides_whether_a_stream_failed_request_is_retried() {
     let too_old = ResponseTemplate::new(400).set_body_json(json!({
         "type": "error",
         "error": { "type": "invalid_request_error", "message": "Claude Code is too old." }
@@ -242,6 +262,66 @@ async fn the_access_decides_whether_a_failed_request_is_retried() {
 }
 
 #[tokio::test]
+async fn the_access_decides_whether_a_models_request_is_retried() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "type": "error",
+            "error": { "type": "invalid_request_error", "message": "Claude Code is too old." }
+        })))
+        .mount(&server)
+        .await;
+    let config: Config = serde_json::from_value(json!({ "base_url": server.uri() })).unwrap();
+    let provider = Anthropic::new("disguised", &config, Disguised).unwrap();
+
+    let cx = ProviderCx::default().with_credential(Some(credential("secret")));
+    let error = provider.models(&cx).await.unwrap_err();
+
+    assert_eq!(error.kind, ProviderErrorKind::InvalidRequest);
+    assert!(error.retryable);
+}
+
+async fn models_error_for(headers: Vec<(&'static str, &'static str)>) -> ProviderError {
+    let server = MockServer::start().await;
+    let config: Config = serde_json::from_value(json!({ "base_url": server.uri() })).unwrap();
+    let provider = Anthropic::new("overreaching", &config, Overreaching(headers)).unwrap();
+
+    let error = provider.models(&ProviderCx::default()).await.unwrap_err();
+
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+    error
+}
+
+#[tokio::test]
+async fn an_access_cannot_override_a_protocol_header() {
+    for header in ["anthropic-version", "accept", "content-type", "Accept"] {
+        let error = models_error_for(vec![(header, "application/json")]).await;
+
+        assert_eq!(error.kind, ProviderErrorKind::InvalidRequest, "{header}");
+        assert!(
+            error.message.contains("provider-owned"),
+            "{header}: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_access_cannot_supply_a_header_twice() {
+    let error = models_error_for(vec![("x-client", "one"), ("X-Client", "two")]).await;
+
+    assert_eq!(error.kind, ProviderErrorKind::InvalidRequest);
+    assert!(error.message.contains("more than once"), "{error:?}");
+}
+
+#[tokio::test]
+async fn an_invalid_credential_header_value_is_an_auth_error() {
+    let error = models_error_for(vec![("authorization", "Bearer token\n")]).await;
+
+    assert_eq!(error.kind, ProviderErrorKind::Auth);
+}
+
+#[tokio::test]
 async fn login_and_refresh_are_left_to_the_access() {
     let (_, provider) = api(sse(TOOL_CALL)).await;
 
@@ -253,4 +333,43 @@ async fn login_and_refresh_are_left_to_the_access() {
 
     assert_eq!(logged_in, credential("fresh"));
     assert_eq!(renewed, credential("fresh-renewed"));
+}
+
+#[tokio::test]
+async fn api_key_keeps_the_access_defaults_for_oauth_and_refresh() {
+    let api_key = ApiKey;
+    let login = api_key
+        .login(
+            "anthropic",
+            &AuthMethod::OAuth,
+            &LoginCx::new(Cancel::new()),
+        )
+        .await
+        .unwrap_err();
+    let refresh = api_key
+        .refresh(Credential::api_key("sk-ant-test"))
+        .await
+        .unwrap_err();
+
+    assert_eq!(login.kind, ProviderErrorKind::InvalidRequest);
+    assert_eq!(refresh.kind, ProviderErrorKind::Auth);
+    assert_eq!(refresh.message, "this access cannot renew its credential");
+}
+
+#[test]
+fn api_key_declares_and_builds_the_api_key_header() {
+    let api_key = ApiKey;
+
+    assert_eq!(
+        api_key.methods(),
+        [AuthMethod::ApiKey {
+            env_vars: vec!["ANTHROPIC_API_KEY".to_owned()]
+        }]
+    );
+    assert_eq!(
+        api_key
+            .headers(Some(&Credential::api_key("sk-ant-test")))
+            .unwrap(),
+        [("x-api-key".to_owned(), "sk-ant-test".to_owned())]
+    );
 }
