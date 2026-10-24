@@ -156,17 +156,62 @@ fn context_paths(system: &str) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn nothing_to_find_leaves_the_prompt_as_it_was() {
+async fn the_bundled_skill_is_offered_lazily_without_installing_any_files() {
     let tree = Tree::new();
 
-    let started = start(&tree, Tools::Read).await;
+    let started = start(&tree, Tools::Both).await;
 
     assert!(
-        started.system.ends_with("\n\nSECTION"),
+        started.system.contains("\n\nSECTION\n\n"),
         "{}",
         started.system
     );
+    assert_eq!(skill_names(&started.system), ["velox"]);
+    assert!(
+        started.system.contains("For a bundled skill"),
+        "{}",
+        started.system
+    );
+    assert!(
+        started
+            .system
+            .contains("<location>velox docs skill</location>"),
+        "{}",
+        started.system
+    );
+    assert!(
+        !started
+            .system
+            .contains("Do not trigger `/reload` yourself."),
+        "the skill body must load on demand"
+    );
     assert_eq!(started.warnings, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn the_model_needs_bash_to_load_the_bundled_skill_but_the_user_does_not() {
+    let tree = Tree::new();
+    for tools in [Tools::Read, Tools::Neither] {
+        let started = start(&tree, tools).await;
+        assert!(
+            skill_names(&started.system).is_empty(),
+            "{}",
+            started.system
+        );
+        assert!(started.warnings.is_empty(), "{:?}", started.warnings);
+        assert!(
+            started.system.ends_with("\n\nSECTION"),
+            "{}",
+            started.system
+        );
+    }
+    let started = start(&tree, Tools::Bash).await;
+    assert_eq!(skill_names(&started.system), ["velox"]);
+    assert!(
+        started.system.contains("run that command with bash"),
+        "{}",
+        started.system
+    );
 }
 
 #[tokio::test]
@@ -610,6 +655,56 @@ async fn last_message_sent(core: &Core, provider: &mut FakeProviderHandle, text:
 }
 
 #[tokio::test]
+async fn the_bundled_skill_is_listed_and_expands_from_embedded_source() {
+    let tree = Tree::new();
+    let (core, mut provider) = core_on(&tree).await;
+    let commands = core.commands();
+    let bundled = commands
+        .iter()
+        .find(|command| command.name == "velox")
+        .unwrap();
+    assert_eq!(bundled.kind, CommandKind::Skill);
+    assert!(bundled.description.contains("plugins"));
+
+    let Message::User { text } = last_message_sent(&core, &mut provider, "/velox add a tool").await
+    else {
+        panic!("a user message");
+    };
+    assert!(text.contains("velox docs list"), "{text}");
+    assert!(text.contains("~/.config/velox/plugins/"), "{text}");
+    assert!(text.contains("ask the user to run `/reload`"), "{text}");
+    assert!(text.ends_with("</skill>\n\nadd a tool"), "{text}");
+    assert_eq!(
+        velox_core::split_skill_message(&text),
+        Some(("velox", "add a tool"))
+    );
+}
+
+#[tokio::test]
+async fn a_file_backed_velox_skill_overrides_the_bundled_one() {
+    let tree = Tree::new();
+    tree.skill(
+        "project/.agents/skills/velox/SKILL.md",
+        "velox",
+        "Project instructions",
+    );
+    let (core, mut provider) = core_on(&tree).await;
+
+    let Message::User { text } = last_message_sent(&core, &mut provider, "/velox").await else {
+        panic!("a user message");
+    };
+    assert!(text.ends_with("# velox\n</skill>"), "{text}");
+    assert_eq!(
+        core.commands()
+            .iter()
+            .filter(|command| command.name == "velox")
+            .count(),
+        1
+    );
+    assert!(core.warnings().is_empty(), "{:?}", core.warnings());
+}
+
+#[tokio::test]
 async fn typing_a_skills_name_sends_its_instructions_and_what_follows() {
     let tree = Tree::new();
     tree.write(
@@ -666,7 +761,17 @@ async fn a_skill_reserved_for_the_user_can_still_be_typed() {
         .filter(|command| command.kind == CommandKind::Skill)
         .map(|command| (command.name, command.description))
         .collect();
-    assert_eq!(listed, [("manual".to_owned(), "Only by hand".to_owned())]);
+    assert_eq!(
+        listed.first(),
+        Some(&("manual".to_owned(), "Only by hand".to_owned()))
+    );
+    assert_eq!(
+        listed
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["manual", "velox"]
+    );
 }
 
 #[tokio::test]
@@ -695,9 +800,10 @@ async fn a_skill_named_like_a_command_is_hidden_and_the_user_is_told() {
         ["skill `model` cannot be typed as `/model`, a command has the name"]
     );
     assert!(
-        core.commands()
+        !core
+            .commands()
             .iter()
-            .all(|command| command.kind != CommandKind::Skill)
+            .any(|command| command.name == "model" && command.kind == CommandKind::Skill)
     );
 }
 

@@ -43,6 +43,13 @@ pub(crate) enum Command {
     /// to change them; what you wrote in the config yourself is kept.
     Setup,
 
+    /// Read the documentation embedded in this binary; no config or login needed.
+    Docs {
+        /// A topic from `velox docs list`.
+        #[arg(default_value = "list")]
+        topic: String,
+    },
+
     /// Install, update, remove and list third-party plugins.
     #[command(subcommand)]
     Plugin(PluginCommand),

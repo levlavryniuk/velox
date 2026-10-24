@@ -43,7 +43,10 @@ impl Instructions {
             reader,
             context_files,
         };
-        let offered = instructions.offered_skills().count();
+        let offered = instructions
+            .offered_skills()
+            .filter(|skill| !skill.is_bundled())
+            .count();
         if reader.is_none() && offered > 0 {
             warnings.push(format!(
                 "{offered} skill(s) found but no plugin supplies a `read` or `bash` tool to load \
@@ -84,11 +87,13 @@ impl Instructions {
     /// The system-prompt sections: the skills list, then the context files. Either is left out
     /// when there is nothing to put in it.
     pub(crate) fn sections(&self) -> Vec<String> {
-        let offered: Vec<&Skill> = self.offered_skills().collect();
-        let skills = self
-            .reader
-            .filter(|_| !offered.is_empty())
-            .map(|reader| skills::render(&offered, reader));
+        let skills = self.reader.and_then(|reader| {
+            let readable: Vec<&Skill> = self
+                .offered_skills()
+                .filter(|skill| skill.readable_with(reader))
+                .collect();
+            (!readable.is_empty()).then(|| skills::render(&readable, reader))
+        });
         let context_files =
             (!self.context_files.is_empty()).then(|| context_files::render(&self.context_files));
         skills.into_iter().chain(context_files).collect()

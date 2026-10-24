@@ -1,0 +1,13 @@
+[package]
+name = "velox-example-tool"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+velox-sdk = { path = "../../../../crates/velox-sdk" }

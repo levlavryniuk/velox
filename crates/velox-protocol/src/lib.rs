@@ -1,7 +1,7 @@
 //! The velox plugin wire protocol: the data that crosses the seam between the Core and a plugin.
 //!
 //! Everything here is owned and serializable, and nothing else lives here: no traits, no
-//! runtime. It is the source of the JSON Schema in `docs/protocol/`, which is what plugin
+//! runtime. It is the source of the JSON Schema in `docs/user/schema.json`, which is what plugin
 //! authors in other languages read. The Rust-only call plumbing is in `velox-plugin`.
 #![deny(missing_docs)]
 

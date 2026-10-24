@@ -1,6 +1,6 @@
 # The velox plugin protocol
 
-What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json) (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
+What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json), also printed offline by `velox docs schema` (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
 
 Status: **draft, protocol version `1.9`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
 
@@ -18,7 +18,7 @@ Status: **draft, protocol version `1.9`**. Both adapters exist: first-party plug
 
 1. The Core starts the process and sends `initialize` as its first message. Nothing else is sent before the plugin has answered.
 2. The plugin answers with a [`Manifest`](schema.json). Everything it contributes (provider ids, tool declarations and hook subscriptions) is fixed from then until the next `initialize`.
-3. Only after that may the Core send `models`, `refresh`, `stream`, `call_tool`, `display`, `run_command`, `complete`, the hooks, and the `event` notification.
+3. Only after that may the Core send `models`, `login`, `refresh`, `stream`, `call_tool`, `display`, `run_command`, `complete`, the hooks, and the `event` notification.
 
 ### Version negotiation
 
@@ -294,10 +294,10 @@ The partial answer of a request that failed is kept in the conversation as an as
 
 A `Credential` is a JSON object the Core stores per provider id in a 0600 file the plugin never touches, and sends with every `models` and `stream` request, so a plugin keeps no auth state. Its only key the Core reads is `expires_at` (Unix seconds, optional); the rest is the provider's own shape. An API key is `{"api_key": "<key>"}`. `null` means the Core has none stored, which for a provider that declared `auth` only happens when listing models. How a credential is obtained is [`login`](#login).
 
-## Not specified yet
+## Complete raw-protocol example
 
-Nothing about login. Further methods and types are added by later slices, in `velox-protocol` first, so this page and `schema.json` stay the source of truth.
+Run `velox docs examples/python` for a dependency-free Python tool plugin. It answers initialize, tool calls, display and system-prompt requests, and returns JSON-RPC errors for unknown methods. Register it with `velox plugin add --command python3 /absolute/path/to/plugin.py`. Run `velox docs schema` for the full JSON Schema, including messages, models, errors and every method's params.
 
 ## Keeping this in sync
 
-`schema.json` is generated: after changing a type in `crates/velox-protocol`, run `just protocol-schema` and review the diff. `cargo nextest run -p velox-protocol` fails when it is stale, and its `insta` snapshot fails until you accept the change (`cargo insta review`).
+For contributors working in a source checkout: `schema.json` is generated. After changing a type in `crates/velox-protocol`, run `just protocol-schema` and review the diff. `cargo nextest run -p velox-protocol` fails when it is stale, and its `insta` snapshot fails until you accept the change (`cargo insta review`).

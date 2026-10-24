@@ -1,0 +1,57 @@
+# Rust plugin SDK
+
+A plugin implements `Tool`, `Command`, `Provider`, a hook, or an observer, registers them on `PluginBuilder`, and serves the result with `velox_sdk::run`. All contributions use owned, serializable data. The same plugin can run in-process or over the stdio protocol; third-party plugins always run as subprocesses. There is no sandbox: install only code you trust.
+
+## Start with a complete example
+
+```sh
+velox plugin new my-tool
+# Edit ~/.config/velox/plugins/my-tool/src/main.rs, then ask the user to /reload.
+velox docs examples/rust-tool
+velox docs examples/rust-hook
+velox docs examples/rust-provider
+```
+
+Each example prints every file needed for its source. The examples live in this repository's workspace and use a relative SDK dependency so CI checks the current SDK. To use one outside the checkout, change `velox-sdk` to the matching published version and remove the `[lints] workspace = true` section. `plugin new` already writes a standalone manifest for you.
+
+Plugin ids must equal their `[[plugin]] id`; names of tools, providers and commands should be unique. The first declaration in config order wins conflicts. Reserved commands (`amend`, `login`, `logout`, `model`, `new`, `quit`, `reload`, `resume`, `thinking`) cannot be replaced.
+
+## Tools
+
+Implement `Tool`, with `NAME`, `DESCRIPTION`, an `Args` type deriving `serde::Deserialize` and `schemars::JsonSchema`, and `async fn call(&self, args, cx: &ToolCx)`. The SDK derives the tool's JSON Schema. The Core validates arguments before calling it; the SDK deserializes them into `Args`.
+
+Return `Ok(ToolOutput::text(...))` on success, or `Err(ToolError)` for a failure the model should see. Details in `ToolOutput` are renderer/plugin data, not model context. `ToolCx` supports cancellation, partial progress and Core calls. Observe cancellation during long-running work. Tools run in parallel groups by default; `Tool::MODE = ExecutionMode::Sequential` makes a tool a barrier that runs alone.
+
+Optional `display_call` and `display_result` return semantic-role styled lines for tool cards. Keep rendering pure: it is called again when resuming a session. No terminal escape sequences or widget rendering belong in a plugin.
+
+## Hooks and plugin events
+
+Register one handler per chain hook using `.input(...)`, `.context(...)`, `.tool_call(...)` or `.tool_result(...)`. Hook traits are `InputHook`, `ContextHook`, `ToolCallHook`, `ToolResultHook`. `.system_prompt(...)` accepts `SystemPrompt`; `.prompt_section(id, text)` adds fixed text conveniently.
+
+Hooks chain in config order. Input may rewrite or consume text. Context changes only the next request, not stored history. A tool-call hook may rewrite arguments or block a call; rewritten arguments are validated again. A tool-result hook changes the result given to the model. Hook failure normally warns and skips that handler, but a failed tool-call hook blocks the call. Hooks have configurable timeouts, paused while waiting for a user dialog.
+
+Use `.observe(...)` with `Observer` for notifications such as `session_start`, `message_end` or `tool_end`. Declare the event kinds in `Observer::EVENTS`. Events cannot rewrite work and the Core does not wait for their handlers. Restore plugin state on `session_start` by reading your own session entries.
+
+## Commands and Core calls
+
+Implement `Command` and register it with `.command(...)`. Its `run` receives the trimmed argument text as `&str` and `CommandCx`; optional completion supplies argument choices. Commands can run while the agent works.
+
+A handler's context exposes a `CoreHandle`: read messages, your plugin's entries, the active model and host info; queue a message with `send_message`; abort; set the active model; append a plugin entry; ask a dialog; notify; or set a status/widget. See `velox docs protocol` under `core` for exact effects and ordering. Plugin entries are private to their plugin and are truncated on amend. Use the plugin's data directory from host info for state that outlives a session. There are no cross-plugin calls.
+
+Dialogs return answered, cancelled or timed-out outcomes. Treat cancellation as refusal, especially in guard hooks. Print mode always cancels dialogs. Do not hold locks while waiting for the user.
+
+## Providers
+
+Implement `Provider`: `id`, `models` and `stream`. Register with `.provider(...)` or use `.providers(...)` to build a set from typed config. Models declare limits, modalities, thinking levels and optional cost rates.
+
+`stream` receives a `Request`, `ProviderCx` and `EventSink`. Emit ordered text/thinking deltas, complete tool calls (never argument fragments), optional usage, then `Done { stop_reason }`. Return a structured `ProviderError` on failure. The Core assembles messages and owns retries; do not retry in the provider. Before first content, rate-limit/overload/network errors may be retried. A failure after content ends the run and persists the partial message.
+
+`ProviderCx` supplies the credential and cancellation. Declare `auth` methods and implement `login` and optional `refresh` if needed. The Core owns credential storage; login uses its dialogs/notices. Do not read the credential file yourself. `velox_sdk::cost::calculate` prices normalized usage; replay helpers handle model/provider changes and incomplete answers. Preserve opaque thinking `provider_data` for providers that require signatures on replay.
+
+The provider example is deliberately offline: it emits a fixed greeting and needs no credential. Replace its stream with a service integration, cancellation and error classification when building a real provider.
+
+## Typed config and transport
+
+`PluginBuilder::<Config>::with_config(id)` accepts config deriving `Deserialize` and `JsonSchema`; reject unknown fields with `#[serde(deny_unknown_fields)]`. The SDK publishes its schema for setup/install prompts. Contributions remain fixed until the next initialize.
+
+`velox_sdk::run` owns the subprocess runtime, dispatch, cancellation and bidirectional Core-call plumbing. Never log to stdout; it contains JSON-RPC only. For another language, use `velox docs protocol`, `velox docs schema` and `velox docs examples/python` instead of reimplementing the Rust SDK.

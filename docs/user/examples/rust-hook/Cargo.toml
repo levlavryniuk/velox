@@ -1,0 +1,11 @@
+[package]
+name = "velox-example-hook"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+velox-sdk = { path = "../../../../crates/velox-sdk" }

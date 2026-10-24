@@ -25,6 +25,7 @@ insta = "1.49.0"
 tempfile = "3.27.0"
 tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros"] }
 velox-test-fakes = { path = "../velox-test-fakes" }
+velox-plugin = { version = "0.2.0", path = "../velox-plugin" }
 wiremock = "0.6.5"
 
 [lints]

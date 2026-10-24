@@ -29,7 +29,7 @@ async fn the_reserved_commands_come_first_then_the_plugins_in_config_order() {
         names(&harness),
         [
             "model", "thinking", "new", "resume", "amend", "reload", "login", "logout", "quit",
-            "echo", "fail", "hang", "dawdle"
+            "echo", "fail", "hang", "dawdle", "velox"
         ]
     );
     assert_eq!(
@@ -46,7 +46,8 @@ async fn the_reserved_commands_come_first_then_the_plugins_in_config_order() {
             CommandKind::Reserved(Builtin::Quit),
         ]
     );
-    assert_eq!(kinds[9..], [CommandKind::Plugin; 4]);
+    assert_eq!(kinds[9..13], [CommandKind::Plugin; 4]);
+    assert_eq!(kinds[13], CommandKind::Skill);
     let echo = &commands[9];
     assert_eq!(echo.description, "Repeats its arguments");
     assert!(echo.completes && !commands[10].completes);
