@@ -17,6 +17,9 @@ const DEFAULT_MAX_TOKENS_CAP: u32 = 32_000;
 /// The longest tool-call id the API accepts.
 const MAX_ID_LENGTH: usize = 64;
 
+/// Gives a tool the name the API knows it by, or the name velox knows it by.
+pub(crate) type Rename<'a> = &'a (dyn Fn(&str) -> String + Sync);
+
 /// What a request to `origin`'s model needs beyond the Core's [`Request`].
 pub(crate) struct Settings<'a> {
     /// The provider and model the request goes to.
@@ -25,6 +28,8 @@ pub(crate) struct Settings<'a> {
     pub(crate) entry: Option<&'a Entry>,
     /// Whether and how long to cache the prompt.
     pub(crate) cache: CacheRetention,
+    /// The name the API is given for a tool, from the name velox knows it by.
+    pub(crate) tool_name: Rename<'a>,
 }
 
 /// The body of `POST /v1/messages` for `request`, which asks for a stream.
@@ -35,13 +40,19 @@ pub(crate) fn body(request: &Request, settings: &Settings<'_>) -> Value {
         ("model".to_owned(), json!(request.model)),
         ("max_tokens".to_owned(), json!(max_tokens)),
         ("stream".to_owned(), json!(true)),
-        ("messages".to_owned(), Value::Array(wire_messages(&history))),
+        (
+            "messages".to_owned(),
+            Value::Array(wire_messages(&history, settings.tool_name)),
+        ),
     ]);
     if !request.system.is_empty() {
         body.insert("system".to_owned(), json!(request.system));
     }
     if !request.tools.is_empty() {
-        body.insert("tools".to_owned(), wire_tools(&request.tools));
+        body.insert(
+            "tools".to_owned(),
+            wire_tools(&request.tools, settings.tool_name),
+        );
     }
     if let Some(cache_control) = settings.cache.cache_control() {
         body.insert("cache_control".to_owned(), cache_control);
@@ -83,12 +94,12 @@ fn normalize_id(id: &str) -> String {
     if id.is_empty() { "call".to_owned() } else { id }
 }
 
-fn wire_tools(tools: &[ToolDeclaration]) -> Value {
+fn wire_tools(tools: &[ToolDeclaration], tool_name: Rename<'_>) -> Value {
     tools
         .iter()
         .map(|tool| {
             json!({
-                "name": tool.name,
+                "name": tool_name(&tool.name),
                 "description": tool.description,
                 "input_schema": tool.parameters,
             })
@@ -103,12 +114,12 @@ struct WireMessage {
     content: Vec<Value>,
 }
 
-fn wire_messages(messages: &[Message]) -> Vec<Value> {
+fn wire_messages(messages: &[Message], tool_name: Rename<'_>) -> Vec<Value> {
     let mut wire: Vec<WireMessage> = Vec::new();
     for message in messages {
         let (role, blocks) = match message {
             Message::User { text } => ("user", text_block(text).into_iter().collect()),
-            Message::Assistant(assistant) => ("assistant", wire_assistant(assistant)),
+            Message::Assistant(assistant) => ("assistant", wire_assistant(assistant, tool_name)),
             Message::ToolResult { call_id, result } => (
                 "user",
                 vec![json!({
@@ -145,7 +156,7 @@ fn text_block(text: &str) -> Option<Value> {
     (!text.is_empty()).then(|| json!({ "type": "text", "text": text }))
 }
 
-fn wire_assistant(assistant: &AssistantMessage) -> Vec<Value> {
+fn wire_assistant(assistant: &AssistantMessage, tool_name: Rename<'_>) -> Vec<Value> {
     assistant
         .content
         .iter()
@@ -155,7 +166,7 @@ fn wire_assistant(assistant: &AssistantMessage) -> Vec<Value> {
                 text,
                 provider_data,
             } => wire_thinking(text, provider_data.as_ref()),
-            AssistantBlock::ToolCall(call) => Some(wire_call(call)),
+            AssistantBlock::ToolCall(call) => Some(wire_call(call, tool_name)),
         })
         .collect()
 }
@@ -173,7 +184,7 @@ fn wire_thinking(text: &str, provider_data: Option<&Value>) -> Option<Value> {
     }
 }
 
-fn wire_call(call: &ToolCall) -> Value {
+fn wire_call(call: &ToolCall, tool_name: Rename<'_>) -> Value {
     // The API wants an object. Arguments the model sent that were not valid JSON arrive as a
     // string and cannot be sent back as they were.
     let input = if call.args.is_object() {
@@ -181,7 +192,7 @@ fn wire_call(call: &ToolCall) -> Value {
     } else {
         json!({})
     };
-    json!({ "type": "tool_use", "id": call.id, "name": call.name, "input": input })
+    json!({ "type": "tool_use", "id": call.id, "name": tool_name(&call.name), "input": input })
 }
 
 #[cfg(test)]

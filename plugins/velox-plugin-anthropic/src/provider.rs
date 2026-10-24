@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use velox_sdk::{
-    AuthMethod, EventSink, Model, ModelCost, Origin, PluginError, Provider, ProviderCx,
-    ProviderError, ProviderErrorKind, Request, SseParser,
+    AuthMethod, Credential, EventSink, LoginCx, Model, ModelCost, Origin, PluginError, Provider,
+    ProviderCx, ProviderError, ProviderErrorKind, Request, SseParser,
 };
 
-use crate::auth::Authenticate;
+use crate::access::Access;
 use crate::catalog::{Catalog, Entry, Lookup, Page};
 use crate::config::{CacheRetention, Config};
 use crate::error::http_error;
@@ -23,9 +23,9 @@ const MODELS_PAGE_SIZE: u32 = 1000;
 
 /// Claude through the Messages API.
 ///
-/// `A` decides how requests authenticate. The plugin uses [`ApiKey`](crate::ApiKey); a plugin
-/// that reaches the same API another way builds this with its own [`Authenticate`] and gets the
-/// models, thinking, caching, replay and streaming along with it.
+/// `A` decides how the API is reached. The plugin uses [`ApiKey`](crate::ApiKey); a plugin that
+/// reaches the same API another way builds this with its own [`Access`] and gets the models,
+/// thinking, caching, replay and streaming along with it.
 pub struct Anthropic<A> {
     id: String,
     base_url: String,
@@ -36,7 +36,7 @@ pub struct Anthropic<A> {
     catalog: Catalog,
 }
 
-impl<A: Authenticate> Anthropic<A> {
+impl<A: Access> Anthropic<A> {
     /// A provider with the id `id` that talks to the API `config` names.
     ///
     /// # Errors
@@ -128,21 +128,27 @@ impl<A: Authenticate> Anthropic<A> {
             provider: self.id.clone(),
             model: request.model.clone(),
         };
-        let body = request::body(
+        let mut body = request::body(
             request,
             &Settings {
                 origin: &origin,
                 entry: entry.as_ref(),
                 cache: self.cache,
+                tool_name: &|name| self.auth.wire_tool_name(name),
             },
         );
+        self.auth.shape_body(&mut body);
         let call = self
             .call(reqwest::Method::POST, "/v1/messages", cx)?
             .header("accept", "text/event-stream")
             .json(&body);
         let response = send(call).await?;
 
-        let mut decoder = Decoder::new(entry.as_ref().map(|entry| &entry.model));
+        let declared_tool_name = |wire: &str| self.auth.declared_tool_name(wire, &request.tools);
+        let mut decoder = Decoder::new(
+            entry.as_ref().map(|entry| &entry.model),
+            &declared_tool_name,
+        );
         let mut parser = SseParser::default();
         let mut bytes = response.bytes_stream();
         while let Some(chunk) = bytes.next().await {
@@ -162,13 +168,21 @@ impl<A: Authenticate> Anthropic<A> {
     }
 }
 
-impl<A: Authenticate> Provider for Anthropic<A> {
+impl<A: Access> Provider for Anthropic<A> {
     fn id(&self) -> &str {
         &self.id
     }
 
     fn auth(&self) -> Vec<AuthMethod> {
         self.auth.methods()
+    }
+
+    async fn login(&self, method: &AuthMethod, cx: &LoginCx) -> Result<Credential, ProviderError> {
+        self.auth.login(&self.id, method, cx).await
+    }
+
+    async fn refresh(&self, credential: Credential) -> Result<Credential, ProviderError> {
+        self.auth.refresh(credential).await
     }
 
     async fn models(&self, cx: &ProviderCx) -> Result<Vec<Model>, ProviderError> {
@@ -190,7 +204,7 @@ impl<A: Authenticate> Provider for Anthropic<A> {
             () = cx.cancel().cancelled() => {
                 Err(ProviderError::new(ProviderErrorKind::Cancelled, "cancelled"))
             }
-            result = self.request(&request, cx, &sink) => result,
+            result = self.request(&request, cx, &sink) => result.map_err(|error| self.auth.rejected(error)),
         }
     }
 }

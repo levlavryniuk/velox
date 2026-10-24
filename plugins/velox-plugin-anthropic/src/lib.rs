@@ -4,11 +4,10 @@
 //! release. Thinking follows what the API reports each model accepts. The API carries no prices,
 //! so cost rates come from a built-in table that `[plugin.config]` can override.
 //!
-//! The wire protocol is [`Anthropic`], generic over how a request authenticates
-//! ([`Authenticate`]); another plugin that reaches the same API a different way depends on this
-//! crate and supplies its own.
+//! The wire protocol is [`Anthropic`], generic over how the API is reached ([`Access`]); another
+//! plugin that reaches the same API a different way depends on this crate and supplies its own.
 
-mod auth;
+mod access;
 mod catalog;
 mod config;
 mod error;
@@ -23,7 +22,7 @@ use std::sync::Arc;
 
 use velox_sdk::{Plugin, PluginBuilder};
 
-pub use crate::auth::{ApiKey, Authenticate};
+pub use crate::access::{Access, ApiKey};
 pub use crate::config::{CacheRetention, Config};
 pub use crate::provider::Anthropic;
 

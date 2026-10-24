@@ -10,6 +10,7 @@ use velox_sdk::{
 };
 
 use crate::error::{WireError, stream_error};
+use crate::request::Rename;
 use crate::thinking::ThinkingData;
 
 #[derive(Debug, Deserialize)]
@@ -153,11 +154,14 @@ pub(crate) struct Decoder<'a> {
     blocks: HashMap<usize, Block>,
     usage: Usage,
     stop_reason: Option<StopReason>,
+    /// The name of the tool a call is for, from the name the API gave it.
+    declared_tool_name: Rename<'a>,
 }
 
 impl<'a> Decoder<'a> {
-    pub(crate) fn new(model: Option<&'a Model>) -> Self {
+    pub(crate) fn new(model: Option<&'a Model>, declared_tool_name: Rename<'a>) -> Self {
         Self {
+            declared_tool_name,
             model,
             blocks: HashMap::new(),
             usage: Usage::default(),
@@ -233,7 +237,7 @@ impl<'a> Decoder<'a> {
             }
             BlockStart::ToolUse { id, name } => Block::ToolUse {
                 id,
-                name,
+                name: (self.declared_tool_name)(&name),
                 json: String::new(),
             },
             BlockStart::Other => Block::Ignored,
