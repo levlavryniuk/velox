@@ -22,7 +22,6 @@ pub(crate) enum Billing {
 enum Served {
     Both,
     ApiOnly,
-    SubscriptionOnly,
 }
 
 /// One row of the built-in table.
@@ -79,77 +78,116 @@ const fn codex_row(
 /// Prices are dollars per million tokens, from <https://openai.com/api/pricing/>. The reasoning
 /// levels are the `reasoning.effort` values each model accepts.
 const BUILT_IN: &[Row] = &[
+    // The Core's fixed scale ends at xhigh, so it cannot yet offer upstream max and ultra.
     codex_row(
-        "gpt-5.5",
-        "GPT-5.5",
-        Served::Both,
-        &[Off, Low, Medium, High, Xhigh],
-        None,
-    ),
-    codex_row(
-        "gpt-5.4",
-        "GPT-5.4",
-        Served::Both,
-        &[Off, Low, Medium, High, Xhigh],
-        None,
-    ),
-    codex_row(
-        "gpt-5.4-mini",
-        "GPT-5.4 mini",
-        Served::Both,
-        &[Off, Low, Medium, High, Xhigh],
-        None,
-    ),
-    codex_row(
-        "gpt-5.3-codex",
-        "GPT-5.3 Codex",
+        "gpt-6.1-sol",
+        "GPT-6.1-Sol",
         Served::Both,
         &[Low, Medium, High, Xhigh],
         None,
     ),
-    Row {
-        context_window: 128_000,
-        vision: false,
-        ..row(
-            "gpt-5.3-codex-spark",
-            "GPT-5.3 Codex Spark",
-            Served::SubscriptionOnly,
-            &[Low, Medium, High, Xhigh],
-            None,
-        )
-    },
+    codex_row(
+        "gpt-6-astra",
+        "GPT-6-Astra",
+        Served::Both,
+        &[Low, Medium, High, Xhigh],
+        None,
+    ),
+    codex_row(
+        "gpt-6-sol",
+        "GPT-6-Sol",
+        Served::Both,
+        &[Low, Medium, High, Xhigh],
+        None,
+    ),
+    codex_row(
+        "gpt-6-luna",
+        "GPT-6-Luna",
+        Served::Both,
+        &[Low, Medium, High, Xhigh],
+        None,
+    ),
+    codex_row(
+        "gpt-5.6-sol",
+        "GPT-5.6-Sol",
+        Served::Both,
+        &[Low, Medium, High, Xhigh],
+        None,
+    ),
+    codex_row(
+        "gpt-5.6-terra",
+        "GPT-5.6-Terra",
+        Served::Both,
+        &[Low, Medium, High, Xhigh],
+        None,
+    ),
+    codex_row(
+        "gpt-5.6-luna",
+        "GPT-5.6-Luna",
+        Served::Both,
+        &[Low, Medium, High, Xhigh],
+        None,
+    ),
+    codex_row(
+        "gpt-5.5",
+        "GPT-5.5",
+        Served::Both,
+        &[Low, Medium, High, Xhigh],
+        None,
+    ),
+    row(
+        "gpt-5.4",
+        "GPT-5.4",
+        Served::ApiOnly,
+        &[Off, Low, Medium, High, Xhigh],
+        None,
+    ),
+    row(
+        "gpt-5.4-mini",
+        "GPT-5.4 mini",
+        Served::ApiOnly,
+        &[Off, Low, Medium, High, Xhigh],
+        None,
+    ),
+    row(
+        "gpt-5.3-codex",
+        "GPT-5.3 Codex",
+        Served::ApiOnly,
+        &[Low, Medium, High, Xhigh],
+        None,
+    ),
     row(
         "gpt-5.2",
         "GPT-5.2",
-        Served::Both,
+        Served::ApiOnly,
         &[Off, Low, Medium, High, Xhigh],
         Some((1.75, 14.0, 0.175)),
     ),
     row(
         "gpt-5.2-codex",
         "GPT-5.2 Codex",
-        Served::Both,
+        Served::ApiOnly,
         &[Low, Medium, High, Xhigh],
         Some((1.75, 14.0, 0.175)),
     ),
     row(
         "gpt-5.1",
         "GPT-5.1",
-        Served::Both,
+        Served::ApiOnly,
         &[Off, Low, Medium, High],
         Some((1.25, 10.0, 0.125)),
     ),
     row(
         "gpt-5.1-codex-max",
         "GPT-5.1 Codex Max",
-        Served::Both,
+        Served::ApiOnly,
         &[Low, Medium, High, Xhigh],
         Some((1.25, 10.0, 0.125)),
     ),
     row(
         "gpt-5.1-codex-mini",
         "GPT-5.1 Codex mini",
-        Served::Both,
+        Served::ApiOnly,
         &[Medium, High],
         Some((0.25, 2.0, 0.025)),
     ),
@@ -208,11 +246,8 @@ const BUILT_IN: &[Row] = &[
 impl Row {
     fn served_with(&self, billing: Billing) -> bool {
         match (self.served, billing) {
-            (Served::Both, _)
-            | (Served::ApiOnly, Billing::PerToken)
-            | (Served::SubscriptionOnly, Billing::Subscription) => true,
-            (Served::ApiOnly, Billing::Subscription)
-            | (Served::SubscriptionOnly, Billing::PerToken) => false,
+            (Served::Both, _) | (Served::ApiOnly, Billing::PerToken) => true,
+            (Served::ApiOnly, Billing::Subscription) => false,
         }
     }
 

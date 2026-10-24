@@ -53,7 +53,7 @@ fn tokens(account: &str) -> ResponseTemplate {
     }))
 }
 
-/// The form of the one token request the service received.
+/// The one token request the service received, decoded using its declared encoding.
 async fn token_request(service: &MockServer) -> HashMap<String, String> {
     let received = service.received_requests().await.unwrap();
     assert_eq!(
@@ -61,14 +61,38 @@ async fn token_request(service: &MockServer) -> HashMap<String, String> {
         1,
         "expected one token request: {received:?}"
     );
-    let url = reqwest::Url::parse(&format!(
-        "http://x/?{}",
-        String::from_utf8_lossy(&received[0].body)
-    ))
-    .unwrap();
-    url.query_pairs()
-        .map(|(key, value)| (key.into_owned(), value.into_owned()))
-        .collect()
+    let request = &received[0];
+    let content_type = request
+        .headers
+        .get("content-type")
+        .and_then(|value| value.to_str().ok());
+    if content_type.is_some_and(|value| value.starts_with("application/json")) {
+        serde_json::from_slice(&request.body).unwrap()
+    } else {
+        let url = reqwest::Url::parse(&format!(
+            "http://x/?{}",
+            String::from_utf8_lossy(&request.body)
+        ))
+        .unwrap();
+        url.query_pairs()
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect()
+    }
+}
+
+async fn token_content_type(service: &MockServer) -> String {
+    let received = service.received_requests().await.unwrap();
+    assert_eq!(
+        received.len(),
+        1,
+        "expected one token request: {received:?}"
+    );
+    received[0]
+        .headers
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap()
+        .to_owned()
 }
 
 fn unix_now() -> u64 {
@@ -188,11 +212,12 @@ velox_test_fakes::over_both_transports! {
         let lasts = stored.expires_at.unwrap().abs_diff(unix_now() + 3600);
         assert!(lasts < 60, "expires_at is off by {lasts}s");
         let form = token_request(&service).await;
+        assert!(token_content_type(&service).await.starts_with("application/x-www-form-urlencoded"));
         assert_eq!(form["code"], "the-code");
         assert_eq!(form["grant_type"], "authorization_code");
         assert_eq!(form["client_id"], CLIENT_ID);
-        assert!(form["redirect_uri"].starts_with("http://localhost:"), "{form:?}");
-        assert!(harness.core().models().iter().any(|choice| choice.reference.model == "gpt-5.3-codex-spark"));
+        assert!(form["redirect_uri"].starts_with("http://127.0.0.1:"), "{form:?}");
+        assert!(harness.core().models().iter().any(|choice| choice.reference.model == "gpt-6.1-sol"));
     }
 
     async fn the_sign_in_page_is_asked_for_with_a_pkce_challenge_of_the_verifier_sent_back(transport) {
@@ -207,7 +232,8 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(page["client_id"], CLIENT_ID);
         assert_eq!(page["code_challenge_method"], "S256");
         assert!(page["scope"].split(' ').any(|scope| scope == "offline_access"), "{page:?}");
-        assert_eq!(page["originator"], "velox");
+        assert!(page["scope"].split(' ').any(|scope| scope == "api.connectors.read"), "{page:?}");
+        assert_eq!(page["originator"], "codex_cli_rs");
         let form = token_request(&service).await;
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(form["code_verifier"].as_bytes()));
         assert_eq!(page["code_challenge"], challenge);
@@ -235,14 +261,14 @@ velox_test_fakes::over_both_transports! {
         log_in(&harness, &mut ui).await.unwrap();
 
         let page = sign_in_page(ui.shown());
-        assert_eq!(page["redirect_uri"], format!("http://localhost:{port}/auth/callback"));
+        assert_eq!(page["redirect_uri"], format!("http://127.0.0.1:{port}/auth/callback"));
         assert_eq!(token_request(&service).await["code"], "pasted-code");
     }
 
     async fn an_address_pasted_from_another_sign_in_is_refused(transport) {
         let service = sign_in_service(tokens("acct-7")).await;
         let harness = harness(transport, &service, 0).await;
-        let pasted = "http://localhost:1455/auth/callback?code=x&state=someone-else";
+        let pasted = "http://127.0.0.1:1455/auth/callback?code=x&state=someone-else";
         let mut ui = harness.script_ui([Respond::Input(pasted.to_owned())]);
 
         let result = log_in(&harness, &mut ui).await;
@@ -324,9 +350,11 @@ velox_test_fakes::over_both_transports! {
         let renewed = plugin.refresh("openai", subscription()).await.unwrap();
 
         let form = token_request(&service).await;
+        assert!(token_content_type(&service).await.starts_with("application/json"));
         assert_eq!(form["grant_type"], "refresh_token");
         assert_eq!(form["refresh_token"], "refresh-1");
         assert_eq!(form["client_id"], CLIENT_ID);
+        assert_eq!(form["refresh_reason"], "proactive_expiry");
         assert_eq!(renewed.data["access_token"], json!(access_token("acct-7")));
         // The service rotates the refresh token, so the new one has to be what is stored.
         assert_eq!(renewed.data["refresh_token"], json!("refresh-2"));
