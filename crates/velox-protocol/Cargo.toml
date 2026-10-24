@@ -4,7 +4,11 @@ description = "The velox plugin wire protocol: serializable types only."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["velox", "plugin", "protocol", "json-rpc", "agent"]
+categories = ["api-bindings", "data-structures"]
+publish = true
 
 [dependencies]
 schemars = "1.2.3"

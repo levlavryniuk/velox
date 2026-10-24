@@ -10,6 +10,11 @@ ci:
     just layering
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
+# What `cargo publish` would upload: the plugin SDK and the crates it depends on, each packaged and
+# built from its package. Publish them in this order.
+publish-check:
+    cargo publish --dry-run -p velox-protocol -p velox-plugin -p velox-sdk
+
 # Regenerate the wire schema published for plugin authors in other languages.
 protocol-schema:
     cargo run -q -p velox-protocol --example schema > docs/protocol/schema.json
