@@ -25,6 +25,17 @@ jobs:
           tool: just,cargo-machete
       - run: just ci
 
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: just publish-check
+
   test:
     name: test (${{ matrix.name }})
     strategy:

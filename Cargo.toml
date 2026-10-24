@@ -6,6 +6,8 @@ members = ["crates/*", "plugins/*"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/levlavryniuk/velox"
+# Only the plugin SDK and what it depends on are published; each of those crates opts in.
 publish = false
 
 [workspace.lints.rust]

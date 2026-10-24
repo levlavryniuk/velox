@@ -7,6 +7,40 @@
 //!
 //! A plugin that runs as its own process ends its `main` with [`run`], which serves the plugin
 //! over stdio until the Core closes the pipe. tokio stays hidden behind it.
+//!
+//! # Example
+//!
+//! A plugin with one tool:
+//!
+//! ```no_run
+//! use std::process::ExitCode;
+//!
+//! use schemars::JsonSchema;
+//! use serde::Deserialize;
+//! use velox_sdk::{PluginBuilder, Tool, ToolCx, ToolError, ToolOutput};
+//!
+//! struct Hello;
+//!
+//! #[derive(Deserialize, JsonSchema)]
+//! struct HelloArgs {
+//!     /// Who to greet.
+//!     name: String,
+//! }
+//!
+//! impl Tool for Hello {
+//!     const NAME: &'static str = "hello";
+//!     const DESCRIPTION: &'static str = "Greet someone by name.";
+//!     type Args = HelloArgs;
+//!
+//!     async fn call(&self, args: HelloArgs, _cx: &ToolCx) -> Result<ToolOutput, ToolError> {
+//!         Ok(ToolOutput::text(format!("Hello, {}!", args.name)))
+//!     }
+//! }
+//!
+//! fn main() -> ExitCode {
+//!     velox_sdk::run(PluginBuilder::new("hello").tool(Hello))
+//! }
+//! ```
 #![deny(missing_docs)]
 
 mod builder;

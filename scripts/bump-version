@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Bumps the version of every crate in the workspace, which share one.
+
+Usage: scripts/bump-version patch|minor|major|X.Y.Z
+
+Edits the workspace version, the `version =` of every path dependency on a velox crate, and the
+`velox-sdk = "X.Y"` the SDK's README tells people to write. Prints the new version.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKSPACE_VERSION = re.compile(r'^(version = ")(\d+\.\d+\.\d+)(")$', re.MULTILINE)
+PATH_DEPENDENCY = re.compile(r'^(velox[\w-]* = \{ version = ")(\d+\.\d+\.\d+)(", path = )', re.MULTILINE)
+README_REQUIREMENT = re.compile(r'^(velox-sdk = ")\d+\.\d+(")$', re.MULTILINE)
+
+
+def bumped(current: str, how: str) -> str:
+    major, minor, patch = (int(part) for part in current.split("."))
+    if how == "patch":
+        return f"{major}.{minor}.{patch + 1}"
+    if how == "minor":
+        return f"{major}.{minor + 1}.0"
+    if how == "major":
+        return f"{major + 1}.0.0"
+    if re.fullmatch(r"\d+\.\d+\.\d+", how):
+        return how
+    sys.exit(f"bump-version: `{how}` is not patch, minor, major or X.Y.Z")
+
+
+def rewrite(path: Path, pattern: re.Pattern[str], replacement: str) -> None:
+    text = path.read_text()
+    path.write_text(pattern.sub(replacement, text))
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    root_manifest = ROOT / "Cargo.toml"
+    found = WORKSPACE_VERSION.search(root_manifest.read_text())
+    if found is None:
+        sys.exit("bump-version: no workspace version in Cargo.toml")
+    new = bumped(found.group(2), sys.argv[1])
+    if new == found.group(2):
+        sys.exit(f"bump-version: already at {new}")
+
+    rewrite(root_manifest, WORKSPACE_VERSION, rf"\g<1>{new}\g<3>")
+    manifests = [*ROOT.glob("crates/*/Cargo.toml"), *ROOT.glob("plugins/*/Cargo.toml")]
+    for manifest in manifests:
+        rewrite(manifest, PATH_DEPENDENCY, rf"\g<1>{new}\g<3>")
+    major_minor = ".".join(new.split(".")[:2])
+    rewrite(ROOT / "crates/velox-sdk/README.md", README_REQUIREMENT, rf"\g<1>{major_minor}\g<2>")
+    print(new)
+
+
+main()
