@@ -61,7 +61,9 @@ impl Skill {
     fn location(&self) -> String {
         match &self.source {
             SkillSource::File(path) => path.display().to_string(),
-            SkillSource::Bundled => "velox docs skill".to_owned(),
+            SkillSource::Bundled => {
+                "run `velox docs skill` with bash; this is not a file".to_owned()
+            }
         }
     }
 
@@ -329,17 +331,19 @@ pub(super) fn render(skills: &[&Skill], reader: SkillReader) -> String {
     let mut lines = vec![
         "The following skills provide specialized instructions for specific tasks.".to_owned(),
         reader.hint().to_owned(),
-        "When a skill file references a relative path, resolve it against the skill directory \
-         (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands."
-            .to_owned(),
     ];
     if skills.iter().any(|skill| skill.is_bundled()) {
         lines.push(
-            "For a bundled skill whose location is a command, run that command with bash \
-             instead of reading a file."
+            "A skill whose location starts with `run` is not a file: do not read it, run the \
+             command it names with bash."
                 .to_owned(),
         );
     }
+    lines.push(
+        "When a skill file references a relative path, resolve it against the skill directory \
+         (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands."
+            .to_owned(),
+    );
     lines.extend([String::new(), "<available_skills>".to_owned()]);
     for skill in skills {
         lines.extend([

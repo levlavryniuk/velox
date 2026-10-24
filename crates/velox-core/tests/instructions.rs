@@ -168,14 +168,14 @@ async fn the_bundled_skill_is_offered_lazily_without_installing_any_files() {
     );
     assert_eq!(skill_names(&started.system), ["velox"]);
     assert!(
-        started.system.contains("For a bundled skill"),
+        started.system.contains("is not a file: do not read it"),
         "{}",
         started.system
     );
     assert!(
         started
             .system
-            .contains("<location>velox docs skill</location>"),
+            .contains("<location>run `velox docs skill` with bash; this is not a file</location>"),
         "{}",
         started.system
     );
@@ -208,7 +208,9 @@ async fn the_model_needs_bash_to_load_the_bundled_skill_but_the_user_does_not() 
     let started = start(&tree, Tools::Bash).await;
     assert_eq!(skill_names(&started.system), ["velox"]);
     assert!(
-        started.system.contains("run that command with bash"),
+        started
+            .system
+            .contains("run the command it names with bash"),
         "{}",
         started.system
     );

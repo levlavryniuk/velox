@@ -37,7 +37,7 @@ Type `/review src/lib.rs` to send the skill body followed by your text as a user
 
 ## Bundled skill
 
-The short `velox` skill explains how to configure velox and develop linked plugins. It is embedded, not extracted to disk. When a plugin supplies `bash`, the model sees its metadata with `velox docs skill` as the location and instructions to run that command to load its body on demand. Without `bash`, it is omitted from the model's list, but the user can still type `/velox` to send the embedded instructions. The guides and complete examples it points to also require running `velox docs <topic>` (normally through `bash`).
+The short `velox` skill explains how to configure velox and develop linked plugins. It is embedded, not extracted to disk. When a plugin supplies `bash`, the model sees its metadata with a location that says to run `velox docs skill` with bash (it is not a file) to load its body on demand. Without `bash`, it is omitted from the model's list, but the user can still type `/velox` to send the embedded instructions. The guides and complete examples it points to also require running `velox docs <topic>` (normally through `bash`).
 
 `velox docs skills` is this discovery guide; `velox docs skill` prints the bundled skill's `SKILL.md` source.
 
