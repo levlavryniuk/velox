@@ -15,8 +15,8 @@ syntect = { version = "5.3.0", default-features = false, features = ["default-sy
 tokio = { version = "1.53.3", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 unicode-segmentation = { version = "1.13.3", default-features = false }
 unicode-width = { version = "0.2.2", default-features = false }
-velox-core = { version = "0.1.0", path = "../velox-core" }
-velox-protocol = { version = "0.1.0", path = "../velox-protocol" }
+velox-core = { version = "0.2.0", path = "../velox-core" }
+velox-protocol = { version = "0.2.0", path = "../velox-protocol" }
 
 [lints]
 workspace = true
