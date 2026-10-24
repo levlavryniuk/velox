@@ -10,10 +10,32 @@ ci:
     just layering
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
-# What `cargo publish` would upload: the plugin SDK and the crates it depends on, each packaged and
-# built from its package. Publish them in this order.
+# Publish them in this order: velox-protocol, velox-plugin, velox-sdk.
+# Package and build the plugin SDK and its dependencies as `cargo publish` would, without uploading.
 publish-check:
     cargo publish --dry-run -p velox-protocol -p velox-plugin -p velox-sdk
+
+# A published version cannot be deleted, so this refuses to run from anything but a clean main that
+# matches origin, and asks before it uploads. Bump the version first: the workspace version and the
+# `version =` of the path dependencies.
+# Publish the plugin SDK and its dependencies at the version in Cargo.toml, and tag it `sdk-v<version>`.
+publish-sdk:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version=$(cargo pkgid -p velox-sdk | sed 's/.*[#@]//')
+    tag="sdk-v$version"
+    fail() { echo "publish-sdk: $1" >&2; exit 1; }
+    [ "$(git branch --show-current)" = main ] || fail "run it from main"
+    [ -z "$(git status --porcelain)" ] || fail "the working tree is not clean"
+    git fetch --quiet origin main
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "main is not at origin/main"
+    ! git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null || fail "$tag exists: bump the version"
+    just publish-check
+    read -r -p "Publish velox-protocol, velox-plugin and velox-sdk $version to crates.io? [y/N] " answer
+    [ "$answer" = y ] || fail "not published"
+    cargo publish -p velox-protocol -p velox-plugin -p velox-sdk
+    git tag "$tag"
+    git push origin "$tag"
 
 # Regenerate the wire schema published for plugin authors in other languages.
 protocol-schema:
