@@ -1,35 +1,45 @@
-//! `velox plugin add`: build a plugin, check that it starts, and enable it.
-
-use std::path::Path;
+//! `velox plugin add`: get a plugin, check that it starts, and enable it.
+//!
+//! A crate is installed with cargo (here); a crate in a directory or a command is linked
+//! (see [`link`]). All three are met the same way before they are enabled.
 
 use serde_json::{Value, json};
-use velox_core::{PluginSource, Setup, StartError};
+use velox_core::{Launch, PluginSource, Setup, StartError};
 use velox_protocol::Manifest;
 use velox_tui::Prompter;
 
-use super::{Context, cargo, installs};
+use super::{Context, cargo, installs, link};
 use crate::ask::schema::{fill, required_fields};
 use crate::ask::{Stop, on_a_terminal};
-use crate::cli::AddArgs;
+use crate::cli::{AddArgs, AddSource, Origin};
 use crate::print;
 
-/// Installs the plugin `args` names and appends it to the plugin list.
+/// Adds the plugin `args` names to the plugin list.
+pub(super) async fn add(cx: &Context, args: &AddArgs) -> Result<(), Stop> {
+    let bin = args.bin.as_deref();
+    match args.source() {
+        AddSource::Cargo(origin) => install(cx, origin, bin).await,
+        AddSource::Path(path) => link::path(cx, path, bin).await,
+        AddSource::Command(command) => link::command(cx, command).await,
+    }
+}
+
+/// Installs the crate `origin` names and appends it to the plugin list.
 ///
 /// The plugin is built in a staging directory, started there and moved to its own directory
 /// only once it has said who it is. The config is written last, so whatever fails before that
 /// leaves no trace.
-pub(super) async fn add(cx: &Context, args: &AddArgs) -> Result<(), Stop> {
+async fn install(cx: &Context, origin: &Origin, bin: Option<&str>) -> Result<(), Stop> {
     let mut staging = cx.installs.staging()?;
-    let origin = &args.origin;
-    cargo::install(origin, args.bin.as_deref(), staging.path())?;
+    cargo::install(origin, bin, staging.path())?;
     let bin = installs::choose_bin(
         &installs::executables(staging.path()),
-        args.bin.as_deref(),
+        bin,
         origin.crate_name.as_deref(),
     )?;
-    let program = staging.program(&bin);
+    let launch = Launch::new(staging.program(&bin));
     let (setup, _ui) = cx.setup()?;
-    let (manifest, section) = meet(&setup, &program, ask_on_terminal).await?;
+    let (manifest, section) = meet(&setup, &launch, ask_on_terminal).await?;
 
     let id = manifest.id.clone();
     refuse_a_taken_id(cx, &id)?;
@@ -45,12 +55,17 @@ pub(super) async fn add(cx: &Context, args: &AddArgs) -> Result<(), Stop> {
     enable(cx, &id, &origin.clone().into_source(bin), section.as_ref())?;
     staging.commit();
 
-    print::out(&format!("Added plugin `{id}`.\n{}", summary(&manifest)));
+    print::out(&added(&manifest));
     Ok(())
 }
 
+/// What `add` tells the user once the plugin is in the list.
+pub(super) fn added(manifest: &Manifest) -> String {
+    format!("Added plugin `{}`.\n{}", manifest.id, summary(manifest))
+}
+
 /// Appends the plugin `id` to the config, with the config the user filled in for it.
-fn enable(
+pub(super) fn enable(
     cx: &Context,
     id: &str,
     source: &PluginSource,
@@ -64,7 +79,7 @@ fn enable(
     file.save().map_err(Stop::failed)
 }
 
-fn refuse_a_taken_id(cx: &Context, id: &str) -> Result<(), Stop> {
+pub(super) fn refuse_a_taken_id(cx: &Context, id: &str) -> Result<(), Stop> {
     match cx.entry(id) {
         None => Ok(()),
         Some(entry) if entry.source.is_some() => Err(Stop::failed(format!(
@@ -81,12 +96,12 @@ fn refuse_a_taken_id(cx: &Context, id: &str) -> Result<(), Stop> {
 /// Starts the plugin at `program` and has it say what it contributes. A plugin that cannot
 /// start without config says which, `ask` gets the user to write it, and the config that works
 /// is returned with the manifest.
-async fn meet(
+pub(super) async fn meet(
     setup: &Setup,
-    program: &Path,
+    launch: &Launch,
     ask: impl AsyncFnOnce(&Value) -> Result<Value, Stop>,
 ) -> Result<(Manifest, Option<Value>), Stop> {
-    let schema = match setup.probe(program, json!({})).await {
+    let schema = match setup.probe(launch, json!({})).await {
         Ok(manifest) => return Ok((manifest, None)),
         Err(StartError::PluginLoad { source, .. }) if source.config_schema.is_some() => {
             source.config_schema.unwrap_or_default()
@@ -95,14 +110,14 @@ async fn meet(
     };
     let section = ask(&schema).await?;
     let manifest = setup
-        .probe(program, section.clone())
+        .probe(launch, section.clone())
         .await
         .map_err(Stop::failed)?;
     Ok((manifest, Some(section)))
 }
 
 /// The config section the user fills in for `schema` at the terminal.
-async fn ask_on_terminal(schema: &Value) -> Result<Value, Stop> {
+pub(super) async fn ask_on_terminal(schema: &Value) -> Result<Value, Stop> {
     if !on_a_terminal() {
         return Err(Stop::failed(format!(
             "the plugin cannot start without config ({}), and there is no terminal to ask in: \
@@ -174,11 +189,11 @@ esac
 cat > /dev/null
 "#;
 
-    fn plugin_script(dir: &tempfile::TempDir) -> std::path::PathBuf {
+    fn plugin_script(dir: &tempfile::TempDir) -> Launch {
         let program = dir.path().join("needs-a-token");
         std::fs::write(&program, NEEDS_A_TOKEN).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        program
+        Launch::new(program)
     }
 
     fn setup(dir: &tempfile::TempDir) -> Setup {

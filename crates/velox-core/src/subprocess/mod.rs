@@ -9,7 +9,7 @@ mod connection;
 
 use std::collections::VecDeque;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -38,6 +38,45 @@ const STDERR_TAIL_LINES: usize = 5;
 /// behind may hold the pipe open much longer.
 const STDERR_GRACE: Duration = Duration::from_millis(200);
 
+/// What to run to start a plugin: a program and the arguments it is given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    program: PathBuf,
+    args: Vec<String>,
+}
+
+impl Launch {
+    /// A launch of `program` with no arguments.
+    #[must_use]
+    pub fn new(program: impl Into<PathBuf>) -> Self {
+        Self {
+            program: program.into(),
+            args: Vec::new(),
+        }
+    }
+
+    /// The same launch, with `args` given to the program.
+    #[must_use]
+    pub fn with_args(mut self, args: impl IntoIterator<Item = String>) -> Self {
+        self.args.extend(args);
+        self
+    }
+
+    /// The program that is run.
+    #[must_use]
+    pub fn program(&self) -> &Path {
+        &self.program
+    }
+
+    /// What the plugin is called until it says otherwise: the file name of its program.
+    pub(crate) fn name(&self) -> String {
+        self.program
+            .file_name()
+            .map_or_else(|| "plugin".into(), |name| name.to_string_lossy())
+            .into_owned()
+    }
+}
+
 /// A plugin run as a child process. Dropping it kills the process.
 pub struct SubprocessPlugin {
     connection: Arc<Connection>,
@@ -52,14 +91,15 @@ impl Drop for SubprocessPlugin {
 }
 
 impl SubprocessPlugin {
-    /// Starts `program` as the plugin called `name`. Call [`initialize`](Plugin::initialize)
+    /// Starts `launch` as the plugin called `name`. Call [`initialize`](Plugin::initialize)
     /// next, as for any plugin. Must be called inside a tokio runtime.
     ///
     /// # Errors
     ///
     /// Returns the error from starting the process.
-    pub fn spawn(name: &str, program: &Path) -> io::Result<Self> {
-        let mut child = Command::new(program)
+    pub fn spawn(name: &str, launch: &Launch) -> io::Result<Self> {
+        let mut child = Command::new(&launch.program)
+            .args(&launch.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

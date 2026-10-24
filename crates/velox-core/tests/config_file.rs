@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use serde_json::json;
-use velox_core::{Config, ConfigFile, ModelRef, PluginSource};
+use velox_core::{CargoSource, Config, ConfigFile, ModelRef, PluginSource};
 use velox_protocol::ThinkingLevel;
 
 fn edit(source: &str, change: impl FnOnce(&mut ConfigFile)) -> String {
@@ -101,17 +101,20 @@ fn a_file_that_is_not_toml_is_an_error_with_a_line() {
     assert!(error.to_string().contains("config.toml:2:"), "{error}");
 }
 
-fn crate_source(name: &str, version: Option<&str>) -> PluginSource {
-    PluginSource {
+fn cargo_source(name: &str, version: Option<&str>) -> CargoSource {
+    CargoSource {
         crate_name: Some(name.to_owned()),
         version: version.map(str::to_owned),
         git: None,
         rev: None,
         tag: None,
         branch: None,
-        path: None,
         bin: name.to_owned(),
     }
+}
+
+fn crate_source(name: &str, version: Option<&str>) -> PluginSource {
+    PluginSource::Cargo(cargo_source(name, version))
 }
 
 #[test]
@@ -131,13 +134,13 @@ fn a_third_party_plugin_is_added_last_with_the_source_it_came_from() {
 
 #[test]
 fn a_source_names_its_executable_only_when_it_is_not_the_crate() {
-    let git = PluginSource {
+    let git = PluginSource::Cargo(CargoSource {
         crate_name: None,
         git: Some("https://example.com/lint.git".to_owned()),
         tag: Some("v1".to_owned()),
         bin: "lint-plugin".to_owned(),
-        ..crate_source("unused", None)
-    };
+        ..cargo_source("unused", None)
+    });
 
     let edited = edit("", |file| {
         file.set_plugin_source("lint", &git);
@@ -187,4 +190,36 @@ fn disabling_a_plugin_keeps_its_place_and_config() {
         edited,
         "[[plugin]]\nid = \"shell\"\nenabled = false\n[plugin.config]\nshell = \"/bin/zsh\"\n"
     );
+}
+
+#[test]
+fn a_linked_source_is_written_as_a_path_or_a_command_and_reads_back() {
+    let path = PluginSource::Path {
+        path: "/home/me/lint".into(),
+        bin: None,
+    };
+    let command = PluginSource::Command {
+        program: "python3".to_owned(),
+        args: vec!["/home/me/lint.py".to_owned()],
+    };
+
+    let edited = edit("", |file| {
+        file.set_plugin_source("lint", &path);
+        file.set_plugin_source("script", &command);
+    });
+
+    assert!(
+        edited.contains("source = { path = \"/home/me/lint\" }"),
+        "{edited}"
+    );
+    assert!(
+        edited.contains("source = { command = [\"python3\", \"/home/me/lint.py\"] }"),
+        "{edited}"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config.toml");
+    std::fs::write(&file, &edited).unwrap();
+    let config = Config::load(&file).unwrap();
+    assert_eq!(config.plugins[0].source.as_ref(), Some(&path));
+    assert_eq!(config.plugins[1].source.as_ref(), Some(&command));
 }

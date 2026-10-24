@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use velox_core::{PluginEntry, PluginSource};
+use velox_core::{CargoSource, PluginEntry, PluginSource};
 
 use super::Context;
 use crate::print;
@@ -25,21 +25,42 @@ fn row(cx: &Context, entry: &PluginEntry) -> [String; 4] {
             "first-party".to_owned(),
             env!("CARGO_PKG_VERSION").to_owned(),
         ),
-        Some(source) => (
-            describe(source),
-            cx.installs
-                .version_of(&entry.id, source.crate_name.as_deref())
-                .unwrap_or_else(|| "unknown".to_owned()),
-        ),
+        Some(source) => (describe(source), version(cx, &entry.id, source)),
     };
     let state = if entry.enabled { "enabled" } else { "disabled" };
     [entry.id.clone(), source, version, state.to_owned()]
 }
 
-/// A source as one phrase: `crate velox-lint 0.2`, `git https://… (tag v1)`.
+/// The version of an installed plugin, which a linked one has no copy of.
+fn version(cx: &Context, id: &str, source: &PluginSource) -> String {
+    match source {
+        PluginSource::Cargo(cargo) => cx
+            .installs
+            .version_of(id, cargo.crate_name.as_deref())
+            .unwrap_or_else(|| "unknown".to_owned()),
+        PluginSource::Path { .. } | PluginSource::Command { .. } => "-".to_owned(),
+    }
+}
+
+/// A source as one phrase: `crate velox-lint 0.2`, `git https://… (tag v1)`, `path ~/lint`,
+/// `command python3 lint.py`.
 fn describe(source: &PluginSource) -> String {
+    match source {
+        PluginSource::Cargo(cargo) => describe_cargo(cargo),
+        PluginSource::Path { path, .. } => format!("path {}", path.display()),
+        PluginSource::Command { program, args } => {
+            let words = std::iter::once(program).chain(args);
+            format!(
+                "command {}",
+                words.map(String::as_str).collect::<Vec<_>>().join(" ")
+            )
+        }
+    }
+}
+
+fn describe_cargo(source: &CargoSource) -> String {
     let (Some(name), None) = (&source.crate_name, &source.git) else {
-        return describe_other(source);
+        return describe_git(source);
     };
     match &source.version {
         Some(version) => format!("crate {name} {version}"),
@@ -47,7 +68,7 @@ fn describe(source: &PluginSource) -> String {
     }
 }
 
-fn describe_other(source: &PluginSource) -> String {
+fn describe_git(source: &CargoSource) -> String {
     if let Some(git) = &source.git {
         let reference = [
             ("rev", &source.rev),
@@ -58,10 +79,7 @@ fn describe_other(source: &PluginSource) -> String {
         .find_map(|(kind, value)| Some(format!(" ({kind} {})", value.as_ref()?)));
         return format!("git {git}{}", reference.unwrap_or_default());
     }
-    match &source.path {
-        Some(path) => format!("path {}", path.display()),
-        None => format!("executable {}", source.bin),
-    }
+    format!("executable {}", source.bin)
 }
 
 /// The rows under a header, the columns padded to line up.
@@ -92,39 +110,57 @@ fn table(rows: &[[String; 4]]) -> String {
 mod tests {
     use super::*;
 
-    fn source() -> PluginSource {
-        PluginSource {
+    fn source() -> CargoSource {
+        CargoSource {
             crate_name: None,
             version: None,
             git: None,
             rev: None,
             tag: None,
             branch: None,
-            path: None,
             bin: "lint".to_owned(),
         }
     }
 
     #[test]
     fn a_source_reads_as_one_phrase() {
-        let krate = PluginSource {
+        let cargo = |source| describe(&PluginSource::Cargo(source));
+        let krate = CargoSource {
             crate_name: Some("velox-lint".to_owned()),
             version: Some("0.2".to_owned()),
             ..source()
         };
-        let git = PluginSource {
+        let git = CargoSource {
             git: Some("https://example.com/lint.git".to_owned()),
             tag: Some("v1".to_owned()),
             ..source()
         };
-        let bare = PluginSource {
+        let bare = CargoSource {
             crate_name: Some("velox-lint".to_owned()),
             ..source()
         };
 
-        assert_eq!(describe(&krate), "crate velox-lint 0.2");
-        assert_eq!(describe(&bare), "crate velox-lint");
-        assert_eq!(describe(&git), "git https://example.com/lint.git (tag v1)");
+        assert_eq!(cargo(krate), "crate velox-lint 0.2");
+        assert_eq!(cargo(bare), "crate velox-lint");
+        assert_eq!(cargo(git), "git https://example.com/lint.git (tag v1)");
+    }
+
+    #[test]
+    fn a_linked_source_reads_as_where_it_runs_from() {
+        let path = PluginSource::Path {
+            path: "/home/me/lint".into(),
+            bin: None,
+        };
+        let command = PluginSource::Command {
+            program: "python3".to_owned(),
+            args: vec!["/home/me/lint.py".to_owned(), "--fast".to_owned()],
+        };
+
+        assert_eq!(describe(&path), "path /home/me/lint");
+        assert_eq!(
+            describe(&command),
+            "command python3 /home/me/lint.py --fast"
+        );
     }
 
     #[test]

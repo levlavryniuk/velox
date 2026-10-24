@@ -1,20 +1,25 @@
-//! `velox plugin`: installing, updating, removing and listing third-party plugins.
+//! `velox plugin`: installing, linking, updating, removing and listing third-party plugins.
 //!
-//! A plugin is a Rust crate that `cargo install` builds into a root of its own, under the data
-//! directory (see [`installs`]). The config entry that names it holds the `source` it was
-//! installed from, which is what `update` builds again.
+//! An installed plugin is a Rust crate that `cargo install` builds into a root of its own, under
+//! the data directory (see [`installs`]). The config entry that names it holds the `source` it
+//! was installed from, which is what `update` builds again.
+//!
+//! A linked plugin is not copied: velox runs it from where its source lives (see [`link`]).
 
 mod add;
 mod cargo;
 mod installs;
+mod link;
 mod list;
+mod new;
 mod remove;
+mod template;
 mod update;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use velox_core::{Config, ConfigFile, HostDirs, PluginEntry, Registry, Setup, Ui};
+use velox_core::{Config, ConfigFile, HostDirs, Linker, PluginEntry, Registry, Setup, Ui};
 
 use crate::ask::Stop;
 use crate::cli::{Cli, PluginCommand};
@@ -39,6 +44,7 @@ async fn dispatch(cx: &Context, command: &PluginCommand) -> Result<(), Stop> {
         PluginCommand::Add(args) => add::add(cx, args).await,
         PluginCommand::Update { name } => update::update(cx, name.as_deref()).await,
         PluginCommand::Remove { name } => remove::remove(cx, name),
+        PluginCommand::New { name, dir } => new::new(cx, name, dir.as_deref()).await,
         PluginCommand::List => {
             list::list(cx);
             Ok(())
@@ -51,6 +57,10 @@ struct Context {
     config_path: PathBuf,
     config: Config,
     installs: Installs,
+    /// Builds the linked plugins.
+    linker: Linker,
+    /// Where `plugin new` writes a plugin unless told otherwise.
+    sources_dir: Option<PathBuf>,
 }
 
 impl Context {
@@ -59,7 +69,8 @@ impl Context {
     fn open(cli: &Cli) -> Result<Self, Stop> {
         let config_path = config::path(cli.config.as_deref()).map_err(Stop::Failed)?;
         let config = Config::load(&config_path).map_err(Stop::failed)?;
-        let dir = config.plugins_dir(&HostDirs::from_process()).ok_or_else(|| {
+        let host = HostDirs::from_process();
+        let dir = config.plugins_dir(&host).ok_or_else(|| {
             Stop::failed(
                 "no data directory to install plugins in: set HOME, VELOX_DATA_DIR or `data_dir` \
                  in the config",
@@ -68,7 +79,9 @@ impl Context {
         Ok(Self {
             config_path,
             config,
+            linker: Linker::in_plugins_dir(&dir),
             installs: Installs::new(dir),
+            sources_dir: host.plugin_sources_dir(),
         })
     }
 

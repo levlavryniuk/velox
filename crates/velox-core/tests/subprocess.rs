@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use velox_core::{
-    Config, Core, Event, Registry, RunOutcome, Session, StartError, SubprocessPlugin,
+    Config, Core, Event, Launch, Registry, RunOutcome, Session, StartError, SubprocessPlugin,
 };
 use velox_plugin::{Cancel, CommandCx, EventSink, Plugin, ProviderCx, ToolCx};
 use velox_protocol::{
@@ -33,7 +33,7 @@ async fn within<T>(what: impl Future<Output = T>) -> T {
 }
 
 fn spawn(example: &str) -> SubprocessPlugin {
-    SubprocessPlugin::spawn("under-test", &example_binary(example)).unwrap()
+    SubprocessPlugin::spawn("under-test", &Launch::new(example_binary(example))).unwrap()
 }
 
 async fn initialize(plugin: &SubprocessPlugin, config: Value) -> Result<Manifest, PluginError> {

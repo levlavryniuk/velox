@@ -11,6 +11,7 @@ mod login;
 mod plugins;
 mod prompts;
 mod provider;
+mod raw_plugin;
 mod rogue;
 mod scripted;
 mod scripted_ui;
@@ -40,6 +41,7 @@ pub use provider::{
     FakeProvider, FakeProviderHandle, PendingRequest, RENEWED_API_KEY, UNRENEWABLE_API_KEY,
     fake_plugin, fake_plugin_named, fake_provider, keyed_fake_plugin,
 };
+pub use raw_plugin::write_raw_plugin;
 pub use rogue::run_rogue_plugin;
 pub use scripted::run_fake_plugin;
 pub use scripted_ui::{Asked, Respond, ScriptedUi, Shown};

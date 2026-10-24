@@ -1,6 +1,6 @@
 //! `velox plugin update`: build installed plugins again from the source they were installed from.
 
-use velox_core::{PluginEntry, PluginSource};
+use velox_core::{CargoSource, Launch, PluginEntry, PluginSource};
 
 use super::{Context, cargo};
 use crate::ask::Stop;
@@ -51,12 +51,25 @@ fn targets<'a>(cx: &'a Context, name: Option<&str>) -> Result<Vec<Target<'a>>, S
     Ok(vec![(entry, source)])
 }
 
-/// Builds the plugin again in a staging directory, checks that it still starts with the config
-/// it has and is still the same plugin, and only then replaces the build in use.
 async fn update_one(
     cx: &Context,
     entry: &PluginEntry,
     source: &PluginSource,
+) -> Result<String, Stop> {
+    let id = &entry.id;
+    match source {
+        PluginSource::Cargo(cargo) => reinstall(cx, entry, cargo).await,
+        PluginSource::Path { .. } => Ok(format!("{id}: linked, so `/reload` builds it again")),
+        PluginSource::Command { .. } => Ok(format!("{id}: runs a command, nothing to update")),
+    }
+}
+
+/// Builds the plugin again in a staging directory, checks that it still starts with the config
+/// it has and is still the same plugin, and only then replaces the build in use.
+async fn reinstall(
+    cx: &Context,
+    entry: &PluginEntry,
+    source: &CargoSource,
 ) -> Result<String, Stop> {
     let id = &entry.id;
     let Some(origin) = Origin::from_source(source) else {
@@ -66,10 +79,10 @@ async fn update_one(
     let staging = cx.installs.staging()?;
     cargo::install(&origin, Some(&source.bin), staging.path())?;
 
-    let program = staging.program(&source.bin);
+    let launch = Launch::new(staging.program(&source.bin));
     let (setup, _ui) = cx.setup()?;
     let manifest = setup
-        .probe(&program, entry.config.clone())
+        .probe(&launch, entry.config.clone())
         .await
         .map_err(Stop::failed)?;
     if manifest.id != *id {

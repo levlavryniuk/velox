@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use velox_core::SubprocessPlugin;
+use velox_core::{Launch, SubprocessPlugin};
 use velox_sdk::Plugin;
 
 /// How the Core reaches a plugin.
@@ -33,7 +33,7 @@ impl Transport {
         match self {
             Self::InProcess => in_process,
             Self::Subprocess => Arc::new(
-                SubprocessPlugin::spawn("under-test", program.as_ref())
+                SubprocessPlugin::spawn("under-test", &Launch::new(program.as_ref()))
                     .expect("start the plugin subprocess"),
             ),
         }

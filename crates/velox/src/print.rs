@@ -286,6 +286,7 @@ fn start_exit_code(error: &StartError) -> u8 {
         StartError::ModelList { .. }
         | StartError::UnknownPlugin { .. }
         | StartError::PluginSpawn { .. }
+        | StartError::PluginBuild { .. }
         | StartError::PluginLoad { .. }
         | StartError::PluginIdMismatch { .. } => EXIT_FAILURE,
     }

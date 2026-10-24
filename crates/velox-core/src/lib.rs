@@ -18,6 +18,7 @@ mod error;
 mod event;
 mod hooks;
 mod instructions;
+mod linked;
 mod load;
 mod plugin_events;
 mod prompt;
@@ -33,7 +34,7 @@ mod ui;
 pub use auth::ProviderLogin;
 pub use commands::{Builtin, CommandError, CommandInfo, CommandKind, split_command};
 pub use config::{
-    Config, ConfigError, HostDirs, ModelRef, PluginEntry, PluginSource, Selection,
+    CargoSource, Config, ConfigError, HostDirs, ModelRef, PluginEntry, PluginSource, Selection,
     resolve_config_path,
 };
 pub use config_file::ConfigFile;
@@ -46,11 +47,12 @@ pub use error::{
 };
 pub use event::{Event, Events, RunOutcome};
 pub use instructions::split_skill_message;
+pub use linked::{BuildError, BuildOutput, Linker};
 pub use load::Registry;
 pub use prompt::Environment;
 pub use retry::RetryPolicy;
 pub use session::{Session, SessionError, SessionInfo, SessionStore};
 pub use setup::{Models, Setup, SetupPlugin};
-pub use subprocess::SubprocessPlugin;
+pub use subprocess::{Launch, SubprocessPlugin};
 pub use ui::{DialogRequest, Ui, UiEvent};
 pub use velox_plugin::Cancel;
