@@ -3,10 +3,8 @@ name: ci
 on:
   pull_request:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**"]
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**"]
 
 env:
   CARGO_TERM_COLOR: always
@@ -52,6 +50,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:

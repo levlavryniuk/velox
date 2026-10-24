@@ -2818,6 +2818,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "velox-core",
+ "velox-plugin",
  "velox-plugin-anthropic",
  "velox-plugin-files",
  "velox-plugin-openai",
@@ -2852,6 +2853,29 @@ dependencies = [
  "velox-plugin",
  "velox-protocol",
  "velox-test-fakes",
+]
+
+[[package]]
+name = "velox-example-hook"
+version = "0.1.0"
+dependencies = [
+ "velox-sdk",
+]
+
+[[package]]
+name = "velox-example-provider"
+version = "0.1.0"
+dependencies = [
+ "velox-sdk",
+]
+
+[[package]]
+name = "velox-example-tool"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "velox-sdk",
 ]
 
 [[package]]

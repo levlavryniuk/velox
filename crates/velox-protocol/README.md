@@ -5,7 +5,7 @@ messages, requests, events, errors and handshake that cross the seam, as seriali
 nothing else. A plugin is a process that speaks JSON-RPC 2.0 over stdio, one message per line.
 
 The JSON Schema of these types is published in the repository under
-[`docs/protocol`](https://github.com/levlavryniuk/velox/tree/main/docs/protocol), for plugin authors
+[`docs/user/protocol.md`](https://github.com/levlavryniuk/velox/blob/main/docs/user/protocol.md), for plugin authors
 in other languages. Plugins in Rust use [`velox-sdk`](https://crates.io/crates/velox-sdk).
 
 Licensed under the MIT license.

@@ -7,7 +7,9 @@
 //! 2. `.agents/skills` in the working directory and each ancestor up to the git root
 //! 3. `~/.config/velox/skills`
 //! 4. `~/.agents/skills`
+//! 5. The bundled `velox` skill, unless a file already provides it
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -20,16 +22,51 @@ mod frontmatter;
 
 const SKILL_FILE: &str = "SKILL.md";
 const IGNORE_FILE: &str = ".fdignore";
+const BUNDLED: &str = include_str!("../../../../../docs/user/skills/velox/SKILL.md");
+
+enum SkillSource {
+    File(PathBuf),
+    Bundled,
+}
 
 /// A skill as the model is told about it.
 pub(super) struct Skill {
     name: String,
     description: String,
-    path: PathBuf,
+    source: SkillSource,
     model_invocation_disabled: bool,
 }
 
 impl Skill {
+    fn bundled() -> Result<Self, String> {
+        let metadata = frontmatter::parse(BUNDLED)?;
+        Ok(Self {
+            name: metadata.name.ok_or("bundled skill needs a name")?,
+            description: metadata
+                .description
+                .ok_or("bundled skill needs a description")?,
+            source: SkillSource::Bundled,
+            model_invocation_disabled: metadata.model_invocation_disabled,
+        })
+    }
+
+    pub(super) fn is_bundled(&self) -> bool {
+        matches!(self.source, SkillSource::Bundled)
+    }
+
+    pub(super) fn readable_with(&self, reader: SkillReader) -> bool {
+        !self.is_bundled() || matches!(reader, SkillReader::Bash | SkillReader::ReadAndBash)
+    }
+
+    fn location(&self) -> String {
+        match &self.source {
+            SkillSource::File(path) => path.display().to_string(),
+            SkillSource::Bundled => {
+                "run `velox docs skill` with bash; this is not a file".to_owned()
+            }
+        }
+    }
+
     /// Whether the model may pick the skill itself; `disable-model-invocation: true` reserves it
     /// for the user.
     pub(super) fn is_model_invocable(&self) -> bool {
@@ -51,13 +88,20 @@ impl Skill {
     ///
     /// Returns the error from reading the skill file, which may have changed since discovery.
     pub(super) fn expand(&self, args: &str) -> std::io::Result<String> {
-        let source = std::fs::read_to_string(&self.path)?;
-        let directory = self.path.parent().unwrap_or(&self.path);
+        let (source, references) = match &self.source {
+            SkillSource::File(path) => (
+                Cow::Owned(std::fs::read_to_string(path)?),
+                format!(
+                    "References are relative to {}.",
+                    path.parent().unwrap_or(path).display()
+                ),
+            ),
+            SkillSource::Bundled => (Cow::Borrowed(BUNDLED), "Bundled with velox.".to_owned()),
+        };
         let mut message = format!(
-            "<skill name=\"{}\" location=\"{}\">\nReferences are relative to {}.\n\n{}\n</skill>",
+            "<skill name=\"{}\" location=\"{}\">\n{references}\n\n{}\n</skill>",
             self.name,
-            self.path.display(),
-            directory.display(),
+            self.location(),
             frontmatter::body(&source).trim(),
         );
         if !args.is_empty() {
@@ -84,20 +128,24 @@ pub(super) enum SkillReader {
     Read,
     /// No `read` tool, but a `bash` one that can `cat` the file.
     Bash,
+    /// File reads use `read`; embedded docs are loaded with `bash`.
+    ReadAndBash,
 }
 
 impl SkillReader {
     /// The tool `tools` offers for reading a skill file, preferring `read` over `bash`.
     pub(super) fn detect(tools: &ToolRegistry) -> Option<Self> {
-        [(Self::Read, "read"), (Self::Bash, "bash")]
-            .into_iter()
-            .find(|(_, name)| tools.get(name).is_some())
-            .map(|(reader, _)| reader)
+        match (tools.get("read").is_some(), tools.get("bash").is_some()) {
+            (true, true) => Some(Self::ReadAndBash),
+            (true, false) => Some(Self::Read),
+            (false, true) => Some(Self::Bash),
+            (false, false) => None,
+        }
     }
 
     fn hint(self) -> &'static str {
         match self {
-            Self::Read => {
+            Self::Read | Self::ReadAndBash => {
                 "Use the read tool to load a skill's file when the task matches its description."
             }
             Self::Bash => "Use bash to load a skill's file when the task matches its description.",
@@ -110,6 +158,19 @@ pub(super) fn discover(environment: &Environment) -> (Vec<Skill>, Vec<String>) {
     let mut collector = Collector::default();
     for root in roots(environment) {
         collector.scan(&root);
+    }
+    match Skill::bundled() {
+        Ok(skill)
+            if !collector
+                .skills
+                .iter()
+                .any(|found| found.name == skill.name) =>
+        {
+            collector.skills.push(skill);
+        }
+        // The bundled skill is a fallback, not a competing user file.
+        Ok(_) => {}
+        Err(error) => collector.warnings.push(format!("bundled skill: {error}")),
     }
     (collector.skills, collector.warnings)
 }
@@ -168,8 +229,8 @@ impl Collector {
             Some(winner) => self.warnings.push(format!(
                 "skill `{}` at {} ignored: {} already provides it",
                 skill.name,
-                skill.path.display(),
-                winner.path.display()
+                skill.location(),
+                winner.location()
             )),
             None => self.skills.push(skill),
         }
@@ -212,7 +273,7 @@ impl Collector {
         Some(Skill {
             name,
             description,
-            path: file.to_owned(),
+            source: SkillSource::File(file.to_owned()),
             model_invocation_disabled: metadata.model_invocation_disabled,
         })
     }
@@ -265,17 +326,25 @@ fn is_inside_skill(path: &Path, depth: usize) -> bool {
             .is_some_and(|dir| dir.join(SKILL_FILE).is_file())
 }
 
-/// The skills list for the system prompt, as the Agent Skills standard formats it.
+/// Skill metadata for the system prompt; the bundled location is a command, not a file.
 pub(super) fn render(skills: &[&Skill], reader: SkillReader) -> String {
     let mut lines = vec![
         "The following skills provide specialized instructions for specific tasks.".to_owned(),
         reader.hint().to_owned(),
+    ];
+    if skills.iter().any(|skill| skill.is_bundled()) {
+        lines.push(
+            "A skill whose location starts with `run` is not a file: do not read it, run the \
+             command it names with bash."
+                .to_owned(),
+        );
+    }
+    lines.push(
         "When a skill file references a relative path, resolve it against the skill directory \
          (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands."
             .to_owned(),
-        String::new(),
-        "<available_skills>".to_owned(),
-    ];
+    );
+    lines.extend([String::new(), "<available_skills>".to_owned()]);
     for skill in skills {
         lines.extend([
             "  <skill>".to_owned(),
@@ -284,10 +353,7 @@ pub(super) fn render(skills: &[&Skill], reader: SkillReader) -> String {
                 "    <description>{}</description>",
                 escape_xml(&skill.description)
             ),
-            format!(
-                "    <location>{}</location>",
-                escape_xml(&skill.path.to_string_lossy())
-            ),
+            format!("    <location>{}</location>", escape_xml(&skill.location())),
             "  </skill>".to_owned(),
         ]);
     }
@@ -309,18 +375,15 @@ mod tests {
 
     #[test]
     fn an_expansion_splits_into_the_name_and_what_the_user_added() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("SKILL.md");
         let skill = Skill {
             name: "review".to_owned(),
             description: "x".to_owned(),
-            path: std::env::temp_dir().join("velox-skill-split/SKILL.md"),
+            source: SkillSource::File(path.clone()),
             model_invocation_disabled: false,
         };
-        std::fs::create_dir_all(skill.path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &skill.path,
-            "---\nname: review\ndescription: x\n---\nBody\n",
-        )
-        .unwrap();
+        std::fs::write(&path, "---\nname: review\ndescription: x\n---\nBody\n").unwrap();
 
         let with_args = skill.expand("src/lib.rs").unwrap();
         let alone = skill.expand("").unwrap();

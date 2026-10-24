@@ -1,4 +1,4 @@
-//! Prints the wire schema; `just protocol-schema` writes it to `docs/protocol/schema.json`.
+//! Prints the wire schema; `just protocol-schema` writes it to `docs/user/schema.json`.
 
 #[expect(
     clippy::print_stdout,

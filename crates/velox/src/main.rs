@@ -4,6 +4,7 @@ mod ask;
 mod cli;
 mod config;
 mod credentials;
+mod docs;
 mod interactive;
 mod interrupt;
 mod plugin_cli;
@@ -33,6 +34,7 @@ fn main() -> ExitCode {
 /// The Front-end the arguments ask for.
 async fn front_end(cli: cli::Cli) -> ExitCode {
     match &cli.command {
+        Some(cli::Command::Docs { topic }) => return docs::run(topic),
         Some(cli::Command::Setup) => return setup::run(&cli).await,
         Some(cli::Command::Plugin(command)) => return plugin_cli::run(&cli, command).await,
         None => {}

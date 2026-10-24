@@ -56,7 +56,7 @@ publish-sdk:
 
 # Regenerate the wire schema published for plugin authors in other languages.
 protocol-schema:
-    cargo run -q -p velox-protocol --example schema > docs/protocol/schema.json
+    cargo run -q -p velox-protocol --example schema > docs/user/schema.json
 
 # The crate layering is a build rule, not a review item: core -> plugin -> protocol, sdk -> plugin
 # -> protocol, and protocol is pure data.
