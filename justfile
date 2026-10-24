@@ -78,3 +78,9 @@ layering:
     forbid velox-protocol velox-core
     forbid velox-protocol tokio
     forbid velox-protocol futures-util
+
+save: build
+    sudo cp ./target/release/velox /usr/bin/
+
+build:
+    cargo b --release
