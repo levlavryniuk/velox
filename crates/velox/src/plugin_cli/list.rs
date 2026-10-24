@@ -60,7 +60,7 @@ fn describe(source: &PluginSource) -> String {
 
 fn describe_cargo(source: &CargoSource) -> String {
     let (Some(name), None) = (&source.crate_name, &source.git) else {
-        return describe_git(source);
+        return describe_without_crate(source);
     };
     match &source.version {
         Some(version) => format!("crate {name} {version}"),
@@ -68,7 +68,7 @@ fn describe_cargo(source: &CargoSource) -> String {
     }
 }
 
-fn describe_git(source: &CargoSource) -> String {
+fn describe_without_crate(source: &CargoSource) -> String {
     if let Some(git) = &source.git {
         let reference = [
             ("rev", &source.rev),

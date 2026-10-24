@@ -35,7 +35,7 @@ A plugin that isn't bundled with velox: installed separately through velox's plu
 _Avoid_: external plugin, user plugin
 
 **Linked plugin**:
-A third-party plugin that velox runs from where its source lives rather than from an installed copy, so edits take effect on the next reload. Built from a local path or run as a command; how an agent extends velox.
+A third-party plugin that velox runs from where its source lives rather than from an installed copy, so edits take effect on the next reload. Built from a local path or run as a launch command (the `command` of its source, not a slash **Command**); how an agent extends velox.
 _Avoid_: dev plugin, local plugin
 
 **Provider**:

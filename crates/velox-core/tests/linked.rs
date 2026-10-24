@@ -22,23 +22,34 @@ fn config(dir: &Path, source: &Path) -> Config {
     Config::load(&path).unwrap()
 }
 
-/// A Core with the plugin `lint`, linked from a crate in `dir` that has the tool `check`.
-async fn start(dir: &TempDir) -> (Core, FakeProviderHandle) {
-    write_raw_plugin(&dir.path().join("lint"), "lint", "lint", "check");
+/// A Core with the fake provider and the plugin `lint`, linked from the crate in `source`, or
+/// the error that stopped it. `registry` says where plugins are built.
+async fn try_start(
+    dir: &TempDir,
+    source: &Path,
+    registry: Registry,
+) -> Result<(Core, FakeProviderHandle), StartError> {
     let (fake, provider) = fake_plugin();
-    let registry = Registry::new()
-        .with("fake", fake)
-        .installed_in(dir.path().join("plugins"));
     let core = Core::start(
-        config(dir.path(), &dir.path().join("lint")),
-        registry,
+        config(dir.path(), source),
+        registry.with("fake", fake),
         environment(),
         Session::ephemeral(),
         no_credentials(),
     )
-    .await
-    .unwrap();
-    (core, provider)
+    .await?;
+    Ok((core, provider))
+}
+
+fn building_in(dir: &TempDir) -> Registry {
+    Registry::new().installed_in(dir.path().join("plugins"))
+}
+
+/// A Core with the plugin `lint`, linked from a crate in `dir` that has the tool `check`.
+async fn start(dir: &TempDir) -> (Core, FakeProviderHandle) {
+    let source = dir.path().join("lint");
+    write_raw_plugin(&source, "lint", "lint", "check");
+    try_start(dir, &source, building_in(dir)).await.unwrap()
 }
 
 /// The names of the tools the next request offers.
@@ -109,21 +120,11 @@ async fn a_crate_that_cannot_be_built_stops_velox_from_starting() {
     let source = dir.path().join("lint");
     write_raw_plugin(&source, "lint", "lint", "check");
     std::fs::write(source.join("src/main.rs"), "fn main() { not rust }").unwrap();
-    let (fake, _provider) = fake_plugin();
-    let registry = Registry::new()
-        .with("fake", fake)
-        .installed_in(dir.path().join("plugins"));
 
-    let error = Core::start(
-        config(dir.path(), &source),
-        registry,
-        environment(),
-        Session::ephemeral(),
-        no_credentials(),
-    )
-    .await
-    .err()
-    .unwrap();
+    let error = try_start(&dir, &source, building_in(&dir))
+        .await
+        .err()
+        .unwrap();
 
     assert!(matches!(error, StartError::PluginBuild { .. }), "{error}");
 }
@@ -131,18 +132,13 @@ async fn a_crate_that_cannot_be_built_stops_velox_from_starting() {
 #[tokio::test]
 async fn a_linked_plugin_needs_a_directory_to_build_in() {
     let dir = TempDir::new().unwrap();
-    write_raw_plugin(&dir.path().join("lint"), "lint", "lint", "check");
+    let source = dir.path().join("lint");
+    write_raw_plugin(&source, "lint", "lint", "check");
 
-    let error = Core::start(
-        config(dir.path(), &dir.path().join("lint")),
-        Registry::new().with("fake", fake_plugin().0),
-        environment(),
-        Session::ephemeral(),
-        no_credentials(),
-    )
-    .await
-    .err()
-    .unwrap();
+    let error = try_start(&dir, &source, Registry::new())
+        .await
+        .err()
+        .unwrap();
 
     assert!(matches!(error, StartError::NoPluginsDir { .. }), "{error}");
 }

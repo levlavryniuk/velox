@@ -14,7 +14,8 @@ use serde_json::Value;
 use tokio::process::Command;
 
 /// The shared target directory, inside the directory plugins are installed in. It starts with a
-/// dot, which no plugin id may, so it cannot be the install root of a plugin.
+/// dot, which an installed plugin's directory never does (`velox plugin add` refuses such ids),
+/// so the two do not clash.
 const TARGET_DIR: &str = ".target";
 
 /// The most lines of cargo's complaint that an error carries. The first errors are the ones to
@@ -25,10 +26,11 @@ const OUTPUT_LINES: usize = 40;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildOutput {
     /// Into the [`BuildError`] if the build fails, and nowhere otherwise: for a build that runs
-    /// while the terminal belongs to something else, such as a reload in the TUI.
+    /// while the process's stdio belongs to something else.
     Captured,
-    /// To the terminal as cargo prints it, for a build the user waits for at a plain prompt.
-    Terminal,
+    /// Cargo writes to this process's stderr as it builds, for a build someone waits for and
+    /// watches. The [`BuildError`] then carries no output.
+    Inherit,
 }
 
 /// Builds linked plugins into one target directory.
@@ -80,7 +82,7 @@ impl Linker {
             BuildOutput::Captured => command
                 .args(["--quiet", "--color", "never"])
                 .stderr(Stdio::piped()),
-            BuildOutput::Terminal => command.stderr(Stdio::inherit()),
+            BuildOutput::Inherit => command.stderr(Stdio::inherit()),
         };
         let built = command.output().await.map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {
@@ -125,11 +127,19 @@ fn executables_of(messages: &str, manifest: &Path) -> Vec<PathBuf> {
             message.get("reason").and_then(Value::as_str) == Some("compiler-artifact")
         })
         .filter(|message| is_manifest(message.get("manifest_path"), manifest))
+        .filter(|message| is_bin(message.get("target")))
         .filter_map(|message| message.get("executable")?.as_str().map(PathBuf::from))
         .collect();
     found.sort();
     found.dedup();
     found
+}
+
+/// Whether the artifact's `target` is a binary, which leaves out build scripts.
+fn is_bin(target: Option<&Value>) -> bool {
+    target
+        .and_then(|target| target.get("kind")?.as_array())
+        .is_some_and(|kinds| kinds.iter().any(|kind| kind.as_str() == Some("bin")))
 }
 
 fn is_manifest(reported: Option<&Value>, manifest: &Path) -> bool {
@@ -170,7 +180,7 @@ pub enum BuildError {
     #[error("could not run cargo: {0}")]
     Run(io::Error),
     /// Cargo ran and the crate did not build. `output` is what cargo said, which is empty when it
-    /// said it on the terminal.
+    /// printed it to stderr itself.
     #[error("cargo could not build {} ({status}){}", .path.display(), colon(.output))]
     Failed {
         /// The crate that was built.
@@ -215,10 +225,11 @@ fn colon(output: &str) -> String {
 mod tests {
     use super::*;
 
-    fn artifact(manifest: &Path, executable: Option<&str>) -> String {
+    fn artifact(manifest: &Path, kind: &str, executable: Option<&str>) -> String {
         serde_json::json!({
             "reason": "compiler-artifact",
             "manifest_path": manifest,
+            "target": { "kind": [kind] },
             "executable": executable,
         })
         .to_string()
@@ -234,9 +245,10 @@ mod tests {
             std::fs::write(manifest, "").unwrap();
         }
         let messages = [
-            artifact(&ours, None),
-            artifact(&theirs, Some("/t/theirs")),
-            artifact(&ours, Some("/t/ours")),
+            artifact(&ours, "bin", None),
+            artifact(&theirs, "bin", Some("/t/theirs")),
+            artifact(&ours, "custom-build", Some("/t/build-script")),
+            artifact(&ours, "bin", Some("/t/ours")),
             r#"{"reason":"build-finished","success":true}"#.to_owned(),
             "not json".to_owned(),
         ]

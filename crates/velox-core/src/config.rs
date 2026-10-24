@@ -60,7 +60,7 @@ pub struct PluginEntry {
     pub id: String,
     /// Whether the plugin loads. A disabled entry keeps its place and config.
     pub enabled: bool,
-    /// Where a third-party plugin was installed from; `None` for a first-party plugin.
+    /// Where a third-party plugin comes from; `None` for a first-party plugin.
     pub source: Option<PluginSource>,
     /// How long this plugin's hooks get to answer; `None` leaves it to `[hooks] timeout`.
     pub hook_timeout: Option<Duration>,

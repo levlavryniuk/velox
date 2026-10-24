@@ -25,7 +25,7 @@ pub(super) async fn path(cx: &Context, path: &Path, bin: Option<&str>) -> Result
         .map_err(|error| Stop::failed(format!("{}: {error}", path.display())))?;
     let program = cx
         .linker
-        .build(&path, bin, BuildOutput::Terminal)
+        .build(&path, bin, BuildOutput::Inherit)
         .await
         .map_err(Stop::failed)?;
     let source = PluginSource::Path {

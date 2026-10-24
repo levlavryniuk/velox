@@ -1,6 +1,5 @@
 //! `velox plugin new`: write the skeleton of a Rust plugin and link it.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{Context, link, template};
@@ -39,7 +38,5 @@ fn default_dir(cx: &Context, name: &str) -> Result<PathBuf, Stop> {
     let sources = cx.sources_dir.as_ref().ok_or_else(|| {
         Stop::failed("there is no home directory to write the plugin in: use `--dir`")
     })?;
-    fs::create_dir_all(sources)
-        .map_err(|error| Stop::failed(format!("{}: {error}", sources.display())))?;
     Ok(sources.join(name))
 }
