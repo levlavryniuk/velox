@@ -8,10 +8,10 @@ thinking = "off"
 id = "openai-compat"
 
 [[plugin.config.providers]]
-base_url = "http://localhost:1/v1"
 id = "mine"
-models = ["local-model"]
+base_url = "http://localhost:1/v1"
 requires_api_key = true
+models = ["local-model"]
 
 [[plugin.config.providers]]
 base_url = "http://[address]/v1"
