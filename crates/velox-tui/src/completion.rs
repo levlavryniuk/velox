@@ -70,8 +70,7 @@ impl Completions {
         if query.contains(char::is_whitespace) {
             return None;
         }
-        let mut paths = Vec::new();
-        collect_paths(cwd, cwd, &mut paths);
+        let paths = collect_paths(cwd);
         let candidates = fuzzy::rank(&paths, query, |path| path)
             .into_iter()
             .filter_map(|index| paths.get(index))
@@ -170,40 +169,31 @@ impl Completions {
     }
 }
 
-fn collect_paths(cwd: &Path, directory: &Path, paths: &mut Vec<String>) {
-    if paths.len() >= 1_000 {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if matches!(entry.file_name().to_str(), Some(".git" | "target")) {
-            continue;
-        }
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_symlink() {
-            continue;
-        }
-        let path = entry.path();
-        let Ok(relative) = path.strip_prefix(cwd) else {
-            continue;
-        };
-        let is_directory = kind.is_dir();
-        let mut shown = relative.to_string_lossy().replace('\\', "/");
-        if is_directory {
-            shown.push('/');
-        }
-        paths.push(shown);
-        if is_directory {
-            collect_paths(cwd, &path, paths);
-        }
-        if paths.len() >= 1_000 {
-            return;
-        }
-    }
+fn collect_paths(cwd: &Path) -> Vec<String> {
+    let mut paths: Vec<String> = ignore::WalkBuilder::new(cwd)
+        .hidden(true)
+        .git_ignore(true)
+        .git_global(true)
+        .parents(true)
+        .build()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let relative = entry.path().strip_prefix(cwd).ok()?;
+            (!relative.as_os_str().is_empty()).then_some((
+                relative.to_string_lossy().replace('\\', "/"),
+                entry.file_type()?.is_dir(),
+            ))
+        })
+        .map(|(mut shown, is_directory)| {
+            if is_directory {
+                shown.push('/');
+            }
+            shown
+        })
+        .take(1_000)
+        .collect();
+    paths.sort_unstable();
+    paths
 }
 
 #[cfg(test)]
@@ -235,6 +225,26 @@ mod tests {
             .iter()
             .map(|candidate| candidate.replacement.as_str())
             .collect()
+    }
+
+    #[test]
+    fn at_completion_omits_hidden_and_gitignored_paths() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(directory.path().join(".git")).unwrap();
+        std::fs::create_dir_all(directory.path().join(".hidden")).unwrap();
+        std::fs::create_dir_all(directory.path().join("ignored")).unwrap();
+        std::fs::create_dir_all(directory.path().join("Wallpapers")).unwrap();
+        std::fs::write(directory.path().join(".gitignore"), "ignored/\n").unwrap();
+        std::fs::write(directory.path().join(".hidden/Wallpaper.qml"), "").unwrap();
+        std::fs::write(directory.path().join("ignored/Wallpaper.qml"), "").unwrap();
+        std::fs::write(directory.path().join("Wallpapers/Aether.png"), "").unwrap();
+
+        let paths = Completions::paths(directory.path(), "@wallpap").unwrap();
+
+        assert_eq!(
+            replacements(&paths),
+            ["@Wallpapers/", "@Wallpapers/Aether.png"]
+        );
     }
 
     #[test]

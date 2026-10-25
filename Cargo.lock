@@ -3020,6 +3020,7 @@ dependencies = [
  "base64 0.23.1",
  "crossterm",
  "futures-util",
+ "ignore",
  "imagesize",
  "insta",
  "proptest",
