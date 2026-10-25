@@ -204,7 +204,8 @@ async fn pick_model(
     }
     if models.choices.is_empty() {
         return Err(Stop::Failed(
-            "there is no model to use: log in to the provider first".to_owned(),
+            "there is no model to use: log in to the provider first, or run `velox doctor`"
+                .to_owned(),
         ));
     }
     let current = config.model.clone().map(|model| Selection {

@@ -48,7 +48,7 @@ async fn connect(
         .filter(|preset| !preset.is_set_up_in(&loaded.config))
         .collect();
     let target = match name {
-        Some(name) => find(name, &accounts, &unset)?,
+        Some(name) => find(name, &loaded, &accounts, &unset)?,
         None => pick(interface, &accounts, &unset).await?,
     };
     let provider = match target {
@@ -73,6 +73,7 @@ async fn connect(
 /// What `name` stands for: a provider of the config, or a preset.
 fn find<'a>(
     name: &str,
+    loaded: &Loaded,
     accounts: &'a [Account],
     presets: &[&'a Preset],
 ) -> Result<Target<'a>, Exit> {
@@ -84,6 +85,9 @@ fn find<'a>(
         (Some(account), _) => Ok(Target::Account(account)),
         (None, Some(preset)) => Ok(Target::Preset(preset)),
         (None, None) => {
+            if let Some(error) = unloaded(loaded, name) {
+                return Err(Exit::failure(error));
+            }
             let names = accounts
                 .iter()
                 .map(|account| account.login.provider.as_str())
@@ -95,6 +99,24 @@ fn find<'a>(
             )))
         }
     }
+}
+
+/// Why the plugin that would serve the provider `name` is not loaded, when it is in the config
+/// and failed to load.
+fn unloaded(loaded: &Loaded, name: &str) -> Option<String> {
+    let plugin = PRESETS
+        .iter()
+        .find(|preset| preset.name() == Some(name))
+        .map_or(name, |preset| preset.plugin);
+    let meeting = loaded
+        .plugins
+        .iter()
+        .find(|meeting| meeting.entry.id == plugin)?;
+    let error = meeting.plugin.as_ref().err()?;
+    Some(format!(
+        "plugin `{plugin}` did not load, so {name} cannot be logged in to: {error}; `velox \
+         doctor` says how to fix it"
+    ))
 }
 
 /// The provider the user picks, among those logged in to first and then the presets.
@@ -279,7 +301,8 @@ async fn choose_logged_in(loaded: &Loaded) -> Result<String, Exit> {
 }
 
 /// No one to ask: what a login with no terminal talks to. It says what plugins show on stderr,
-/// takes the exported API key a login offers, and cancels anything else it is asked.
+/// accepts the exported API key a login offers (the one question it can say yes to), and ends the
+/// login at any other question.
 struct Unattended;
 
 impl Unattended {

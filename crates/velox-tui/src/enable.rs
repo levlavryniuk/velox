@@ -50,8 +50,15 @@ pub(crate) async fn enable(
     file.enable_plugin(preset.plugin);
     let endpoint = preset.endpoint(named.as_ref());
     let section = endpoint.and_then(|endpoint| endpoint.added_to(preset.written_section(&config)));
-    if let Some(section) = &section {
-        file.set_plugin_config(preset.plugin, section);
+    match (&section, endpoint) {
+        (Some(section), _) => file.set_plugin_config(preset.plugin, section),
+        (None, Some(endpoint)) if preset.kind.is_custom() => {
+            return Err(EnableError::Failed(format!(
+                "the config has a provider called {} already: log in to it from this list",
+                endpoint.id
+            )));
+        }
+        (None, _) => {}
     }
     let edited = Config::parse(&file.to_toml(), path).map_err(EnableError::failed)?;
     let warnings = core.reload(edited).await.map_err(|error| {

@@ -315,3 +315,53 @@ async fn an_endpoint_the_user_names_is_added_to_the_plugins_providers() {
         std::fs::read_to_string(dir.path().join("config.toml")).unwrap()
     );
 }
+
+#[tokio::test]
+async fn naming_a_provider_the_config_has_already_is_refused_and_says_so() {
+    let mut harness = harness().await;
+    let dir = tempfile::tempdir().unwrap();
+    let options = options_with(
+        &dir,
+        vec![Preset {
+            plugin: LOGIN_ID,
+            label: "Other endpoint",
+            kind: PresetKind::Custom,
+        }],
+    );
+    let mut steps = command("/reload");
+    steps.extend(command("/login"));
+    steps.extend([
+        enter(),
+        Wait(200),
+        Type("mine"),
+        enter(),
+        Wait(200),
+        Type("http://localhost:8000/v1"),
+        enter(),
+        Wait(400),
+    ]);
+    // The same name again.
+    steps.extend(command("/login"));
+    steps.extend([
+        Key(KeyCode::Down),
+        Key(KeyCode::Down),
+        enter(),
+        Wait(200),
+        Type("mine"),
+        enter(),
+        Wait(200),
+        Type("http://localhost:9/v1"),
+        enter(),
+        Wait(400),
+        Shot("again"),
+    ]);
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, options, steps, silent).await;
+
+    assert!(
+        pictures.of("again").contains("has a provider called mine"),
+        "{}",
+        pictures.of("again")
+    );
+}
