@@ -20,22 +20,38 @@ pub(crate) enum Protocol {
 }
 
 impl Protocol {
+    /// The graphics protocol the terminal this process runs in speaks, told from its
+    /// environment the way pi does. A multiplexer in between (tmux, screen) is not trusted to
+    /// pass graphics through; the terminal's own variables count even when another program
+    /// sets `TERM_PROGRAM`.
     pub(crate) fn detect() -> Self {
-        let term = env::var("TERM").unwrap_or_default().to_lowercase();
-        let program = env::var("TERM_PROGRAM").unwrap_or_default().to_lowercase();
-        if env::var_os("TMUX").is_some() || term.starts_with("tmux") || term.starts_with("screen") {
+        Self::from_env(|name| env::var(name).ok())
+    }
+
+    fn from_env(var: impl Fn(&str) -> Option<String>) -> Self {
+        let lower = |name: &str| var(name).unwrap_or_default().to_lowercase();
+        let (term, program) = (lower("TERM"), lower("TERM_PROGRAM"));
+        let has = |name: &str| var(name).is_some();
+        if has("TMUX") || term.starts_with("tmux") || term.starts_with("screen") {
             return Self::None;
         }
-        if env::var_os("KITTY_WINDOW_ID").is_some()
-            || matches!(program.as_str(), "kitty" | "ghostty")
+        let speaks_kitty = has("KITTY_WINDOW_ID")
+            || has("GHOSTTY_RESOURCES_DIR")
+            || has("WEZTERM_PANE")
+            || has("WARP_SESSION_ID")
+            || has("WARP_TERMINAL_SESSION_UUID")
             || term.contains("ghostty")
-        {
-            return Self::Kitty;
+            || matches!(
+                program.as_str(),
+                "kitty" | "ghostty" | "wezterm" | "warpterminal"
+            );
+        if speaks_kitty {
+            Self::Kitty
+        } else if has("ITERM_SESSION_ID") || program == "iterm.app" {
+            Self::Iterm2
+        } else {
+            Self::None
         }
-        if env::var_os("ITERM_SESSION_ID").is_some() || program == "iterm.app" {
-            return Self::Iterm2;
-        }
-        Self::None
     }
 }
 
@@ -106,6 +122,36 @@ mod tests {
             output,
             "\x1b]1337;File=inline=1;width=20;height=5;preserveAspectRatio=1:cG5n\x07"
         );
+    }
+
+    fn detected(vars: &[(&str, &str)]) -> Protocol {
+        Protocol::from_env(|name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        })
+    }
+
+    #[test]
+    fn ghostty_is_recognised_even_when_another_program_names_itself_in_term_program() {
+        let behind_a_multiplexer = [
+            ("TERM", "xterm-256color"),
+            ("TERM_PROGRAM", "herdr"),
+            ("GHOSTTY_RESOURCES_DIR", "/usr/share/ghostty"),
+        ];
+
+        assert_eq!(detected(&behind_a_multiplexer), Protocol::Kitty);
+        assert_eq!(detected(&[("TERM", "xterm-ghostty")]), Protocol::Kitty);
+        assert_eq!(detected(&[("TERM_PROGRAM", "iTerm.app")]), Protocol::Iterm2);
+    }
+
+    #[test]
+    fn tmux_and_unknown_terminals_get_the_placeholder() {
+        assert_eq!(
+            detected(&[("TMUX", "/tmp/tmux"), ("GHOSTTY_RESOURCES_DIR", "/x")]),
+            Protocol::None
+        );
+        assert_eq!(detected(&[("TERM", "xterm-256color")]), Protocol::None);
     }
 
     #[test]
