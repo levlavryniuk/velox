@@ -32,6 +32,8 @@ bump-sdk how:
     git push --quiet --set-upstream origin "release/v$version"
     gh pr create --base main --title "chore: bump the crates to $version" \
         --body "Bumps every crate to $version with \`just bump-sdk\`. After it merges, \`just publish-sdk\` publishes the SDK crates from main and tags \`sdk-v$version\`."
+    git switch --quiet main
+    echo "bump-sdk: opened the PR for $version. Merge it, then \`git pull\` on main and run \`just publish-sdk\`."
 
 # A published version cannot be deleted, so this refuses to run from anything but a clean main that
 # matches origin, and asks before it uploads. Bump the version first with `just bump-sdk`.
@@ -42,10 +44,13 @@ publish-sdk:
     version=$(cargo pkgid -p velox-sdk | sed 's/.*[#@]//')
     tag="sdk-v$version"
     fail() { echo "publish-sdk: $1" >&2; exit 1; }
-    [ "$(git branch --show-current)" = main ] || fail "run it from main"
-    [ -z "$(git status --porcelain)" ] || fail "the working tree is not clean"
+    [ "$(git branch --show-current)" = main ] || fail "run it from main (git switch main && git pull)"
+    if [ -n "$(git status --porcelain)" ]; then
+        git status --short >&2
+        fail "the working tree is not clean: commit or stash the files above"
+    fi
     git fetch --quiet origin main
-    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "main is not at origin/main"
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "main is not at origin/main: git pull"
     ! git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null || fail "$tag exists: bump the version"
     just publish-check
     read -r -p "Publish velox-protocol, velox-plugin and velox-sdk $version to crates.io? [y/N] " answer
