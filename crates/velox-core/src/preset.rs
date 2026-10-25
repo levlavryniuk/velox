@@ -123,6 +123,14 @@ pub async fn name_endpoint<E>(
         .map(|[id, base_url]| NamedEndpoint { id, base_url }))
 }
 
+impl PresetKind {
+    /// Whether the user names the endpoint, which is then asked for with [`name_endpoint`].
+    #[must_use]
+    pub fn is_custom(&self) -> bool {
+        *self == Self::Custom
+    }
+}
+
 impl Preset {
     /// The name the user gives on the command line to mean this preset: the id of its plugin,
     /// or of its endpoint. A custom endpoint has none, since the user names it.
@@ -159,7 +167,7 @@ impl Preset {
     /// always be another.
     #[must_use]
     pub fn is_set_up_in(&self, config: &Config) -> bool {
-        self.kind != PresetKind::Custom
+        !self.kind.is_custom()
             && config
                 .plugins
                 .iter()

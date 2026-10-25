@@ -90,9 +90,10 @@ impl<W: Write> Tui<W> {
         Ok(tui)
     }
 
-    /// Applies an input. `false` for a redraw means one is deferred: a resize is debounced,
-    /// because the terminal repaints what it holds as it re-wraps, and drawing before it has
-    /// finished paints from an anchor that no longer exists.
+    /// Applies an input, and returns what the user asked for that the TUI cannot do itself.
+    /// A resize is only noted: the caller debounces the redraw, because the terminal repaints
+    /// what it holds as it re-wraps, and drawing before it has finished paints from an anchor
+    /// that no longer exists.
     fn input(&mut self, input: Input) -> Option<Action> {
         let width = usize::from(self.screen.size().width);
         match input {

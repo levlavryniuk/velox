@@ -3,8 +3,8 @@
 
 use serde_json::{Value, json};
 use velox_core::{
-    AuthError, Cancel, Config, Endpoint, Preset, PresetKind, Selection, Setup, SetupPlugin,
-    StartError, Ui, name_endpoint,
+    AuthError, Cancel, Config, Endpoint, Preset, Selection, Setup, SetupPlugin, StartError, Ui,
+    name_endpoint,
 };
 use velox_protocol::AuthMethod;
 
@@ -31,7 +31,7 @@ pub(crate) async fn choose(
     offered: &[Preset],
 ) -> Result<Chosen, Stop> {
     let provider = pick_provider(interface, config, offered).await?;
-    let named = if provider.kind == PresetKind::Custom {
+    let named = if provider.kind.is_custom() {
         let named = name_endpoint(async |dialog| interface.ask(&dialog).await).await?;
         Some(named.ok_or(Stop::Cancelled)?)
     } else {

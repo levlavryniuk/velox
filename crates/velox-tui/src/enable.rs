@@ -4,7 +4,7 @@
 use std::convert::Infallible;
 use std::path::Path;
 
-use velox_core::{Config, ConfigFile, Core, Preset, PresetKind, ProviderLogin, name_endpoint};
+use velox_core::{Config, ConfigFile, Core, Preset, ProviderLogin, name_endpoint};
 
 /// What setting a provider up leaves to do.
 pub(crate) struct Enabled {
@@ -37,7 +37,7 @@ pub(crate) async fn enable(
     preset: &Preset,
 ) -> Result<Enabled, EnableError> {
     let path = path.ok_or_else(|| EnableError::failed("there is no config file to add it to"))?;
-    let named = if preset.kind == PresetKind::Custom {
+    let named = if preset.kind.is_custom() {
         let Ok(named) =
             name_endpoint(async |dialog| Ok::<_, Infallible>(core.ask(dialog).await)).await;
         Some(named.ok_or(EnableError::GaveUp)?)

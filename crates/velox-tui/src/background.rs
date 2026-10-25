@@ -168,9 +168,12 @@ impl<'a> Commands<'a> {
     /// Starts setting up the provider of `preset` in the config file at `path`. Returns `false`,
     /// and starts nothing, while something is already running.
     pub(crate) fn start_enable(&mut self, path: Option<PathBuf>, preset: Preset) -> bool {
-        self.begin(|core, _| {
+        self.begin(|core, cancel| {
             Box::pin(async move {
-                let result = enable::enable(core, path.as_deref(), &preset).await;
+                let result = tokio::select! {
+                    result = enable::enable(core, path.as_deref(), &preset) => result,
+                    () = cancel.cancelled() => Err(EnableError::GaveUp),
+                };
                 Finished::Enabled {
                     label: preset.label,
                     result,

@@ -4,8 +4,8 @@ use std::io;
 
 use tokio::pin;
 use velox_core::{
-    Cancel, Config, ConfigFile, CredentialStore, ModelChoice, Preset, PresetKind, Selection,
-    SetupPlugin, Ui, UiEvent, name_endpoint,
+    Cancel, Config, ConfigFile, CredentialStore, ModelChoice, Preset, Selection, SetupPlugin, Ui,
+    UiEvent, name_endpoint,
 };
 use velox_protocol::{Answer, AuthMethod, Dialog, LoginNotice, NotifyLevel};
 use velox_tui::Prompter;
@@ -137,7 +137,7 @@ async fn set_up(
     interface: &mut impl Interface,
     preset: &Preset,
 ) -> Result<String, Exit> {
-    let named = if preset.kind == PresetKind::Custom {
+    let named = if preset.kind.is_custom() {
         let named = name_endpoint(async |dialog| interface.ask(&dialog).await)
             .await
             .map_err(Stop::from)?;
