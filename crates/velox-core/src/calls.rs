@@ -304,7 +304,7 @@ async fn answer_setup(
 
 /// Puts `dialog` to the user and waits for the answer, which is a cancel when there is no one to
 /// ask.
-async fn ask_user(
+pub(crate) async fn ask_user(
     ui: &UnboundedSender<UiEvent>,
     plugin: &str,
     dialog: Dialog,

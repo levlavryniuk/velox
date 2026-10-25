@@ -8,8 +8,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, mpsc};
 use velox_plugin::Cancel;
 use velox_protocol::{
-    AuthMethod, Completion, Delivery, Input, Message, Model, PluginEvent, SessionEndReason,
-    SessionStartReason, ThinkingLevel,
+    Answer, AuthMethod, Completion, Delivery, Dialog, DialogOutcome, Input, Message, Model,
+    PluginEvent, SessionEndReason, SessionStartReason, ThinkingLevel,
 };
 
 use crate::auth::{self, ProviderLogin};
@@ -373,6 +373,16 @@ impl Core {
         level: Option<ThinkingLevel>,
     ) -> Result<(), SelectError> {
         self.inner.set_model(model, level).await
+    }
+
+    /// Puts `dialog` to the user on the Core's own behalf, through the same [`Ui`] that plugins'
+    /// dialogs come through. `None` when the user gives up, or when no Front-end is presenting
+    /// dialogs.
+    pub async fn ask(&self, dialog: Dialog) -> Option<Answer> {
+        match calls::ask_user(&self.inner.ui, "velox", dialog, None).await {
+            DialogOutcome::Answered { value } => Some(value),
+            DialogOutcome::Cancelled | DialogOutcome::TimedOut => None,
+        }
     }
 
     /// The providers the user can log in to, in config order: those that declare a way to.

@@ -134,16 +134,23 @@ impl ConfigFile {
         set(&mut self.document, "thinking", level.name());
     }
 
+    /// What the file would hold if it were saved now.
+    #[must_use]
+    pub fn to_toml(&self) -> String {
+        let mut document = self.document.clone();
+        if !self.plugins.is_empty() {
+            document.insert("plugin", Item::ArrayOfTables(self.plugins.clone()));
+        }
+        document.to_string()
+    }
+
     /// Writes the file, and the directories above it when they do not exist yet.
     ///
     /// # Errors
     ///
     /// Returns [`ConfigError::Read`] when the file cannot be written.
     pub fn save(&self) -> Result<(), ConfigError> {
-        let mut document = self.document.clone();
-        if !self.plugins.is_empty() {
-            document.insert("plugin", Item::ArrayOfTables(self.plugins.clone()));
-        }
+        let toml = self.to_toml();
         let write = || -> std::io::Result<()> {
             if let Some(parent) = self.path.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -155,7 +162,7 @@ impl ConfigFile {
                 .canonicalize()
                 .unwrap_or_else(|_| self.path.clone());
             let scratch = target.with_extension("toml.tmp");
-            std::fs::write(&scratch, document.to_string())?;
+            std::fs::write(&scratch, toml)?;
             std::fs::rename(&scratch, &target)
         };
         write().map_err(|source| ConfigError::Read {

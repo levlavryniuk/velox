@@ -2,11 +2,13 @@
 //! provider, meet its plugin (asking for the config it needs), log in, pick the model.
 
 use serde_json::{Value, json};
-use velox_core::{AuthError, Cancel, Config, Selection, Setup, SetupPlugin, StartError, Ui};
-use velox_protocol::AuthMethod;
+use velox_core::{
+    AuthError, Cancel, Config, Endpoint, Preset, PresetKind, Selection, Setup, SetupPlugin,
+    StartError, Ui, endpoint_questions,
+};
+use velox_protocol::{Answer, AuthMethod};
 
 use crate::ask::{Interface, Stop, confirm, schema, select};
-use crate::plugins::ProviderPlugin;
 
 /// What the user chose.
 #[derive(Debug)]
@@ -26,18 +28,24 @@ pub(crate) async fn choose(
     ui: &mut Ui,
     interface: &mut impl Interface,
     config: &Config,
-    offered: &[ProviderPlugin],
+    offered: &[Preset],
 ) -> Result<Chosen, Stop> {
     let provider = pick_provider(interface, config, offered).await?;
-    let (plugin, filled_in) = meet(setup, interface, config, provider).await?;
-    let plugin = match &provider.endpoint {
+    let named = name_endpoint(interface, provider).await?;
+    let endpoint = match (&provider.kind, &named) {
+        (PresetKind::Endpoint(endpoint), _) => Some(*endpoint),
+        (_, Some((id, base_url))) => Some(Endpoint::named(id, base_url)),
+        (PresetKind::Plugin | PresetKind::Custom, None) => None,
+    };
+    let (plugin, filled_in) = meet(setup, interface, config, provider, endpoint).await?;
+    let plugin = match &endpoint {
         Some(endpoint) => plugin.only(endpoint.id),
         None => plugin,
     };
     log_in(setup, ui, interface, &plugin).await?;
     let selection = pick_model(setup, interface, config, &plugin).await?;
     Ok(Chosen {
-        plugin: provider.id,
+        plugin: provider.plugin,
         config: filled_in,
         selection,
     })
@@ -47,8 +55,8 @@ pub(crate) async fn choose(
 async fn pick_provider<'a>(
     interface: &mut impl Interface,
     config: &Config,
-    offered: &'a [ProviderPlugin],
-) -> Result<&'a ProviderPlugin, Stop> {
+    offered: &'a [Preset],
+) -> Result<&'a Preset, Stop> {
     let in_use = config
         .plugins
         .iter()
@@ -77,34 +85,51 @@ async fn pick_provider<'a>(
         .ok_or(Stop::Cancelled)
 }
 
-/// Loads the plugin of `provider`. One that names an endpoint gets it added to the config. A
+/// The name and base URL of the endpoint the user wants to add, when `provider` is for one they
+/// name.
+async fn name_endpoint(
+    interface: &mut impl Interface,
+    provider: &Preset,
+) -> Result<Option<(String, String)>, Stop> {
+    if provider.kind != PresetKind::Custom {
+        return Ok(None);
+    }
+    let mut typed = Vec::new();
+    for question in endpoint_questions() {
+        match interface.ask(&question).await? {
+            Some(Answer::Entered(text)) => typed.push(text.trim().to_owned()),
+            Some(Answer::Selected(_) | Answer::Confirmed(_)) | None => return Err(Stop::Cancelled),
+        }
+    }
+    let [id, base_url] = <[String; 2]>::try_from(typed).map_err(|_| Stop::Cancelled)?;
+    Ok(Some((id, base_url)))
+}
+
+/// Loads the plugin of `provider`. One that names an `endpoint` gets it added to the config. A
 /// plugin that cannot start without config says what it wants, and the user is asked for it;
 /// config the user already wrote is never replaced.
 async fn meet(
     setup: &Setup,
     interface: &mut impl Interface,
     config: &Config,
-    provider: &ProviderPlugin,
+    provider: &Preset,
+    endpoint: Option<Endpoint<'_>>,
 ) -> Result<(SetupPlugin, Option<Value>), Stop> {
-    let written = config
-        .plugins
-        .iter()
-        .find(|entry| entry.id == provider.id)
-        .map(|entry| entry.config.clone())
-        .filter(|section| section.as_object().is_some_and(|fields| !fields.is_empty()));
-    if let Some(extended) = provider
-        .endpoint
-        .as_ref()
+    let written = provider.written_section(config);
+    if let Some(extended) = endpoint
         .and_then(|endpoint| endpoint.added_to(written.clone().unwrap_or_else(|| json!({}))))
     {
         let plugin = setup
-            .load(provider.id, extended.clone())
+            .load(provider.plugin, extended.clone())
             .await
             .map_err(Stop::failed)?;
         return Ok((plugin, Some(extended)));
     }
     let started = setup
-        .load(provider.id, written.clone().unwrap_or_else(|| json!({})))
+        .load(
+            provider.plugin,
+            written.clone().unwrap_or_else(|| json!({})),
+        )
         .await;
     let schema = match (started, &written) {
         (Ok(plugin), _) => return Ok((plugin, None)),
@@ -116,7 +141,7 @@ async fn meet(
     interface.note(&format!("{} needs some settings first.", provider.label))?;
     let section = schema::fill(&schema, interface).await?;
     let plugin = setup
-        .load(provider.id, section.clone())
+        .load(provider.plugin, section.clone())
         .await
         .map_err(Stop::failed)?;
     Ok((plugin, Some(section)))

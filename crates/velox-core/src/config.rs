@@ -417,7 +417,13 @@ impl Config {
         Self::parse(&source, path)
     }
 
-    fn parse(source: &str, path: &Path) -> Result<Self, ConfigError> {
+    /// Validates `source` as the content of the config file at `path`, which is only named for
+    /// the errors. This is [`load`](Self::load) for a config that is not written yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] when `source` is malformed or has unknown keys.
+    pub fn parse(source: &str, path: &Path) -> Result<Self, ConfigError> {
         let raw: RawConfig = toml::from_str(source).map_err(|error| {
             let offset = error.span().map_or(0, |span| span.start);
             let (line, column) = line_and_column(source, offset);

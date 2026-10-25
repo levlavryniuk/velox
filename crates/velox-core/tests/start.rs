@@ -66,7 +66,7 @@ async fn a_model_no_provider_offers_is_an_error() {
     let error = start(source, fake_registry()).await.err().unwrap();
     assert_eq!(
         error.to_string(),
-        "unknown model `fake/nope`: no loaded provider offers it"
+        "unknown model `fake/nope`: no loaded provider offers it; `velox models` lists what you can use"
     );
 }
 

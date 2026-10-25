@@ -120,7 +120,7 @@ async fn a_provider_that_needs_a_key_cannot_start_without_one() {
     );
     assert_eq!(
         error.to_string(),
-        "no credential for fake: run velox setup or /login in the TUI"
+        "no credential for fake: run `velox login fake`, or /login in the TUI"
     );
 }
 
