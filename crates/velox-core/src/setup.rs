@@ -29,6 +29,7 @@ pub struct Setup {
 }
 
 /// A plugin that has been through its handshake during setup.
+#[derive(Clone)]
 pub struct SetupPlugin {
     providers: Vec<Arc<ProviderHandle>>,
 }
@@ -79,15 +80,26 @@ impl Setup {
     ///
     /// Returns [`StartError`] when there is no such plugin or its handshake fails.
     pub async fn load(&self, id: &str, config: Value) -> Result<SetupPlugin, StartError> {
-        let entry = PluginEntry {
+        self.load_entry(&PluginEntry {
             id: id.to_owned(),
             enabled: true,
             source: None,
             hook_timeout: None,
-            config: config.clone(),
-        };
-        let plugin = self.registry.load(&entry).await?;
-        let manifest = handshake(&plugin, id, config, &self.calls).await?;
+            config,
+        })
+        .await
+    }
+
+    /// Loads the plugin a config `entry` names, wherever it comes from, with the entry's config
+    /// section: how a command that is not a run meets the plugins of the config.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StartError`] when the plugin is unknown, cannot be started or fails its
+    /// handshake.
+    pub async fn load_entry(&self, entry: &PluginEntry) -> Result<SetupPlugin, StartError> {
+        let plugin = self.registry.load(entry).await?;
+        let manifest = handshake(&plugin, &entry.id, entry.config.clone(), &self.calls).await?;
         let providers = manifest
             .providers
             .iter()

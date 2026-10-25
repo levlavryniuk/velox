@@ -14,6 +14,7 @@ mod card;
 mod completion;
 mod dialog;
 mod editor;
+mod enable;
 mod footer;
 mod fuzzy;
 mod highlight;

@@ -8,9 +8,9 @@
 
 mod add;
 mod cargo;
-mod installs;
+pub(crate) mod installs;
 mod link;
-mod list;
+pub(crate) mod list;
 mod new;
 mod remove;
 mod template;

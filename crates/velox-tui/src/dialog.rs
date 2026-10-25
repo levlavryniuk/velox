@@ -4,7 +4,7 @@
 use std::time::SystemTime;
 
 use crossterm::event::KeyEvent;
-use velox_core::{ModelChoice, ModelRef, ProviderLogin, Selection, SessionInfo};
+use velox_core::{ModelChoice, ModelRef, Preset, ProviderLogin, Selection, SessionInfo};
 use velox_protocol::{AuthMethod, Modality, Model, ThinkingLevel};
 
 use crate::amend::Candidate;
@@ -35,6 +35,15 @@ pub(crate) enum Purpose {
     LogOut,
 }
 
+/// What the user can pick to log in to or out of.
+#[derive(Clone)]
+pub(crate) enum Account {
+    /// A provider of a plugin that is loaded.
+    Provider(ProviderLogin),
+    /// A provider that is not set up yet, which choosing enables first.
+    Preset(Preset),
+}
+
 /// A choice being put to the user.
 pub(crate) enum Dialog {
     /// A model to switch to. `level` is the thinking level in use, which the level picker that
@@ -54,7 +63,7 @@ pub(crate) enum Dialog {
     /// A provider to log in to or out of.
     Provider {
         purpose: Purpose,
-        picker: Picker<ProviderLogin>,
+        picker: Picker<Account>,
     },
     /// A way to log in to `provider`.
     Method {
@@ -153,27 +162,39 @@ impl Dialog {
         Self::Amend(Picker::new("Amend a message", entries, 0))
     }
 
-    /// The providers to log in to; `None` when none declares a way to.
-    pub(crate) fn logins(providers: Vec<ProviderLogin>) -> Option<Self> {
-        Self::providers(Purpose::LogIn, providers)
+    /// The providers to log in to, then the `presets` that are not set up yet; `None` when there
+    /// is neither.
+    pub(crate) fn logins(providers: Vec<ProviderLogin>, presets: Vec<Preset>) -> Option<Self> {
+        let known = providers.into_iter().map(|login| Entry {
+            label: login.provider.clone(),
+            note: provider_note(&login),
+            detail: Vec::new(),
+            value: Account::Provider(login),
+        });
+        let offered = presets.into_iter().map(|preset| Entry {
+            label: preset.label.to_owned(),
+            note: "not set up yet".to_owned(),
+            detail: Vec::new(),
+            value: Account::Preset(preset),
+        });
+        Self::accounts(Purpose::LogIn, known.chain(offered).collect())
     }
 
     /// The providers with a credential to forget; `None` when there are none.
     pub(crate) fn logouts(providers: Vec<ProviderLogin>) -> Option<Self> {
-        let logged_in = providers.into_iter().filter(|login| login.logged_in);
-        Self::providers(Purpose::LogOut, logged_in.collect())
-    }
-
-    fn providers(purpose: Purpose, providers: Vec<ProviderLogin>) -> Option<Self> {
-        let entries: Vec<_> = providers
+        let logged_in = providers
             .into_iter()
+            .filter(|login| login.logged_in)
             .map(|login| Entry {
                 label: login.provider.clone(),
                 note: provider_note(&login),
                 detail: Vec::new(),
-                value: login,
-            })
-            .collect();
+                value: Account::Provider(login),
+            });
+        Self::accounts(Purpose::LogOut, logged_in.collect())
+    }
+
+    fn accounts(purpose: Purpose, entries: Vec<Entry<Account>>) -> Option<Self> {
         let title = match purpose {
             Purpose::LogIn => "Log in to a provider",
             Purpose::LogOut => "Log out of a provider",
@@ -232,7 +253,8 @@ impl Dialog {
             Self::Provider { purpose, picker } => match picker.handle(key) {
                 Pick::Open => Outcome::Open,
                 Pick::Cancelled => Outcome::Closed,
-                Pick::Chosen(login) => Self::after_provider(*purpose, login),
+                Pick::Chosen(Account::Provider(login)) => Self::after_provider(*purpose, login),
+                Pick::Chosen(Account::Preset(preset)) => Outcome::Chose(Action::Enable(preset)),
             },
             Self::Method { provider, picker } => match picker.handle(key) {
                 Pick::Open => Outcome::Open,
@@ -255,6 +277,11 @@ impl Dialog {
             Self::Provider { picker, .. } => picker.paste(text),
             Self::Method { picker, .. } => picker.paste(text),
         }
+    }
+
+    /// What logging in to `login` asks next: which way, unless it has only one.
+    pub(crate) fn after_login_chosen(login: ProviderLogin) -> Outcome {
+        Self::after_provider(Purpose::LogIn, login)
     }
 
     /// A provider to log out of is done with; one to log in to asks which way, unless it has

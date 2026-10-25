@@ -5,19 +5,19 @@
 
 #[cfg(test)]
 mod tests;
-mod wizard;
+pub(crate) mod wizard;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use velox_core::{Config, ConfigError, ConfigFile, Setup, Ui};
+use velox_core::{Config, ConfigError, ConfigFile, Preset, Setup, Ui};
 use velox_tui::Prompter;
 
 use crate::ask::{Interface, Stop, on_a_terminal};
 use crate::cli::Cli;
 use crate::config;
 use crate::credentials;
-use crate::plugins::{self, BASE_PLUGINS, PROVIDER_PLUGINS, ProviderPlugin};
+use crate::plugins::{self, BASE_PLUGINS, PRESETS};
 use crate::print;
 use wizard::Chosen;
 
@@ -74,15 +74,7 @@ async fn configure_on_terminal(cli: &Cli) -> Result<PathBuf, Stop> {
     let store = credentials::store(&config).map_err(Stop::Failed)?;
     let (setup, mut ui) = Setup::new(plugins::registry(&config), store);
     let mut prompter = Prompter::open()?;
-    configure(
-        &path,
-        &config,
-        &setup,
-        &mut ui,
-        &mut prompter,
-        &PROVIDER_PLUGINS,
-    )
-    .await?;
+    configure(&path, &config, &setup, &mut ui, &mut prompter, &PRESETS).await?;
     Ok(path)
 }
 
@@ -102,7 +94,7 @@ async fn configure(
     setup: &Setup,
     ui: &mut Ui,
     interface: &mut impl Interface,
-    offered: &[ProviderPlugin],
+    offered: &[Preset],
 ) -> Result<(), Stop> {
     let chosen = wizard::choose(setup, ui, interface, config, offered).await?;
     let mut file = ConfigFile::open(path).map_err(Stop::failed)?;

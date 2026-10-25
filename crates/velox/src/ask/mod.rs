@@ -43,6 +43,12 @@ pub(crate) trait Interface {
 
     /// Tells the user something.
     fn note(&mut self, text: &str) -> io::Result<()>;
+
+    /// Whether there is a person to ask. A flow that cannot do without one stops early when
+    /// there is none.
+    fn attended(&self) -> bool {
+        true
+    }
 }
 
 /// Why a flow that asks ended without finishing.

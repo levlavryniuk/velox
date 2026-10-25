@@ -599,6 +599,22 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(gpt52.thinking_levels, [Off, Low, Medium, High, Xhigh]);
         assert!(gpt52.cost.is_some());
         assert!(find(&included, "gpt-5.2").is_none());
+        for (id, input, output, cache_read) in [
+            ("gpt-6.1-sol", 2.0, 10.0, 0.1),
+            ("gpt-6-astra", 10.0, 50.0, 1.0),
+            ("gpt-6-sol", 2.0, 10.0, 0.2),
+            ("gpt-6-luna", 0.1, 0.5, 0.01),
+            ("gpt-5.6-sol", 4.0, 20.0, 0.4),
+            ("gpt-5.6-terra", 2.0, 12.0, 0.2),
+            ("gpt-5.6-luna", 0.2, 1.2, 0.02),
+            ("gpt-5.5", 5.0, 30.0, 0.5),
+        ] {
+            let rates = &find(&paid, id).unwrap().cost.unwrap().rates;
+            close(rates.input, input);
+            close(rates.output, output);
+            close(rates.cache_read, cache_read);
+        }
+        assert_eq!(find(&included, "gpt-6-sol").unwrap().cost, None);
         assert_eq!(find(&paid, "gpt-4.1").unwrap().thinking_levels, []);
     }
 

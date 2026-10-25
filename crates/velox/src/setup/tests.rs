@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use serde_json::json;
-use velox_core::{Config, CredentialStore, Registry, Setup};
+use velox_core::{Config, CredentialStore, Endpoint, Preset, PresetKind, Registry, Setup};
 use velox_protocol::{Credential, Dialog, ThinkingLevel};
 use velox_test_fakes::{IDP, LOGIN_ID, login_plugin};
 use wiremock::matchers::{header, method, path};
@@ -12,7 +12,6 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::{configure, current_config};
 use crate::ask::Stop;
 use crate::ask::script::{Do, User};
-use crate::plugins::{Endpoint, ProviderPlugin};
 
 /// A machine: a config file that may or may not exist yet, and a credential store.
 struct Machine {
@@ -41,7 +40,7 @@ impl Machine {
     }
 
     /// Runs the wizard over the plugins `offered` names, which the registry has.
-    async fn run(&self, user: &mut User, offered: &[ProviderPlugin]) -> Result<String, Stop> {
+    async fn run(&self, user: &mut User, offered: &[Preset]) -> Result<String, Stop> {
         let registry = Registry::new().with(LOGIN_ID, login_plugin()).with(
             velox_plugin_openai_compat::ID,
             velox_plugin_openai_compat::plugin(),
@@ -53,15 +52,21 @@ impl Machine {
     }
 }
 
-const IDP_PLUGIN: ProviderPlugin = ProviderPlugin {
-    id: LOGIN_ID,
+const IDP_PLUGIN: Preset = Preset {
+    plugin: LOGIN_ID,
     label: "Idp",
-    endpoint: None,
+    kind: PresetKind::Plugin,
 };
-const COMPAT_PLUGIN: ProviderPlugin = ProviderPlugin {
-    id: velox_plugin_openai_compat::ID,
+/// A plugin that wants config, which the wizard has the user fill in from its schema.
+const COMPAT_PLUGIN: Preset = Preset {
+    plugin: velox_plugin_openai_compat::ID,
     label: "Compatible",
-    endpoint: None,
+    kind: PresetKind::Plugin,
+};
+const OTHER_ENDPOINT: Preset = Preset {
+    plugin: velox_plugin_openai_compat::ID,
+    label: "Other endpoint",
+    kind: PresetKind::Custom,
 };
 
 const API_KEY: usize = 1;
@@ -147,13 +152,39 @@ async fn a_plugin_that_needs_config_has_it_asked_for_from_its_schema() {
 }
 
 #[tokio::test]
+async fn an_endpoint_the_user_names_is_asked_only_for_its_name_and_address_and_wants_a_key() {
+    let machine = Machine::new();
+    let server = models_endpoint(&["big"], Some("Bearer sk-mine")).await;
+    let mut user = User::new([
+        Do::Select(0),
+        Do::Input(" mine "),
+        Do::Input(leaked(format!("{}/v1", server.uri()))),
+        Do::Secret("sk-mine"),
+        Do::Model("mine/big", ThinkingLevel::Off),
+    ]);
+
+    let written = machine.run(&mut user, &[OTHER_ENDPOINT]).await.unwrap();
+
+    insta::assert_snapshot!(anonymised(&written, &server));
+    assert_eq!(
+        user.titles(),
+        [
+            "Provider",
+            "Name of the provider",
+            "Base URL of its OpenAI-compatible API",
+            "Enter mine API key"
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_well_known_endpoint_is_logged_in_to_and_its_models_listed_without_asking_for_config() {
     let machine = Machine::new();
     let server = models_endpoint(&["vendor/big", "vendor/small"], Some("Bearer sk-or")).await;
-    let router = ProviderPlugin {
-        id: velox_plugin_openai_compat::ID,
+    let router = Preset {
+        plugin: velox_plugin_openai_compat::ID,
         label: "Router",
-        endpoint: Some(Endpoint {
+        kind: PresetKind::Endpoint(Endpoint {
             id: "router",
             base_url: leaked(format!("{}/v1", server.uri())),
             requires_api_key: true,
@@ -191,10 +222,10 @@ models = ["local-model"]
         .put("mine", Credential::api_key("sk-mine"))
         .unwrap();
     let server = models_endpoint(&["vendor/big"], None).await;
-    let router = ProviderPlugin {
-        id: velox_plugin_openai_compat::ID,
+    let router = Preset {
+        plugin: velox_plugin_openai_compat::ID,
         label: "Router",
-        endpoint: Some(Endpoint {
+        kind: PresetKind::Endpoint(Endpoint {
             id: "router",
             base_url: leaked(format!("{}/v1", server.uri())),
             requires_api_key: false,

@@ -249,12 +249,24 @@ async fn request_answer(
             },
             Next::GiveUp => error,
         };
-        break (message_assembler.fail(), error.into());
+        break (message_assembler.fail(), run_error(error, provider.id()));
     };
     context
         .push_unfinished(partial, FAILED_BEFORE_RUNNING)
         .await?;
     Err(error.into())
+}
+
+/// Why a run failed, given the provider's last `error`. A credential the provider rejected says
+/// how to log in again.
+fn run_error(error: ProviderError, provider: &str) -> RunError {
+    if error.kind == ProviderErrorKind::Auth {
+        return RunError::Credential(format!(
+            "provider error: {error}; log in again with `velox login {provider}`, or /login in \
+             the TUI"
+        ));
+    }
+    error.into()
 }
 
 /// Saves what `message_assembler` received of an aborted request.

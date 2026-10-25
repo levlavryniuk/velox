@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use velox_core::{
-    Builtin, CommandInfo, CommandKind, Event, ModelRef, RunOutcome, Selection, ToolDisplay,
+    Builtin, CommandInfo, CommandKind, Event, ModelRef, Preset, RunOutcome, Selection, ToolDisplay,
     UiEvent, split_command, split_skill_message,
 };
 use velox_protocol::{
@@ -65,6 +65,8 @@ pub(crate) enum Action {
     },
     /// Forget the credential of this provider.
     Logout(String),
+    /// Enable the plugin of this preset in the config, load it, and log in to its provider.
+    Enable(Preset),
     /// `/new`: start a new session.
     NewSession,
     /// `/reload`: load the config and the plugins again.

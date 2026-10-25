@@ -823,7 +823,7 @@ async fn a_provider_without_a_stored_credential_exits_two_before_any_request() {
     assert_eq!(stdout(&output), "");
     assert_eq!(
         stderr(&output),
-        "velox: no credential for local: run velox setup or /login in the TUI\n"
+        "velox: no credential for local: run `velox login local`, or /login in the TUI\n"
     );
     assert_eq!(env.bodies().await, Vec::<Value>::new());
 }

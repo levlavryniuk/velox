@@ -223,3 +223,30 @@ fn a_linked_source_is_written_as_a_path_or_a_command_and_reads_back() {
     assert_eq!(config.plugins[0].source.as_ref(), Some(&path));
     assert_eq!(config.plugins[1].source.as_ref(), Some(&command));
 }
+
+#[test]
+fn adding_a_provider_to_a_section_the_user_wrote_keeps_its_comments_and_order() {
+    let source = r#"[[plugin]]
+id = "openai-compat"
+
+# my endpoints
+[[plugin.config.providers]]
+id = "mine"   # the one at work
+base_url = "http://work/v1"
+requires_api_key = true
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, source).unwrap();
+    let mut file = ConfigFile::open(&path).unwrap();
+
+    file.set_plugin_config(
+        "openai-compat",
+        &json!({"providers": [
+            {"id": "mine", "base_url": "http://work/v1", "requires_api_key": true},
+            {"id": "ollama", "base_url": "http://localhost:11434/v1", "requires_api_key": false},
+        ]}),
+    );
+
+    insta::assert_snapshot!(file.to_toml());
+}

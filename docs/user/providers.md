@@ -1,6 +1,6 @@
 # Providers and credentials
 
-Enable a provider plugin in config, then ask the user to log in with `/login` (or `velox setup`). `/model` selects among loaded providers and `/thinking` selects a supported thinking level. A provider id may differ from its plugin id: `openai-compat` contributes one provider per configured endpoint.
+Enable a provider plugin in config, then ask the user to log in with `/login` (or `velox login <provider>`, or `velox setup`). `/login` and `velox login` also offer Anthropic, OpenAI, OpenRouter, Ollama and another OpenAI-compatible endpoint when the config does not have them: choosing one enables its plugin in the config first. `velox models` lists what each provider offers and `velox doctor` checks the credentials. `/model` selects among loaded providers and `/thinking` selects a supported thinking level. A provider id may differ from its plugin id: `openai-compat` contributes one provider per configured endpoint.
 
 ## Anthropic (API key)
 
@@ -62,11 +62,11 @@ Thinking appears as the model's reasoning summary. Responses are sent with servi
 
 ## OpenAI-compatible endpoints
 
-Use `openai-compat` for Chat Completions endpoints such as Ollama, OpenRouter, vLLM or another compatible service. See `velox docs config` for complete TOML. Each endpoint has an `id`, `base_url`, optional `requires_api_key` and optional explicit `models` list. Discovery calls `<base_url>/models` with the stored credential when required. Discovered capability metadata is used when available; explicit model tables accept `id`, `name`, `context_window` and `max_output` and default to text-only, with no thinking levels or cost rates.
+Use `openai-compat` for Chat Completions endpoints such as Ollama, OpenRouter, vLLM or another compatible service. See `velox docs config` for complete TOML. Each endpoint has an `id`, `base_url`, optional `requires_api_key` and optional explicit `models` list. Discovery calls `<base_url>/models` with the stored credential when required. Discovered capability metadata is used when available. OpenRouter's pricing fields become input, output and cache-token cost rates, so velox can price streamed usage; its request, image, tool and other non-token charges are not included. Explicit model tables accept `id`, `name`, `context_window` and `max_output` and default to text-only, with no thinking levels or cost rates.
 
 ## Credential ownership
 
-The Core stores credentials by provider id in `<data dir>/credentials.json`, mode 0600. Plugins receive their provider's credential with each request, never the file. Login may offer environment keys; ordinary requests have **no environment fallback**. A missing required credential makes print mode exit 2 with a login hint. `/logout` forgets it.
+The Core stores credentials by provider id in `<data dir>/credentials.json`, mode 0600. Plugins receive their provider's credential with each request, never the file. Login may offer environment keys; ordinary requests have **no environment fallback**. A missing required credential makes print mode exit 2 and name `velox login <provider>`. `/logout` forgets it.
 
 Prefer login rather than editing credentials. For a manually provisioned API-key file, its shape is:
 

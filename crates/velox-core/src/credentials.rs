@@ -25,7 +25,7 @@ const LOCK_POLL: Duration = Duration::from_millis(50);
 #[derive(Debug, thiserror::Error)]
 pub enum CredentialError {
     /// The provider needs a credential and none is stored.
-    #[error("no credential for {provider}: run velox setup or /login in the TUI")]
+    #[error("no credential for {provider}: run `velox login {provider}`, or /login in the TUI")]
     Missing {
         /// The provider id.
         provider: String,

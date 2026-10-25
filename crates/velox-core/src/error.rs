@@ -16,10 +16,15 @@ pub enum StartError {
     #[error(transparent)]
     Config(#[from] ConfigError),
     /// The config names no model and none was given on the command line.
-    #[error("no model configured: set `model = \"provider/model\"` in the config or pass --model")]
+    #[error(
+        "no model configured: set `model = \"provider/model\"` in the config or pass --model; \
+         `velox models` lists what you can use"
+    )]
     NoModel,
     /// The selected model is not offered by any loaded provider.
-    #[error("unknown model `{model}`: no loaded provider offers it")]
+    #[error(
+        "unknown model `{model}`: no loaded provider offers it; `velox models` lists what you can use"
+    )]
     UnknownModel {
         /// The model that was asked for.
         model: ModelRef,
@@ -97,7 +102,9 @@ pub enum StartError {
 #[derive(Debug, thiserror::Error)]
 pub enum SelectError {
     /// No loaded provider offers the model.
-    #[error("unknown model `{model}`: no loaded provider offers it")]
+    #[error(
+        "unknown model `{model}`: no loaded provider offers it; `velox models` lists what you can use"
+    )]
     Unknown {
         /// The model that was asked for.
         model: ModelRef,
@@ -230,7 +237,8 @@ pub enum RunError {
         .0.message
     )]
     ContextOverflow(ProviderError),
-    /// The provider's credential is missing, could not be read, or could not be renewed.
+    /// The provider's credential is missing, could not be read, could not be renewed, or was
+    /// rejected.
     #[error("{0}")]
     Credential(String),
     /// The provider's stream ended without a `done` event.

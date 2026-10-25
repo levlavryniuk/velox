@@ -2,11 +2,13 @@
 //! provider, meet its plugin (asking for the config it needs), log in, pick the model.
 
 use serde_json::{Value, json};
-use velox_core::{AuthError, Cancel, Config, Selection, Setup, SetupPlugin, StartError, Ui};
+use velox_core::{
+    AuthError, Cancel, Config, Endpoint, Preset, Selection, Setup, SetupPlugin, StartError, Ui,
+    name_endpoint,
+};
 use velox_protocol::AuthMethod;
 
 use crate::ask::{Interface, Stop, confirm, schema, select};
-use crate::plugins::ProviderPlugin;
 
 /// What the user chose.
 #[derive(Debug)]
@@ -26,18 +28,25 @@ pub(crate) async fn choose(
     ui: &mut Ui,
     interface: &mut impl Interface,
     config: &Config,
-    offered: &[ProviderPlugin],
+    offered: &[Preset],
 ) -> Result<Chosen, Stop> {
     let provider = pick_provider(interface, config, offered).await?;
-    let (plugin, filled_in) = meet(setup, interface, config, provider).await?;
-    let plugin = match &provider.endpoint {
+    let named = if provider.kind.is_custom() {
+        let named = name_endpoint(async |dialog| interface.ask(&dialog).await).await?;
+        Some(named.ok_or(Stop::Cancelled)?)
+    } else {
+        None
+    };
+    let endpoint = provider.endpoint(named.as_ref());
+    let (plugin, filled_in) = meet(setup, interface, config, provider, endpoint).await?;
+    let plugin = match &endpoint {
         Some(endpoint) => plugin.only(endpoint.id),
         None => plugin,
     };
     log_in(setup, ui, interface, &plugin).await?;
     let selection = pick_model(setup, interface, config, &plugin).await?;
     Ok(Chosen {
-        plugin: provider.id,
+        plugin: provider.plugin,
         config: filled_in,
         selection,
     })
@@ -47,8 +56,8 @@ pub(crate) async fn choose(
 async fn pick_provider<'a>(
     interface: &mut impl Interface,
     config: &Config,
-    offered: &'a [ProviderPlugin],
-) -> Result<&'a ProviderPlugin, Stop> {
+    offered: &'a [Preset],
+) -> Result<&'a Preset, Stop> {
     let in_use = config
         .plugins
         .iter()
@@ -77,34 +86,29 @@ async fn pick_provider<'a>(
         .ok_or(Stop::Cancelled)
 }
 
-/// Loads the plugin of `provider`. One that names an endpoint gets it added to the config. A
+/// Loads the plugin of `provider`. One that names an `endpoint` gets it added to the config. A
 /// plugin that cannot start without config says what it wants, and the user is asked for it;
 /// config the user already wrote is never replaced.
-async fn meet(
+pub(crate) async fn meet(
     setup: &Setup,
     interface: &mut impl Interface,
     config: &Config,
-    provider: &ProviderPlugin,
+    provider: &Preset,
+    endpoint: Option<Endpoint<'_>>,
 ) -> Result<(SetupPlugin, Option<Value>), Stop> {
-    let written = config
-        .plugins
-        .iter()
-        .find(|entry| entry.id == provider.id)
-        .map(|entry| entry.config.clone())
-        .filter(|section| section.as_object().is_some_and(|fields| !fields.is_empty()));
-    if let Some(extended) = provider
-        .endpoint
-        .as_ref()
-        .and_then(|endpoint| endpoint.added_to(written.clone().unwrap_or_else(|| json!({}))))
-    {
+    let written = provider.written_section(config);
+    if let Some(extended) = endpoint.and_then(|endpoint| endpoint.added_to(written.clone())) {
         let plugin = setup
-            .load(provider.id, extended.clone())
+            .load(provider.plugin, extended.clone())
             .await
             .map_err(Stop::failed)?;
         return Ok((plugin, Some(extended)));
     }
     let started = setup
-        .load(provider.id, written.clone().unwrap_or_else(|| json!({})))
+        .load(
+            provider.plugin,
+            written.clone().unwrap_or_else(|| json!({})),
+        )
         .await;
     let schema = match (started, &written) {
         (Ok(plugin), _) => return Ok((plugin, None)),
@@ -116,7 +120,7 @@ async fn meet(
     interface.note(&format!("{} needs some settings first.", provider.label))?;
     let section = schema::fill(&schema, interface).await?;
     let plugin = setup
-        .load(provider.id, section.clone())
+        .load(provider.plugin, section.clone())
         .await
         .map_err(Stop::failed)?;
     Ok((plugin, Some(section)))
@@ -125,7 +129,7 @@ async fn meet(
 /// Logs in to each provider of `plugin` that needs it. A login that fails is offered again; one
 /// the user lets go leaves that provider without a credential, which `pick_model` then notices
 /// if it leaves nothing to use.
-async fn log_in(
+pub(crate) async fn log_in(
     setup: &Setup,
     ui: &mut Ui,
     interface: &mut impl Interface,
@@ -200,7 +204,8 @@ async fn pick_model(
     }
     if models.choices.is_empty() {
         return Err(Stop::Failed(
-            "there is no model to use: log in to the provider first".to_owned(),
+            "there is no model to use: log in to the provider first, or run `velox doctor`"
+                .to_owned(),
         ));
     }
     let current = config.model.clone().map(|model| Selection {

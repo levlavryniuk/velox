@@ -88,16 +88,24 @@ impl ConfigFile {
         });
     }
 
-    /// Replaces the `[plugin.config]` section of the plugin `id`, adding the entry if it has
-    /// none. `config` is a JSON object, as plugins take it; anything else is ignored.
+    /// Makes the `[plugin.config]` section of the plugin `id` say `config`, adding the entry if
+    /// it has none. `config` is a JSON object, as plugins take it; anything else is ignored.
+    ///
+    /// A section that exists is edited where it stands: what already says the same keeps its
+    /// comments and formatting, so adding a provider to a hand-written section leaves the rest
+    /// of it as it was.
     pub fn set_plugin_config(&mut self, id: &str, config: &Value) {
         let Value::Object(fields) = config else {
             return;
         };
-        let mut section = table_from(fields);
-        // Without values of its own, the section is only its sub-tables: no empty header.
-        section.set_implicit(true);
         self.edit_entry(id, |entry| {
+            if let Some(existing) = entry.get_mut("config").and_then(Item::as_table_mut) {
+                merge_table(existing, fields);
+                return;
+            }
+            let mut section = table_from(fields);
+            // Without values of its own, the section is only its sub-tables: no empty header.
+            section.set_implicit(true);
             entry.insert("config", Item::Table(section));
         });
     }
@@ -134,16 +142,23 @@ impl ConfigFile {
         set(&mut self.document, "thinking", level.name());
     }
 
+    /// What the file would hold if it were saved now.
+    #[must_use]
+    pub fn to_toml(&self) -> String {
+        let mut document = self.document.clone();
+        if !self.plugins.is_empty() {
+            document.insert("plugin", Item::ArrayOfTables(self.plugins.clone()));
+        }
+        document.to_string()
+    }
+
     /// Writes the file, and the directories above it when they do not exist yet.
     ///
     /// # Errors
     ///
     /// Returns [`ConfigError::Read`] when the file cannot be written.
     pub fn save(&self) -> Result<(), ConfigError> {
-        let mut document = self.document.clone();
-        if !self.plugins.is_empty() {
-            document.insert("plugin", Item::ArrayOfTables(self.plugins.clone()));
-        }
+        let toml = self.to_toml();
         let write = || -> std::io::Result<()> {
             if let Some(parent) = self.path.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -155,7 +170,7 @@ impl ConfigFile {
                 .canonicalize()
                 .unwrap_or_else(|_| self.path.clone());
             let scratch = target.with_extension("toml.tmp");
-            std::fs::write(&scratch, document.to_string())?;
+            std::fs::write(&scratch, toml)?;
             std::fs::rename(&scratch, &target)
         };
         write().map_err(|source| ConfigError::Read {
@@ -238,6 +253,75 @@ fn set(table: &mut Table, key: &str, new: impl Into<TomlValue>) {
         *new.decor_mut() = old.decor().clone();
     }
     *item = Item::Value(new);
+}
+
+/// Makes `table` say `fields`, touching only what differs: a key that is not in `fields` is
+/// removed, a scalar that says the same is left with its comments, and nested tables are merged
+/// the same way.
+fn merge_table(table: &mut Table, fields: &serde_json::Map<String, Value>) {
+    let stale: Vec<String> = table
+        .iter()
+        .map(|(key, _)| key.to_owned())
+        .filter(|key| fields.get(key).and_then(item_from).is_none())
+        .collect();
+    for key in stale {
+        table.remove(&key);
+    }
+    for (key, field) in fields {
+        let Some(wanted) = item_from(field) else {
+            continue;
+        };
+        match table.get_mut(key) {
+            Some(existing) => {
+                if !merge_item(existing, field, &wanted) {
+                    *existing = wanted;
+                }
+            }
+            None => {
+                table.insert(key, wanted);
+            }
+        }
+    }
+}
+
+/// Tries to make `existing` say `json` without replacing it; `false` when it has to be replaced.
+fn merge_item(existing: &mut Item, json: &Value, wanted: &Item) -> bool {
+    match (existing, json) {
+        (Item::Table(table), Value::Object(fields)) => {
+            merge_table(table, fields);
+            true
+        }
+        (Item::ArrayOfTables(tables), Value::Array(items))
+            if items.iter().all(Value::is_object) =>
+        {
+            let mut wanted_tables = items.iter().filter_map(Value::as_object);
+            let mut kept = 0;
+            for table in tables.iter_mut() {
+                let Some(fields) = wanted_tables.next() else {
+                    break;
+                };
+                merge_table(table, fields);
+                kept += 1;
+            }
+            while tables.len() > kept {
+                tables.remove(kept);
+            }
+            for fields in wanted_tables {
+                tables.push(table_from(fields));
+            }
+            true
+        }
+        (existing, _) => same_value(existing, wanted),
+    }
+}
+
+/// Whether two items hold the same value, whatever comments and spacing surround them.
+fn same_value(left: &Item, right: &Item) -> bool {
+    let plain = |item: &Item| {
+        item.as_value()
+            .map(|found| found.clone().decorated("", "").to_string())
+    };
+    plain(left).is_some() && plain(left) == plain(right)
 }
 
 /// A JSON object as a TOML table: nested objects become sub-tables and arrays of objects become
