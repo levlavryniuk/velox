@@ -62,7 +62,7 @@ Thinking appears as the model's reasoning summary. Responses are sent with servi
 
 ## OpenAI-compatible endpoints
 
-Use `openai-compat` for Chat Completions endpoints such as Ollama, OpenRouter, vLLM or another compatible service. See `velox docs config` for complete TOML. Each endpoint has an `id`, `base_url`, optional `requires_api_key` and optional explicit `models` list. Discovery calls `<base_url>/models` with the stored credential when required. Discovered capability metadata is used when available; explicit model tables accept `id`, `name`, `context_window` and `max_output` and default to text-only, with no thinking levels or cost rates.
+Use `openai-compat` for Chat Completions endpoints such as Ollama, OpenRouter, vLLM or another compatible service. See `velox docs config` for complete TOML. Each endpoint has an `id`, `base_url`, optional `requires_api_key` and optional explicit `models` list. Discovery calls `<base_url>/models` with the stored credential when required. Discovered capability metadata is used when available. OpenRouter's pricing fields become input, output and cache-token cost rates, so velox can price streamed usage; its request, image, tool and other non-token charges are not included. Explicit model tables accept `id`, `name`, `context_window` and `max_output` and default to text-only, with no thinking levels or cost rates.
 
 ## Credential ownership
 

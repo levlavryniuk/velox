@@ -75,7 +75,7 @@ const fn codex_row(
     }
 }
 
-/// Prices are dollars per million tokens, from <https://openai.com/api/pricing/>. The reasoning
+/// Prices are dollars per million tokens, from OpenAI's published rate cards. The reasoning
 /// levels are the `reasoning.effort` values each model accepts.
 const BUILT_IN: &[Row] = &[
     // The Core's fixed scale ends at xhigh, so it cannot yet offer upstream max and ultra.
@@ -84,56 +84,56 @@ const BUILT_IN: &[Row] = &[
         "GPT-6.1-Sol",
         Served::Both,
         &[Low, Medium, High, Xhigh],
-        None,
+        Some((2.0, 10.0, 0.1)),
     ),
     codex_row(
         "gpt-6-astra",
         "GPT-6-Astra",
         Served::Both,
         &[Low, Medium, High, Xhigh],
-        None,
+        Some((10.0, 50.0, 1.0)),
     ),
     codex_row(
         "gpt-6-sol",
         "GPT-6-Sol",
         Served::Both,
         &[Low, Medium, High, Xhigh],
-        None,
+        Some((2.0, 10.0, 0.2)),
     ),
     codex_row(
         "gpt-6-luna",
         "GPT-6-Luna",
         Served::Both,
         &[Low, Medium, High, Xhigh],
-        None,
+        Some((0.1, 0.5, 0.01)),
     ),
     codex_row(
         "gpt-5.6-sol",
         "GPT-5.6-Sol",
         Served::Both,
         &[Low, Medium, High, Xhigh],
-        None,
+        Some((4.0, 20.0, 0.4)),
     ),
     codex_row(
         "gpt-5.6-terra",
         "GPT-5.6-Terra",
         Served::Both,
         &[Low, Medium, High, Xhigh],
-        None,
+        Some((2.0, 12.0, 0.2)),
     ),
     codex_row(
         "gpt-5.6-luna",
         "GPT-5.6-Luna",
         Served::Both,
         &[Low, Medium, High, Xhigh],
-        None,
+        Some((0.2, 1.2, 0.02)),
     ),
     codex_row(
         "gpt-5.5",
         "GPT-5.5",
         Served::Both,
         &[Low, Medium, High, Xhigh],
-        None,
+        Some((5.0, 30.0, 0.5)),
     ),
     row(
         "gpt-5.4",

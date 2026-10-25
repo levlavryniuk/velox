@@ -478,6 +478,79 @@ velox_test_fakes::over_both_transports! {
         );
     }
 
+    async fn discovered_openrouter_prices_list_and_price_streamed_usage(transport) {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [
+                    {
+                        "id": "openai/gpt-4o",
+                        "pricing": {
+                            "prompt": "0.0000025",
+                            "completion": "0.00001",
+                            "input_cache_read": "0.00000125"
+                        }
+                    },
+                    {
+                        "id": "openrouter/auto",
+                        "pricing": {"prompt": "-1", "completion": "-1"}
+                    }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(sse(concat!(
+                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":20,",
+                "\"prompt_tokens_details\":{\"cached_tokens\":4}}}\n\n",
+                "data: [DONE]\n\n"
+            )))
+            .mount(&server)
+            .await;
+        let plugin = initialize(transport, json!({
+            "providers": [{"id": "router", "base_url": format!("{}/v1", server.uri())}]
+        }))
+        .await
+        .unwrap();
+
+        let models = plugin.models("router", &ProviderCx::default()).await.unwrap();
+        let gpt4o = models.iter().find(|model| model.id == "openai/gpt-4o").unwrap();
+        let rates = &gpt4o.cost.as_ref().unwrap().rates;
+        assert_eq!((rates.input, rates.output, rates.cache_read), (2.5, 10.0, 1.25));
+        assert_eq!(
+            models.iter().find(|model| model.id == "openrouter/auto").unwrap().cost,
+            None
+        );
+
+        let (sink, mut events) = EventSink::channel();
+        plugin
+            .stream(
+                "router",
+                Request { model: "openai/gpt-4o".to_owned(), ..request() },
+                &ProviderCx::default(),
+                sink,
+            )
+            .await
+            .unwrap();
+        let events: Vec<_> = std::iter::from_fn(|| events.try_recv()).collect();
+        let usage = events.into_iter().find_map(|event| {
+            if let ProviderEvent::Usage(usage) = event {
+                Some(usage)
+            } else {
+                None
+            }
+        });
+        let usage = usage.expect("stream must report usage");
+        assert_eq!((usage.input, usage.output, usage.cache_read), (6, 20, 4));
+        let cost = usage.cost.expect("discovered rates must price usage");
+        assert!((cost.input - 15e-6).abs() < 1e-12, "{}", cost.input);
+        assert!((cost.output - 0.0002).abs() < 1e-12, "{}", cost.output);
+        assert!((cost.cache_read - 5e-6).abs() < 1e-12, "{}", cost.cache_read);
+    }
+
     async fn models_the_config_names_are_not_replaced_by_the_endpoints(transport) {
         let server = MockServer::start().await;
         Mock::given(method("GET"))

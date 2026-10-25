@@ -1,6 +1,7 @@
 //! The Chat Completions provider: request building, SSE decoding, error classification.
 
 use std::collections::BTreeMap;
+use std::sync::{PoisonError, RwLock};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -9,7 +10,7 @@ use serde_json::{Value, json};
 use velox_sdk::{
     AssistantMessage, AuthMethod, ContentBlock, Credential, EventSink, Message, Model, Provider,
     ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent, Request, SseParser, StopReason,
-    ToolCall, ToolDeclaration, ToolResult, Usage,
+    ToolCall, ToolDeclaration, ToolResult, Usage, cost,
 };
 
 use crate::config::ProviderConfig;
@@ -27,16 +28,25 @@ pub(crate) struct OpenAiCompat {
     requires_api_key: bool,
     /// The models the config names; empty when the endpoint is asked.
     models: Vec<Model>,
+    /// Models returned by discovery, retained to price their later streamed usage.
+    known_models: RwLock<BTreeMap<String, Model>>,
     client: reqwest::Client,
 }
 
 impl OpenAiCompat {
     pub(crate) fn new(config: &ProviderConfig) -> Self {
+        let models = config.models();
+        let known_models = models
+            .iter()
+            .cloned()
+            .map(|model| (model.id.clone(), model))
+            .collect();
         Self {
             id: config.id.clone(),
             base_url: config.base_url.trim_end_matches('/').to_owned(),
             requires_api_key: config.requires_api_key,
-            models: config.models(),
+            models,
+            known_models: RwLock::new(known_models),
             // Building only fails when the TLS backend cannot initialise; the default client
             // then fails the same way on the first request, with a proper `ProviderError`.
             client: reqwest::Client::builder()
@@ -65,10 +75,32 @@ impl OpenAiCompat {
         Ok(listing.into_models())
     }
 
+    fn remember_models(&self, models: &[Model]) {
+        let mut known_models = self
+            .known_models
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        known_models.extend(
+            models
+                .iter()
+                .cloned()
+                .map(|model| (model.id.clone(), model)),
+        );
+    }
+
+    fn model(&self, id: &str) -> Option<Model> {
+        self.known_models
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned()
+    }
+
     async fn request(
         &self,
         request: &Request,
         api_key: Option<&str>,
+        model: Option<Model>,
         sink: &EventSink,
     ) -> Result<(), ProviderError> {
         let mut call = self
@@ -80,7 +112,7 @@ impl OpenAiCompat {
         }
         let response = checked(call.send().await.map_err(|error| network_error(&error))?).await?;
 
-        let mut decoder = Decoder::default();
+        let mut decoder = Decoder::new(model);
         let mut parser = SseParser::default();
         let mut bytes = response.bytes_stream();
         while let Some(chunk) = bytes.next().await {
@@ -119,8 +151,11 @@ impl Provider for OpenAiCompat {
         if !self.models.is_empty() {
             return Ok(self.models.clone());
         }
-        self.discover_models(cx.credential().and_then(Credential::as_api_key))
-            .await
+        let models = self
+            .discover_models(cx.credential().and_then(Credential::as_api_key))
+            .await?;
+        self.remember_models(&models);
+        Ok(models)
     }
 
     async fn stream(
@@ -130,11 +165,12 @@ impl Provider for OpenAiCompat {
         sink: EventSink,
     ) -> Result<(), ProviderError> {
         let api_key = cx.credential().and_then(Credential::as_api_key);
+        let model = self.model(&request.model);
         tokio::select! {
             () = cx.cancel().cancelled() => {
                 Err(ProviderError::new(ProviderErrorKind::Cancelled, "cancelled"))
             }
-            result = self.request(&request, api_key, &sink) => result,
+            result = self.request(&request, api_key, model, &sink) => result,
         }
     }
 }
@@ -328,6 +364,26 @@ struct WireUsage {
     prompt_tokens: u64,
     #[serde(default)]
     completion_tokens: u64,
+    #[serde(default)]
+    prompt_tokens_details: PromptTokensDetails,
+}
+
+#[derive(Default, Deserialize)]
+struct PromptTokensDetails {
+    #[serde(default)]
+    cached_tokens: u64,
+}
+
+impl WireUsage {
+    fn usage(&self) -> Usage {
+        let cache_read = self.prompt_tokens_details.cached_tokens;
+        Usage {
+            input: self.prompt_tokens.saturating_sub(cache_read),
+            output: self.completion_tokens,
+            cache_read,
+            ..Usage::default()
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -336,13 +392,21 @@ struct WireError {
 }
 
 /// Turns decoded SSE payloads into provider events, ending with exactly one `Done`.
-#[derive(Default)]
 struct Decoder {
+    model: Option<Model>,
     stop_reason: Option<StopReason>,
     calls: BTreeMap<usize, PartialCall>,
 }
 
 impl Decoder {
+    fn new(model: Option<Model>) -> Self {
+        Self {
+            model,
+            stop_reason: None,
+            calls: BTreeMap::new(),
+        }
+    }
+
     /// Handles one SSE payload; `Ok(true)` once the stream is complete.
     fn handle(&mut self, data: &str, sink: &EventSink) -> Result<bool, ProviderError> {
         if data.trim() == "[DONE]" {
@@ -381,12 +445,13 @@ impl Decoder {
                 self.stop_reason = Some(stop_reason(&reason));
             }
         }
-        if let Some(usage) = chunk.usage {
-            sink.push(ProviderEvent::Usage(Usage {
-                input: usage.prompt_tokens,
-                output: usage.completion_tokens,
-                ..Usage::default()
-            }));
+        if let Some(wire) = chunk.usage {
+            let mut usage = wire.usage();
+            usage.cost = self
+                .model
+                .as_ref()
+                .and_then(|model| cost::calculate(model, &usage));
+            sink.push(ProviderEvent::Usage(usage));
         }
         Ok(false)
     }

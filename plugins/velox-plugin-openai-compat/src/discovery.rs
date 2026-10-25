@@ -2,7 +2,9 @@
 //! `OpenRouter` and most other OpenAI-compatible servers answer.
 
 use serde::Deserialize;
-use velox_sdk::{Modality, Model, ThinkingLevel};
+use velox_sdk::{CostRates, Modality, Model, ModelCost, ThinkingLevel};
+
+const TOKENS_PER_MILLION: f64 = 1_000_000.0;
 
 use crate::config::{DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_OUTPUT};
 
@@ -20,6 +22,7 @@ struct Listed {
     context_length: Option<u32>,
     architecture: Option<Architecture>,
     top_provider: Option<TopProvider>,
+    pricing: Option<Pricing>,
 }
 
 #[derive(Deserialize)]
@@ -31,6 +34,48 @@ struct Architecture {
 #[derive(Deserialize)]
 struct TopProvider {
     max_completion_tokens: Option<u32>,
+}
+
+/// The token prices `OpenRouter` adds to its model listings, in dollars per token.
+#[derive(Deserialize)]
+struct Pricing {
+    prompt: String,
+    completion: String,
+    #[serde(default)]
+    input_cache_read: Option<String>,
+    #[serde(default)]
+    input_cache_write: Option<String>,
+}
+
+impl Pricing {
+    /// Converts `OpenRouter`'s decimal strings to velox's dollars-per-million-token rates.
+    fn into_cost(self) -> Option<ModelCost> {
+        Some(ModelCost {
+            rates: CostRates {
+                input: per_million(&self.prompt)?,
+                output: per_million(&self.completion)?,
+                cache_read: self
+                    .input_cache_read
+                    .as_deref()
+                    .and_then(per_million)
+                    .unwrap_or(0.0),
+                cache_write: self
+                    .input_cache_write
+                    .as_deref()
+                    .and_then(per_million)
+                    .unwrap_or(0.0),
+                cache_write_1h: 0.0,
+            },
+            tiers: Vec::new(),
+        })
+    }
+}
+
+/// Parses one non-negative, finite USD-per-token rate and scales it to USD per million tokens.
+fn per_million(value: &str) -> Option<f64> {
+    let per_token = value.parse::<f64>().ok()?;
+    let per_million = per_token * TOKENS_PER_MILLION;
+    (per_token.is_finite() && per_token >= 0.0 && per_million.is_finite()).then_some(per_million)
 }
 
 impl Listing {
@@ -64,7 +109,7 @@ impl Listed {
             max_output,
             input,
             thinking_levels: Vec::<ThinkingLevel>::new(),
-            cost: None,
+            cost: self.pricing.and_then(Pricing::into_cost),
         }
     }
 }
