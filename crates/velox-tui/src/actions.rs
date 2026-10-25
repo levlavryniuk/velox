@@ -4,25 +4,27 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use velox_core::{Config, Core, Events, ModelRef, Selection};
+use velox_core::{Config, Core, Events, ModelRef, Preset, Selection};
 use velox_protocol::ThinkingLevel;
 
 use crate::app::Action;
+use crate::background::Commands;
 use crate::dialog::Dialog;
-use crate::tui::Tui;
+use crate::tui::{Options, Tui};
 
 impl<W: Write> Tui<W> {
-    /// Carries out `action`, which needs the Core to answer.
+    /// Carries out `action`, which needs the Core to answer or a command to be started.
     pub(crate) async fn carry_out(
         &mut self,
         core: &Core,
-        config_path: Option<&Path>,
+        options: &Options,
+        commands: &mut Commands<'_>,
         action: Action,
     ) -> io::Result<()> {
         match action {
             Action::OpenModels => self.open_models(core),
             Action::OpenThinking => self.open_thinking(core),
-            Action::OpenLogin => self.open_logins(core),
+            Action::OpenLogin => self.open_logins(core, options),
             Action::OpenLogout => self.open_logouts(core),
             Action::Logout(provider) => self.log_out(core, &provider).await,
             Action::OpenSessions => self.open_sessions(core).await,
@@ -35,7 +37,13 @@ impl<W: Write> Tui<W> {
                 let resumed = core.resume(&id).await;
                 self.start_over(core, resumed).await?;
             }
-            Action::Reload => self.reload(core, config_path).await,
+            Action::Command { name, args } => self.start_command(commands, name, args),
+            Action::Login { provider, method } => self.start_login(commands, provider, method),
+            Action::Enable(preset) => {
+                self.start_enable(commands, options.config_path.clone(), preset);
+            }
+            Action::CancelCommand => commands.cancel(),
+            Action::Reload => self.reload(core, options.config_path.as_deref()).await,
             Action::SetModel { model, level } => self.set_model(core, &model, level).await,
             Action::SetThinking(level) => {
                 core.set_thinking(level);
@@ -46,10 +54,7 @@ impl<W: Write> Tui<W> {
             | Action::Abort
             | Action::Page(_)
             | Action::Quit
-            | Action::Amend { .. }
-            | Action::Command { .. }
-            | Action::Login { .. }
-            | Action::CancelCommand => {}
+            | Action::Amend { .. } => {}
         }
         self.present()
     }
@@ -84,9 +89,9 @@ impl<W: Write> Tui<W> {
         }
     }
 
-    fn open_logins(&mut self, core: &Core) {
+    fn open_logins(&mut self, core: &Core, options: &Options) {
         match core.logins() {
-            Ok(logins) => match Dialog::logins(logins) {
+            Ok(logins) => match Dialog::logins(logins, unset_presets(options)) {
                 Some(dialog) => self.app.open(dialog),
                 None => self.app.notice("no provider needs a login"),
             },
@@ -196,12 +201,7 @@ impl<W: Write> Tui<W> {
         };
         match core.reload(config).await {
             Ok(warnings) => {
-                for warning in &warnings {
-                    self.app.warn(warning);
-                }
-                self.app.set_commands(core.commands());
-                self.app.set_plugins(core.plugins());
-                self.app.select(&core.selection(), &core.model());
+                self.refresh(core, &warnings);
                 self.app.notice("Reloaded the config and the plugins");
             }
             Err(error) => self
@@ -209,4 +209,33 @@ impl<W: Write> Tui<W> {
                 .fail(&format!("not reloaded, the old plugins are kept: {error}")),
         }
     }
+
+    /// Shows what a reload changed: its warnings, the commands and plugins now loaded and the
+    /// model in use.
+    pub(crate) fn refresh(&mut self, core: &Core, warnings: &[String]) {
+        for warning in warnings {
+            self.app.warn(warning);
+        }
+        self.app.set_commands(core.commands());
+        self.app.set_plugins(core.plugins());
+        self.app.select(&core.selection(), &core.model());
+    }
+}
+
+/// The presets the config file does not have enabled yet. With no config to read, or one that
+/// does not load, nothing is offered: a provider could not be added to it.
+fn unset_presets(options: &Options) -> Vec<Preset> {
+    let Some(config) = options
+        .config_path
+        .as_deref()
+        .and_then(|path| Config::load(path).ok())
+    else {
+        return Vec::new();
+    };
+    options
+        .presets
+        .iter()
+        .filter(|preset| !preset.is_set_up_in(&config))
+        .cloned()
+        .collect()
 }

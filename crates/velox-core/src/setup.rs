@@ -29,6 +29,7 @@ pub struct Setup {
 }
 
 /// A plugin that has been through its handshake during setup.
+#[derive(Clone)]
 pub struct SetupPlugin {
     providers: Vec<Arc<ProviderHandle>>,
 }

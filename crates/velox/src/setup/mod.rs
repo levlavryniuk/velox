@@ -5,7 +5,7 @@
 
 #[cfg(test)]
 mod tests;
-mod wizard;
+pub(crate) mod wizard;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

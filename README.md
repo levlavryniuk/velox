@@ -15,6 +15,9 @@ velox -p "Explain this project"
 ```
 
 The setup wizard enables the base tools, offers a provider, logs you in and picks a default model.
+Later, `velox login` and `/login` add and log in to more providers, `velox models` lists what they
+offer, `velox doctor` says what is wrong and how to fix it, and `velox completions <shell>` sets up
+tab completion.
 Linux and macOS are supported. Plugins are trusted code, not sandboxed.
 
 ## Documentation

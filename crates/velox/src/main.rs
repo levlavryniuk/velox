@@ -10,8 +10,10 @@ mod interrupt;
 mod plugin_cli;
 mod plugins;
 mod print;
+mod providers;
 mod session;
 mod setup;
+mod table;
 
 use std::process::ExitCode;
 
@@ -35,6 +37,19 @@ fn main() -> ExitCode {
 async fn front_end(cli: cli::Cli) -> ExitCode {
     match &cli.command {
         Some(cli::Command::Docs { topic }) => return docs::run(topic),
+        Some(cli::Command::Login { provider }) => {
+            return providers::finish(providers::log_in(&cli, provider.as_deref()).await);
+        }
+        Some(cli::Command::Logout { provider }) => {
+            return providers::finish(providers::log_out(&cli, provider.as_deref()).await);
+        }
+        Some(cli::Command::Models { provider, json }) => {
+            return providers::finish(providers::models(&cli, provider.as_deref(), *json).await);
+        }
+        Some(cli::Command::Doctor) => return providers::finish(providers::doctor(&cli).await),
+        Some(cli::Command::Completions { shell }) => {
+            return providers::completions(&cli, *shell).await;
+        }
         Some(cli::Command::Setup) => return setup::run(&cli).await,
         Some(cli::Command::Plugin(command)) => return plugin_cli::run(&cli, command).await,
         None => {}

@@ -24,7 +24,8 @@ pub const AUTH_URL: &str = "https://idp.example/authorize?state=s1";
 /// The id of the model it offers once someone is logged in.
 pub const IDP_MODEL: &str = "idp-1";
 
-/// A plugin with one provider, `idp`, that offers no models until a credential is stored.
+/// A plugin with one provider, `idp`, that offers no models until a credential is stored, and
+/// takes any config.
 ///
 /// Its `OAuth` login shows [`AUTH_URL`], asks for the code the page displays, reports its
 /// progress and answers the credential `{"access_token": "token-<code>"}`. Its `ApiKey` login is
@@ -40,8 +41,10 @@ pub fn run_login_plugin() -> ExitCode {
     velox_sdk::run(login_builder())
 }
 
-fn login_builder() -> PluginBuilder {
-    PluginBuilder::new(LOGIN_ID).provider(Idp)
+/// Takes any config section, which it ignores: the login tests that add an endpoint to a plugin
+/// have one to add it to.
+fn login_builder() -> PluginBuilder<Value> {
+    PluginBuilder::with_config(LOGIN_ID).provider(Idp)
 }
 
 /// The credential [`login_plugin`]'s OAuth login stores for `code`.

@@ -94,6 +94,7 @@ fn options() -> Options {
         history: Vec::new(),
         displays: HashMap::new(),
         config_path: None,
+        presets: Vec::new(),
     }
 }
 

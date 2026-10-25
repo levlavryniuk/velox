@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use velox_tui::Options;
 
 use crate::cli::{Cli, SessionChoice};
+use crate::plugins;
 use crate::print;
 use crate::session;
 
@@ -26,6 +27,7 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         history: started.history,
         displays,
         config_path: Some(started.config_path),
+        presets: plugins::PRESETS.to_vec(),
     };
     match velox_tui::run(&started.core, options).await {
         Ok(()) => ExitCode::SUCCESS,

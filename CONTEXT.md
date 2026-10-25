@@ -54,6 +54,10 @@ _Avoid_: reasoning mode, effort
 The stored login for a provider (an API key or OAuth tokens), owned by the Core and handed to the provider per request.
 _Avoid_: token, secret, auth file
 
+**Preset**:
+A provider velox offers to set up without the user writing config: a first-party provider plugin, or one well-known endpoint of `openai-compat`. The setup wizard, `velox login` and `/login` all choose among the same presets, and choosing one enables its plugin in the config.
+_Avoid_: template, profile
+
 **Setup wizard**:
 The first-run flow, re-runnable on demand, where the user chooses first-party plugins, logs in to providers, and picks a default model.
 _Avoid_: installer, onboarding

@@ -2,14 +2,16 @@
 //! to complete and the paths looked for as the user types, and a plugin command or a login that
 //! is running.
 
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::time::Duration;
 
 use tokio::time::{Instant, sleep_until};
-use velox_core::{AuthError, Cancel, CommandError, Core};
+use velox_core::{AuthError, Cancel, CommandError, Core, Preset};
 use velox_protocol::{AuthMethod, Completion};
 
 use crate::completion::Wanted;
+use crate::enable::{self, EnableError, Enabled};
 
 /// How long typing must pause before completions are looked for; a keystroke inside it restarts
 /// the wait, so a plugin is not asked about every character, nor the disk searched for each.
@@ -114,6 +116,11 @@ pub(crate) enum Finished {
         provider: String,
         result: Result<(), AuthError>,
     },
+    /// A provider was set up from a preset.
+    Enabled {
+        label: &'static str,
+        result: Result<Enabled, EnableError>,
+    },
 }
 
 /// A plugin command or a login that is running.
@@ -154,6 +161,20 @@ impl<'a> Commands<'a> {
             Box::pin(async move {
                 let result = core.login(&provider, &method, &cancel).await;
                 Finished::Login { provider, result }
+            })
+        })
+    }
+
+    /// Starts setting up the provider of `preset` in the config file at `path`. Returns `false`,
+    /// and starts nothing, while something is already running.
+    pub(crate) fn start_enable(&mut self, path: Option<PathBuf>, preset: Preset) -> bool {
+        self.begin(|core, _| {
+            Box::pin(async move {
+                let result = enable::enable(core, path.as_deref(), &preset).await;
+                Finished::Enabled {
+                    label: preset.label,
+                    result,
+                }
             })
         })
     }

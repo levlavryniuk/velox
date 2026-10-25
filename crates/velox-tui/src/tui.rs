@@ -10,11 +10,13 @@ use std::time::{Duration, Instant};
 use crossterm::event::Event as Input;
 use futures_util::{Stream, StreamExt};
 use tokio::time::{MissedTickBehavior, interval};
-use velox_core::{AuthError, Core, Event, Events, SteerError, ToolDisplay, UiEvent};
+use velox_core::{AuthError, Core, Event, Events, Preset, SteerError, ToolDisplay, UiEvent};
 use velox_protocol::{AuthMethod, LoginNotice, Message, ProviderErrorKind};
 
 use crate::app::{Action, App};
 use crate::background::{Commands, Completing, Finished};
+use crate::dialog::{Dialog, Outcome};
+use crate::enable::{EnableError, Enabled};
 use crate::footer::Footer;
 use crate::paths::Roots;
 use crate::screen::{Screen, Size};
@@ -35,8 +37,11 @@ pub struct Options {
     /// How the plugins render the tool calls of `history`, by call id; see
     /// [`Core::tool_displays`].
     pub displays: HashMap<String, ToolDisplay>,
-    /// The config file `/reload` reads again; `None` when there is none to read.
+    /// The config file `/reload` reads again and `/login` adds providers to; `None` when there is
+    /// none.
     pub config_path: Option<PathBuf>,
+    /// The providers `/login` offers to set up when the config does not have them yet.
+    pub presets: Vec<Preset>,
 }
 
 /// What the TUI needs of the terminal besides drawing on it: what the user does, and a way to
@@ -116,13 +121,52 @@ impl<W: Write> Tui<W> {
         self.app.submit_failed(reason);
     }
 
-    /// A plugin command or a login ended: the user is told how.
-    fn finished(&mut self, finished: Finished) {
+    /// A plugin command, a login or setting a provider up ended: the user is told how. Setting
+    /// a provider up goes on to the login that follows it, which is returned.
+    fn finished(&mut self, core: &Core, finished: Finished) -> Option<Action> {
         match finished {
             Finished::Command(result) => self
                 .app
                 .command_finished(result.err().map(|error| error.to_string())),
             Finished::Login { provider, result } => self.login_finished(&provider, result),
+            Finished::Enabled { label, result } => return self.enabled(core, label, result),
+        }
+        None
+    }
+
+    fn enabled(
+        &mut self,
+        core: &Core,
+        label: &str,
+        result: Result<Enabled, EnableError>,
+    ) -> Option<Action> {
+        let enabled = match result {
+            Ok(enabled) => enabled,
+            Err(EnableError::GaveUp) => {
+                self.app.command_finished(None);
+                self.app.notice("Not set up");
+                return None;
+            }
+            Err(EnableError::Failed(message)) => {
+                self.app.command_finished(Some(message));
+                return None;
+            }
+        };
+        self.app.command_finished(None);
+        self.refresh(core, &enabled.warnings);
+        self.app.notice(&format!("Set up {label}"));
+        let Some(login) = enabled.login else {
+            self.app
+                .notice("It needs no login: pick one of its models with /model");
+            return None;
+        };
+        match Dialog::after_login_chosen(login) {
+            Outcome::Chose(action) => Some(action),
+            Outcome::Next(dialog) => {
+                self.app.open(dialog);
+                None
+            }
+            Outcome::Open | Outcome::Closed | Outcome::Amend { .. } => None,
         }
     }
 
@@ -181,14 +225,35 @@ impl<W: Write> Tui<W> {
     }
 
     /// Starts the plugin command `name`, or says one is already running.
-    fn start_command(&mut self, commands: &mut Commands<'_>, name: String, args: String) {
+    pub(crate) fn start_command(
+        &mut self,
+        commands: &mut Commands<'_>,
+        name: String,
+        args: String,
+    ) {
         let started = name.clone();
         self.started(commands.start(name, args), &started);
     }
 
     /// Starts logging in, or says a command is already running.
-    fn start_login(&mut self, commands: &mut Commands<'_>, provider: String, method: AuthMethod) {
+    pub(crate) fn start_login(
+        &mut self,
+        commands: &mut Commands<'_>,
+        provider: String,
+        method: AuthMethod,
+    ) {
         self.started(commands.start_login(provider, method), "login");
+    }
+
+    /// Starts setting up the provider of `preset`, or says a command is already running.
+    pub(crate) fn start_enable(
+        &mut self,
+        commands: &mut Commands<'_>,
+        path: Option<PathBuf>,
+        preset: Preset,
+    ) {
+        let label = preset.label;
+        self.started(commands.start_enable(path, preset), label);
     }
 
     /// Shows that the command `name` runs, if it was started, and otherwise why not.
@@ -282,14 +347,7 @@ where
                                 events = Some(started);
                             }
                         }
-                        Some(Action::CancelCommand) => commands.cancel(),
-                        Some(Action::Command { name, args }) => {
-                            tui.start_command(&mut commands, name, args);
-                        }
-                        Some(Action::Login { provider, method }) => {
-                            tui.start_login(&mut commands, provider, method);
-                        }
-                        Some(action) => tui.carry_out(core, options.config_path.as_deref(), action).await?,
+                        Some(action) => tui.carry_out(core, &options, &mut commands, action).await?,
                         None => {}
                     }
                     completing.want(tui.app.wanted_completion());
@@ -326,7 +384,9 @@ where
                 while let Some(event) = ui.try_next() {
                     tui.on_ui(&mut terminal, event);
                 }
-                tui.finished(finished);
+                if let Some(next) = tui.finished(core, finished) {
+                    tui.carry_out(core, &options, &mut commands, next).await?;
+                }
                 if redraw {
                     tui.present()?;
                 }

@@ -43,6 +43,44 @@ pub(crate) enum Command {
     /// to change them; what you wrote in the config yourself is kept.
     Setup,
 
+    /// Log in to a provider. One the config does not have yet (Anthropic, OpenAI, `OpenRouter`,
+    /// Ollama or another OpenAI-compatible endpoint) is added to it first. Without a name, you
+    /// choose; with one and no terminal, an exported API key is used.
+    Login {
+        /// A provider of the config, or one of the presets (`anthropic`, `openai`,
+        /// `openrouter`, `ollama`).
+        provider: Option<String>,
+    },
+
+    /// Forget the stored credential of a provider. Without a name, you choose.
+    Logout {
+        /// A provider you are logged in to.
+        provider: Option<String>,
+    },
+
+    /// List the models of the providers of the config, with context window, thinking levels and
+    /// cost. Exits with 2 when a provider needs a login.
+    Models {
+        /// Only the models of this provider.
+        #[arg(long, value_name = "ID")]
+        provider: Option<String>,
+
+        /// Print a JSON array instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Check the config, the plugins, the credentials and the default model, and say what fixes
+    /// each problem. Exits with 1 when something is wrong.
+    Doctor,
+
+    /// Print a completion script for a shell. It completes subcommands, flags, plugin ids and the
+    /// models of the config, so generate it again after the config changes.
+    Completions {
+        /// The shell to complete for.
+        shell: clap_complete::Shell,
+    },
+
     /// Read the documentation embedded in this binary; no config or login needed.
     Docs {
         /// A topic from `velox docs list`.

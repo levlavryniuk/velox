@@ -1,6 +1,6 @@
 # Providers and credentials
 
-Enable a provider plugin in config, then ask the user to log in with `/login` (or `velox setup`). `/model` selects among loaded providers and `/thinking` selects a supported thinking level. A provider id may differ from its plugin id: `openai-compat` contributes one provider per configured endpoint.
+Enable a provider plugin in config, then ask the user to log in with `/login` (or `velox login <provider>`, or `velox setup`). `/login` and `velox login` also offer Anthropic, OpenAI, OpenRouter, Ollama and another OpenAI-compatible endpoint when the config does not have them: choosing one enables its plugin in the config first. `velox models` lists what each provider offers and `velox doctor` checks the credentials. `/model` selects among loaded providers and `/thinking` selects a supported thinking level. A provider id may differ from its plugin id: `openai-compat` contributes one provider per configured endpoint.
 
 ## Anthropic (API key)
 
@@ -66,7 +66,7 @@ Use `openai-compat` for Chat Completions endpoints such as Ollama, OpenRouter, v
 
 ## Credential ownership
 
-The Core stores credentials by provider id in `<data dir>/credentials.json`, mode 0600. Plugins receive their provider's credential with each request, never the file. Login may offer environment keys; ordinary requests have **no environment fallback**. A missing required credential makes print mode exit 2 with a login hint. `/logout` forgets it.
+The Core stores credentials by provider id in `<data dir>/credentials.json`, mode 0600. Plugins receive their provider's credential with each request, never the file. Login may offer environment keys; ordinary requests have **no environment fallback**. A missing required credential makes print mode exit 2 and name `velox login <provider>`. `/logout` forgets it.
 
 Prefer login rather than editing credentials. For a manually provisioned API-key file, its shape is:
 

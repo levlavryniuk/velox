@@ -4,9 +4,9 @@
 use serde_json::{Value, json};
 use velox_core::{
     AuthError, Cancel, Config, Endpoint, Preset, PresetKind, Selection, Setup, SetupPlugin,
-    StartError, Ui, endpoint_questions,
+    StartError, Ui, name_endpoint,
 };
-use velox_protocol::{Answer, AuthMethod};
+use velox_protocol::AuthMethod;
 
 use crate::ask::{Interface, Stop, confirm, schema, select};
 
@@ -31,12 +31,13 @@ pub(crate) async fn choose(
     offered: &[Preset],
 ) -> Result<Chosen, Stop> {
     let provider = pick_provider(interface, config, offered).await?;
-    let named = name_endpoint(interface, provider).await?;
-    let endpoint = match (&provider.kind, &named) {
-        (PresetKind::Endpoint(endpoint), _) => Some(*endpoint),
-        (_, Some((id, base_url))) => Some(Endpoint::named(id, base_url)),
-        (PresetKind::Plugin | PresetKind::Custom, None) => None,
+    let named = if provider.kind == PresetKind::Custom {
+        let named = name_endpoint(async |dialog| interface.ask(&dialog).await).await?;
+        Some(named.ok_or(Stop::Cancelled)?)
+    } else {
+        None
     };
+    let endpoint = provider.endpoint(named.as_ref());
     let (plugin, filled_in) = meet(setup, interface, config, provider, endpoint).await?;
     let plugin = match &endpoint {
         Some(endpoint) => plugin.only(endpoint.id),
@@ -85,30 +86,10 @@ async fn pick_provider<'a>(
         .ok_or(Stop::Cancelled)
 }
 
-/// The name and base URL of the endpoint the user wants to add, when `provider` is for one they
-/// name.
-async fn name_endpoint(
-    interface: &mut impl Interface,
-    provider: &Preset,
-) -> Result<Option<(String, String)>, Stop> {
-    if provider.kind != PresetKind::Custom {
-        return Ok(None);
-    }
-    let mut typed = Vec::new();
-    for question in endpoint_questions() {
-        match interface.ask(&question).await? {
-            Some(Answer::Entered(text)) => typed.push(text.trim().to_owned()),
-            Some(Answer::Selected(_) | Answer::Confirmed(_)) | None => return Err(Stop::Cancelled),
-        }
-    }
-    let [id, base_url] = <[String; 2]>::try_from(typed).map_err(|_| Stop::Cancelled)?;
-    Ok(Some((id, base_url)))
-}
-
 /// Loads the plugin of `provider`. One that names an `endpoint` gets it added to the config. A
 /// plugin that cannot start without config says what it wants, and the user is asked for it;
 /// config the user already wrote is never replaced.
-async fn meet(
+pub(crate) async fn meet(
     setup: &Setup,
     interface: &mut impl Interface,
     config: &Config,
@@ -116,9 +97,7 @@ async fn meet(
     endpoint: Option<Endpoint<'_>>,
 ) -> Result<(SetupPlugin, Option<Value>), Stop> {
     let written = provider.written_section(config);
-    if let Some(extended) = endpoint
-        .and_then(|endpoint| endpoint.added_to(written.clone().unwrap_or_else(|| json!({}))))
-    {
+    if let Some(extended) = endpoint.and_then(|endpoint| endpoint.added_to(written.clone())) {
         let plugin = setup
             .load(provider.plugin, extended.clone())
             .await
@@ -150,7 +129,7 @@ async fn meet(
 /// Logs in to each provider of `plugin` that needs it. A login that fails is offered again; one
 /// the user lets go leaves that provider without a credential, which `pick_model` then notices
 /// if it leaves nothing to use.
-async fn log_in(
+pub(crate) async fn log_in(
     setup: &Setup,
     ui: &mut Ui,
     interface: &mut impl Interface,

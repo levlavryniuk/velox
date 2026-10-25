@@ -50,7 +50,7 @@ pub use event::{Event, Events, RunOutcome};
 pub use instructions::split_skill_message;
 pub use linked::{BuildError, BuildOutput, Linker};
 pub use load::Registry;
-pub use preset::{Endpoint, Preset, PresetKind, endpoint_questions};
+pub use preset::{Endpoint, NamedEndpoint, Preset, PresetKind, name_endpoint};
 pub use prompt::Environment;
 pub use retry::RetryPolicy;
 pub use session::{Session, SessionError, SessionInfo, SessionStore};

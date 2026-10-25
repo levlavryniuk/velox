@@ -17,12 +17,12 @@ const REPLACED: &str = ".replaced";
 const CARGO_RECORD: &str = ".crates2.json";
 
 /// The directory plugins are installed in, `<data dir>/plugins`.
-pub(super) struct Installs {
+pub(crate) struct Installs {
     dir: PathBuf,
 }
 
 impl Installs {
-    pub(super) fn new(dir: PathBuf) -> Self {
+    pub(crate) fn new(dir: PathBuf) -> Self {
         Self { dir }
     }
 
@@ -71,7 +71,7 @@ impl Installs {
 
     /// The version cargo recorded when it installed the plugin `id`, if it did. A root holds
     /// one crate; `crate_name` picks it if it does not.
-    pub(super) fn version_of(&self, id: &str, crate_name: Option<&str>) -> Option<String> {
+    pub(crate) fn version_of(&self, id: &str, crate_name: Option<&str>) -> Option<String> {
         let record = fs::read_to_string(self.dir.join(id).join(CARGO_RECORD)).ok()?;
         installed_version(&record, crate_name)
     }

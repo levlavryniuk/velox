@@ -189,12 +189,12 @@ async fn a_credential_rejected_after_renewal_ends_the_run() {
     let events = collect(events).await;
 
     assert_eq!(harness.provider.recorded().await.len(), 2);
-    assert_eq!(
-        events.last(),
-        Some(&Event::RunEnd(RunOutcome::Failed(RunError::Provider(
-            rejected()
-        ))))
-    );
+    let Some(Event::RunEnd(RunOutcome::Failed(RunError::Credential(reason)))) = events.last()
+    else {
+        panic!("the run did not fail on its credential: {events:?}");
+    };
+    assert!(reason.contains(&rejected().to_string()), "{reason}");
+    assert!(reason.contains("`velox login fake`"), "{reason}");
 }
 
 #[tokio::test(start_paused = true)]

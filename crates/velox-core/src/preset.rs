@@ -2,7 +2,7 @@
 //! put in front of the user, so they offer the same choices and write the same config.
 
 use serde_json::{Value, json};
-use velox_protocol::Dialog;
+use velox_protocol::{Answer, Dialog};
 
 use crate::config::{Config, PluginEntry};
 
@@ -40,17 +40,6 @@ pub struct Endpoint<'a> {
 }
 
 impl Endpoint<'_> {
-    /// An endpoint the user named. Most hosted endpoints want a key, and the few that do not
-    /// are presets of their own, so a named one is taken to want one.
-    #[must_use]
-    pub fn named<'a>(id: &'a str, base_url: &'a str) -> Endpoint<'a> {
-        Endpoint {
-            id,
-            base_url,
-            requires_api_key: true,
-        }
-    }
-
     /// Whether the plugin config section `section` has this provider.
     fn is_in(&self, section: &Value) -> bool {
         section
@@ -61,10 +50,11 @@ impl Endpoint<'_> {
             .any(|provider| provider.get("id").and_then(Value::as_str) == Some(self.id))
     }
 
-    /// `section` with this provider added to what it has, or `None` when it has it already or is
-    /// not a section to add to.
+    /// The plugin config `section`, which is empty when there is none, with this provider added
+    /// to what it has; `None` when it has it already or is not a section to add to.
     #[must_use]
-    pub fn added_to(&self, mut section: Value) -> Option<Value> {
+    pub fn added_to(&self, section: Option<Value>) -> Option<Value> {
+        let mut section = section.unwrap_or_else(|| json!({}));
         if self.is_in(&section) {
             return None;
         }
@@ -82,11 +72,36 @@ impl Endpoint<'_> {
     }
 }
 
-/// What a [`PresetKind::Custom`] asks the user: the name of the provider, then the base URL of
-/// its API, to be answered with text.
-#[must_use]
-pub fn endpoint_questions() -> [Dialog; 2] {
-    [
+/// An endpoint the user named when a [`PresetKind::Custom`] was chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedEndpoint {
+    id: String,
+    base_url: String,
+}
+
+impl NamedEndpoint {
+    /// The endpoint it names. Most hosted endpoints want a key, and the few that do not are
+    /// presets of their own, so a named one is taken to want one.
+    #[must_use]
+    pub fn endpoint(&self) -> Endpoint<'_> {
+        Endpoint {
+            id: &self.id,
+            base_url: &self.base_url,
+            requires_api_key: true,
+        }
+    }
+}
+
+/// Asks the user, through `ask`, for the name and base URL of the endpoint to add. `None` when
+/// they give up.
+///
+/// # Errors
+///
+/// Returns whatever `ask` fails with.
+pub async fn name_endpoint<E>(
+    mut ask: impl AsyncFnMut(Dialog) -> Result<Option<Answer>, E>,
+) -> Result<Option<NamedEndpoint>, E> {
+    let questions = [
         Dialog::Input {
             title: "Name of the provider".to_owned(),
             placeholder: Some("my-endpoint".to_owned()),
@@ -95,10 +110,41 @@ pub fn endpoint_questions() -> [Dialog; 2] {
             title: "Base URL of its OpenAI-compatible API".to_owned(),
             placeholder: Some("http://localhost:8000/v1".to_owned()),
         },
-    ]
+    ];
+    let mut typed = Vec::new();
+    for question in questions {
+        let Some(Answer::Entered(text)) = ask(question).await? else {
+            return Ok(None);
+        };
+        typed.push(text.trim().to_owned());
+    }
+    Ok(<[String; 2]>::try_from(typed)
+        .ok()
+        .map(|[id, base_url]| NamedEndpoint { id, base_url }))
 }
 
 impl Preset {
+    /// The name the user gives on the command line to mean this preset: the id of its plugin,
+    /// or of its endpoint. A custom endpoint has none, since the user names it.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        match &self.kind {
+            PresetKind::Plugin => Some(self.plugin),
+            PresetKind::Endpoint(endpoint) => Some(endpoint.id),
+            PresetKind::Custom => None,
+        }
+    }
+
+    /// The endpoint this preset sets up: its own, or the one the user `named` for a custom one.
+    #[must_use]
+    pub fn endpoint<'a>(&'a self, named: Option<&'a NamedEndpoint>) -> Option<Endpoint<'a>> {
+        match (&self.kind, named) {
+            (PresetKind::Endpoint(endpoint), _) => Some(*endpoint),
+            (PresetKind::Custom, Some(named)) => Some(named.endpoint()),
+            (PresetKind::Plugin | PresetKind::Custom, _) => None,
+        }
+    }
+
     /// Whether the config `entry` is what this choice sets up.
     #[must_use]
     pub fn serves(&self, entry: &PluginEntry) -> bool {
@@ -151,7 +197,7 @@ mod tests {
     fn an_endpoint_joins_the_providers_a_section_has() {
         let section = json!({"providers": [{"id": "mine", "base_url": "http://x/v1"}]});
 
-        let added = OPENROUTER.added_to(section).unwrap();
+        let added = OPENROUTER.added_to(Some(section)).unwrap();
 
         let ids: Vec<_> = added["providers"]
             .as_array()
@@ -164,14 +210,36 @@ mod tests {
 
     #[test]
     fn an_endpoint_a_section_has_already_is_not_added_again() {
-        let section = OPENROUTER.added_to(json!({})).unwrap();
+        let section = OPENROUTER.added_to(None).unwrap();
 
-        assert_eq!(OPENROUTER.added_to(section), None);
+        assert_eq!(OPENROUTER.added_to(Some(section)), None);
     }
 
-    #[test]
-    fn a_named_endpoint_wants_a_key() {
-        assert!(Endpoint::named("mine", "http://x/v1").requires_api_key);
+    #[tokio::test]
+    async fn a_named_endpoint_is_what_the_user_typed_and_wants_a_key() {
+        let mut typed = ["  mine ", "http://x/v1"].into_iter();
+
+        let named = name_endpoint(async |_| {
+            Ok::<_, std::convert::Infallible>(
+                typed.next().map(|text| Answer::Entered(text.to_owned())),
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+
+        let endpoint = named.endpoint();
+        assert_eq!((endpoint.id, endpoint.base_url), ("mine", "http://x/v1"));
+        assert!(endpoint.requires_api_key);
+    }
+
+    #[tokio::test]
+    async fn a_user_who_gives_up_names_nothing() {
+        let named = name_endpoint(async |_| Ok::<_, std::convert::Infallible>(None))
+            .await
+            .unwrap();
+
+        assert_eq!(named, None);
     }
 
     #[test]
