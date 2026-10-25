@@ -5,7 +5,7 @@
 
 use unicode_width::UnicodeWidthStr;
 pub(crate) use velox_protocol::Role;
-use velox_protocol::{StyledLine, StyledSpan};
+use velox_protocol::{Image, StyledLine, StyledSpan};
 
 /// A role plus the text modifiers, which are bits.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -183,6 +183,10 @@ pub(crate) struct Line {
     pub(crate) hang: Vec<Span>,
     /// The line's background runs to the edge of the terminal.
     pub(crate) fill: bool,
+    /// A tool-output image, which the screen turns into graphics-protocol rows.
+    pub(crate) image: Option<Image>,
+    /// A graphics-protocol row the screen produced. It is never model or plugin text.
+    raw: Option<String>,
 }
 
 impl Line {
@@ -191,11 +195,33 @@ impl Line {
             spans,
             hang: Vec::new(),
             fill: false,
+            image: None,
+            raw: None,
         }
     }
 
     pub(crate) fn blank() -> Self {
         Self::default()
+    }
+
+    /// A tool-output image. The screen owns conversion to a terminal protocol.
+    pub(crate) fn image(image: Image) -> Self {
+        Self {
+            image: Some(image),
+            ..Self::default()
+        }
+    }
+
+    /// A terminal graphics row produced by this Front-end, never from a plugin or model.
+    pub(crate) fn raw(raw: String) -> Self {
+        Self {
+            raw: Some(raw),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn is_special(&self) -> bool {
+        self.image.is_some() || self.raw.is_some()
     }
 
     /// A line a plugin sent.
@@ -254,6 +280,9 @@ impl Line {
     /// The line as the terminal receives it: each styled span sets its style and resets it, so a
     /// row never leaks style into the next.
     pub(crate) fn to_ansi(&self) -> String {
+        if let Some(raw) = &self.raw {
+            return raw.clone();
+        }
         self.spans.iter().fold(String::new(), |mut out, span| {
             match span.style.sgr() {
                 Some(codes) if !span.text.is_empty() => {

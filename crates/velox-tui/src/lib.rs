@@ -17,6 +17,7 @@ mod editor;
 mod footer;
 mod fuzzy;
 mod highlight;
+mod image;
 mod markdown;
 mod pick;
 mod picker;

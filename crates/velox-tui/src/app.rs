@@ -5,6 +5,7 @@
 //! the state is the *live area*, rebuilt on demand by [`App::live`].
 
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -108,6 +109,7 @@ struct Run {
 }
 
 pub(crate) struct App {
+    cwd: PathBuf,
     footer: Footer,
     editor: Editor,
     stream: Option<Stream>,
@@ -158,6 +160,7 @@ impl App {
     /// as `displays` say, and the Core's `warnings`. `plugins` are the loaded plugins in config
     /// order, which is the order their statuses and widgets are shown in.
     pub(crate) fn new(
+        cwd: &Path,
         footer: Footer,
         history: &[Message],
         displays: &HashMap<String, ToolDisplay>,
@@ -166,6 +169,7 @@ impl App {
         plugins: Vec<String>,
     ) -> Self {
         let mut app = Self {
+            cwd: cwd.to_path_buf(),
             footer,
             editor: Editor::default(),
             stream: None,
@@ -579,7 +583,7 @@ impl App {
         else {
             return;
         };
-        self.editor.replace(&replacement);
+        self.editor.replace_preserving_pastes(&replacement);
         self.refresh_completion();
     }
 
@@ -596,16 +600,21 @@ impl App {
             return;
         }
         let names = Completions::names(&self.commands, text);
-        self.wanted = match names {
-            Some(_) => None,
-            None => Completions::wanted(&self.commands, text),
+        let paths = names
+            .is_none()
+            .then(|| Completions::paths(&self.cwd, text))
+            .flatten();
+        self.wanted = match (&names, &paths) {
+            (Some(_), _) | (_, Some(_)) => None,
+            (None, None) => Completions::wanted(&self.commands, text),
         };
         // While a plugin is being asked, its last answer stays up rather than flicker away at
         // every keystroke; names do not stay, since they no longer apply.
-        self.completion = match (names, &self.wanted) {
-            (Some(names), _) => Some(names),
-            (None, Some(_)) => self.completion.take().filter(|shown| !shown.is_names()),
-            (None, None) => None,
+        self.completion = match (names, paths, &self.wanted) {
+            (Some(names), _, _) => Some(names),
+            (None, Some(paths), _) => Some(paths),
+            (None, None, Some(_)) => self.completion.take().filter(|shown| !shown.is_names()),
+            (None, None, None) => None,
         };
     }
 
@@ -1097,7 +1106,15 @@ mod tests {
             command("review", CommandKind::Skill),
             command("echo", CommandKind::Plugin),
         ];
-        App::new(footer, &[], &HashMap::new(), &[], commands, Vec::new())
+        App::new(
+            Path::new("/w"),
+            footer,
+            &[],
+            &HashMap::new(),
+            &[],
+            commands,
+            Vec::new(),
+        )
     }
 
     #[test]

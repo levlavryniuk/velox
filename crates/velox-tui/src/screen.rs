@@ -10,6 +10,7 @@
 
 use std::io::{self, Write};
 
+use crate::image::{self, Protocol};
 use crate::style::Line;
 use crate::wrap::wrap;
 
@@ -59,6 +60,7 @@ pub(crate) struct Screen<W> {
     /// Every line written into scrollback, kept so a width change can replay the conversation
     /// wrapped at the new width.
     committed: std::collections::VecDeque<Line>,
+    image_protocol: Protocol,
 }
 
 impl<W: Write> Screen<W> {
@@ -69,6 +71,7 @@ impl<W: Write> Screen<W> {
             drawn: Drawn::default(),
             stale: false,
             committed: std::collections::VecDeque::new(),
+            image_protocol: Protocol::detect(),
         }
     }
 
@@ -101,7 +104,24 @@ impl<W: Write> Screen<W> {
         while self.committed.len() > KEPT_LINES {
             self.committed.pop_front();
         }
-        let (rows, cursor) = self.fit(live);
+        let mut shown_rows = Vec::new();
+        let mut shown_cursor = live.cursor;
+        for (index, line) in live.rows.iter().enumerate() {
+            if let Some(cursor) = shown_cursor
+                && cursor.row == index
+            {
+                shown_cursor = Some(Cursor {
+                    row: shown_rows.len(),
+                    col: cursor.col,
+                });
+            }
+            shown_rows.extend(self.render(std::slice::from_ref(line)));
+        }
+        let shown = Live {
+            rows: shown_rows,
+            cursor: shown_cursor,
+        };
+        let (rows, cursor) = self.fit(&shown);
 
         let frame = if std::mem::take(&mut self.stale) {
             self.full_redraw(&rows, cursor)
@@ -109,7 +129,7 @@ impl<W: Write> Screen<W> {
             // New commits go above the live area, erasing it as they pass, so the live area is
             // drawn from scratch; without them only the rows that changed are rewritten.
             let fresh = !commit.is_empty();
-            let committed = wrap_rows(commit, width);
+            let committed = self.wrap_rows(commit, width);
             let mut frame = Frame::over(&self.drawn);
             frame.begin();
             if fresh {
@@ -136,7 +156,7 @@ impl<W: Write> Screen<W> {
     /// in it, and tmux (`scroll-on-clear`, on by default) moves the whole screen into it on a
     /// clear, so anything redrawn on top would show twice.
     fn full_redraw(&self, rows: &[String], cursor: Option<Cursor>) -> Frame {
-        let committed = wrap_rows(&self.committed, usize::from(self.size.width));
+        let committed = self.wrap_rows(&self.committed, usize::from(self.size.width));
 
         let mut frame = Frame::fresh();
         frame.begin();
@@ -168,6 +188,29 @@ impl<W: Write> Screen<W> {
         Ok(())
     }
 
+    fn render(&self, lines: &[Line]) -> Vec<Line> {
+        let width = usize::from(self.size.width);
+        lines
+            .iter()
+            .flat_map(|line| match &line.image {
+                Some(image) => image::render(image, width, self.image_protocol),
+                None => vec![line.clone()],
+            })
+            .collect()
+    }
+
+    fn wrap_rows<'a>(
+        &self,
+        lines: impl IntoIterator<Item = &'a Line>,
+        width: usize,
+    ) -> Vec<String> {
+        self.render(&lines.into_iter().cloned().collect::<Vec<_>>())
+            .iter()
+            .flat_map(|line| wrap(line, width))
+            .map(|line| line.to_ansi())
+            .collect()
+    }
+
     fn write(&mut self, frame: &Frame) -> io::Result<()> {
         self.out.write_all(frame.buf.as_bytes())?;
         self.out.flush()
@@ -194,15 +237,6 @@ impl<W: Write> Screen<W> {
         });
         (rows, cursor)
     }
-}
-
-/// `lines` as terminal rows, wrapped at `width`.
-fn wrap_rows<'a>(lines: impl IntoIterator<Item = &'a Line>, width: usize) -> Vec<String> {
-    lines
-        .into_iter()
-        .flat_map(|line| wrap(line, width))
-        .map(|row| row.to_ansi())
-        .collect()
 }
 
 /// `line` as terminal text of at most `width` columns, cut if it is wider.

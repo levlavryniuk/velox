@@ -7,7 +7,7 @@
 //! goes to the pager.
 
 use serde_json::Value;
-use velox_protocol::{DisplayLines, ToolCall, ToolResult};
+use velox_protocol::{ContentBlock, DisplayLines, ToolCall, ToolResult};
 
 use crate::style::{Line, Role, Span, Style};
 
@@ -145,6 +145,9 @@ fn hang() -> Vec<Span> {
 
 /// `line` on the card's surface, with a space of padding before it.
 fn framed(line: &Line) -> Line {
+    if line.is_special() {
+        return line.clone();
+    }
     let pad = || Span::new(" ", Style::PLAIN);
     let mut spans = vec![pad()];
     spans.extend(line.spans.iter().cloned());
@@ -155,6 +158,9 @@ fn framed(line: &Line) -> Line {
 
 /// `line` under the header's text.
 fn indented(line: &Line) -> Line {
+    if line.is_special() {
+        return line.clone();
+    }
     let mut spans = hang();
     spans.extend(line.spans.iter().cloned());
     Line::new(spans).with_hang(hang())
@@ -219,9 +225,15 @@ fn body(result: &ToolResult, display: &DisplayLines) -> Vec<Line> {
         Role::Muted
     };
     result
-        .text()
-        .lines()
-        .map(|line| Line::styled(line, Style::of(role)))
+        .content
+        .iter()
+        .flat_map(|block| match block {
+            ContentBlock::Text { text } => text
+                .lines()
+                .map(|line| Line::styled(line, Style::of(role)))
+                .collect(),
+            ContentBlock::Image(image) => vec![Line::image(image.clone())],
+        })
         .collect()
 }
 

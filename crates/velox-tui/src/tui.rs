@@ -68,6 +68,7 @@ impl<W: Write> Tui<W> {
             &core.model(),
         );
         let app = App::new(
+            &options.cwd,
             footer,
             &options.history,
             &options.displays,

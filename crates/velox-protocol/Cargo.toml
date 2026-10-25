@@ -11,6 +11,7 @@ categories = ["api-bindings", "data-structures"]
 publish = true
 
 [dependencies]
+base64 = "0.23.1"
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

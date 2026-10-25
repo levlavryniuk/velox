@@ -1,6 +1,8 @@
 //! Completing what is typed after a slash: command names, filtered fuzzily as the user types, and
 //! the arguments of a plugin command, which the plugin offers.
 
+use std::path::Path;
+
 use velox_core::CommandInfo;
 use velox_protocol::Completion;
 
@@ -56,6 +58,34 @@ impl Completions {
             candidates,
             selected: 0,
             names: true,
+        })
+    }
+
+    /// Fuzzy path candidates after an `@` in the text being edited. They only replace editor
+    /// text: choosing one never reads or attaches the path.
+    pub(crate) fn paths(cwd: &Path, text: &str) -> Option<Self> {
+        let at = text.rfind('@')?;
+        let query = text.get(at + 1..)?;
+        let before = text.get(..at)?;
+        if query.contains(char::is_whitespace) {
+            return None;
+        }
+        let mut paths = Vec::new();
+        collect_paths(cwd, cwd, &mut paths);
+        let candidates = fuzzy::rank(&paths, query, |path| path)
+            .into_iter()
+            .filter_map(|index| paths.get(index))
+            .take(MAX_ROWS)
+            .map(|path| Candidate {
+                replacement: format!("{before}@{path}"),
+                label: format!("@{path}"),
+                note: String::new(),
+            })
+            .collect::<Vec<_>>();
+        (!candidates.is_empty()).then_some(Self {
+            candidates,
+            selected: 0,
+            names: false,
         })
     }
 
@@ -140,6 +170,42 @@ impl Completions {
     }
 }
 
+fn collect_paths(cwd: &Path, directory: &Path, paths: &mut Vec<String>) {
+    if paths.len() >= 1_000 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if matches!(entry.file_name().to_str(), Some(".git" | "target")) {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(relative) = path.strip_prefix(cwd) else {
+            continue;
+        };
+        let is_directory = kind.is_dir();
+        let mut shown = relative.to_string_lossy().replace('\\', "/");
+        if is_directory {
+            shown.push('/');
+        }
+        paths.push(shown);
+        if is_directory {
+            collect_paths(cwd, &path, paths);
+        }
+        if paths.len() >= 1_000 {
+            return;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use velox_core::CommandKind;
@@ -169,6 +235,17 @@ mod tests {
             .iter()
             .map(|candidate| candidate.replacement.as_str())
             .collect()
+    }
+
+    #[test]
+    fn an_at_prefix_finds_paths_fuzzily_and_keeps_the_prefix_on_insert() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(directory.path().join("src")).unwrap();
+        std::fs::write(directory.path().join("src/main.rs"), "").unwrap();
+
+        let paths = Completions::paths(directory.path(), "read @sm").unwrap();
+
+        assert_eq!(replacements(&paths), ["read @src/main.rs"]);
     }
 
     #[test]
