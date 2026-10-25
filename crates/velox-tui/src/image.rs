@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use velox_protocol::Image;
 
-use crate::style::Line;
+use crate::style::{Line, Role, Span, Style};
 
 const MAX_WIDTH: usize = 60;
 const CELL_ASPECT: usize = 2;
@@ -55,10 +55,14 @@ impl Protocol {
     }
 }
 
-pub(crate) fn render(image: &Image, width: usize, protocol: Protocol) -> Vec<Line> {
+/// The rows that show `image` after what `lead` holds, in as many columns as fit in `width`.
+/// The graphics go on the first row and the rows below it are blank. On a card's surface, as
+/// `lead` says, every row is filled with the surface to the full width, so the image sits in
+/// the card rather than on top of it. Without graphics support the one row says what the image
+/// is.
+pub(crate) fn render(image: &Image, lead: &Line, width: usize, protocol: Protocol) -> Vec<Line> {
     let (pixels_wide, pixels_high) = dimensions(image).unwrap_or((800, 600));
-    let fallback = || Line::plain(&format!("[image png {pixels_wide}×{pixels_high}]"));
-    let columns = width.saturating_sub(2).clamp(1, MAX_WIDTH);
+    let columns = width.saturating_sub(lead.width() + 1).clamp(1, MAX_WIDTH);
     let rows = pixels_high
         .saturating_mul(columns)
         .div_ceil(pixels_wide.saturating_mul(CELL_ASPECT))
@@ -67,11 +71,34 @@ pub(crate) fn render(image: &Image, width: usize, protocol: Protocol) -> Vec<Lin
     let sequence = match protocol {
         Protocol::Kitty => kitty(&encoded, columns, rows),
         Protocol::Iterm2 => iterm2(&encoded, columns, rows),
-        Protocol::None => return vec![fallback()],
+        Protocol::None => {
+            let mut placeholder = lead.clone();
+            placeholder.spans.push(Span::new(
+                &format!("[image png {pixels_wide}×{pixels_high}]"),
+                Style::of(Role::Muted),
+            ));
+            return vec![surfaced(placeholder, width)];
+        }
     };
-    std::iter::once(Line::raw(sequence))
-        .chain(std::iter::repeat_with(Line::blank).take(rows.saturating_sub(1)))
+    let remainder = surfaced(
+        Line::blank().with_fill(lead.fill),
+        width - lead.width().min(width),
+    );
+    let first = format!("{}{sequence}{}", lead.to_ansi(), remainder.to_ansi());
+    let blank = surfaced(Line::blank().with_fill(lead.fill), width);
+    std::iter::once(Line::raw(first))
+        .chain(std::iter::repeat_n(blank, rows.saturating_sub(1)))
         .collect()
+}
+
+/// `line` padded to `width` with the card's surface, when it is on it.
+fn surfaced(mut line: Line, width: usize) -> Line {
+    if line.fill {
+        let padding = " ".repeat(width.saturating_sub(line.width()));
+        line.spans
+            .push(Span::new(&padding, Style::PLAIN.on_surface()));
+    }
+    line
 }
 
 fn dimensions(image: &Image) -> Option<(usize, usize)> {
@@ -154,14 +181,62 @@ mod tests {
         assert_eq!(detected(&[("TERM", "xterm-256color")]), Protocol::None);
     }
 
+    fn unreadable() -> Image {
+        Image {
+            data: vec![0x89, b'P', b'N', b'G'],
+        }
+    }
+
+    /// What a card puts before an image: a space, then the indent, on the surface.
+    fn card_lead() -> Line {
+        Line::new(vec![Span::new("   ", Style::PLAIN)])
+            .with_image(None)
+            .on_surface()
+    }
+
     #[test]
     fn unsupported_terminals_show_the_image_dimensions() {
-        let image = Image {
-            data: vec![0x89, b'P', b'N', b'G'],
-        };
-
-        let lines = render(&image, 80, Protocol::None);
+        let lines = render(&unreadable(), &Line::default(), 80, Protocol::None);
 
         assert_eq!(lines[0].text(), "[image png 800×600]");
+    }
+
+    #[test]
+    fn on_a_card_every_row_of_the_image_is_the_surface_to_the_full_width() {
+        let rows = render(&unreadable(), &card_lead(), 20, Protocol::Kitty);
+
+        let surface = "\x1b[100m";
+        let first = rows[0].to_ansi();
+        assert!(
+            first.starts_with(&format!("{surface}   \x1b[0m\x1b_Ga=T")),
+            "{first:?}"
+        );
+        assert!(
+            first.ends_with(&format!("{surface}{}\x1b[0m", " ".repeat(17))),
+            "{first:?}"
+        );
+        assert!(rows.len() > 1);
+        for row in &rows[1..] {
+            assert_eq!(row.to_ansi(), format!("{surface}{}\x1b[0m", " ".repeat(20)));
+        }
+    }
+
+    #[test]
+    fn the_image_is_drawn_after_the_lead_and_off_a_card_the_rows_are_plain() {
+        let lead = Line::new(vec![Span::new("  ", Style::PLAIN)]);
+
+        let rows = render(&unreadable(), &lead, 20, Protocol::Kitty);
+
+        assert!(rows[0].to_ansi().starts_with("  \x1b_Ga=T"));
+        assert_eq!(rows[1].to_ansi(), "");
+    }
+
+    #[test]
+    fn the_placeholder_on_a_card_is_filled_too() {
+        let rows = render(&unreadable(), &card_lead(), 40, Protocol::None);
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].width(), 40);
+        assert!(rows[0].text().trim_end().ends_with("[image png 800×600]"));
     }
 }

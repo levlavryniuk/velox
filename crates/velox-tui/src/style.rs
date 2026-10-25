@@ -220,6 +220,20 @@ impl Line {
         }
     }
 
+    /// The same line, showing `image` after its spans.
+    #[must_use]
+    pub(crate) fn with_image(mut self, image: Option<Image>) -> Self {
+        self.image = image;
+        self
+    }
+
+    /// The same line, on a card's surface or not.
+    #[must_use]
+    pub(crate) fn with_fill(mut self, fill: bool) -> Self {
+        self.fill = fill;
+        self
+    }
+
     pub(crate) fn is_special(&self) -> bool {
         self.image.is_some() || self.raw.is_some()
     }

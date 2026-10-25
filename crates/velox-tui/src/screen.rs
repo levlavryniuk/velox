@@ -193,7 +193,7 @@ impl<W: Write> Screen<W> {
         lines
             .iter()
             .flat_map(|line| match &line.image {
-                Some(image) => image::render(image, width, self.image_protocol),
+                Some(image) => image::render(image, line, width, self.image_protocol),
                 None => vec![line.clone()],
             })
             .collect()

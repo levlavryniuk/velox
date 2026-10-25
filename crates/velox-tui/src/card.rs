@@ -145,25 +145,24 @@ fn hang() -> Vec<Span> {
 
 /// `line` on the card's surface, with a space of padding before it.
 fn framed(line: &Line) -> Line {
-    if line.is_special() {
-        return line.clone();
-    }
     let pad = || Span::new(" ", Style::PLAIN);
     let mut spans = vec![pad()];
     spans.extend(line.spans.iter().cloned());
     let mut hang = vec![pad()];
     hang.extend(line.hang.iter().cloned());
-    Line::new(spans).with_hang(hang).on_surface()
+    Line::new(spans)
+        .with_hang(hang)
+        .with_image(line.image.clone())
+        .on_surface()
 }
 
 /// `line` under the header's text.
 fn indented(line: &Line) -> Line {
-    if line.is_special() {
-        return line.clone();
-    }
     let mut spans = hang();
     spans.extend(line.spans.iter().cloned());
-    Line::new(spans).with_hang(hang())
+    Line::new(spans)
+        .with_hang(hang())
+        .with_image(line.image.clone())
 }
 
 fn header(call: &ToolCall, display: &DisplayLines) -> Vec<Line> {
