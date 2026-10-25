@@ -1,25 +1,35 @@
 //! Completing what is typed after a slash: command names, filtered fuzzily as the user types, and
-//! the arguments of a plugin command, which the plugin offers.
-
-use std::path::Path;
+//! the arguments of a plugin command, which the plugin offers. And what is typed after an `@`: a
+//! path, which the file system offers.
 
 use velox_core::CommandInfo;
 use velox_protocol::Completion;
 
 use crate::fuzzy;
+use crate::paths::{PathSearch, Roots};
 use crate::style::{Line, Role, Span, Style};
 
 /// The most candidates shown at once.
 const MAX_ROWS: usize = 6;
 const GUTTER: &str = " ";
 
-/// The arguments of a plugin command that the TUI wants completions for.
+/// What the TUI wants completions for, which takes time to find.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Wanted {
-    /// The command, without the slash.
-    pub(crate) command: String,
-    /// What has been typed after its name.
-    pub(crate) prefix: String,
+pub(crate) enum Wanted {
+    /// The arguments of a plugin command.
+    Arguments {
+        /// The command, without the slash.
+        command: String,
+        /// What has been typed after its name.
+        prefix: String,
+    },
+    /// A path after an `@`.
+    Path {
+        /// The editor text before the `@`.
+        before: String,
+        /// Where to look, and for what.
+        search: PathSearch,
+    },
 }
 
 /// One candidate: what the editor holds if it is taken, and how it is listed.
@@ -61,30 +71,23 @@ impl Completions {
         })
     }
 
-    /// Fuzzy path candidates after an `@` in the text being edited. They only replace editor
-    /// text: choosing one never reads or attaches the path.
-    pub(crate) fn paths(cwd: &Path, text: &str) -> Option<Self> {
-        let at = text.rfind('@')?;
-        let query = text.get(at + 1..)?;
-        let before = text.get(..at)?;
-        if query.contains(char::is_whitespace) {
-            return None;
-        }
-        let paths = collect_paths(cwd);
-        let candidates = fuzzy::rank(&paths, query, |path| path)
-            .into_iter()
-            .filter_map(|index| paths.get(index))
-            .take(MAX_ROWS)
-            .map(|path| Candidate {
-                replacement: format!("{before}@{path}"),
-                label: format!("@{path}"),
-                note: String::new(),
-            })
-            .collect::<Vec<_>>();
-        (!candidates.is_empty()).then_some(Self {
-            candidates,
-            selected: 0,
-            names: false,
+    /// What to look for, when the text ends in an `@` token: an `@` at the start or after
+    /// whitespace, then a path, which runs to the next whitespace unless it opens with a quote.
+    pub(crate) fn wanted_path(roots: &Roots, text: &str) -> Option<Wanted> {
+        let (before, token) = text
+            .rmatch_indices('@')
+            .map(|(at, _)| text.split_at(at))
+            .find(|(before, _)| before.chars().next_back().is_none_or(char::is_whitespace))?;
+        let typed = token.strip_prefix('@')?;
+        let typed = match typed.strip_prefix('"') {
+            Some(quoted) if quoted.contains('"') => return None,
+            Some(quoted) => quoted,
+            None if typed.contains(char::is_whitespace) => return None,
+            None => typed,
+        };
+        Some(Wanted::Path {
+            before: before.to_owned(),
+            search: PathSearch::new(roots, typed),
         })
     }
 
@@ -95,20 +98,23 @@ impl Completions {
         let command = commands
             .iter()
             .find(|command| command.name == name && command.completes)?;
-        Some(Wanted {
+        Some(Wanted::Arguments {
             command: command.name.clone(),
             prefix: prefix.trim_start().to_owned(),
         })
     }
 
-    /// The plugin's `answers` to `wanted`. `None` when it offered nothing.
-    pub(crate) fn arguments(wanted: &Wanted, answers: Vec<Completion>) -> Option<Self> {
+    /// The `answers` to `wanted`. `None` when there are none.
+    pub(crate) fn answered(wanted: &Wanted, answers: Vec<Completion>) -> Option<Self> {
         let candidates: Vec<_> = answers
             .into_iter()
-            .map(|answer| Candidate {
-                replacement: format!("/{} {}", wanted.command, answer.value),
-                label: answer.value,
-                note: answer.description.unwrap_or_default(),
+            .map(|answer| match wanted {
+                Wanted::Arguments { command, .. } => Candidate {
+                    replacement: format!("/{command} {}", answer.value),
+                    label: answer.value,
+                    note: answer.description.unwrap_or_default(),
+                },
+                Wanted::Path { before, .. } => path_candidate(before, &answer.value),
             })
             .collect();
         (!candidates.is_empty()).then_some(Self {
@@ -169,35 +175,26 @@ impl Completions {
     }
 }
 
-fn collect_paths(cwd: &Path) -> Vec<String> {
-    let mut paths: Vec<String> = ignore::WalkBuilder::new(cwd)
-        .hidden(true)
-        .git_ignore(true)
-        .git_global(true)
-        .parents(true)
-        .build()
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let relative = entry.path().strip_prefix(cwd).ok()?;
-            (!relative.as_os_str().is_empty()).then_some((
-                relative.to_string_lossy().replace('\\', "/"),
-                entry.file_type()?.is_dir(),
-            ))
-        })
-        .map(|(mut shown, is_directory)| {
-            if is_directory {
-                shown.push('/');
-            }
-            shown
-        })
-        .take(1_000)
-        .collect();
-    paths.sort_unstable();
-    paths
+/// The candidate that puts `path` after `before` and an `@`. A path with whitespace in it is
+/// quoted, the quote left open for a directory so that its entries can be completed next.
+fn path_candidate(before: &str, path: &str) -> Candidate {
+    let quoted = if path.contains(char::is_whitespace) {
+        let close = if path.ends_with('/') { "" } else { "\"" };
+        format!("\"{path}{close}")
+    } else {
+        path.to_owned()
+    };
+    Candidate {
+        replacement: format!("{before}@{quoted}"),
+        label: format!("@{path}"),
+        note: String::new(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use velox_core::CommandKind;
 
     use super::*;
@@ -227,35 +224,71 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn at_completion_omits_hidden_and_gitignored_paths() {
-        let directory = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(directory.path().join(".git")).unwrap();
-        std::fs::create_dir_all(directory.path().join(".hidden")).unwrap();
-        std::fs::create_dir_all(directory.path().join("ignored")).unwrap();
-        std::fs::create_dir_all(directory.path().join("Wallpapers")).unwrap();
-        std::fs::write(directory.path().join(".gitignore"), "ignored/\n").unwrap();
-        std::fs::write(directory.path().join(".hidden/Wallpaper.qml"), "").unwrap();
-        std::fs::write(directory.path().join("ignored/Wallpaper.qml"), "").unwrap();
-        std::fs::write(directory.path().join("Wallpapers/Aether.png"), "").unwrap();
+    fn wanted_path(text: &str) -> Option<Wanted> {
+        Completions::wanted_path(&Roots::new(Path::new("/w"), None), text)
+    }
 
-        let paths = Completions::paths(directory.path(), "@wallpap").unwrap();
-
-        assert_eq!(
-            replacements(&paths),
-            ["@Wallpapers/", "@Wallpapers/Aether.png"]
-        );
+    fn path_wanted_for(before: &str, typed: &str) -> Wanted {
+        Wanted::Path {
+            before: before.to_owned(),
+            search: PathSearch::new(&Roots::new(Path::new("/w"), None), typed),
+        }
     }
 
     #[test]
-    fn an_at_prefix_finds_paths_fuzzily_and_keeps_the_prefix_on_insert() {
-        let directory = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(directory.path().join("src")).unwrap();
-        std::fs::write(directory.path().join("src/main.rs"), "").unwrap();
+    fn an_at_starting_a_word_wants_the_path_after_it() {
+        assert_eq!(wanted_path("@src"), Some(path_wanted_for("", "src")));
+        assert_eq!(
+            wanted_path("read @src/ma"),
+            Some(path_wanted_for("read ", "src/ma"))
+        );
+        assert_eq!(wanted_path("@"), Some(path_wanted_for("", "")));
+    }
 
-        let paths = Completions::paths(directory.path(), "read @sm").unwrap();
+    #[test]
+    fn an_at_inside_a_word_or_followed_by_a_finished_word_wants_nothing() {
+        assert_eq!(wanted_path("me@example.com"), None);
+        assert_eq!(wanted_path("@src and more"), None);
+        assert_eq!(wanted_path("no at sign"), None);
+    }
 
-        assert_eq!(replacements(&paths), ["read @src/main.rs"]);
+    #[test]
+    fn an_open_quote_holds_a_path_with_spaces() {
+        assert_eq!(
+            wanted_path("@\"My Docs/re"),
+            Some(path_wanted_for("", "My Docs/re"))
+        );
+        assert_eq!(wanted_path("@\"My Docs/report.md\" "), None);
+    }
+
+    #[test]
+    fn a_path_answer_goes_after_the_text_before_its_at() {
+        let wanted = path_wanted_for("read ", "sr");
+
+        let completions = Completions::answered(
+            &wanted,
+            vec![Completion::new("src/"), Completion::new("sr.rs")],
+        )
+        .unwrap();
+
+        assert_eq!(replacements(&completions), ["read @src/", "read @sr.rs"]);
+        assert!(!completions.is_names());
+    }
+
+    #[test]
+    fn a_path_with_whitespace_is_quoted_and_a_directorys_quote_stays_open() {
+        let wanted = path_wanted_for("", "My");
+
+        let completions = Completions::answered(
+            &wanted,
+            vec![Completion::new("My Docs/"), Completion::new("My notes.md")],
+        )
+        .unwrap();
+
+        assert_eq!(
+            replacements(&completions),
+            ["@\"My Docs/", "@\"My notes.md\""]
+        );
     }
 
     #[test]
@@ -288,7 +321,7 @@ mod tests {
 
         assert_eq!(
             wanted,
-            Wanted {
+            Wanted::Arguments {
                 command: "todo".to_owned(),
                 prefix: "add mi".to_owned()
             }
@@ -302,12 +335,12 @@ mod tests {
 
     #[test]
     fn an_argument_completion_replaces_the_text_after_the_name() {
-        let wanted = Wanted {
+        let wanted = Wanted::Arguments {
             command: "todo".to_owned(),
             prefix: "a".to_owned(),
         };
 
-        let completions = Completions::arguments(
+        let completions = Completions::answered(
             &wanted,
             vec![Completion::new("add"), Completion::new("archive")],
         )

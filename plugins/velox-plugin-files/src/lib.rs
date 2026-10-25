@@ -4,6 +4,7 @@
 //! so the tools do not poll `Cancel`.
 
 mod edit;
+mod picture;
 mod read;
 mod write;
 
@@ -21,7 +22,9 @@ use crate::write::Write;
 pub const ID: &str = "files";
 
 const PROMPT: &str = "\
-Use `read` to look at a file, not shell commands such as cat or sed. Use `edit` for targeted \
+Use `read` to look at a file, not shell commands such as cat or sed; it shows images too. A path \
+the user writes after an `@` (`@src/lib.rs`, `@\"My Docs/a.png\"`) is a file or directory they \
+want you to look at: read it, without the `@`. Use `edit` for targeted \
 changes: each `old_text` must match exactly one place in the file, so include enough \
 surrounding text to be unambiguous. Use `write` only to create a file or replace one completely.";
 

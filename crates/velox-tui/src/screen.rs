@@ -393,6 +393,41 @@ mod tests {
         (Screen::new(emulator.clone(), size), emulator)
     }
 
+    /// A 1×1 PNG.
+    const PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8,
+        0xff, 0xff, 0x3f, 0x00, 0x05, 0xfe, 0x02, 0xfe, 0xa7, 0x35, 0x81, 0x84, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    #[test]
+    fn a_committed_image_is_sent_to_the_terminal_once_as_graphics_over_blank_rows() {
+        let mut screen = Screen::new(Vec::new(), SIZE);
+        screen.image_protocol = Protocol::Kitty;
+        let image = Line::image(velox_protocol::Image { data: PNG.to_vec() });
+
+        screen.present(&[image], &live(&["editor"])).unwrap();
+
+        let written = String::from_utf8(screen.out.clone()).unwrap();
+        assert_eq!(written.matches("\x1b_Ga=T,f=100,q=2,C=1,c=").count(), 1);
+        assert!(written.contains("\x1b\\"), "the graphics command is closed");
+    }
+
+    #[test]
+    fn without_graphics_an_image_is_committed_as_its_placeholder() {
+        let mut screen = Screen::new(Vec::new(), SIZE);
+        screen.image_protocol = Protocol::None;
+        let image = Line::image(velox_protocol::Image { data: PNG.to_vec() });
+
+        screen.present(&[image], &live(&["editor"])).unwrap();
+
+        let written = String::from_utf8(screen.out.clone()).unwrap();
+        assert!(written.contains("[image png 1×1]"), "{written:?}");
+        assert!(!written.contains("\x1b_G"));
+    }
+
     #[test]
     fn the_live_area_is_drawn_below_what_the_shell_left() {
         let (mut screen, terminal) = screen(SIZE);

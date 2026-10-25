@@ -1,5 +1,6 @@
 //! Work the TUI waits on while it keeps drawing and reading keys: the arguments a plugin is asked
-//! to complete as the user types, and a plugin command or a login that is running.
+//! to complete and the paths looked for as the user types, and a plugin command or a login that
+//! is running.
 
 use std::pin::Pin;
 use std::time::Duration;
@@ -10,20 +11,20 @@ use velox_protocol::{AuthMethod, Completion};
 
 use crate::completion::Wanted;
 
-/// How long typing must pause before a plugin is asked to complete; a keystroke inside it
-/// restarts the wait, so a plugin is not asked about every character.
+/// How long typing must pause before completions are looked for; a keystroke inside it restarts
+/// the wait, so a plugin is not asked about every character, nor the disk searched for each.
 const DEBOUNCE: Duration = Duration::from_millis(120);
 
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
-/// A plugin being asked to complete some arguments.
+/// Completions being looked for.
 struct Asking<'a> {
     wanted: Wanted,
     cancel: Cancel,
     answer: Boxed<'a, Vec<Completion>>,
 }
 
-/// Asks plugins to complete arguments, once typing pauses and for the latest text only.
+/// Looks for completions, once typing pauses and for the latest text only.
 pub(crate) struct Completing<'a> {
     core: &'a Core,
     wanted: Option<Wanted>,
@@ -43,7 +44,7 @@ impl<'a> Completing<'a> {
     }
 
     /// Wants `wanted` completed, or nothing. Asking for what is already wanted changes nothing;
-    /// anything else drops the plugin's answer to the old question, telling it to stop, and
+    /// anything else drops the answer to the old question, telling whoever finds it to stop, and
     /// waits for typing to pause.
     pub(crate) fn want(&mut self, wanted: Option<&Wanted>) {
         if self.wanted.as_ref() == wanted {
@@ -81,16 +82,27 @@ impl<'a> Completing<'a> {
             return;
         };
         let cancel = Cancel::new();
-        let core = self.core;
-        let (command, prefix, token) = (
-            wanted.command.clone(),
-            wanted.prefix.clone(),
-            cancel.clone(),
-        );
+        let answer: Boxed<'a, Vec<Completion>> = match wanted.clone() {
+            Wanted::Arguments { command, prefix } => {
+                let (core, token) = (self.core, cancel.clone());
+                Box::pin(async move { core.complete(&command, &prefix, &token).await })
+            }
+            Wanted::Path { search, .. } => {
+                let token = cancel.clone();
+                Box::pin(async move {
+                    let found = tokio::task::spawn_blocking(move || search.run(&token)).await;
+                    found
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(Completion::new)
+                        .collect()
+                })
+            }
+        };
         self.asking = Some(Asking {
             wanted,
             cancel,
-            answer: Box::pin(async move { core.complete(&command, &prefix, &token).await }),
+            answer,
         });
     }
 }

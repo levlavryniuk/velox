@@ -5,7 +5,6 @@
 //! the state is the *live area*, rebuilt on demand by [`App::live`].
 
 use std::collections::{HashMap, VecDeque};
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -25,6 +24,7 @@ use crate::dialog::{Dialog, Outcome};
 use crate::editor::Editor;
 use crate::footer::{self, Footer};
 use crate::markdown::{MarkdownStream, render_all};
+use crate::paths::Roots;
 use crate::plugin_dialog::{Outcome as PluginOutcome, PluginDialog};
 use crate::screen::{Cursor, Live};
 use crate::shown::Shown;
@@ -109,7 +109,8 @@ struct Run {
 }
 
 pub(crate) struct App {
-    cwd: PathBuf,
+    /// Where `@` paths start from.
+    roots: Roots,
     footer: Footer,
     editor: Editor,
     stream: Option<Stream>,
@@ -142,7 +143,7 @@ pub(crate) struct App {
     shown: Shown,
     /// The candidates for what is being typed after a slash.
     completion: Option<Completions>,
-    /// What the TUI wants a plugin to complete, which the loop asks for once typing pauses.
+    /// What the TUI wants completed, which the loop looks for once typing pauses.
     wanted: Option<Wanted>,
     /// The editor text whose completion the user dismissed, which stays dismissed until the
     /// text changes.
@@ -160,7 +161,7 @@ impl App {
     /// as `displays` say, and the Core's `warnings`. `plugins` are the loaded plugins in config
     /// order, which is the order their statuses and widgets are shown in.
     pub(crate) fn new(
-        cwd: &Path,
+        roots: Roots,
         footer: Footer,
         history: &[Message],
         displays: &HashMap<String, ToolDisplay>,
@@ -169,7 +170,7 @@ impl App {
         plugins: Vec<String>,
     ) -> Self {
         let mut app = Self {
-            cwd: cwd.to_path_buf(),
+            roots,
             footer,
             editor: Editor::default(),
             stream: None,
@@ -600,35 +601,32 @@ impl App {
             return;
         }
         let names = Completions::names(&self.commands, text);
-        let paths = names
-            .is_none()
-            .then(|| Completions::paths(&self.cwd, text))
-            .flatten();
-        self.wanted = match (&names, &paths) {
-            (Some(_), _) | (_, Some(_)) => None,
-            (None, None) => Completions::wanted(&self.commands, text),
+        self.wanted = if names.is_some() {
+            None
+        } else {
+            Completions::wanted_path(&self.roots, text)
+                .or_else(|| Completions::wanted(&self.commands, text))
         };
-        // While a plugin is being asked, its last answer stays up rather than flicker away at
-        // every keystroke; names do not stay, since they no longer apply.
-        self.completion = match (names, paths, &self.wanted) {
-            (Some(names), _, _) => Some(names),
-            (None, Some(paths), _) => Some(paths),
-            (None, None, Some(_)) => self.completion.take().filter(|shown| !shown.is_names()),
-            (None, None, None) => None,
+        // While arguments or paths are being looked for, the last answer stays up rather than
+        // flicker away at every keystroke; names do not stay, since they no longer apply.
+        self.completion = match (names, &self.wanted) {
+            (Some(names), _) => Some(names),
+            (None, Some(_)) => self.completion.take().filter(|shown| !shown.is_names()),
+            (None, None) => None,
         };
     }
 
-    /// What the TUI wants a plugin to complete now, if anything.
+    /// What the TUI wants completed now, if anything.
     pub(crate) fn wanted_completion(&self) -> Option<&Wanted> {
         self.wanted.as_ref()
     }
 
-    /// A plugin's `answers` for `wanted`, which count if they are still what is wanted.
+    /// The `answers` for `wanted`, which count if they are still what is wanted.
     pub(crate) fn completed(&mut self, wanted: &Wanted, answers: Vec<Completion>) {
         if self.wanted.as_ref() != Some(wanted) {
             return;
         }
-        self.completion = Completions::arguments(wanted, answers);
+        self.completion = Completions::answered(wanted, answers);
     }
 
     /// Puts `dialog` in the editor's place.
@@ -1107,7 +1105,7 @@ mod tests {
             command("echo", CommandKind::Plugin),
         ];
         App::new(
-            Path::new("/w"),
+            Roots::new(Path::new("/w"), None),
             footer,
             &[],
             &HashMap::new(),

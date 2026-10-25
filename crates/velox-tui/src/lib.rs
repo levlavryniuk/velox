@@ -19,6 +19,7 @@ mod fuzzy;
 mod highlight;
 mod image;
 mod markdown;
+mod paths;
 mod pick;
 mod picker;
 mod plugin_dialog;

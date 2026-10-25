@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use velox_plugin_files::{ID, plugin};
 use velox_sdk::{
-    Cancel, DisplayRequest, ExecutionMode, Hook, InitializeParams, Manifest, PROTOCOL_VERSION,
-    Plugin, Role, ToolCx, ToolOutput, ToolResult,
+    Cancel, ContentBlock, DisplayRequest, ExecutionMode, Hook, InitializeParams, Manifest,
+    PROTOCOL_VERSION, Plugin, Role, ToolCx, ToolOutput, ToolResult,
 };
 use velox_test_fakes::{Transport, plain};
 
@@ -228,6 +228,31 @@ velox_test_fakes::over_both_transports! {
 
         assert!(read.is_error);
         assert!(text(&read).contains("not a UTF-8 text file"));
+    }
+
+    async fn reading_a_jpeg_returns_a_png_the_model_can_see(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "photo.jpg");
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(40, 30))
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        std::fs::write(&path, jpeg.into_inner()).unwrap();
+
+        let read = call(transport, "read", json!({ "path": path })).await;
+
+        assert!(!read.is_error, "{}", text(&read));
+        let [ContentBlock::Text { text: caption }, ContentBlock::Image(picture)] =
+            read.content.as_slice()
+        else {
+            panic!("expected a caption and an image: {:?}", read.content);
+        };
+        assert!(caption.ends_with("image, 40×30"), "{caption}");
+        assert_eq!(
+            image::guess_format(&picture.data).unwrap(),
+            image::ImageFormat::Png
+        );
+        assert_eq!((read.details["width"].as_u64(), read.details["height"].as_u64()), (Some(40), Some(30)));
     }
 
     async fn edit_replaces_text_and_reports_the_count(transport) {

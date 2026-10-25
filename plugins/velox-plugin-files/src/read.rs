@@ -5,9 +5,10 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
-use velox_sdk::{Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput};
+use velox_sdk::{ContentBlock, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput};
 
 use crate::io_error;
+use crate::picture::Picture;
 
 /// The most lines one call returns.
 const MAX_LINES: usize = 2000;
@@ -28,9 +29,9 @@ pub(crate) struct ReadArgs {
 
 impl Tool for Read {
     const NAME: &'static str = "read";
-    const DESCRIPTION: &'static str = "Read a UTF-8 text file. Output is capped at 2000 lines or \
-        50KB; when it is cut off, the result says which lines were shown so you can continue \
-        with `offset`.";
+    const DESCRIPTION: &'static str = "Read a UTF-8 text file, or look at an image (png, jpeg, \
+        gif, webp). Text output is capped at 2000 lines or 50KB; when it is cut off, the result \
+        says which lines were shown so you can continue with `offset`.";
     type Args = ReadArgs;
 
     async fn call(&self, args: ReadArgs, _cx: &ToolCx) -> Result<ToolOutput, ToolError> {
@@ -38,6 +39,9 @@ impl Tool for Read {
         let bytes = tokio::fs::read(path)
             .await
             .map_err(|error| io_error("read", path, &error))?;
+        if Picture::is_readable(&bytes) {
+            return look_at(&args.path, bytes).await;
+        }
         let text = String::from_utf8(bytes)
             .map_err(|_| ToolError::new(format!("{} is not a UTF-8 text file", path.display())))?;
         let slice = LineSlice::of(&text, args.offset, args.limit)?;
@@ -58,6 +62,25 @@ impl Tool for Read {
             StyledSpan::new(range).role(Role::Muted),
         ])])
     }
+}
+
+/// What `read` returns for an image file: the image, and a line saying what it is.
+async fn look_at(path: &str, bytes: Vec<u8>) -> Result<ToolOutput, ToolError> {
+    let picture = tokio::task::spawn_blocking(move || Picture::from_file(&bytes))
+        .await
+        .map_err(|error| ToolError::new(format!("could not decode {path}: {error}")))?
+        .map_err(|error| ToolError::new(format!("could not decode {path}: {error}")))?;
+    Ok(ToolOutput {
+        content: vec![
+            ContentBlock::text(picture.caption(path)),
+            ContentBlock::image(picture.png),
+        ],
+        details: json!({
+            "path": path,
+            "width": picture.width,
+            "height": picture.height,
+        }),
+    })
 }
 
 /// The line range a call asks for, as `:first-last`, `:first-` or nothing.
