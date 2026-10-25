@@ -7,9 +7,9 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use velox_sdk::{
-    AssistantMessage, AuthMethod, Credential, EventSink, Message, Model, Provider, ProviderCx,
-    ProviderError, ProviderErrorKind, ProviderEvent, Request, SseParser, StopReason, ToolCall,
-    ToolDeclaration, Usage,
+    AssistantMessage, AuthMethod, ContentBlock, Credential, EventSink, Message, Model, Provider,
+    ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent, Request, SseParser, StopReason,
+    ToolCall, ToolDeclaration, ToolResult, Usage,
 };
 
 use crate::config::ProviderConfig;
@@ -193,8 +193,26 @@ fn wire_message(message: &Message) -> Value {
         Message::User { text } => json!({ "role": "user", "content": text }),
         Message::Assistant(assistant) => wire_assistant(assistant),
         Message::ToolResult { call_id, result } => {
-            json!({ "role": "tool", "tool_call_id": call_id, "content": result.text() })
+            json!({ "role": "tool", "tool_call_id": call_id, "content": tool_content(result) })
         }
+    }
+}
+
+fn tool_content(result: &ToolResult) -> Value {
+    let blocks: Vec<Value> = result
+        .content
+        .iter()
+        .map(|block| match block {
+            ContentBlock::Text { text } => json!({ "type": "text", "text": text }),
+            ContentBlock::Image(image) => json!({
+                "type": "image_url",
+                "image_url": { "url": format!("data:{};base64,{}", image.media_type(), image.base64()) },
+            }),
+        })
+        .collect();
+    match blocks.as_slice() {
+        [text] if text["type"] == "text" => text["text"].clone(),
+        _ => Value::Array(blocks),
     }
 }
 

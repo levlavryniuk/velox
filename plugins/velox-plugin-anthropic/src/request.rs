@@ -2,7 +2,8 @@
 
 use serde_json::{Map, Value, json};
 use velox_sdk::{
-    AssistantBlock, AssistantMessage, Message, Origin, Request, ToolCall, ToolDeclaration, replay,
+    AssistantBlock, AssistantMessage, ContentBlock, Message, Origin, Request, ToolCall,
+    ToolDeclaration, ToolResult, replay,
 };
 
 use crate::access::ToolNameMapping;
@@ -123,7 +124,7 @@ fn wire_messages(messages: &[Message], tool_name: ToolNameMapping<'_>) -> Vec<Va
                 vec![json!({
                     "type": "tool_result",
                     "tool_use_id": call_id,
-                    "content": result.text(),
+                    "content": tool_content(result),
                     "is_error": result.is_error,
                 })],
             ),
@@ -147,6 +148,30 @@ fn wire_message(message: WireMessage) -> Value {
     // The API wants a user message to open with its tool results.
     content.sort_by_key(|block| block["type"] != "tool_result");
     json!({ "role": message.role, "content": content })
+}
+
+/// The contents of a tool result. Anthropic accepts a bare string for text-only output, which
+/// preserves existing request bodies; an image needs its structured content blocks.
+fn tool_content(result: &ToolResult) -> Value {
+    let blocks: Vec<Value> = result
+        .content
+        .iter()
+        .map(|block| match block {
+            ContentBlock::Text { text } => json!({ "type": "text", "text": text }),
+            ContentBlock::Image(image) => json!({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": image.media_type(),
+                    "data": image.base64(),
+                },
+            }),
+        })
+        .collect();
+    match blocks.as_slice() {
+        [text] if text["type"] == "text" => text["text"].clone(),
+        _ => Value::Array(blocks),
+    }
 }
 
 /// A text block, or none for empty text, which the API rejects.

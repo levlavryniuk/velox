@@ -45,5 +45,7 @@ pub use provider::{ProviderError, ProviderErrorKind, ProviderEvent, Request};
 pub use rpc::{Frame, FrameError, RpcError};
 pub use schema::schema;
 pub use styled::{Role, StyledLine, StyledSpan};
-pub use tool::{ContentBlock, ExecutionMode, ToolCall, ToolDeclaration, ToolOutput, ToolResult};
+pub use tool::{
+    ContentBlock, ExecutionMode, Image, ToolCall, ToolDeclaration, ToolOutput, ToolResult,
+};
 pub use ui::{Answer, Dialog, DialogOutcome, LoginNotice, NotifyLevel};

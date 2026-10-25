@@ -25,6 +25,8 @@ pub(crate) struct Editor {
     goal_col: Option<usize>,
     history: Vec<String>,
     recall: Option<Recall>,
+    /// The full text behind each visible large-paste marker, oldest first.
+    pastes: Vec<String>,
 }
 
 /// A history entry on show in place of what was being typed.
@@ -56,12 +58,21 @@ impl Editor {
 
     /// Replaces what is being typed with `text`, the cursor at its end.
     pub(crate) fn replace(&mut self, text: &str) {
+        self.pastes.clear();
+        text.clone_into(&mut self.text);
+        self.cursor = self.text.len();
+        self.edited();
+    }
+
+    /// Replaces the visible text without losing large pastes it already refers to.
+    pub(crate) fn replace_preserving_pastes(&mut self, text: &str) {
         text.clone_into(&mut self.text);
         self.cursor = self.text.len();
         self.edited();
     }
 
     pub(crate) fn clear(&mut self) {
+        self.pastes.clear();
         self.text.clear();
         self.cursor = 0;
         self.edited();
@@ -82,7 +93,15 @@ impl Editor {
     pub(crate) fn paste(&mut self, text: &str) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let clean: Vec<String> = text.split('\n').map(sanitize).collect();
-        self.insert(&clean.join("\n"));
+        let text = clean.join("\n");
+        let lines = text.lines().count();
+        if lines > 10 || text.len() > 1_000 {
+            self.pastes.push(text);
+            let marker = format!("[paste #{} +{lines} lines]", self.pastes.len());
+            self.insert(&marker);
+        } else {
+            self.insert(&text);
+        }
     }
 
     /// Whether `key` submits the text: Enter, unless it asks for a new line.
@@ -170,7 +189,7 @@ impl Editor {
     }
 
     fn submit(&mut self) -> Option<String> {
-        let text = self.text.trim().to_owned();
+        let text = self.expanded_text().trim().to_owned();
         if text.is_empty() {
             return None;
         }
@@ -179,6 +198,18 @@ impl Editor {
             self.history.push(text.clone());
         }
         Some(text)
+    }
+
+    fn expanded_text(&self) -> String {
+        self.pastes
+            .iter()
+            .enumerate()
+            .fold(self.text.clone(), |text, (index, pasted)| {
+                text.replace(
+                    &format!("[paste #{} +{} lines]", index + 1, pasted.lines().count()),
+                    pasted,
+                )
+            })
     }
 
     fn insert(&mut self, text: &str) {
@@ -586,6 +617,20 @@ mod tests {
 
         let rows: Vec<String> = editor.view(30).rows.iter().map(Line::text).collect();
         assert_eq!(rows, [" one", " two[31m    x"]);
+    }
+
+    #[test]
+    fn a_large_paste_is_compact_in_the_editor_and_whole_on_submit() {
+        let mut editor = Editor::default();
+        let pasted = (1..=11)
+            .map(|line| format!("line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        editor.paste(&pasted);
+
+        assert_eq!(editor.text(), "[paste #1 +11 lines]");
+        assert_eq!(press(&mut editor, KeyCode::Enter), Some(pasted));
     }
 
     #[test]

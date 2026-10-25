@@ -273,6 +273,20 @@ expression: "velox_protocol::schema()"
             "text"
           ],
           "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Image",
+          "description": "A PNG image the model reads and the Front-end may render.",
+          "properties": {
+            "type": {
+              "const": "image",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1053,6 +1067,19 @@ expression: "velox_protocol::schema()"
       "required": [
         "cwd",
         "velox_version"
+      ],
+      "type": "object"
+    },
+    "Image": {
+      "description": "A PNG image, encoded as Base64 when it crosses the plugin seam.",
+      "properties": {
+        "data": {
+          "description": "The PNG bytes. JSON uses a Base64 string rather than an array of bytes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "data"
       ],
       "type": "object"
     },

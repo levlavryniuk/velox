@@ -65,6 +65,9 @@ impl Row {
 
 /// `line` as rows no wider than `width`.
 pub(crate) fn wrap(line: &Line, width: usize) -> Vec<Line> {
+    if line.is_special() {
+        return vec![line.clone()];
+    }
     let width = width.max(MIN_WIDTH);
     let hang: &[Span] = if line.hang.iter().map(Span::width).sum::<usize>() * 2 > width {
         &[]

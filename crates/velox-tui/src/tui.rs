@@ -16,6 +16,7 @@ use velox_protocol::{AuthMethod, LoginNotice, Message, ProviderErrorKind};
 use crate::app::{Action, App};
 use crate::background::{Commands, Completing, Finished};
 use crate::footer::Footer;
+use crate::paths::Roots;
 use crate::screen::{Screen, Size};
 use crate::style::Line;
 use crate::terminal::{self, StdTerminal};
@@ -68,6 +69,7 @@ impl<W: Write> Tui<W> {
             &core.model(),
         );
         let app = App::new(
+            Roots::new(&options.cwd, options.home.as_deref()),
             footer,
             &options.history,
             &options.displays,

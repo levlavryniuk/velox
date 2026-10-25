@@ -2,8 +2,8 @@
 
 use serde_json::{Map, Value, json};
 use velox_sdk::{
-    AssistantBlock, AssistantMessage, Message, Model, Origin, Request, ThinkingLevel, ToolCall,
-    ToolDeclaration, replay,
+    AssistantBlock, AssistantMessage, ContentBlock, Message, Model, Origin, Request, ThinkingLevel,
+    ToolCall, ToolDeclaration, ToolResult, replay,
 };
 
 use crate::credential::Access;
@@ -116,10 +116,28 @@ fn wire_input(messages: &[Message]) -> Vec<Value> {
             Message::ToolResult { call_id, result } => vec![json!({
                 "type": "function_call_output",
                 "call_id": call_id,
-                "output": result.text(),
+                "output": tool_output(result),
             })],
         })
         .collect()
+}
+
+fn tool_output(result: &ToolResult) -> Value {
+    let blocks: Vec<Value> = result
+        .content
+        .iter()
+        .map(|block| match block {
+            ContentBlock::Text { text } => json!({ "type": "input_text", "text": text }),
+            ContentBlock::Image(image) => json!({
+                "type": "input_image",
+                "image_url": format!("data:{};base64,{}", image.media_type(), image.base64()),
+            }),
+        })
+        .collect();
+    match blocks.as_slice() {
+        [text] if text["type"] == "input_text" => text["text"].clone(),
+        _ => Value::Array(blocks),
+    }
 }
 
 /// The items of one assistant message.

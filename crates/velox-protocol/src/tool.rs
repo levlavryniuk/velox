@@ -1,5 +1,6 @@
 //! Tools: what a plugin declares, what the model calls, what comes back.
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +52,8 @@ pub enum ContentBlock {
         /// The text, which the Core never trims or rewrites.
         text: String,
     },
+    /// A PNG image the model reads and the Front-end may render.
+    Image(Image),
 }
 
 impl ContentBlock {
@@ -58,6 +61,55 @@ impl ContentBlock {
     #[must_use]
     pub fn text(text: impl Into<String>) -> Self {
         Self::Text { text: text.into() }
+    }
+
+    /// A PNG image block.
+    #[must_use]
+    pub fn image(data: impl Into<Vec<u8>>) -> Self {
+        Self::Image(Image { data: data.into() })
+    }
+}
+
+/// A PNG image, encoded as Base64 when it crosses the plugin seam.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Image {
+    /// The PNG bytes. JSON uses a Base64 string rather than an array of bytes.
+    #[serde(with = "base64_data")]
+    #[schemars(with = "String")]
+    pub data: Vec<u8>,
+}
+
+impl Image {
+    /// The image media type, for a provider or terminal graphics protocol.
+    #[must_use]
+    pub const fn media_type(&self) -> &'static str {
+        "image/png"
+    }
+
+    /// The bytes as Base64, for an API that takes an inline image.
+    #[must_use]
+    pub fn base64(&self) -> String {
+        STANDARD.encode(&self.data)
+    }
+}
+
+mod base64_data {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S>(data: &[u8], serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&STANDARD.encode(data))
+    }
+
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let encoded = String::deserialize(deserializer)?;
+        STANDARD.decode(encoded).map_err(serde::de::Error::custom)
     }
 }
 
@@ -127,10 +179,29 @@ impl ToolResult {
     pub fn text(&self) -> String {
         self.content
             .iter()
-            .map(|block| match block {
-                ContentBlock::Text { text } => text.as_str(),
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                ContentBlock::Image(_) => None,
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_is_base64_on_the_plugin_wire() {
+        let image = ContentBlock::image([0x89, b'P', b'N', b'G']);
+
+        let wire = serde_json::to_value(&image).unwrap();
+
+        assert_eq!(
+            wire,
+            serde_json::json!({"type": "image", "data": "iVBORw=="})
+        );
+        assert_eq!(serde_json::from_value::<ContentBlock>(wire).unwrap(), image);
     }
 }

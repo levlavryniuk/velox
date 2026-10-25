@@ -1,5 +1,5 @@
-//! Slash commands in the interactive Front-end: completion, the pickers, switching sessions and
-//! reloading, against a real Core and a virtual terminal.
+//! Slash commands and `@` paths in the interactive Front-end: completion, the pickers, switching
+//! sessions and reloading, against a real Core and a virtual terminal.
 
 #![cfg(test)]
 
@@ -754,4 +754,77 @@ async fn a_run_a_plugin_starts_is_shown_like_one_the_user_started() {
         "the message the plugin sent: {shown}"
     );
     assert!(shown.contains("ok"), "the model's answer: {shown}");
+}
+
+/// Options for a working directory holding `files`.
+fn options_in(root: &tempfile::TempDir, files: &[&str]) -> Options {
+    for file in files {
+        let path = root.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        if !file.ends_with('/') {
+            std::fs::write(path, "").unwrap();
+        }
+    }
+    Options {
+        cwd: root.path().to_path_buf(),
+        ..options()
+    }
+}
+
+#[tokio::test]
+async fn typing_the_exact_name_of_a_directory_offers_it_first_and_tab_takes_it() {
+    let root = tempfile::tempdir().unwrap();
+    let options = options_in(
+        &root,
+        &[
+            "Wallpapers/Aether/sky.png",
+            "Games/Blizzard Entertainment/Hearthstone/Player-prev.log",
+            "notes/wallpapers.txt",
+        ],
+    );
+    let mut harness = Harness::new().await;
+    let mut steps = vec![
+        Type("look at @Wallpapers"),
+        Wait(400),
+        Shot("offered"),
+        Key(KeyCode::Tab),
+        Shot("taken"),
+        Wait(400),
+        Shot("inside"),
+    ];
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, options, steps, silent).await;
+
+    let offered = pictures.of("offered");
+    let first = offered.lines().find(|row| row.starts_with(" @"));
+    assert_eq!(first, Some(" @Wallpapers/"), "{offered}");
+    assert!(!offered.contains("Hearthstone"), "{offered}");
+    assert!(
+        pictures.of("taken").contains("look at @Wallpapers/"),
+        "{}",
+        pictures.of("taken")
+    );
+    assert!(
+        pictures.of("inside").contains("@Wallpapers/Aether/"),
+        "the directory's entries are offered next: {}",
+        pictures.of("inside")
+    );
+}
+
+#[tokio::test]
+async fn a_name_that_matches_nothing_offers_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let options = options_in(&root, &["Games/Blizzard Entertainment/Hearthstone/a.log"]);
+    let mut harness = Harness::new().await;
+    let mut steps = vec![Type("@Aether"), Wait(400), Shot("none")];
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, options, steps, silent).await;
+
+    assert!(
+        !pictures.of("none").contains("Hearthstone"),
+        "{}",
+        pictures.of("none")
+    );
 }
