@@ -2,7 +2,7 @@
 clippy:
     cargo clippy --workspace --all-targets -- -D warnings
 
-# Everything CI's `lint` job runs; also the pre-commit hook.
+# Every local check: the pre-commit hook runs this. There is no hosted CI.
 ci:
     cargo fmt --check
     just clippy
