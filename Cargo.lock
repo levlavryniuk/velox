@@ -2933,7 +2933,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "velox"
+name = "velox-agent"
 version = "0.2.0"
 dependencies = [
  "assert_cmd",
@@ -2943,7 +2943,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "velox-core",
+ "velox-engine",
  "velox-plugin",
  "velox-plugin-anthropic",
  "velox-plugin-files",
@@ -2951,13 +2951,13 @@ dependencies = [
  "velox-plugin-openai-compat",
  "velox-plugin-shell",
  "velox-protocol",
+ "velox-terminal-ui",
  "velox-test-fakes",
- "velox-tui",
  "wiremock",
 ]
 
 [[package]]
-name = "velox-core"
+name = "velox-engine"
 version = "0.2.0"
 dependencies = [
  "futures-util",
@@ -3059,7 +3059,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
- "velox-core",
+ "velox-engine",
  "velox-sdk",
  "velox-test-fakes",
  "wiremock",
@@ -3120,22 +3120,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "velox-test-fakes"
-version = "0.2.0"
-dependencies = [
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "velox-core",
- "velox-protocol",
- "velox-sdk",
- "vt100",
-]
-
-[[package]]
-name = "velox-tui"
+name = "velox-terminal-ui"
 version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
@@ -3152,9 +3137,24 @@ dependencies = [
  "tokio",
  "unicode-segmentation",
  "unicode-width",
- "velox-core",
+ "velox-engine",
  "velox-protocol",
  "velox-test-fakes",
+ "vt100",
+]
+
+[[package]]
+name = "velox-test-fakes"
+version = "0.2.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "velox-engine",
+ "velox-protocol",
+ "velox-sdk",
  "vt100",
 ]
 

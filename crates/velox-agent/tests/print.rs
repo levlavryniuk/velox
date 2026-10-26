@@ -1,0 +1,1046 @@
+//! `vx -p` end to end: the real binary against a mock Chat Completions endpoint.
+
+#![cfg(test)]
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use assert_cmd::Command;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const ANSWER: &str = concat!(
+    "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n",
+    "data: {\"choices\":[{\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}]}\n\n",
+    "data: [DONE]\n\n",
+);
+
+struct Env {
+    dir: TempDir,
+    server: MockServer,
+}
+
+/// A model turn that calls `read` on `path`.
+fn reads(path: &str) -> ResponseTemplate {
+    let arguments = json!({ "path": path }).to_string();
+    let call = json!({
+        "choices": [{ "delta": { "tool_calls": [{
+            "index": 0,
+            "id": "call_1",
+            "function": { "name": "read", "arguments": arguments },
+        }]}}]
+    });
+    let body = format!(
+        "data: {call}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
+    );
+    ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
+}
+
+/// A model turn that calls `bash` with `command`.
+fn runs(command: &str) -> ResponseTemplate {
+    let arguments = json!({ "command": command }).to_string();
+    let call = json!({
+        "choices": [{ "delta": { "tool_calls": [{
+            "index": 0,
+            "id": "call_1",
+            "function": { "name": "bash", "arguments": arguments },
+        }]}}]
+    });
+    let body = format!(
+        "data: {call}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
+    );
+    ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
+}
+
+fn answer() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_raw(ANSWER, "text/event-stream")
+}
+
+impl Env {
+    async fn new(response: ResponseTemplate) -> Self {
+        Self::scripted(vec![response]).await
+    }
+
+    /// An endpoint that gives its responses to successive requests, in order; the last one is
+    /// given to every request after that.
+    async fn scripted(responses: Vec<ResponseTemplate>) -> Self {
+        let server = MockServer::start().await;
+        let last = responses.len().saturating_sub(1);
+        for (index, response) in responses.into_iter().enumerate() {
+            let mock = Mock::given(method("POST"))
+                .and(path("/v1/chat/completions"))
+                .respond_with(response)
+                .with_priority(u8::try_from(index + 1).unwrap());
+            let mock = if index < last {
+                mock.up_to_n_times(1)
+            } else {
+                mock
+            };
+            mock.mount(&server).await;
+        }
+        Self {
+            dir: TempDir::new().unwrap(),
+            server,
+        }
+    }
+
+    async fn answering() -> Self {
+        Self::new(answer()).await
+    }
+
+    fn config_path(&self) -> PathBuf {
+        self.dir.path().join("config.toml")
+    }
+
+    /// Writes the standard config, with `model` as the active model.
+    fn write_config(&self, model: &str) {
+        self.write_config_with(model, "", "");
+    }
+
+    /// Like [`write_config`](Self::write_config), with `top` added to the top level of the file
+    /// and `provider` to the `local` provider's table.
+    fn write_config_with(&self, model: &str, top: &str, provider: &str) {
+        let config = format!(
+            r#"model = "{model}"
+{top}
+[[plugin]]
+id = "files"
+
+[[plugin]]
+id = "shell"
+
+[[plugin]]
+id = "openai-compat"
+
+[[plugin.config.providers]]
+id = "local"
+base_url = "{}/v1"
+{provider}
+models = ["llama3.2", "other"]
+"#,
+            self.server.uri()
+        );
+        std::fs::write(self.config_path(), config).unwrap();
+    }
+
+    /// Runs `velox` with the given args and stdin, isolated from the real home directory.
+    async fn velox(&self, args: &[&str], stdin: &str) -> std::process::Output {
+        let mut command = Command::cargo_bin("vx").unwrap();
+        command
+            .args(args)
+            .write_stdin(stdin)
+            .env_clear()
+            .env("HOME", self.dir.path())
+            .env("VELOX_DATA_DIR", self.dir.path().join("data"));
+        tokio::task::spawn_blocking(move || command.output().unwrap())
+            .await
+            .unwrap()
+    }
+
+    /// The JSON bodies the endpoint received.
+    async fn bodies(&self) -> Vec<Value> {
+        self.server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| serde_json::from_slice(&request.body).unwrap())
+            .collect()
+    }
+}
+
+fn stdout(output: &std::process::Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap()
+}
+
+fn stderr(output: &std::process::Output) -> String {
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+fn config_arg(env: &Env) -> String {
+    env.config_path().to_str().unwrap().to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn prints_the_answer_and_exits_zero() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Hello\n");
+    assert_eq!(stderr(&output), "");
+    let bodies = env.bodies().await;
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0]["model"], "llama3.2");
+    assert_eq!(bodies[0]["messages"][0]["role"], "system");
+    assert_eq!(
+        bodies[0]["messages"][1],
+        json!({"role": "user", "content": "hi"})
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_config_path_comes_from_the_flag_then_the_env_then_home() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let broken = env.dir.path().join("broken.toml");
+    std::fs::write(&broken, "nope = 1").unwrap();
+
+    // Env alone.
+    let mut command = Command::cargo_bin("vx").unwrap();
+    command
+        .args(["-p", "hi"])
+        .env_clear()
+        .env("VELOX_CONFIG", env.config_path())
+        .env("VELOX_DATA_DIR", env.dir.path().join("data"));
+    let output = tokio::task::spawn_blocking(move || command.output().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+
+    // The flag beats the env var.
+    let mut command = Command::cargo_bin("vx").unwrap();
+    command
+        .args(["-p", "hi", "--config"])
+        .arg(env.config_path())
+        .env_clear()
+        .env("VELOX_CONFIG", &broken)
+        .env("VELOX_DATA_DIR", env.dir.path().join("data"));
+    let output = tokio::task::spawn_blocking(move || command.output().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+
+    // Home default.
+    let home_config = env.dir.path().join(".config/velox/config.toml");
+    std::fs::create_dir_all(home_config.parent().unwrap()).unwrap();
+    std::fs::copy(env.config_path(), &home_config).unwrap();
+    let output = env.velox(&["-p", "hi"], "").await;
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_model_flag_overrides_the_config() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(
+            &[
+                "-p",
+                "hi",
+                "--model",
+                "local/other",
+                "--config",
+                &config_arg(&env),
+            ],
+            "",
+        )
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(env.bodies().await[0]["model"], "other");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn piped_stdin_comes_before_the_argument() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+
+    env.velox(&["-p", "--config", &config], "just stdin\n")
+        .await;
+    env.velox(
+        &["-p", "the question", "--config", &config],
+        "some context\n",
+    )
+    .await;
+
+    let prompts: Vec<_> = env
+        .bodies()
+        .await
+        .iter()
+        .map(|body| body["messages"][1]["content"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(prompts, ["just stdin", "some context\n\nthe question"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_prompt_is_a_usage_error() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env.velox(&["-p", "--config", &config_arg(&env)], "").await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert!(stderr(&output).contains("no prompt"), "{}", stderr(&output));
+    assert_eq!(env.bodies().await, Vec::<Value>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_terminal_interactive_mode_fails_cleanly() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = tokio::task::spawn_blocking({
+        let home = env.dir.path().to_path_buf();
+        let data = home.join("data");
+        let config = env.config_path();
+        move || {
+            Command::cargo_bin("vx")
+                .unwrap()
+                .args(["hi"])
+                .env_clear()
+                .env("HOME", home)
+                .env("VELOX_CONFIG", config)
+                .env("VELOX_DATA_DIR", data)
+                .output()
+                .unwrap()
+        }
+    })
+    .await
+    .unwrap();
+
+    // There is no terminal to run the TUI on, so it gives up with a message instead of
+    // drawing on a pipe.
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("terminal"), "{}", stderr(&output));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_config_exits_two_with_file_and_line() {
+    let env = Env::answering().await;
+    std::fs::write(
+        env.config_path(),
+        "model = \"local/llama3.2\"\n\nbogus = 1\n",
+    )
+    .unwrap();
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    let expected = format!("{}:3:1: unknown field `bogus`", env.config_path().display());
+    assert!(stderr(&output).contains(&expected), "{}", stderr(&output));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_config_exits_two() {
+    let env = Env::answering().await;
+
+    let output = env.velox(&["-p", "hi"], "").await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("no config found at"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_nobody_offers_exits_two() {
+    let env = Env::answering().await;
+    env.write_config("local/missing");
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("unknown model `local/missing`"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_malformed_model_flag_exits_two() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(
+            &["-p", "hi", "--model", "nope", "--config", &config_arg(&env)],
+            "",
+        )
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_provider_failure_exits_one_with_empty_stdout() {
+    let env = Env::new(ResponseTemplate::new(400).set_body_string("boom")).await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains("HTTP 400: boom"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_that_fails_to_load_exits_one() {
+    let env = Env::answering().await;
+    std::fs::write(
+        env.config_path(),
+        "model = \"local/llama3.2\"\n[[plugin]]\nid = \"openai-compat\"\n[plugin.config]\nproviders = 3\n",
+    )
+    .unwrap();
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("plugin `openai-compat` failed to load"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_velox_does_not_have_exits_one() {
+    let env = Env::answering().await;
+    std::fs::write(
+        env.config_path(),
+        "model = \"local/llama3.2\"\n[[plugin]]\nid = \"ghost\"\n",
+    )
+    .unwrap();
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("unknown plugin `ghost`"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_listed_twice_is_a_config_error() {
+    let env = Env::answering().await;
+    std::fs::write(
+        env.config_path(),
+        "model = \"local/llama3.2\"\n[[plugin]]\nid = \"openai-compat\"\n[[plugin]]\nid = \"openai-compat\"\n",
+    )
+    .unwrap();
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("listed more than once"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_call_runs_and_verbose_prints_a_line_for_it() {
+    let notes = TempDir::new().unwrap();
+    let file = notes.path().join("notes.txt").to_str().unwrap().to_owned();
+    std::fs::write(&file, "remember the milk\n").unwrap();
+    let env = Env::scripted(vec![reads(&file), answer()]).await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(
+            &[
+                "-p",
+                "-v",
+                "what do my notes say?",
+                "--config",
+                &config_arg(&env),
+            ],
+            "",
+        )
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Hello\n");
+    assert_eq!(
+        stderr(&output),
+        format!("read {}\n", json!({ "path": file }))
+    );
+    let bodies = env.bodies().await;
+    assert_eq!(bodies.len(), 2);
+    let messages = bodies[1]["messages"].as_array().unwrap();
+    assert_eq!(messages[2]["tool_calls"][0]["id"], "call_1");
+    assert_eq!(
+        messages[3],
+        json!({ "role": "tool", "tool_call_id": "call_1", "content": "remember the milk\n" })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_calls_are_silent_on_stderr_without_verbose() {
+    let notes = TempDir::new().unwrap();
+    let file = notes.path().join("notes.txt").to_str().unwrap().to_owned();
+    std::fs::write(&file, "x").unwrap();
+    let env = Env::scripted(vec![reads(&file), answer()]).await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(&["-p", "go", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Hello\n");
+    assert_eq!(stderr(&output), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_system_prompt_lists_the_enabled_plugins_and_bash_runs() {
+    let env = Env::scripted(vec![runs("echo from bash; exit 4"), answer()]).await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(&["-p", "go", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let bodies = env.bodies().await;
+    let system = bodies[0]["messages"][0]["content"].as_str().unwrap();
+    assert_eq!(bodies[0]["messages"][0]["role"], "system");
+    assert!(system.starts_with("You are velox"), "{system}");
+    assert!(system.contains(&format!(
+        "Current working directory: {}",
+        std::env::current_dir().unwrap().display()
+    )));
+    let files = system.find("Use `read` to look at a file").unwrap();
+    let shell = system.find("`bash` runs a command").unwrap();
+    assert!(files < shell, "sections follow config order");
+    assert_eq!(
+        bodies[1]["messages"][3],
+        json!({
+            "role": "tool",
+            "tool_call_id": "call_1",
+            "content": "from bash\n\nCommand exited with code 4",
+        })
+    );
+}
+
+impl Env {
+    fn sessions_dir(&self) -> PathBuf {
+        self.dir.path().join("data/sessions")
+    }
+
+    /// Every session file written so far.
+    fn session_files(&self) -> Vec<PathBuf> {
+        let Ok(cwd_dirs) = std::fs::read_dir(self.sessions_dir()) else {
+            return Vec::new();
+        };
+        cwd_dirs
+            .flat_map(|dir| std::fs::read_dir(dir.unwrap().path()).unwrap())
+            .map(|file| file.unwrap().path())
+            .collect()
+    }
+
+    /// `role: content` for each non-system message of the `index`th request.
+    async fn conversation(&self, index: usize) -> Vec<String> {
+        self.bodies().await[index]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(|message| {
+                format!(
+                    "{}: {}",
+                    message["role"].as_str().unwrap(),
+                    message["content"].as_str().unwrap()
+                )
+            })
+            .collect()
+    }
+}
+
+/// The id in a session file's name, `<time>_<id>.jsonl`.
+fn session_id(file: &std::path::Path) -> String {
+    let name = file.file_stem().unwrap().to_str().unwrap();
+    name.split_once('_').unwrap().1.to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn continue_sends_the_earlier_run_along_with_the_new_prompt() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+
+    env.velox(&["-p", "first", "--config", &config], "").await;
+    let output = env
+        .velox(&["-p", "-c", "second", "--config", &config], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        env.conversation(1).await,
+        ["user: first", "assistant: Hello", "user: second"]
+    );
+    assert_eq!(env.session_files().len(), 1, "continuing reuses the file");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_continue_every_run_is_its_own_session() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+
+    env.velox(&["-p", "first", "--config", &config], "").await;
+    env.velox(&["-p", "second", "--config", &config], "").await;
+
+    assert_eq!(env.conversation(1).await, ["user: second"]);
+    assert_eq!(env.session_files().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn continue_in_a_directory_without_sessions_starts_one() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(&["-p", "-c", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(env.session_files().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_continues_the_one_with_that_id() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+    env.velox(&["-p", "first", "--config", &config], "").await;
+    let id = session_id(&env.session_files()[0]);
+    env.velox(&["-p", "unrelated", "--config", &config], "")
+        .await;
+
+    let output = env
+        .velox(&["-p", "--session", &id, "again", "--config", &config], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        env.conversation(2).await,
+        ["user: first", "assistant: Hello", "user: again"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_session_writes_nothing_and_continue_does_not_see_it() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+
+    let output = env
+        .velox(&["-p", "--no-session", "secret", "--config", &config], "")
+        .await;
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(!env.sessions_dir().exists());
+
+    env.velox(&["-p", "-c", "next", "--config", &config], "")
+        .await;
+    assert_eq!(env.conversation(1).await, ["user: next"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resumed_session_uses_its_model_unless_the_flag_says_otherwise() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+    env.velox(
+        &["-p", "a", "--model", "local/other", "--config", &config],
+        "",
+    )
+    .await;
+
+    env.velox(&["-p", "-c", "b", "--config", &config], "").await;
+    env.velox(
+        &[
+            "-p",
+            "-c",
+            "c",
+            "--model",
+            "local/llama3.2",
+            "--config",
+            &config,
+        ],
+        "",
+    )
+    .await;
+
+    let models: Vec<_> = env
+        .bodies()
+        .await
+        .iter()
+        .map(|body| body["model"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(models, ["other", "other", "llama3.2"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_another_process_has_open_is_refused_before_any_request() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+    env.velox(&["-p", "first", "--config", &config], "").await;
+    let file = std::fs::File::options()
+        .append(true)
+        .open(&env.session_files()[0])
+        .unwrap();
+    file.lock().unwrap();
+
+    let output = env
+        .velox(&["-p", "-c", "second", "--config", &config], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains("another velox process"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(env.bodies().await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unknown_session_id_is_a_usage_error() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(
+            &[
+                "-p",
+                "--session",
+                "nope",
+                "hi",
+                "--config",
+                &config_arg(&env),
+            ],
+            "",
+        )
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("no session `nope`"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_session_flags_exclude_each_other() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(
+            &[
+                "-p",
+                "-c",
+                "--no-session",
+                "hi",
+                "--config",
+                &config_arg(&env),
+            ],
+            "",
+        )
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("cannot be used with"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_half_written_last_line_is_dropped_with_a_warning_and_the_run_goes_on() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+    env.velox(&["-p", "first", "--config", &config], "").await;
+    let file = env.session_files().remove(0);
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.push_str("{\"type\":\"mess");
+    std::fs::write(&file, text).unwrap();
+
+    let output = env
+        .velox(&["-p", "-c", "second", "--config", &config], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("was cut short"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(
+        env.conversation(1).await,
+        ["user: first", "assistant: Hello", "user: second"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_provider_without_a_stored_credential_exits_two_before_any_request() {
+    let env = Env::answering().await;
+    env.write_config_with("local/llama3.2", "", "requires_api_key = true");
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        "vx: no credential for local: run `vx login local`, or /login in the TUI\n"
+    );
+    assert_eq!(env.bodies().await, Vec::<Value>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_stored_credential_is_sent_to_the_endpoint() {
+    let env = Env::answering().await;
+    env.write_config_with("local/llama3.2", "", "requires_api_key = true");
+    let data = env.dir.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(
+        data.join("credentials.json"),
+        r#"{"local": {"api_key": "sk-1"}}"#,
+    )
+    .unwrap();
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let requests = env.server.received_requests().await.unwrap();
+    let authorization = requests[0].headers.get("authorization").unwrap();
+    assert_eq!(authorization.to_str().unwrap(), "Bearer sk-1");
+}
+
+const QUICK_RETRIES: &str = "\n[retry]\nattempts = 3\nbase_delay = \"10ms\"\n";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transient_failure_is_retried_and_the_run_succeeds() {
+    let env = Env::scripted(vec![
+        ResponseTemplate::new(503).set_body_string("busy"),
+        answer(),
+    ])
+    .await;
+    env.write_config_with("local/llama3.2", QUICK_RETRIES, "");
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Hello\n");
+    assert_eq!(env.bodies().await.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_that_outlasts_the_retries_exits_one() {
+    let env = Env::new(ResponseTemplate::new(503).set_body_string("busy")).await;
+    env.write_config_with("local/llama3.2", QUICK_RETRIES, "");
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains("HTTP 503: busy"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(env.bodies().await.len(), 3, "one try and two retries");
+}
+
+/// A `vx -p` that is still running, to be sent signals.
+struct Running(std::process::Child);
+
+impl Running {
+    fn signal(&self, name: &str) {
+        let sent = std::process::Command::new("kill")
+            .args(["-s", name, &self.0.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(sent.success());
+    }
+
+    /// Waits for the process to exit; it should not take long.
+    async fn exit(self) -> std::process::Output {
+        let waiting = tokio::task::spawn_blocking(move || self.0.wait_with_output().unwrap());
+        tokio::time::timeout(Duration::from_secs(10), waiting)
+            .await
+            .expect("velox exits after the signal")
+            .unwrap()
+    }
+}
+
+impl Env {
+    /// Starts `vx -p go` on the standard config, without waiting for it.
+    fn start(&self) -> Running {
+        let program = Command::cargo_bin("vx").unwrap();
+        let child = std::process::Command::new(program.get_program())
+            .args(["-p", "go", "--config", &config_arg(self)])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .env_clear()
+            .env("HOME", self.dir.path())
+            .env("VELOX_DATA_DIR", self.dir.path().join("data"))
+            .spawn()
+            .unwrap();
+        Running(child)
+    }
+
+    /// The session file's messages, as `role` or `role:stop_reason` for an assistant message.
+    fn session_roles(&self) -> Vec<String> {
+        let file = std::fs::read_to_string(&self.session_files()[0]).unwrap();
+        file.lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|line| line["type"] == "message")
+            .map(|line| {
+                let message = &line["message"];
+                match message["stop_reason"].as_str() {
+                    Some(reason) => format!("{}:{reason}", message["role"].as_str().unwrap()),
+                    None => message["role"].as_str().unwrap().to_owned(),
+                }
+            })
+            .collect()
+    }
+}
+
+/// Waits until `check` holds.
+async fn eventually(what: &str, check: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sigint_aborts_a_request_in_flight_and_exits_130() {
+    let env = Env::new(answer().set_delay(Duration::from_mins(1))).await;
+    env.write_config("local/llama3.2");
+    let running = env.start();
+    while env.bodies().await.is_empty() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    running.signal("INT");
+    let output = running.exit().await;
+
+    assert_eq!(output.status.code(), Some(130), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert!(stderr(&output).contains("aborted"), "{}", stderr(&output));
+    assert_eq!(env.session_roles(), ["user", "assistant:aborted"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sigterm_stops_a_running_tool_and_leaves_a_valid_session() {
+    let marker_dir = TempDir::new().unwrap();
+    let started = marker_dir.path().join("started");
+    let command = format!("touch {} && sleep 60", started.display());
+    let env = Env::new(runs(&command)).await;
+    env.write_config("local/llama3.2");
+    let running = env.start();
+    eventually("the tool to start", || started.exists()).await;
+
+    running.signal("TERM");
+    let output = running.exit().await;
+
+    assert_eq!(output.status.code(), Some(130), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        env.session_roles(),
+        ["user", "assistant:tool_use", "tool_result"],
+        "the call the model made is answered"
+    );
+    assert_eq!(env.bodies().await.len(), 1, "the run did not ask for more");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_naming_a_skill_sends_its_instructions_and_the_rest() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let skill_dir = env.dir.path().join(".agents/skills/review");
+    std::fs::create_dir_all(&skill_dir).unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: review\ndescription: Reviews code\n---\n\nLook closely.\n",
+    )
+    .unwrap();
+
+    let output = env
+        .velox(
+            &["-p", "/review src/lib.rs", "--config", &config_arg(&env)],
+            "",
+        )
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let sent = env.conversation(0).await;
+    let [user] = &sent[..] else {
+        panic!("one message: {sent:?}");
+    };
+    assert!(user.starts_with("user: <skill name=\"review\""), "{user}");
+    assert!(
+        user.ends_with("Look closely.\n</skill>\n\nsrc/lib.rs"),
+        "{user}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn choosing_a_session_needs_the_interactive_mode() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(&["-p", "-r", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("choosing a session needs the interactive mode"),
+        "{}",
+        stderr(&output)
+    );
+}

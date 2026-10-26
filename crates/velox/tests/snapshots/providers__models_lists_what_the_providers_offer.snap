@@ -1,7 +1,0 @@
----
-source: crates/velox/tests/providers.rs
-expression: output.stdout
----
-MODEL    CONTEXT  THINKING  COST PER 1M TOKENS
-local/a  128k     -         -
-local/b  128k     -         -

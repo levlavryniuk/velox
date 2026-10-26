@@ -1,0 +1,18 @@
+---
+source: crates/velox-agent/tests/providers.rs
+expression: "env.anonymised(std::fs::read_to_string(env.config_path()).unwrap().as_bytes())"
+---
+# my config
+model = "local/a"
+[[plugin]]
+id = "files"
+
+[[plugin]]
+id = "openai-compat"
+
+[[plugin.config.providers]]
+id = "local"
+base_url = "http://[endpoint]/v1"
+
+[[plugin]]
+id = "anthropic"

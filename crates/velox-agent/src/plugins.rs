@@ -1,0 +1,63 @@
+//! The plugins this binary can load: the first-party ones compiled in, and the directory the
+//! third-party ones are installed in.
+
+use velox_engine::{Config, Endpoint, HostDirs, Preset, PresetKind, Registry};
+
+/// The providers velox offers to set up, in the order they are listed: the setup wizard, `velox
+/// login` and `/login` all choose among these.
+pub(crate) const PRESETS: [Preset; 5] = [
+    Preset {
+        plugin: velox_plugin_anthropic::ID,
+        label: "Anthropic (Claude)",
+        kind: PresetKind::Plugin,
+    },
+    Preset {
+        plugin: velox_plugin_openai::ID,
+        label: "OpenAI (API key or ChatGPT subscription)",
+        kind: PresetKind::Plugin,
+    },
+    Preset {
+        plugin: velox_plugin_openai_compat::ID,
+        label: "OpenRouter (API key)",
+        kind: PresetKind::Endpoint(Endpoint {
+            id: "openrouter",
+            base_url: "https://openrouter.ai/api/v1",
+            requires_api_key: true,
+        }),
+    },
+    Preset {
+        plugin: velox_plugin_openai_compat::ID,
+        label: "Ollama (local)",
+        kind: PresetKind::Endpoint(Endpoint {
+            id: "ollama",
+            base_url: "http://localhost:11434/v1",
+            requires_api_key: false,
+        }),
+    },
+    Preset {
+        plugin: velox_plugin_openai_compat::ID,
+        label: "Other OpenAI-compatible endpoint (vLLM, LM Studio, ...)",
+        kind: PresetKind::Custom,
+    },
+];
+
+/// The base plugins, which the setup wizard enables without asking.
+pub(crate) const BASE_PLUGINS: [&str; 2] = [velox_plugin_files::ID, velox_plugin_shell::ID];
+
+/// Every first-party plugin, by the id its `[[plugin]]` entry uses, and where `config` and the
+/// host say third-party plugins are installed.
+pub(crate) fn registry(config: &Config) -> Registry {
+    let registry = Registry::new()
+        .with(velox_plugin_files::ID, velox_plugin_files::plugin())
+        .with(velox_plugin_shell::ID, velox_plugin_shell::plugin())
+        .with(velox_plugin_anthropic::ID, velox_plugin_anthropic::plugin())
+        .with(velox_plugin_openai::ID, velox_plugin_openai::plugin())
+        .with(
+            velox_plugin_openai_compat::ID,
+            velox_plugin_openai_compat::plugin(),
+        );
+    match config.plugins_dir(&HostDirs::from_process()) {
+        Some(dir) => registry.installed_in(dir),
+        None => registry,
+    }
+}

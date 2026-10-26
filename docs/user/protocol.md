@@ -1,6 +1,6 @@
-# The velox plugin protocol
+# The vx plugin protocol
 
-What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json), also printed offline by `velox docs schema` (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
+What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json), also printed offline by `vx docs schema` (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
 
 Status: **draft, protocol version `1.9`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
 
@@ -296,7 +296,7 @@ A `Credential` is a JSON object the Core stores per provider id in a 0600 file t
 
 ## Complete raw-protocol example
 
-Run `velox docs examples/python` for a dependency-free Python tool plugin. It answers initialize, tool calls, display and system-prompt requests, and returns JSON-RPC errors for unknown methods. Register it with `velox plugin add --command python3 /absolute/path/to/plugin.py`. Run `velox docs schema` for the full JSON Schema, including messages, models, errors and every method's params.
+Run `vx docs examples/python` for a dependency-free Python tool plugin. It answers initialize, tool calls, display and system-prompt requests, and returns JSON-RPC errors for unknown methods. Register it with `vx plugin add --command python3 /absolute/path/to/plugin.py`. Run `vx docs schema` for the full JSON Schema, including messages, models, errors and every method's params.
 
 ## Keeping this in sync
 

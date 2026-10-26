@@ -1,0 +1,13 @@
+---
+source: crates/velox-agent/tests/providers.rs
+expression: output.stdout
+---
+Config
+  ok    [home]/config.toml
+Plugins
+  ok    files          first-party [version]
+  ok    openai-compat  first-party [version]
+Providers
+  ok    local  needs no login
+Default model
+  ok    local/a  offered

@@ -1,7 +1,0 @@
----
-source: crates/velox/tests/providers.rs
-expression: output.stdout
----
-Config
-  FAIL  [home]/config.toml  does not exist
-        fix: velox setup

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use velox_core::{Launch, SubprocessPlugin};
+use velox_engine::{Launch, SubprocessPlugin};
 use velox_sdk::Plugin;
 
 /// How the Core reaches a plugin.

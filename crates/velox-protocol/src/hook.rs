@@ -29,7 +29,7 @@ pub enum Hook {
 }
 
 impl Hook {
-    /// The hook's name as the protocol writes it, which is also what `velox plugin` shows.
+    /// The hook's name as the protocol writes it, which is also what `vx plugin` shows.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {

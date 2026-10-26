@@ -1,0 +1,14 @@
+---
+source: crates/velox-terminal-ui/tests/interactive.rs
+expression: calm(&terminal.transcript())
+---
+
+> go
+
+
+ ✓ chatty (rendered by the tool)
+
+   final: done
+
+
+● ok

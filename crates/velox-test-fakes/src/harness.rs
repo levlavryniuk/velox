@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use tempfile::TempDir;
-use velox_core::{
+use velox_engine::{
     Config, Core, CredentialStore, Environment, Event, Events, Registry, RunOutcome, Session,
     SessionStore, SubmitError,
 };

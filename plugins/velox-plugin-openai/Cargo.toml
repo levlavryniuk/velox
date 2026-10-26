@@ -24,6 +24,6 @@ workspace = true
 [dev-dependencies]
 insta = { version = "1.49.0", features = ["json"] }
 tokio = { version = "1.53.3", features = ["rt-multi-thread"] }
-velox-core = { path = "../../crates/velox-core" }
+velox-engine = { path = "../../crates/velox-engine" }
 velox-test-fakes = { path = "../../crates/velox-test-fakes" }
 wiremock = "0.6.5"

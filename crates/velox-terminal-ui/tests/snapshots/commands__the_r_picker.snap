@@ -1,0 +1,8 @@
+---
+source: crates/velox-terminal-ui/tests/commands.rs
+expression: shown.borrow().as_str()
+---
+ Resume a session  1 of 1
+ >
+ ▸ first question                  2 messages · just now
+ ↑↓ move · type to filter · enter choose · esc cancel

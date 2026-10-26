@@ -1,0 +1,18 @@
+---
+source: crates/velox-terminal-ui/tests/commands.rs
+expression: "pictures.of(\"picker\")"
+---
+
+> first question
+
+● answer 1
+
+> second question
+
+● answer 2
+ Amend a message  2 of 2
+ >
+ ▸ second question                                    #2
+   first question                                     #1
+ ↑↓ move · type to filter · enter choose · esc cancel
+/work/project · fake/fake-1 (off) · 0/100k · $0.000

@@ -33,24 +33,49 @@ bump-sdk how:
     gh pr create --base main --title "chore: bump the crates to $version" \
         --body "Bumps every crate to $version with \`just bump-sdk\`. After it merges, \`just publish-sdk\` publishes the SDK crates from main and tags \`sdk-v$version\`."
 
-# A published version cannot be deleted, so this refuses to run from anything but a clean main that
-# matches origin, and asks before it uploads. Bump the version first with `just bump-sdk`.
-# Publish the plugin SDK and its dependencies at the version in Cargo.toml, and tag it `sdk-v<version>`.
+# Refuse a release action unless it starts from the clean, current main and creates a new tag.
+release-preflight tag:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fail() { echo "release-preflight: $1" >&2; exit 1; }
+    [ "$(git branch --show-current)" = main ] || fail "run it from main (git switch main && git pull)"
+    if [ -n "$(git status --porcelain)" ]; then
+        git status --short >&2
+        fail "the working tree is not clean: commit or stash the files above"
+    fi
+    git fetch --quiet origin main
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "main is not at origin/main: git pull"
+    ! git rev-parse --quiet --verify "refs/tags/{{ tag }}" > /dev/null || fail "{{ tag }} exists: bump the version"
+
+# A published version cannot be deleted, so this asks before it uploads. Bump the version first
+# with `just bump-sdk`. Publish the plugin SDK and its dependencies at the version in Cargo.toml,
+# and tag it `sdk-v<version>`.
 publish-sdk:
     #!/usr/bin/env bash
     set -euo pipefail
     version=$(cargo pkgid -p velox-sdk | sed 's/.*[#@]//')
     tag="sdk-v$version"
     fail() { echo "publish-sdk: $1" >&2; exit 1; }
-    [ "$(git branch --show-current)" = main ] || fail "run it from main"
-    [ -z "$(git status --porcelain)" ] || fail "the working tree is not clean"
-    git fetch --quiet origin main
-    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "main is not at origin/main"
-    ! git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null || fail "$tag exists: bump the version"
+    just release-preflight "$tag"
     just publish-check
     read -r -p "Publish velox-protocol, velox-plugin and velox-sdk $version to crates.io? [y/N] " answer
     [ "$answer" = y ] || fail "not published"
     cargo publish -p velox-protocol -p velox-plugin -p velox-sdk
+    git tag "$tag"
+    git push origin "$tag"
+
+# Tag the binary source for `cargo install --git`. Unlike `publish-sdk`, this only publishes a
+# git tag: the binary's runtime crates stay private until their public API is ready.
+release-agent:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version=$(cargo pkgid -p velox-agent | sed 's/.*[#@]//')
+    tag="velox-agent-v$version"
+    fail() { echo "release-agent: $1" >&2; exit 1; }
+    just release-preflight "$tag"
+    cargo build --release -p velox-agent --bin vx
+    read -r -p "Tag the vx source as $tag? [y/N] " answer
+    [ "$answer" = y ] || fail "not tagged"
     git tag "$tag"
     git push origin "$tag"
 
@@ -69,13 +94,13 @@ layering:
             exit 1
         fi
     }
-    forbid velox-core velox-sdk
-    forbid velox-sdk velox-core
+    forbid velox-engine velox-sdk
+    forbid velox-sdk velox-engine
     forbid velox-plugin velox-sdk
-    forbid velox-plugin velox-core
+    forbid velox-plugin velox-engine
     forbid velox-protocol velox-plugin
     forbid velox-protocol velox-sdk
-    forbid velox-protocol velox-core
+    forbid velox-protocol velox-engine
     forbid velox-protocol tokio
     forbid velox-protocol futures-util
 

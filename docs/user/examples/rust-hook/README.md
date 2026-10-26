@@ -4,7 +4,7 @@ A tool-call hook that blocks every `bash` call and lets other tools through unch
 
 ```sh
 cargo build -p velox-example-hook
-velox plugin add --path "$(pwd)/docs/user/examples/rust-hook"
+vx plugin add --path "$(pwd)/docs/user/examples/rust-hook"
 ```
 
 Ask the user to run `/reload`. With `shell` enabled, a model's `bash` calls now receive an error result with the hook's reason; the command is not executed. Remove or disable `example-hook` when finished.
