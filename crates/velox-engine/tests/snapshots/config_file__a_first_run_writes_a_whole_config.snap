@@ -1,0 +1,21 @@
+---
+source: crates/velox-engine/tests/config_file.rs
+expression: "std::fs::read_to_string(&path).unwrap()"
+---
+model = "ollama/llama3.2"
+thinking = "off"
+
+[[plugin]]
+id = "files"
+
+[[plugin]]
+id = "shell"
+
+[[plugin]]
+id = "compat"
+
+[[plugin.config.providers]]
+base_url = "http://localhost:11434/v1"
+id = "ollama"
+models = ["llama3.2", "qwen"]
+requires_api_key = false

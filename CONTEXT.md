@@ -55,7 +55,7 @@ The stored login for a provider (an API key or OAuth tokens), owned by the Core 
 _Avoid_: token, secret, auth file
 
 **Preset**:
-A provider velox offers to set up without the user writing config: a first-party provider plugin, one well-known endpoint of `openai-compat`, or an endpoint of it that the user names. The setup wizard, `velox login` and `/login` all choose among the same presets, and choosing one enables its plugin in the config.
+A provider velox offers to set up without the user writing config: a first-party provider plugin, one well-known endpoint of `openai-compat`, or an endpoint of it that the user names. The setup wizard, `vx login` and `/login` all choose among the same presets, and choosing one enables its plugin in the config.
 _Avoid_: template, profile
 
 **Setup wizard**:

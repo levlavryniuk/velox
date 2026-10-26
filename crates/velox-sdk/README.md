@@ -44,7 +44,7 @@ fn main() -> ExitCode {
 }
 ```
 
-`velox plugin new <name>` writes this crate for you and links it, so editing it and running
+`vx plugin new <name>` writes this crate for you and links it, so editing it and running
 `/reload` in velox is the whole loop.
 
 The SDK is the authoring layer over [`velox-plugin`](https://crates.io/crates/velox-plugin), the

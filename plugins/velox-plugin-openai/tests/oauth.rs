@@ -11,7 +11,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use velox_core::{AuthError, Cancel, Ui, UiEvent};
+use velox_engine::{AuthError, Cancel, Ui, UiEvent};
 use velox_plugin_openai::plugin;
 use velox_sdk::{
     AuthMethod, Credential, InitializeParams, LoginNotice, PROTOCOL_VERSION, Plugin,

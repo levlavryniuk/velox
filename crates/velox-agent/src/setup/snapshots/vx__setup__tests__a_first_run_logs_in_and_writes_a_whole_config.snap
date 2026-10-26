@@ -1,0 +1,15 @@
+---
+source: crates/velox-agent/src/setup/tests.rs
+expression: written
+---
+model = "idp/idp-1"
+thinking = "off"
+
+[[plugin]]
+id = "files"
+
+[[plugin]]
+id = "shell"
+
+[[plugin]]
+id = "login"

@@ -4,30 +4,30 @@ A pi-inspired coding agent in Rust. A small headless Core owns the conversation;
 
 ## Start
 
-Install from a checkout with `cargo install --path crates/velox`. Run `velox` in a terminal: the setup wizard enables the base `files` and `shell` plugins, offers a provider, asks you to log in if needed, and picks a default model. `velox setup` runs it again, preserving config it does not own. Linux and macOS are supported.
+After a release is tagged, install it with `cargo install --git https://github.com/levlavryniuk/velox --tag velox-agent-v0.2.0 velox-agent`. Run `vx` in a terminal: the setup wizard enables the base `files` and `shell` plugins, offers a provider, asks you to log in if needed, and picks a default model. `vx setup` runs it again, preserving config it does not own. Linux and macOS are supported.
 
-No config yet and no terminal? Run `velox setup` in a terminal first, or write the config described by `velox docs config`. Offline documentation never needs setup:
+No config yet and no terminal? Run `vx setup` in a terminal first, or write the config described by `vx docs config`. Offline documentation never needs setup:
 
 ```sh
-velox docs list
-velox docs config
-velox docs examples/rust-tool
+vx docs list
+vx docs config
+vx docs examples/rust-tool
 ```
 
-The docs are embedded in the binary, not downloaded or extracted. Examples print their complete source files in fenced blocks with paths. `velox docs schema` prints the wire JSON Schema.
+The docs are embedded in the binary, not downloaded or extracted. Examples print their complete source files in fenced blocks with paths. `vx docs schema` prints the wire JSON Schema.
 
 ## Run
 
 ```sh
-velox                                      # interactive TUI
-velox -p "Explain this project"             # print mode
-git diff | velox -p "Write a commit message"
-velox -p -v "Add a test"                    # tool-call lines on stderr
-velox -p -c "Now simplify it"               # continue this directory's latest session
-velox --model anthropic/claude-sonnet-4-6    # override the configured model
-velox -r                                   # pick a saved session
-velox --session <id>                        # continue a specific session
-velox -p --no-session "Say hello"           # do not persist
+vx                                      # interactive TUI
+vx -p "Explain this project"             # print mode
+git diff | vx -p "Write a commit message"
+vx -p -v "Add a test"                    # tool-call lines on stderr
+vx -p -c "Now simplify it"               # continue this directory's latest session
+vx --model anthropic/claude-sonnet-4-6    # override the configured model
+vx -r                                   # pick a saved session
+vx --session <id>                        # continue a specific session
+vx -p --no-session "Say hello"           # do not persist
 ```
 
 In print mode stdout is the final answer only. Failure leaves stdout empty. Exit codes: 0 success, 1 run or plugin failure, 2 usage/config/missing credential, 130 interrupted. Piped stdin comes before the prompt argument. Slash-prefixed text is literal except for skill invocations; plugin commands run only in the TUI. Dialogs in print mode return `cancelled`.
@@ -35,16 +35,16 @@ In print mode stdout is the final answer only. Failure leaves stdout empty. Exit
 ## Providers from the command line
 
 ```sh
-velox login [provider]       # log in; adds Anthropic, OpenAI, OpenRouter or Ollama to the config first
-velox logout [provider]      # forget a stored credential
-velox models [--provider id] [--json]
-velox doctor                 # what is set up, what is wrong, and the command that fixes it
-velox completions zsh        # also bash and fish; generate it again after the config changes
+vx login [provider]       # log in; adds Anthropic, OpenAI, OpenRouter or Ollama to the config first
+vx logout [provider]      # forget a stored credential
+vx models [--provider id] [--json]
+vx doctor                 # what is set up, what is wrong, and the command that fixes it
+vx completions zsh        # also bash and fish; generate it again after the config changes
 ```
 
-Without a provider name, `login` and `logout` ask you to choose. Without a terminal, `velox login anthropic` takes an exported `ANTHROPIC_API_KEY` and asks nothing; a login that needs a browser or a typed key needs a terminal. `velox models` lists each loaded provider's models with context window, thinking levels and cost rates; `--json` is for scripts.
+Without a provider name, `login` and `logout` ask you to choose. Without a terminal, `vx login anthropic` takes an exported `ANTHROPIC_API_KEY` and asks nothing; a login that needs a browser or a typed key needs a terminal. `vx models` lists each loaded provider's models with context window, thinking levels and cost rates; `--json` is for scripts.
 
-Exit codes of these commands: 0 success, 1 something failed (`doctor` found a problem, a plugin did not load, a provider could not be reached), 2 usage, config or credential error (`models` exits 2 and names `velox login <provider>` when a provider needs a login).
+Exit codes of these commands: 0 success, 1 something failed (`doctor` found a problem, a plugin did not load, a provider could not be reached), 2 usage, config or credential error (`models` exits 2 and names `vx login <provider>` when a provider needs a login).
 
 ## Interactive commands
 
@@ -65,6 +65,6 @@ Sessions are linear JSONL files under `<data dir>/sessions/`, grouped by working
 
 ## Extend
 
-`velox docs sdk` describes Rust plugins. `velox docs protocol` describes raw stdio plugins in any language. Start with `velox plugin new my-tool`, edit the source under `~/.config/velox/plugins/my-tool/`, then ask the user to run `/reload`. A linked Rust plugin rebuilds incrementally. Plugins are trusted code, not sandboxed.
+`vx docs sdk` describes Rust plugins. `vx docs protocol` describes raw stdio plugins in any language. Start with `vx plugin new my-tool`, edit the source under `~/.config/velox/plugins/my-tool/`, then ask the user to run `/reload`. A linked Rust plugin rebuilds incrementally. Plugins are trusted code, not sandboxed.
 
-`velox docs skills` explains project instructions and skill discovery. The bundled `velox` skill is available as `/velox`, without installing any files.
+`vx docs skills` explains project instructions and skill discovery. The bundled `velox` skill is available as `/velox`, without installing any files.

@@ -1,9 +1,0 @@
----
-source: crates/velox-tui/src/markdown.rs
-expression: "rendered(\"before\\n```rust\\nlet s = \\\"hi\\\"; // note\\n```\\nafter\")"
----
-before
-
-  ‹accent: let› s = ‹success: "hi"›; ‹dim: // note›  ⟵ hang "  "
-
-after

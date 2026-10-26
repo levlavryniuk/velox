@@ -1,0 +1,5 @@
+---
+source: crates/velox-agent/tests/providers.rs
+expression: output.stderr
+---
+vx: no models from local: log in with `vx login local`

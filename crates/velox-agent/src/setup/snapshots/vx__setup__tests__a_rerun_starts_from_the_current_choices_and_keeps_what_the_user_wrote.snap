@@ -1,0 +1,25 @@
+---
+source: crates/velox-agent/src/setup/tests.rs
+expression: written
+---
+# mine
+model = "idp/idp-1"   # was good
+thinking = "off"
+
+[retry]
+attempts = 7
+
+[[plugin]]
+id = "files"
+
+[[plugin]]
+id = "shell"
+enabled = false   # no shell for me
+
+[[plugin]]
+id = "linter"
+source = { crate = "velox-plugin-lint", version = "0.2" }
+
+[[plugin]]
+id = "login"
+hook_timeout = "3s"

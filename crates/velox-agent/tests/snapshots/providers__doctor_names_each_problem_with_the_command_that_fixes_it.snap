@@ -1,0 +1,15 @@
+---
+source: crates/velox-agent/tests/providers.rs
+expression: output.stdout
+---
+Config
+  ok    [home]/config.toml
+Plugins
+  ok    files          first-party [version]
+  ok    openai-compat  first-party [version]
+Providers
+  FAIL  local  no credential
+        fix: vx login local
+Default model
+  FAIL  local/a  its provider needs a login
+        fix: vx login local

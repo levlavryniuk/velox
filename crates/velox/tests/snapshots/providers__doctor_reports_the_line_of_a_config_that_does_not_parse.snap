@@ -1,7 +1,0 @@
----
-source: crates/velox/tests/providers.rs
-expression: output.stdout
----
-Config
-  FAIL  [home]/config.toml  [home]/config.toml:2:13: unclosed array, expected `]`
-        fix: edit the file at the line named above

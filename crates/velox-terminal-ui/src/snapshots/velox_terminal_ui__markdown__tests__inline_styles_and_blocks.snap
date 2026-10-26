@@ -1,0 +1,11 @@
+---
+source: crates/velox-terminal-ui/src/markdown.rs
+expression: "rendered(\"# Title\\n\\nSome *emphasis*, **strong**, `code` and ~~gone~~.\\n\\n---\\n\\nSee [the docs](https://example.com).\")"
+---
+‹accent+bold: # ›‹accent+bold: Title›
+
+Some ‹italic: emphasis›, ‹bold: strong›, ‹accent: code› and ‹strike: gone›.
+
+‹muted: ───›
+
+See ‹underline: the docs›‹muted:  (https://example.com)›.

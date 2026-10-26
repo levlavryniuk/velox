@@ -71,14 +71,14 @@ A source is one of:
 - `{ command = ["python3", "/absolute/path/to/plugin.py"] }`: linked command, run as written in velox's working directory; no shell expansion. Cannot be combined with cargo or path keys.
 
 ```sh
-velox plugin add velox-plugin-lint --version 0.2
-velox plugin add --git https://example.com/lint.git --tag v1 --bin lint
-velox plugin add --path /absolute/path/to/crate
-velox plugin add --command python3 /absolute/path/to/plugin.py
-velox plugin new my-tool                     # --dir overrides its source directory
-velox plugin list
-velox plugin update                          # optional id; linked plugins need no update
-velox plugin remove my-tool                  # never deletes linked source
+vx plugin add velox-plugin-lint --version 0.2
+vx plugin add --git https://example.com/lint.git --tag v1 --bin lint
+vx plugin add --path /absolute/path/to/crate
+vx plugin add --command python3 /absolute/path/to/plugin.py
+vx plugin new my-tool                     # --dir overrides its source directory
+vx plugin list
+vx plugin update                          # optional id; linked plugins need no update
+vx plugin remove my-tool                  # never deletes linked source
 ```
 
 `add` checks the handshake before writing the entry. Without a terminal, missing required config fails without changing the config and names the missing fields. `update` builds installed plugins aside and rolls back a failed update. Removing a first-party plugin sets `enabled = false`. A failed linked build at startup is a load error; at reload the previous working plugins stay in use. `--command` consumes all remaining arguments, so give it last.
@@ -101,4 +101,4 @@ base_url = "http://localhost:8000/v1"
 models = ["my-model", { id = "my-large-model", context_window = 131072, max_output = 8192 }]
 ```
 
-Without `models`, velox calls `GET <base_url>/models`. Explicit model tables accept `id`, optional `name`, `context_window` (default 128000) and `max_output` (default 16384); they are text-only and declare no thinking levels or cost rates. `requires_api_key` defaults to false; when true, log in to that provider id with `/login` and the stored key is sent as a bearer token. There is no environment credential fallback at run time. See `velox docs providers` for the other provider configs and auth.
+Without `models`, velox calls `GET <base_url>/models`. Explicit model tables accept `id`, optional `name`, `context_window` (default 128000) and `max_output` (default 16384); they are text-only and declare no thinking levels or cost rates. `requires_api_key` defaults to false; when true, log in to that provider id with `/login` and the stored key is sent as a bearer token. There is no environment credential fallback at run time. See `vx docs providers` for the other provider configs and auth.

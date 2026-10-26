@@ -1,9 +1,0 @@
----
-source: crates/velox-tui/src/markdown.rs
-expression: "rendered(\"- item\\n\\n      indented code\\n\\n- next\")"
----
-‹muted: • ›item  ⟵ hang "  "
-
-    indented code  ⟵ hang "    "
-
-‹muted: • ›next  ⟵ hang "  "

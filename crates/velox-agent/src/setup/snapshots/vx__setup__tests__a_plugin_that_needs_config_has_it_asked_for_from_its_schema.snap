@@ -1,0 +1,20 @@
+---
+source: crates/velox-agent/src/setup/tests.rs
+expression: "anonymised(&written, &server)"
+---
+model = "ollama/llama3.2"
+thinking = "off"
+
+[[plugin]]
+id = "files"
+
+[[plugin]]
+id = "shell"
+
+[[plugin]]
+id = "openai-compat"
+
+[[plugin.config.providers]]
+base_url = "http://[address]/v1"
+id = "ollama"
+requires_api_key = false

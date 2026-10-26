@@ -5,11 +5,11 @@ A plugin implements `Tool`, `Command`, `Provider`, a hook, or an observer, regis
 ## Start with a complete example
 
 ```sh
-velox plugin new my-tool
+vx plugin new my-tool
 # Edit ~/.config/velox/plugins/my-tool/src/main.rs, then ask the user to /reload.
-velox docs examples/rust-tool
-velox docs examples/rust-hook
-velox docs examples/rust-provider
+vx docs examples/rust-tool
+vx docs examples/rust-hook
+vx docs examples/rust-provider
 ```
 
 Each example prints every file needed for its source. The examples live in this repository's workspace and use a relative SDK dependency so CI checks the current SDK. To use one outside the checkout, change `velox-sdk` to the matching published version and remove the `[lints] workspace = true` section. `plugin new` already writes a standalone manifest for you.
@@ -36,7 +36,7 @@ Use `.observe(...)` with `Observer` for notifications such as `session_start`, `
 
 Implement `Command` and register it with `.command(...)`. Its `run` receives the trimmed argument text as `&str` and `CommandCx`; optional completion supplies argument choices. Commands can run while the agent works.
 
-A handler's context exposes a `CoreHandle`: read messages, your plugin's entries, the active model and host info; queue a message with `send_message`; abort; set the active model; append a plugin entry; ask a dialog; notify; or set a status/widget. See `velox docs protocol` under `core` for exact effects and ordering. Plugin entries are private to their plugin and are truncated on amend. Use the plugin's data directory from host info for state that outlives a session. There are no cross-plugin calls.
+A handler's context exposes a `CoreHandle`: read messages, your plugin's entries, the active model and host info; queue a message with `send_message`; abort; set the active model; append a plugin entry; ask a dialog; notify; or set a status/widget. See `vx docs protocol` under `core` for exact effects and ordering. Plugin entries are private to their plugin and are truncated on amend. Use the plugin's data directory from host info for state that outlives a session. There are no cross-plugin calls.
 
 Dialogs return answered, cancelled or timed-out outcomes. Treat cancellation as refusal, especially in guard hooks. Print mode always cancels dialogs. Do not hold locks while waiting for the user.
 
@@ -54,4 +54,4 @@ The provider example is deliberately offline: it emits a fixed greeting and need
 
 `PluginBuilder::<Config>::with_config(id)` accepts config deriving `Deserialize` and `JsonSchema`; reject unknown fields with `#[serde(deny_unknown_fields)]`. The SDK publishes its schema for setup/install prompts. Contributions remain fixed until the next initialize.
 
-`velox_sdk::run` owns the subprocess runtime, dispatch, cancellation and bidirectional Core-call plumbing. Never log to stdout; it contains JSON-RPC only. For another language, use `velox docs protocol`, `velox docs schema` and `velox docs examples/python` instead of reimplementing the Rust SDK.
+`velox_sdk::run` owns the subprocess runtime, dispatch, cancellation and bidirectional Core-call plumbing. Never log to stdout; it contains JSON-RPC only. For another language, use `vx docs protocol`, `vx docs schema` and `vx docs examples/python` instead of reimplementing the Rust SDK.

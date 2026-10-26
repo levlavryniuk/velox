@@ -7,16 +7,18 @@ Vocabulary: [CONTEXT.md](CONTEXT.md). Agent rules: [AGENTS.md](AGENTS.md).
 
 ## Start
 
+After a release is tagged, install it:
+
 ```sh
-cargo install --path crates/velox
-velox setup
-velox
-velox -p "Explain this project"
+cargo install --git https://github.com/levlavryniuk/velox --tag velox-agent-v0.2.0 velox-agent
+vx setup
+vx
+vx -p "Explain this project"
 ```
 
 The setup wizard enables the base tools, offers a provider, logs you in and picks a default model.
-Later, `velox login` and `/login` add and log in to more providers, `velox models` lists what they
-offer, `velox doctor` says what is wrong and how to fix it, and `velox completions <shell>` sets up
+Later, `vx login` and `/login` add and log in to more providers, `vx models` lists what they
+offer, `vx doctor` says what is wrong and how to fix it, and `vx completions <shell>` sets up
 tab completion.
 Linux and macOS are supported. Plugins are trusted code, not sandboxed.
 
@@ -26,9 +28,9 @@ The user docs under [`docs/user/`](docs/user/) are also embedded in the binary, 
 version you run and work offline, without config or credentials:
 
 ```sh
-velox docs list
-velox docs config
-velox docs examples/rust-tool
+vx docs list
+vx docs config
+vx docs examples/rust-tool
 ```
 
 - [User guide](docs/user/README.md): print mode, interactive commands and sessions
@@ -40,7 +42,7 @@ velox docs examples/rust-tool
 - Examples: [Rust tool](docs/user/examples/rust-tool/), [Rust hook](docs/user/examples/rust-hook/),
   [Rust provider](docs/user/examples/rust-provider/), [Python raw protocol](docs/user/examples/python/)
 
-The bundled `velox` skill points the agent to these docs. `velox plugin new <name>` creates and
+The bundled `velox` skill points the agent to these docs. `vx plugin new <name>` creates and
 links a Rust plugin under `~/.config/velox/plugins/`; edit it and ask the user to run `/reload`.
 
 ## Develop

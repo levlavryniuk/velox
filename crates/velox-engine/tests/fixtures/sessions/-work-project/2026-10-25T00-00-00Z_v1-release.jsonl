@@ -1,0 +1,5 @@
+{"type":"session","version":1,"id":"v1-release","timestamp":"2026-10-25T00:00:00Z","cwd":"/work/project"}
+{"type":"model_change","provider":"openai","model":"gpt-5","level":"high"}
+{"type":"message","message":{"role":"user","text":"Keep this session readable after upgrades."}}
+{"type":"plugin","plugin":"release-notes","kind":"published","data":{"version":"0.2.0"}}
+{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"This v1 session is a compatibility fixture."}],"origin":{"provider":"openai","model":"gpt-5"},"usage":{"input":12,"output":9,"cache_read":0,"cache_write":0},"stop_reason":"stop"}}

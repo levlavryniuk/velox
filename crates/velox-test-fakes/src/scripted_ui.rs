@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::time::Duration;
 
-use velox_core::{DialogRequest, Ui, UiEvent};
+use velox_engine::{DialogRequest, Ui, UiEvent};
 use velox_protocol::{Answer, Dialog, LoginNotice, NotifyLevel, StyledLine};
 
 /// What the user does with one dialog.

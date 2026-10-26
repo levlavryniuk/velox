@@ -1,0 +1,20 @@
+---
+source: crates/velox-agent/src/setup/tests.rs
+expression: "anonymised(&written, &server)"
+---
+model = "mine/big"
+thinking = "off"
+
+[[plugin]]
+id = "files"
+
+[[plugin]]
+id = "shell"
+
+[[plugin]]
+id = "openai-compat"
+
+[[plugin.config.providers]]
+base_url = "http://[address]/v1"
+id = "mine"
+requires_api_key = true
