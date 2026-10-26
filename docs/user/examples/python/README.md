@@ -10,4 +10,4 @@ Its plugin id is `example-python`. Ask the user to run `/reload`, then ask the m
 
 This synchronous example handles short calls only: it cannot receive cancellation until its handler returns. For long-running tools, providers or Core calls, multiplex stdin and work, track request ids in both directions, and honor `cancel` while work runs. Notifications must never receive replies; unknown request methods get `-32601`. See `vx docs protocol` and `vx docs schema` for the complete contract.
 
-CI exercises the actual Python process through velox's subprocess adapter, including the handshake and a tool call.
+The workspace tests exercise the actual Python process through velox's subprocess adapter, including the handshake and a tool call.
