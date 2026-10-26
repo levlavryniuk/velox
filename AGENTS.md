@@ -1,6 +1,6 @@
 # AGENTS.md
 
-velox is a pi-inspired coding agent in Rust. It is in the **build phase**: the work is the ordered slices on the `build:map` issue (levlavryniuk/velox#27). Read it before starting work. Each slice links the decisions it builds on; the full decision record is the closed planning map (levlavryniuk/velox#1).
+velox is a pi-inspired coding agent in Rust. Read [CONTEXT.md](CONTEXT.md) for the vocabulary and [docs/adr/](docs/adr/) for the architecture decisions before starting work.
 
 ## Working agreement
 
@@ -32,13 +32,13 @@ velox is a pi-inspired coding agent in Rust. It is in the **build phase**: the w
 
 - `CONTEXT.md` is the domain glossary. Use its terms exactly, and don't use the synonyms it lists under `_Avoid_`. Skills that say `GLOSSARY.md` mean this file.
 - `docs/adr/` holds architecture decisions (created lazily). Surface any conflict with an ADR explicitly; don't silently override it.
-- Research findings live on `research/*` branches, linked from their closed tickets on the map.
+- Research write-ups live in [research/](research/).
 
 ## Agent skills
 
 ### Issue tracker
 
-Issues live in GitHub Issues (`levlavryniuk/velox`); build work is tracked on the `build:map` issue. See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues (`levlavryniuk/velox`). See `docs/agents/issue-tracker.md`.
 
 ### Domain docs
 

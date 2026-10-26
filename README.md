@@ -2,7 +2,6 @@
 
 A pi-inspired coding agent in Rust: a small headless Core, everything else is a plugin.
 
-velox is being built slice by slice on the [build map](https://github.com/levlavryniuk/velox/issues/27).
 Vocabulary: [CONTEXT.md](CONTEXT.md). Agent rules: [AGENTS.md](AGENTS.md).
 
 ## Start

@@ -13,9 +13,9 @@ Plugin extensibility is the point of velox, and Rust has no stable ABI, so we ne
 - **The protocol is bidirectional.** A plugin can send requests to the core during a call (UI dialogs, notifications, reading the session) and can stream partial results.
 - **Failure is isolated.** If a plugin crashes or a hook times out, its in-flight calls become error results and the user is notified. The plugin is disabled for the rest of the session, and a manual reload brings it back. There is no auto-restart.
 - **No sandbox in v1.** Installing a plugin means trusting it, as with pi, nushell and cargo.
-- **Rust SDK only.** The protocol is documented because versioning requires it. v1 ships no SDK for other languages, but a local plugin may be any executable that speaks the protocol (`source = { command = [...] }`), so plugins can be written in Python, TypeScript or anything else. The protocol spec is therefore a v1 deliverable. *(Amended by [Make velox extensible by its own agent](https://github.com/levlavryniuk/velox/issues/24); originally "plugins written in other languages aren't supported in v1".)*
-- **Linked plugins are built by the Core's host.** A `source = { path }` plugin is a crate velox builds with `cargo build` into one shared target directory under the data directory, at every start and `/reload`, and then runs as a subprocess like any other. A failed build is a load error, and a reload that fails changes nothing. *(Added by S20.)*
-- **v1 scope.** Tools, commands and hooks must work over the subprocess transport. Whether UI contributions and providers also work over it in v1 depends on the plugin API and provider contract tickets.
+- **Rust SDK only.** The protocol is documented because versioning requires it. v1 ships no SDK for other languages, but a local plugin may be any executable that speaks the protocol (`source = { command = [...] }`), so plugins can be written in Python, TypeScript or anything else. The protocol spec is therefore a v1 deliverable.
+- **Linked plugins are built by the Core's host.** A `source = { path }` plugin is a crate velox builds with `cargo build` into one shared target directory under the data directory, at every start and `/reload`, and then runs as a subprocess like any other. A failed build is a load error, and a reload that fails changes nothing.
+- **v1 scope.** Tools, commands and hooks must work over the subprocess transport. UI contributions and providers use the same protocol; see [the protocol spec](../user/protocol.md).
 
 ## Considered options
 
@@ -29,6 +29,6 @@ Plugin extensibility is the point of velox, and Rust has no stable ABI, so we ne
 
 - Hooks that modify messages cost an IPC round trip for third-party plugins. Subscribing only to the hooks a plugin uses keeps this cost down, and hooks have timeouts.
 - Because the traits must be serializable, plugin UI is data that the core renders, not widgets. This matches the decision that plugins get a renderer-agnostic UI contract.
-- Third-party plugins ship one binary per OS and architecture (or install with `cargo install`). How they are found and installed is decided by the setup wizard and plugin distribution ticket.
+- Third-party plugins ship one binary per OS and architecture (or install with `cargo install`). How they are found and installed is described in [the config docs](../user/config.md).
 
 Research: [plugin loading options](https://github.com/levlavryniuk/velox/blob/research/plugin-loading/research/plugin-loading.md), [pi architecture](https://github.com/levlavryniuk/velox/blob/research/pi-architecture/research/pi-architecture.md).
