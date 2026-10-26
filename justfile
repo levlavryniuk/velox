@@ -32,6 +32,8 @@ bump-sdk how:
     git push --quiet --set-upstream origin "release/v$version"
     gh pr create --base main --title "chore: bump the crates to $version" \
         --body "Bumps every crate to $version with \`just bump-sdk\`. After it merges, \`just publish-sdk\` publishes the SDK crates from main and tags \`sdk-v$version\`."
+    git switch --quiet main
+    echo "bump-sdk: opened the PR for $version. Merge it, then \`git pull\` on main and run \`just publish-sdk\`."
 
 # Refuse a release action unless it starts from the clean, current main and creates a new tag.
 release-preflight tag:
