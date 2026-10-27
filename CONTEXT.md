@@ -62,6 +62,18 @@ _Avoid_: template, profile
 The first-run flow, re-runnable on demand, where the user chooses first-party plugins, logs in to providers, and picks a default model.
 _Avoid_: installer, onboarding
 
+**Peer**:
+Another live session working in the same repository as this one; each session is a peer of the others.
+_Avoid_: sibling, other agent
+
+**Daemon**:
+The process that hosts many sessions, each with its own core, and serves them over a network API to remote front-ends. Where it runs, and how it is secured, is the user's choice.
+_Avoid_: server, backend
+
+**Web front-end**:
+The website that drives a daemon's sessions from any browser; a front-end like the TUI.
+_Avoid_: web UI, dashboard
+
 ### Plugin contributions
 
 **Tool**:
