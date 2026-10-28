@@ -2,6 +2,8 @@
 
 velox is a pi-inspired coding agent in Rust. Read [CONTEXT.md](CONTEXT.md) for the vocabulary and [docs/adr/](docs/adr/) for the architecture decisions before starting work.
 
+velox is in active development and has no users to keep compatible with yet. Breaking changes are encouraged: when a cleaner design breaks the plugin protocol, the session format, config, or an API, make the break (bump the protocol major version where it applies) rather than adding shims, fallbacks, or deprecation paths.
+
 ## Working agreement
 
 - **Never commit or push code to `main`.** Work on a branch and open a PR to `main`. Only Levi merges.

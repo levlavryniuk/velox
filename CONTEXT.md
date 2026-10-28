@@ -114,6 +114,10 @@ _Avoid_: step, iteration, message
 A message typed while the agent is working, injected into the run at the next boundary (after a tool call or a thinking chain).
 _Avoid_: interrupt, follow-up
 
+**Agent notice**:
+A message a plugin leaves for the agent rather than the user, taken at the next boundary; it never starts a run or keeps one going.
+_Avoid_: memo, system message, steer
+
 **Context**:
 The messages sent to the model for the next request: the session's history after any compaction has been substituted in. History is never lost to compaction; only the context shrinks.
 _Avoid_: prompt, window, transcript
