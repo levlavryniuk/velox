@@ -78,6 +78,12 @@ pub enum SessionError {
         /// The underlying error.
         source: std::io::Error,
     },
+    /// A failed rollback left the file unsafe to write until it is reopened.
+    #[error("session file {} could not be rolled back; restart and resume the session", .path.display())]
+    RestartRequired {
+        /// The affected session file.
+        path: PathBuf,
+    },
     /// An entry could not be turned into JSON.
     #[error("could not encode a session entry: {0}")]
     Encode(#[from] serde_json::Error),
@@ -109,6 +115,15 @@ pub struct Session {
     /// What plugins stored, oldest first, whether or not the plugin is loaded.
     plugin_entries: Vec<StoredEntry>,
     warnings: Vec<String>,
+    write_poisoned: bool,
+    #[cfg(test)]
+    fault: Option<WriteFault>,
+}
+
+#[cfg(test)]
+struct WriteFault {
+    after_bytes: usize,
+    fail_rollback: bool,
 }
 
 /// An entry a plugin appended, and where its line starts in the file.
@@ -154,6 +169,9 @@ impl Session {
             user_messages: Vec::new(),
             plugin_entries: Vec::new(),
             warnings: Vec::new(),
+            write_poisoned: false,
+            #[cfg(test)]
+            fault: None,
         }
     }
 
@@ -308,9 +326,11 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// Returns [`SessionError::NoSuchMessage`] when there is no such message, and
-    /// [`SessionError::Io`] when the file cannot be cut; the session is then unchanged.
+    /// Returns [`SessionError::NoSuchMessage`] when there is no such message,
+    /// [`SessionError::Io`] when the file cannot be cut, or [`SessionError::RestartRequired`]
+    /// after a failed write rollback; the session is then unchanged.
     pub fn amend(&mut self, n: usize) -> Result<(), SessionError> {
+        self.ensure_writable()?;
         let no_such_message = || SessionError::NoSuchMessage {
             index: n,
             count: self.user_messages.len(),
@@ -367,21 +387,53 @@ impl Session {
     /// Appends `entry` to the file, creating it first if this is the first write, and returns
     /// where the entry starts. An ephemeral session writes nothing.
     fn write(&mut self, entry: &Entry) -> Result<usize, SessionError> {
+        self.ensure_writable()?;
         let line = format::encode(entry)?;
         if let Some(location) = &self.location {
             if self.file.is_none() {
-                let (file, header_len) = create_file(location)?;
+                let (file, header_len) = create_file(
+                    location,
+                    #[cfg(test)]
+                    &mut self.fault,
+                )?;
                 self.file = Some(file);
                 self.len = header_len;
             }
-            if let Some(file) = &mut self.file {
-                file.write_all(&line)
-                    .map_err(SessionError::io(&location.path))?;
+            if let Some(file) = &mut self.file
+                && let Err(error) = write_bytes(
+                    file,
+                    &line,
+                    #[cfg(test)]
+                    &mut self.fault,
+                )
+            {
+                if rollback(
+                    file,
+                    self.len,
+                    #[cfg(test)]
+                    &mut self.fault,
+                )
+                .is_err()
+                {
+                    self.write_poisoned = true;
+                }
+                return Err(SessionError::io(&location.path)(error));
             }
         }
         let start = self.len;
         self.len += line.len();
         Ok(start)
+    }
+
+    fn ensure_writable(&self) -> Result<(), SessionError> {
+        if let Some(location) = &self.location
+            && self.write_poisoned
+        {
+            return Err(SessionError::RestartRequired {
+                path: location.path.clone(),
+            });
+        }
+        Ok(())
     }
 }
 
@@ -398,20 +450,59 @@ fn lock(file: &File, path: &Path) -> Result<(), SessionError> {
 
 /// Creates the session file, locks it, and writes the header, which takes the returned number of
 /// bytes.
-fn create_file(location: &Location) -> Result<(File, usize), SessionError> {
+fn create_file(
+    location: &Location,
+    #[cfg(test)] fault: &mut Option<WriteFault>,
+) -> Result<(File, usize), SessionError> {
     let path = &location.path;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(SessionError::io(parent))?;
     }
+    let header = format::encode(&location.header)?;
     let mut file = OpenOptions::new()
         .create_new(true)
         .append(true)
         .open(path)
         .map_err(SessionError::io(path))?;
     lock(&file, path)?;
-    let header = format::encode(&location.header)?;
-    file.write_all(&header).map_err(SessionError::io(path))?;
+    if let Err(error) = write_bytes(
+        &mut file,
+        &header,
+        #[cfg(test)]
+        fault,
+    ) {
+        std::fs::remove_file(path).map_err(SessionError::io(path))?;
+        return Err(SessionError::io(path)(error));
+    }
     Ok((file, header.len()))
+}
+
+fn write_bytes(
+    file: &mut File,
+    bytes: &[u8],
+    #[cfg(test)] fault: &mut Option<WriteFault>,
+) -> std::io::Result<()> {
+    #[cfg(test)]
+    if let Some(failure) = fault.take() {
+        file.write_all(&bytes[..failure.after_bytes.min(bytes.len())])?;
+        if failure.fail_rollback {
+            *fault = Some(failure);
+        }
+        return Err(std::io::Error::other("injected write failure"));
+    }
+    file.write_all(bytes)
+}
+
+fn rollback(
+    file: &File,
+    len: usize,
+    #[cfg(test)] fault: &mut Option<WriteFault>,
+) -> std::io::Result<()> {
+    #[cfg(test)]
+    if fault.take().is_some_and(|failure| failure.fail_rollback) {
+        return Err(std::io::Error::other("injected rollback failure"));
+    }
+    file.set_len(len as u64)
 }
 
 /// Makes the end of the file safe to append to; returns a warning when something was dropped.
@@ -425,5 +516,105 @@ fn repair_tail(mut file: &File, loaded: &Loaded) -> std::io::Result<Option<Strin
                 "line {line} was cut short by an interrupted write and was dropped"
             )))
         }
+    }
+}
+
+#[cfg(test)]
+mod write_failure_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn failed_header_is_removed_and_can_be_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(dir.path().join("sessions"));
+        let mut session = store.create(dir.path());
+        let id = session.id().unwrap().to_owned();
+        let path = session.location.as_ref().unwrap().path.clone();
+        session.fault = Some(WriteFault {
+            after_bytes: 10,
+            fail_rollback: false,
+        });
+        assert!(
+            session
+                .append_plugin_entry("p", "failed", json!(1))
+                .is_err()
+        );
+        assert!(!path.exists(), "partial header must be removed");
+        session.append_plugin_entry("p", "after", json!(2)).unwrap();
+        drop(session);
+        assert_eq!(
+            store.open(&id).unwrap().plugin_entries("p")[0].kind,
+            "after"
+        );
+    }
+
+    #[test]
+    fn failed_rollback_prevents_further_writes_until_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(dir.path().join("sessions"));
+        let mut session = store.create(dir.path());
+        let id = session.id().unwrap().to_owned();
+        session
+            .append_plugin_entry("p", "before", json!(1))
+            .unwrap();
+        session.fault = Some(WriteFault {
+            after_bytes: 10,
+            fail_rollback: true,
+        });
+        assert!(
+            session
+                .append_plugin_entry("p", "failed", json!(2))
+                .is_err()
+        );
+        let path = session.location.as_ref().unwrap().path.clone();
+        let torn = std::fs::read(&path).unwrap();
+        let error = session
+            .append_plugin_entry("p", "after", json!(3))
+            .unwrap_err();
+        assert!(error.to_string().contains("restart and resume"));
+        assert_eq!(std::fs::read(&path).unwrap(), torn);
+        drop(session);
+        let mut reopened = store.open(&id).unwrap();
+        assert_eq!(reopened.warnings().len(), 1);
+        assert!(reopened.warnings()[0].contains("cut short"));
+        reopened
+            .append_plugin_entry("p", "after", json!(3))
+            .unwrap();
+        let kinds: Vec<_> = reopened
+            .plugin_entries("p")
+            .into_iter()
+            .map(|entry| entry.kind)
+            .collect();
+        assert_eq!(kinds, ["before", "after"]);
+    }
+
+    #[test]
+    fn partial_append_does_not_corrupt_later_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(dir.path().join("sessions"));
+        let mut session = store.create(dir.path());
+        let id = session.id().unwrap().to_owned();
+        session
+            .append_plugin_entry("p", "before", json!(1))
+            .unwrap();
+        session.fault = Some(WriteFault {
+            after_bytes: 10,
+            fail_rollback: false,
+        });
+        assert!(
+            session
+                .append_plugin_entry("p", "failed", json!(2))
+                .is_err()
+        );
+        session.append_plugin_entry("p", "after", json!(3)).unwrap();
+        drop(session);
+        let reopened = store.open(&id).expect("session must remain readable");
+        let kinds: Vec<_> = reopened
+            .plugin_entries("p")
+            .into_iter()
+            .map(|entry| entry.kind)
+            .collect();
+        assert_eq!(kinds, ["before", "after"]);
     }
 }
