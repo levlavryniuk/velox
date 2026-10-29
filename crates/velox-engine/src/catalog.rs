@@ -29,8 +29,10 @@ struct Catalog {
 #[derive(Debug, Clone)]
 enum Refresh {
     /// Not answered yet: a model missing from the list may still turn up.
-    Listing,
+    Pending,
+    /// Answered: the list is the provider's.
     Listed,
+    /// Could not answer: the list is what was known before.
     Failed(ProviderError),
 }
 
@@ -50,7 +52,7 @@ impl Catalog {
             return Ok(Some(model.clone()));
         }
         match &self.refresh {
-            Refresh::Listing => Ok(None),
+            Refresh::Pending => Ok(None),
             Refresh::Listed => Err(Unoffered::Missing),
             Refresh::Failed(error) => Err(Unoffered::ListFailed(error.clone())),
         }
@@ -68,7 +70,8 @@ pub(crate) struct Lister {
 /// The models of one provider, listed in the background from the moment it is created.
 pub(crate) struct ProviderCatalog {
     listing: Arc<Listing>,
-    refresh: JoinHandle<()>,
+    /// The first listing, which ends with the catalog.
+    background: JoinHandle<()>,
 }
 
 /// The state a [`ProviderCatalog`] shares with the task that lists for it.
@@ -87,7 +90,7 @@ impl ProviderCatalog {
     pub(crate) fn start(provider: Arc<ProviderHandle>, lister: &Lister) -> Self {
         let (catalog, _) = watch::channel(Catalog {
             models: lister.cache.read(provider.id()),
-            refresh: Refresh::Listing,
+            refresh: Refresh::Pending,
         });
         let listing = Arc::new(Listing {
             provider,
@@ -96,11 +99,14 @@ impl ProviderCatalog {
             catalog,
             started: AtomicU64::new(0),
         });
-        let refresh = tokio::spawn(refresh_and_report(
+        let background = tokio::spawn(refresh_and_report(
             Arc::clone(&listing),
             lister.notices.clone(),
         ));
-        Self { listing, refresh }
+        Self {
+            listing,
+            background,
+        }
     }
 
     /// The models known now.
@@ -119,12 +125,10 @@ impl ProviderCatalog {
         let settled = catalog
             .wait_for(|catalog| !matches!(catalog.lookup(id), Ok(None)))
             .await;
-        match settled.map(|catalog| catalog.lookup(id)) {
-            Ok(Ok(Some(model))) => Ok(model),
-            Ok(Err(why)) => Err(why),
-            // Nothing is listing any more, so the model will not turn up.
-            Ok(Ok(None)) | Err(_) => Err(Unoffered::Missing),
-        }
+        // The sender lives as long as `self`, so waiting cannot fail; if it did, nothing would
+        // list the model any more.
+        let lookup = settled.map_or(Ok(None), |catalog| catalog.lookup(id))?;
+        lookup.ok_or(Unoffered::Missing)
     }
 
     /// Lists again, with the credential the provider has now, and waits for the answer. A failure
@@ -136,7 +140,7 @@ impl ProviderCatalog {
 
 impl Drop for ProviderCatalog {
     fn drop(&mut self) {
-        self.refresh.abort();
+        self.background.abort();
     }
 }
 
@@ -145,6 +149,9 @@ impl Listing {
     /// kept in the cache. A failure leaves the models known and is returned.
     async fn refresh(&self) -> Result<(), ProviderError> {
         let ticket = self.started.fetch_add(1, Ordering::SeqCst) + 1;
+        // What an earlier listing failed at says nothing about this one.
+        self.catalog
+            .send_modify(|catalog| catalog.refresh = Refresh::Pending);
         let listed = list_models(&self.provider, &self.credentials).await;
         if self.started.load(Ordering::SeqCst) != ticket {
             return Ok(());

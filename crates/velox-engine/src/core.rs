@@ -147,8 +147,8 @@ impl Inner {
         self.state().selected.clone()
     }
 
-    /// The model and level to make the next request with, which the provider may still be
-    /// listing: `None` until it has.
+    /// The model and level to make the next request with: `None` until the provider has listed
+    /// the model, and for good when it lists the model as not offered.
     pub(crate) fn active(&self) -> Option<Arc<Active>> {
         match self.selected() {
             Selected::Ready(active) => Some(active),
@@ -174,11 +174,16 @@ impl Inner {
                 Selected::Ready(active) => return Ok(active),
                 Selected::Listing(selection) => selection,
             };
-            let offered = self.loaded().find(&selection.model).await?;
-            if let Some(active) = self.settle(&selection, offered) {
-                return Ok(active);
+            match self.loaded().find(&selection.model).await {
+                Ok(offered) => {
+                    if let Some(active) = self.settle(&selection, offered) {
+                        return Ok(active);
+                    }
+                }
+                Err(error) if self.selected().selection() == selection => return Err(error),
+                // Another model was chosen meanwhile, which is not the one that failed.
+                Err(_) => {}
             }
-            // The selection changed while the model was awaited: look again.
         }
     }
 
@@ -196,7 +201,8 @@ impl Inner {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        // The state is two pointers, valid whatever a panicking holder was doing.
+        // A pointer and a selection, each replaced whole, so valid whatever a panicking holder
+        // was doing.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -450,7 +456,8 @@ impl Core {
     }
 
     /// The active model, as the provider described it. `None` while the provider has not listed
-    /// it, which a launch with nothing cached starts with; the first run waits for it.
+    /// it, which a launch with nothing cached starts with, and if it lists it as not offered;
+    /// [`await_model`](Self::await_model) says which.
     #[must_use]
     pub fn model(&self) -> Option<Model> {
         self.inner.active().map(|active| active.model.clone())
@@ -725,18 +732,7 @@ impl Core {
             &self.inner.ui,
         )
         .await?;
-        let current = self.inner.selected().selection();
-        let offered = loaded
-            .find(&current.model)
-            .await
-            .map_err(StartError::from)?;
-        let selected = Selected::Ready(Arc::new(Active::new(offered, current.level)));
-        let previous = {
-            let mut state = self.inner.state();
-            let previous = std::mem::replace(&mut state.loaded, Arc::new(loaded));
-            state.selected = selected;
-            previous
-        };
+        let previous = self.swap_in(loaded).await?;
         previous.events.publish(&PluginEvent::SessionEnd {
             reason: SessionEndReason::Reload,
         });
@@ -748,6 +744,22 @@ impl Core {
                 reason: SessionStartReason::Reload,
             });
         Ok(warnings)
+    }
+
+    /// Makes `loaded` what the Core runs on, with the model in use now taken from it: waited for
+    /// when its provider has not listed it. Returns what it replaces.
+    ///
+    /// A model chosen while that waits is the one that is kept, so the wait starts again from it.
+    async fn swap_in(&self, loaded: Loaded) -> Result<Arc<Loaded>, StartError> {
+        loop {
+            let current = self.inner.selected().selection();
+            let offered = loaded.find(&current.model).await?;
+            let mut state = self.inner.state();
+            if state.selected.selection() == current {
+                state.selected = Selected::Ready(Arc::new(Active::new(offered, current.level)));
+                return Ok(std::mem::replace(&mut state.loaded, Arc::new(loaded)));
+            }
+        }
     }
 
     /// Starts a run from `text` and returns its events. A `/skill-name` is first expanded to

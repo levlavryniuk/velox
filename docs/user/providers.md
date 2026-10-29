@@ -10,7 +10,7 @@ model = "anthropic/claude-sonnet-4-6"
 id = "anthropic"
 ```
 
-`/login` offers `$ANTHROPIC_API_KEY` if exported, or asks for a key. The Messages API model list is fetched at startup, so new models do not need a velox release. Capability metadata determines thinking levels; older models use a token budget, newer ones effort levels.
+`/login` offers `$ANTHROPIC_API_KEY` if exported, or asks for a key. The Messages API model list is fetched in the background on every launch (the last one is cached), so new models do not need a velox release. Capability metadata determines thinking levels; older models use a token budget, newer ones effort levels.
 
 Optional keys (these are the defaults):
 

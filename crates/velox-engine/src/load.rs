@@ -268,12 +268,16 @@ impl Loaded {
     }
 
     fn provider_of(&self, selected: &ModelRef) -> Result<&LoadedProvider, SelectError> {
-        self.providers
-            .iter()
-            .find(|provider| provider.handle.id() == selected.provider)
+        self.listed(&selected.provider)
             .ok_or_else(|| SelectError::Unknown {
                 model: selected.clone(),
             })
+    }
+
+    fn listed(&self, id: &str) -> Option<&LoadedProvider> {
+        self.providers
+            .iter()
+            .find(|provider| provider.handle.id() == id)
     }
 
     /// Every model the loaded providers are known to offer, in config order.
@@ -288,10 +292,7 @@ impl Loaded {
 
     /// The loaded provider with this id.
     pub(crate) fn provider(&self, id: &str) -> Option<Arc<ProviderHandle>> {
-        self.providers
-            .iter()
-            .find(|provider| provider.handle.id() == id)
-            .map(|provider| Arc::clone(&provider.handle))
+        self.listed(id).map(|provider| Arc::clone(&provider.handle))
     }
 
     /// The providers that can be logged in to, which are those that declare a way to.
@@ -304,11 +305,7 @@ impl Loaded {
 
     /// Asks `provider` for its models again, with the credential it has now.
     pub(crate) async fn relist_models(&self, provider: &ProviderHandle) {
-        if let Some(listed) = self
-            .providers
-            .iter()
-            .find(|listed| listed.handle.id() == provider.id())
-        {
+        if let Some(listed) = self.listed(provider.id()) {
             listed.models.relist().await;
         }
     }
