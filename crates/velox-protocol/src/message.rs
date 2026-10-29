@@ -17,6 +17,14 @@ pub enum Message {
     },
     /// What the model answered.
     Assistant(AssistantMessage),
+    /// Something a plugin left for the model rather than the user, taken at a boundary of a run.
+    /// Providers send it as a user-role message that says who it is from.
+    AgentNotice {
+        /// The id of the plugin that left it.
+        plugin: String,
+        /// What it told the model.
+        text: String,
+    },
     /// What a tool call returned.
     ToolResult {
         /// The id of the call this answers.

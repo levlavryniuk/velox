@@ -80,6 +80,7 @@ mod tests {
             .iter()
             .map(|message| match message {
                 Message::User { .. } => "user".to_owned(),
+                Message::AgentNotice { .. } => "notice".to_owned(),
                 Message::Assistant(_) => "assistant".to_owned(),
                 Message::ToolResult { call_id, .. } => format!("result {call_id}"),
             })

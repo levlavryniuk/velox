@@ -11,7 +11,8 @@
 //!
 //! `send_message` is acknowledged as soon as it is in line to be delivered, so a hook that sends
 //! a message cannot wait on the hook its message passes through. The other requests that change
-//! something (`abort`, `set_model`, `append_entry`) are applied at once and never wait for a run.
+//! something (`abort`, `set_model`, `notify_agent`, `append_entry`) are applied at once and never
+//! wait for a run.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -232,6 +233,10 @@ async fn answer(
                 .map_err(|error| PluginError::new(error.to_string()))?;
             Ok(Value::Null)
         }
+        CoreRequest::NotifyAgent { text } => {
+            inner.notices.leave(plugin, text);
+            Ok(Value::Null)
+        }
         CoreRequest::AppendEntry { kind, data } => {
             inner
                 .session
@@ -243,7 +248,7 @@ async fn answer(
         }
         // Taken care of above; here for the match to cover every request.
         CoreRequest::Ask { .. }
-        | CoreRequest::Notify { .. }
+        | CoreRequest::NotifyUser { .. }
         | CoreRequest::NotifyLogin { .. }
         | CoreRequest::SetStatus { .. }
         | CoreRequest::SetWidget { .. } => Err(PluginError::new("request for the user not routed")),
@@ -266,7 +271,7 @@ async fn answer_ui(
             let outcome = ask_user(ui, &plugin, dialog, timeout).await;
             return ControlFlow::Break(encode(&outcome));
         }
-        CoreRequest::Notify { level, text } => UiEvent::Notify {
+        CoreRequest::NotifyUser { level, text } => UiEvent::Notify {
             plugin,
             level,
             text,
@@ -281,6 +286,7 @@ async fn answer_ui(
         | CoreRequest::SendMessage { .. }
         | CoreRequest::Abort
         | CoreRequest::SetModel { .. }
+        | CoreRequest::NotifyAgent { .. }
         | CoreRequest::AppendEntry { .. }) => return ControlFlow::Continue(other),
     };
     // Without a Front-end there is no one to show it to, and that is not the plugin's concern.

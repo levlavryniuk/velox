@@ -159,6 +159,23 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(written_entries(&harness).last(), Some(&input("two again", "user")));
     }
 
+    async fn a_notice_for_the_agent_is_stored_as_coming_from_the_plugin_that_left_it(transport) {
+        let mut harness = harness(transport).await;
+
+        let answers = calling(
+            &mut harness,
+            "go",
+            &[json!({ "call": "notify_agent", "text": "psst" })],
+        )
+        .await;
+
+        assert_eq!(answers, [(false, "null".to_owned())]);
+        assert!(harness.session_messages().contains(&Message::AgentNotice {
+            plugin: CALLS_ID.to_owned(),
+            text: "psst".to_owned(),
+        }));
+    }
+
     async fn a_message_for_the_next_run_starts_one_when_this_run_ends(transport) {
         let mut harness = harness(transport).await;
 

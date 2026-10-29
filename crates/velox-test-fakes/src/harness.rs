@@ -437,7 +437,7 @@ pub fn tool_results(messages: &[Message]) -> Vec<(String, bool, String)> {
             Message::ToolResult { call_id, result } => {
                 Some((call_id.clone(), result.is_error, result.text()))
             }
-            Message::User { .. } | Message::Assistant(_) => None,
+            Message::User { .. } | Message::AgentNotice { .. } | Message::Assistant(_) => None,
         })
         .collect()
 }
@@ -453,7 +453,9 @@ pub fn assistant_messages(events: &[Event]) -> Vec<&AssistantMessage> {
             | Event::Warning { .. }
             | Event::TextDelta { .. }
             | Event::ThinkingDelta { .. }
-            | Event::MessageEnd(Message::User { .. } | Message::ToolResult { .. })
+            | Event::MessageEnd(
+                Message::User { .. } | Message::AgentNotice { .. } | Message::ToolResult { .. },
+            )
             | Event::ToolStart { .. }
             | Event::ToolProgress { .. }
             | Event::ToolEnd { .. }
@@ -463,7 +465,7 @@ pub fn assistant_messages(events: &[Event]) -> Vec<&AssistantMessage> {
 }
 
 /// One short line naming an event, for asserting the order things happened in: `run_start`,
-/// `user`, `assistant`, `tool_result <id>`, `tool_start <id>`, `tool_progress <id>`,
+/// `user`, `agent_notice`, `assistant`, `tool_result <id>`, `tool_start <id>`, `tool_progress <id>`,
 /// `tool_end <id>`, `text_delta <text>`, `warning <text>`, `run_end completed`, `run_end aborted`,
 /// `run_end failed`.
 #[must_use]
@@ -474,6 +476,7 @@ pub fn describe(event: &Event) -> String {
         Event::TextDelta { text } => format!("text_delta {text}"),
         Event::ThinkingDelta { text } => format!("thinking_delta {text}"),
         Event::MessageEnd(Message::User { .. }) => "user".to_owned(),
+        Event::MessageEnd(Message::AgentNotice { .. }) => "agent_notice".to_owned(),
         Event::MessageEnd(Message::Assistant(_)) => "assistant".to_owned(),
         Event::MessageEnd(Message::ToolResult { call_id, .. }) => format!("tool_result {call_id}"),
         Event::ToolStart { call, .. } => format!("tool_start {}", call.id),
@@ -504,12 +507,14 @@ pub fn check_transcript(messages: &[Message]) -> Result<(), String> {
                 }
                 unanswered.remove(0);
             }
-            Message::User { .. } | Message::Assistant(_) if !unanswered.is_empty() => {
+            Message::User { .. } | Message::AgentNotice { .. } | Message::Assistant(_)
+                if !unanswered.is_empty() =>
+            {
                 return Err(format!(
                     "message {index}: calls {unanswered:?} are unanswered before it"
                 ));
             }
-            Message::User { .. } => {}
+            Message::User { .. } | Message::AgentNotice { .. } => {}
             Message::Assistant(assistant) => {
                 unanswered = assistant
                     .tool_calls()

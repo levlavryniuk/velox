@@ -69,7 +69,7 @@ pub(crate) async fn tool_displays(
                 };
                 enqueue(&mut batches, tools, call, request, Part::Result);
             }
-            Message::User { .. } => {}
+            Message::User { .. } | Message::AgentNotice { .. } => {}
         }
     }
 

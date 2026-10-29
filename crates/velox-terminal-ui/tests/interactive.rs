@@ -493,3 +493,57 @@ async fn escape_aborts_and_the_steers_the_run_never_took_return_to_the_editor() 
         "the steers were not taken"
     );
 }
+
+/// A conversation of `hello` and a notice from the calls plugin, to show again as a resumed
+/// session.
+fn conversation_with_a_notice() -> Vec<velox_protocol::Message> {
+    use velox_protocol::Message;
+    vec![
+        Message::user("hello"),
+        Message::AgentNotice {
+            plugin: "calls".to_owned(),
+            text: "src/lib.rs changed".to_owned(),
+        },
+    ]
+}
+
+#[tokio::test]
+async fn a_notice_for_the_agent_is_one_muted_line_that_names_who_left_it() {
+    let mut harness = Harness::with_plugins(vec![(
+        velox_test_fakes::CALLS_ID,
+        velox_test_fakes::calls_plugin(),
+    )])
+    .await;
+    let terminal = Emulator::new(TALL.height, TALL.width);
+    let notify = json!({ "request": { "call": "notify_agent", "text": "src/lib.rs changed" } });
+    let mut keys = vec![(Event::Paste("hello".to_owned()), 50), (enter(), 400)];
+    keys.extend(quit());
+
+    let playing = async |provider: &mut FakeProviderHandle| {
+        call_tools(provider, &[("n", "core_call", notify)]).await;
+        say(provider, "ok").await;
+    };
+    drive(&mut harness, &terminal, TALL, keys, playing)
+        .await
+        .result
+        .unwrap();
+
+    insta::assert_snapshot!(calm(&terminal.transcript()));
+}
+
+#[tokio::test]
+async fn a_resumed_session_shows_a_stored_notice_as_one_muted_line() {
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(SIZE.height, SIZE.width);
+    let resumed = Options {
+        history: conversation_with_a_notice(),
+        ..options()
+    };
+
+    drive_from(&mut harness, &terminal, SIZE, resumed, quit(), async |_| {})
+        .await
+        .result
+        .unwrap();
+
+    insta::assert_snapshot!(terminal.transcript());
+}

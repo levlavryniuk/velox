@@ -251,7 +251,9 @@ fn present(event: Event, answer: &mut String, verbose: bool) -> Option<Stop> {
         | Event::ThinkingDelta { .. }
         | Event::ToolProgress { .. }
         | Event::ToolEnd { .. }
-        | Event::MessageEnd(Message::User { .. } | Message::ToolResult { .. })
+        | Event::MessageEnd(
+            Message::User { .. } | Message::AgentNotice { .. } | Message::ToolResult { .. },
+        )
         | Event::RunEnd(RunOutcome::Completed) => {}
     }
     None

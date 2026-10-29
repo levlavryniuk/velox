@@ -271,7 +271,9 @@ fn user_texts(messages: &[Message]) -> Vec<String> {
         .iter()
         .filter_map(|message| match message {
             Message::User { text } => Some(text.clone()),
-            Message::Assistant(_) | Message::ToolResult { .. } => None,
+            Message::Assistant(_) | Message::AgentNotice { .. } | Message::ToolResult { .. } => {
+                None
+            }
         })
         .collect()
 }

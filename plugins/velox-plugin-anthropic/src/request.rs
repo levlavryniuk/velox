@@ -118,6 +118,13 @@ fn wire_messages(messages: &[Message], tool_name: ToolNameMapping<'_>) -> Vec<Va
     for message in messages {
         let (role, blocks) = match message {
             Message::User { text } => ("user", text_block(text).into_iter().collect()),
+            Message::AgentNotice { plugin, text } => (
+                "user",
+                vec![json!({
+                    "type": "text",
+                    "text": replay::agent_notice_text(plugin, text),
+                })],
+            ),
             Message::Assistant(assistant) => ("assistant", wire_assistant(assistant, tool_name)),
             Message::ToolResult { call_id, result } => (
                 "user",

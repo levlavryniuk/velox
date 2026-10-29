@@ -1,0 +1,18 @@
+---
+source: crates/velox-terminal-ui/tests/interactive.rs
+expression: calm(&terminal.transcript())
+---
+
+> hello
+
+
+ ✓ core_call
+   request={"call":"notify_agent","text"
+   :"src/lib.rs changed"}
+
+   null
+
+
+· notice from calls
+
+● ok

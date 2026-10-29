@@ -285,16 +285,29 @@ impl CoreHandle {
     /// # Errors
     ///
     /// Returns [`PluginError`] when the Core cannot be reached.
-    pub async fn notify(
+    pub async fn notify_user(
         &self,
         level: NotifyLevel,
         text: impl Into<String>,
     ) -> Result<(), PluginError> {
-        self.ask(CoreRequest::Notify {
+        self.ask(CoreRequest::NotifyUser {
             level,
             text: text.into(),
         })
         .await
+    }
+
+    /// Leaves `text` for the model, as an agent notice from this plugin. The Core takes it at the
+    /// next boundary of the run in progress without skipping any tool call, or right after the
+    /// input of the next run; it never starts a run or keeps one going. It is dropped when a
+    /// session starts before it is taken.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the Core cannot be reached.
+    pub async fn notify_agent(&self, text: impl Into<String>) -> Result<(), PluginError> {
+        self.ask(CoreRequest::NotifyAgent { text: text.into() })
+            .await
     }
 
     /// Tells the user how a login is going. It is not stored in the session.

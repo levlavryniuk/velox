@@ -73,7 +73,7 @@ pub enum PluginEvent {
     },
     /// A provider request is about to be made, after the `context` hook.
     TurnStart,
-    /// The tool results of a turn were appended, before steers are taken.
+    /// The tool results of a turn were appended, before notices and steers are taken.
     TurnEnd,
     /// A complete message was appended to the conversation.
     MessageEnd {

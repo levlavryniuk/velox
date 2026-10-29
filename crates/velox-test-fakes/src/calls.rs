@@ -25,6 +25,7 @@ pub const AMEND_ENTRY: &str = "amended";
 /// - the `core_call` tool makes the call its `request` argument describes and answers with what
 ///   the Core answered, as JSON, or fails with what the Core refused with.
 /// - the `say` command sends its arguments as a steer, and `next` as the next run's input.
+/// - the `notice` command leaves its arguments as an agent notice.
 /// - the `stop` command aborts the run.
 /// - its `input` hook writes an [`INPUT_ENTRY`] for everything it sees, and lets it through.
 /// - it writes an [`AMEND_ENTRY`] when it is told the session started again after an amend.
@@ -44,6 +45,7 @@ fn calls_builder() -> PluginBuilder {
         .tool(CoreCall)
         .command(Say)
         .command(Next)
+        .command(Notice)
         .command(Stop)
         .input(Recording)
         .observe(StartRecording)
@@ -87,6 +89,17 @@ impl Command for Next {
 
     async fn run(&self, args: &str, cx: &CommandCx) -> Result<(), CommandError> {
         Ok(cx.core().send_message(args, Delivery::NextRun).await?)
+    }
+}
+
+struct Notice;
+
+impl Command for Notice {
+    const NAME: &'static str = "notice";
+    const DESCRIPTION: &'static str = "Leaves its arguments as an agent notice";
+
+    async fn run(&self, args: &str, cx: &CommandCx) -> Result<(), CommandError> {
+        Ok(cx.core().notify_agent(args).await?)
     }
 }
 

@@ -17,6 +17,7 @@ use crate::credentials::CredentialError;
 use crate::error::RunError;
 use crate::event::{Emitter, Event, RunOutcome};
 use crate::load::{Loaded, ProviderHandle};
+use crate::notices::Notices;
 use crate::retry::{Next, Retries, wait};
 use crate::session::Session;
 use crate::tool_exec;
@@ -73,6 +74,7 @@ pub(crate) async fn run(
 struct Context<'a> {
     system: String,
     session: &'a Mutex<Session>,
+    notices: &'a Notices,
     events: &'a Emitter,
 }
 
@@ -81,6 +83,14 @@ impl Context<'_> {
     async fn push(&self, message: Message) -> Result<(), RunError> {
         self.session.lock().await.append_message(message.clone())?;
         self.events.send(Event::MessageEnd(message));
+        Ok(())
+    }
+
+    /// Saves and announces the agent notices plugins left since the last boundary.
+    async fn push_notices(&self) -> Result<(), RunError> {
+        for notice in self.notices.take() {
+            self.push(notice).await?;
+        }
         Ok(())
     }
 
@@ -111,8 +121,10 @@ impl Context<'_> {
 /// Takes turns until the model answers without calling a tool and nobody has steered it.
 ///
 /// A turn ends at a boundary, where the steers queued so far are taken as user messages after
-/// the tool results. An abort is noticed at a checkpoint: before a request, after the tools,
-/// and mid-request through the provider's cancellation.
+/// the tool results, and the agent notices left so far before them. A run that is ending takes
+/// no notices: they wait for the next run, which takes them right after its input. An abort is
+/// noticed at a checkpoint: before a request, after the tools, and mid-request through the
+/// provider's cancellation.
 async fn run_turns(
     inner: &Inner,
     loaded: &Loaded,
@@ -126,11 +138,13 @@ async fn run_turns(
     let context = Context {
         system: loaded.prompt.build(&loaded.hooks, events).await,
         session: &inner.session,
+        notices: &inner.notices,
         events,
     };
     let active = active_model(inner, run).await?;
     record_selection(inner, &active).await?;
     context.push(Message::user(text)).await?;
+    context.push_notices().await?;
     loop {
         checkpoint(run)?;
         let answer = request_answer(inner, loaded, run, &context).await?;
@@ -149,6 +163,7 @@ async fn run_turns(
         if steers.is_empty() && answered_without_tools {
             return Ok(());
         }
+        context.push_notices().await?;
         for steer in steers {
             context.push(Message::user(steer)).await?;
         }
