@@ -8,9 +8,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use futures_util::future::join_all;
-use velox_protocol::{DisplayLines, DisplayRequest, Message, ToolCall};
+use tokio::sync::mpsc::UnboundedSender;
+use velox_protocol::{DisplayLines, DisplayRequest, Message, NotifyLevel, ToolCall};
 
 use crate::tools::{ToolOwner, ToolRegistry};
+use crate::ui::UiEvent;
 
 /// How the plugin that owns a tool rendered one of its calls and the result that call got.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -35,10 +37,11 @@ enum Part {
 }
 
 /// The display of every tool call in `history`, by call id. A call whose tool is not loaded has
-/// no entry.
+/// no entry. A plugin that does not answer in time is reported to `notices`.
 pub(crate) async fn tool_displays(
     tools: &ToolRegistry,
     history: &[Message],
+    notices: &UnboundedSender<UiEvent>,
 ) -> HashMap<String, ToolDisplay> {
     let mut batches: Vec<Batch> = Vec::new();
     let mut calls: HashMap<&str, &ToolCall> = HashMap::new();
@@ -72,6 +75,15 @@ pub(crate) async fn tool_displays(
 
     let answered = join_all(batches.into_iter().map(|batch| async move {
         let rendered = batch.owner.display(batch.requests).await;
+        if let Some(text) = rendered.warning {
+            // The Front-end may be gone, and then there is no one to tell.
+            let notice = UiEvent::Notify {
+                plugin: "velox".to_owned(),
+                level: NotifyLevel::Warning,
+                text,
+            };
+            notices.send(notice).ok();
+        }
         batch.answers.into_iter().zip(rendered.lines)
     }))
     .await;

@@ -616,7 +616,7 @@ impl Core {
     /// Front-end that shows a stored session. One round trip per plugin, however long the
     /// history; a call whose tool is not loaded has no entry.
     pub async fn tool_displays(&self, history: &[Message]) -> HashMap<String, ToolDisplay> {
-        display::tool_displays(&self.inner.loaded().tools, history).await
+        display::tool_displays(&self.inner.loaded().tools, history, &self.inner.ui).await
     }
 
     /// The conversation of the open session.

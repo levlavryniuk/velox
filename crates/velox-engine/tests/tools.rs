@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use serde_json::json;
 use tokio::time::Instant;
-use velox_engine::{Event, RunOutcome, ToolDisplay};
+use velox_engine::{Event, RunOutcome, ToolDisplay, UiEvent};
 use velox_protocol::{
-    AssistantBlock, ContentBlock, ExecutionMode, Message, StyledLine, ToolCall, ToolOutput,
-    ToolResult,
+    AssistantBlock, ContentBlock, ExecutionMode, Message, NotifyLevel, StyledLine, ToolCall,
+    ToolOutput, ToolResult,
 };
 use velox_test_fakes::{Harness, collect, describe, plain, read_plugin, silent_display};
 
@@ -497,10 +497,17 @@ async fn a_resumed_sessions_calls_are_drawn_by_default_when_the_plugin_never_ren
     collect(events).await;
     let history = harness.provider.recorded().await[1].messages.clone();
     let harness = harness.resumed().await;
+    let mut ui = harness.core().take_ui().unwrap();
     let asked_at = Instant::now();
 
     let displays = harness.core().tool_displays(&history).await;
 
     assert_eq!(asked_at.elapsed(), Duration::from_secs(2));
     assert_eq!(displays["r"], ToolDisplay::default());
+    let Some(UiEvent::Notify { level, text, .. }) = ui.try_next() else {
+        panic!("the user was not told");
+    };
+    assert_eq!(level, NotifyLevel::Warning);
+    assert!(text.contains("`quiet`"), "{text}");
+    assert!(ui.try_next().is_none(), "told once");
 }
