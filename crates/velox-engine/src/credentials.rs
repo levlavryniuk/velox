@@ -8,9 +8,11 @@ use std::fs::{File, OpenOptions, Permissions, TryLockError};
 use std::io::Write as _;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use velox_protocol::{Credential, ProviderError};
+use velox_plugin::Plugin;
+use velox_protocol::{Credential, ProviderError, ProviderErrorKind};
 
 use crate::load::ProviderHandle;
 
@@ -18,6 +20,8 @@ use crate::load::ProviderHandle;
 const FILE_MODE: u32 = 0o600;
 /// A credential expiring within this long is renewed before it is used.
 const RENEW_MARGIN: Duration = Duration::from_mins(1);
+/// How long a renewal gets to finish, counting the wait for another process's renewal.
+const RENEW_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often a process waits for another one renewing the same credential.
 const LOCK_POLL: Duration = Duration::from_millis(50);
 
@@ -246,28 +250,73 @@ impl Credentials {
     /// Replaces `stale`, a credential that is about to expire or was rejected, with a renewed
     /// one. Under the renewal lock: if another velox process renewed it while this one waited,
     /// that one is used, so rotating refresh tokens are spent once.
+    ///
+    /// The renewal runs on a task of its own, so dropping this call (an aborted run stops
+    /// waiting) does not stop it: a provider that already spent the old refresh token must get
+    /// the new credential stored. A renewal that takes longer than [`RENEW_TIMEOUT`] is given up
+    /// on, which leaves the stored credential as it was for the next request to renew again.
     pub(crate) async fn renew(
         &self,
         provider: &ProviderHandle,
         stale: Credential,
     ) -> Result<Credential, CredentialError> {
+        let renewal = Renewal {
+            store: self.store.clone(),
+            plugin: Arc::clone(&provider.plugin),
+            provider: provider.id().to_owned(),
+        };
+        tokio::spawn(renewal.run(stale))
+            .await
+            .unwrap_or_else(|crashed| {
+                let source = ProviderError::new(ProviderErrorKind::Other, crashed.to_string());
+                Err(renew_failure(provider.id().to_owned(), source))
+            })
+    }
+}
+
+fn renew_failure(provider: String, source: ProviderError) -> CredentialError {
+    CredentialError::Renew { provider, source }
+}
+
+/// One renewal of a provider's credential, owning all it needs to outlive the request it is for.
+struct Renewal {
+    store: CredentialStore,
+    plugin: Arc<dyn Plugin>,
+    provider: String,
+}
+
+impl Renewal {
+    async fn run(self, stale: Credential) -> Result<Credential, CredentialError> {
+        let renewing = self.renew_exclusively(stale);
+        tokio::time::timeout(RENEW_TIMEOUT, renewing)
+            .await
+            .unwrap_or_else(|_| Err(self.timed_out()))
+    }
+
+    fn timed_out(&self) -> CredentialError {
+        let limit = humantime::format_duration(RENEW_TIMEOUT);
+        let source = ProviderError::new(
+            ProviderErrorKind::Network,
+            format!("no answer within {limit}"),
+        );
+        renew_failure(self.provider.clone(), source)
+    }
+
+    async fn renew_exclusively(&self, stale: Credential) -> Result<Credential, CredentialError> {
         let _lock = self.store.lock_renewals().await?;
         if let Some(stored) = self
             .store
-            .get(provider.id())?
+            .get(&self.provider)?
             .filter(|stored| *stored != stale)
         {
             return Ok(stored);
         }
-        let renewed = provider
+        let renewed = self
             .plugin
-            .refresh(provider.id(), stale)
+            .refresh(&self.provider, stale)
             .await
-            .map_err(|source| CredentialError::Renew {
-                provider: provider.id().to_owned(),
-                source,
-            })?;
-        self.store.put(provider.id(), renewed.clone())?;
+            .map_err(|source| renew_failure(self.provider.clone(), source))?;
+        self.store.put(&self.provider, renewed.clone())?;
         Ok(renewed)
     }
 }

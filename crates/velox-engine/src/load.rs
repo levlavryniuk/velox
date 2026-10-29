@@ -29,7 +29,7 @@ use crate::plugin_events::PluginEvents;
 use crate::prompt::{Environment, PromptPipeline};
 use crate::retry::RetryPolicy;
 use crate::subprocess::{Launch, SubprocessPlugin};
-use crate::tools::ToolRegistry;
+use crate::tools::{ToolOwner, ToolRegistry};
 use crate::ui::UiEvent;
 
 /// Where the Core finds the plugins a config names: the first-party plugins a binary was built
@@ -389,12 +389,13 @@ impl Contributions {
         plugin: Arc<dyn Plugin>,
     ) -> Result<(), StartError> {
         let manifest = handshake(&plugin, &entry.id, entry.config, &self.calls).await?;
-        self.add_tools(&entry.id, &plugin, manifest.tools)?;
+        let timeout = entry.hook_timeout.unwrap_or(self.hook_timeout);
+        let owner = Arc::new(ToolOwner::new(&entry.id, &plugin, timeout));
+        self.add_tools(&owner, manifest.tools)?;
         for declaration in manifest.commands {
             let dropped = self.commands.register(&entry.id, &plugin, declaration);
             self.warnings.extend(dropped);
         }
-        let timeout = entry.hook_timeout.unwrap_or(self.hook_timeout);
         let dialogs = self.calls.dialogs_of(&entry.id);
         self.hooks
             .subscribe(&entry.id, &plugin, &manifest.hooks, timeout, &dialogs);
@@ -405,18 +406,16 @@ impl Contributions {
 
     fn add_tools(
         &mut self,
-        owner: &str,
-        plugin: &Arc<dyn Plugin>,
+        owner: &Arc<ToolOwner>,
         declarations: Vec<ToolDeclaration>,
     ) -> Result<(), StartError> {
         for declaration in declarations {
-            let dropped = self
-                .tools
-                .register(owner, plugin, declaration)
-                .map_err(|source| StartError::PluginLoad {
-                    id: owner.to_owned(),
+            let dropped = self.tools.register(owner, declaration).map_err(|source| {
+                StartError::PluginLoad {
+                    id: owner.id().to_owned(),
                     source,
-                })?;
+                }
+            })?;
             self.warnings.extend(dropped);
         }
         Ok(())

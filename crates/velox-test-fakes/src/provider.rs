@@ -4,7 +4,6 @@
 //! events one at a time. Not pushing is pausing mid-stream, and a cancelled call ends with
 //! `Cancelled`, which is what makes steering and abort tests deterministic.
 
-use std::future::Future;
 use std::sync::Arc;
 
 use tokio::sync::{Mutex, mpsc, watch};
@@ -75,6 +74,16 @@ pub struct FakeProvider {
     auth: Vec<AuthMethod>,
     /// `models` answers once this is `true`.
     catalog_open: watch::Receiver<bool>,
+    /// What `refresh` waits for and tells.
+    renewals: Renewals,
+}
+
+/// How a fake provider's `refresh` is held back, and how it says it was asked.
+struct Renewals {
+    /// `refresh` answers once this is `true`.
+    open: watch::Receiver<bool>,
+    /// Told each time `refresh` is called.
+    asked: mpsc::UnboundedSender<()>,
 }
 
 /// The test's side of a [`FakeProvider`].
@@ -92,6 +101,24 @@ impl CatalogGate {
     /// Lets the provider answer `models`, now and from then on.
     pub fn open(&self) {
         self.open.send_replace(true);
+    }
+}
+
+/// Holds back the renewals of a gated-refresh fake provider until the test opens it.
+pub struct RefreshGate {
+    open: watch::Sender<bool>,
+    asked: mpsc::UnboundedReceiver<()>,
+}
+
+impl RefreshGate {
+    /// Lets the provider answer `refresh`, now and from then on.
+    pub fn open(&self) {
+        self.open.send_replace(true);
+    }
+
+    /// Waits for the next time the Core asks the provider to renew a credential.
+    pub async fn asked(&mut self) {
+        self.asked.recv().await;
     }
 }
 
@@ -117,6 +144,23 @@ fn fake_provider_listing(
     auth: Vec<AuthMethod>,
     catalog_open: watch::Receiver<bool>,
 ) -> (FakeProvider, FakeProviderHandle) {
+    let (_, renewals_open) = watch::channel(true);
+    let (provider, handle, _) = fake_provider_gated(auth, catalog_open, renewals_open);
+    (provider, handle)
+}
+
+/// A fake provider whose `models` and `refresh` wait for their gates, and the receiver that
+/// hears each `refresh` call.
+fn fake_provider_gated(
+    auth: Vec<AuthMethod>,
+    catalog_open: watch::Receiver<bool>,
+    renewals_open: watch::Receiver<bool>,
+) -> (
+    FakeProvider,
+    FakeProviderHandle,
+    mpsc::UnboundedReceiver<()>,
+) {
+    let (asked, heard) = mpsc::unbounded_channel();
     let (pending_sender, pending_receiver) = mpsc::unbounded_channel();
     let recorded = Arc::new(Mutex::new(Vec::new()));
     (
@@ -125,11 +169,16 @@ fn fake_provider_listing(
             recorded: Arc::clone(&recorded),
             auth,
             catalog_open,
+            renewals: Renewals {
+                open: renewals_open,
+                asked,
+            },
         },
         FakeProviderHandle {
             pending: pending_receiver,
             recorded,
         },
+        heard,
     )
 }
 
@@ -139,6 +188,21 @@ fn fake_provider_listing(
 pub fn keyed_fake_plugin() -> (Arc<dyn Plugin>, FakeProviderHandle) {
     let (provider, handle) = fake_provider_with(vec![api_key_method()]);
     (PluginBuilder::new(ID).provider(provider).build(), handle)
+}
+
+/// Like [`keyed_fake_plugin`], but `refresh` does not answer until the returned gate is opened,
+/// as a provider does while its token endpoint is out on the network.
+#[must_use]
+pub fn gated_refresh_fake_plugin() -> (Arc<dyn Plugin>, FakeProviderHandle, RefreshGate) {
+    let (_, catalog_open) = watch::channel(true);
+    let (open, renewals_open) = watch::channel(false);
+    let (provider, handle, asked) =
+        fake_provider_gated(vec![api_key_method()], catalog_open, renewals_open);
+    (
+        PluginBuilder::new(ID).provider(provider).build(),
+        handle,
+        RefreshGate { open, asked },
+    )
 }
 
 /// A plugin `fake` contributing one fake provider `fake` with the models `fake-1` and `fake-2`.
@@ -277,18 +341,18 @@ impl Provider for FakeProvider {
         self.auth.clone()
     }
 
-    fn refresh(
-        &self,
-        credential: Credential,
-    ) -> impl Future<Output = Result<Credential, ProviderError>> + Send {
-        std::future::ready(if credential.as_api_key() == Some(UNRENEWABLE_API_KEY) {
+    async fn refresh(&self, credential: Credential) -> Result<Credential, ProviderError> {
+        self.renewals.asked.send(()).ok();
+        // A gate dropped while closed means the test is over, and the answer no longer matters.
+        self.renewals.open.clone().wait_for(|open| *open).await.ok();
+        if credential.as_api_key() == Some(UNRENEWABLE_API_KEY) {
             Err(ProviderError::new(
                 ProviderErrorKind::Auth,
                 "the key cannot be renewed",
             ))
         } else {
             Ok(Credential::api_key(RENEWED_API_KEY))
-        })
+        }
     }
 
     async fn models(&self, _cx: &ProviderCx) -> Result<Vec<Model>, ProviderError> {

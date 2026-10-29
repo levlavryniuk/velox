@@ -1,6 +1,8 @@
 //! The tools the loaded plugins contribute, looked up by name when the model calls them.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use jsonschema::Validator;
 use velox_plugin::Plugin;
@@ -8,11 +10,83 @@ use velox_protocol::{
     DisplayLines, DisplayRequest, ExecutionMode, PluginError, ToolCall, ToolDeclaration, ToolResult,
 };
 
+use crate::event::Emitter;
 use crate::load::collision_warning;
+
+/// The plugin that owns some tools: where their calls go, and how long it gets to render them.
+///
+/// Rendering is cosmetic, so a plugin that does not answer `display` within its time is not
+/// waited for again: its tools are drawn the default way from then on and the user is told once.
+/// The plugin stays enabled and keeps running its tools.
+pub(crate) struct ToolOwner {
+    id: String,
+    pub(crate) plugin: Arc<dyn Plugin>,
+    display_timeout: Duration,
+    went_silent: AtomicBool,
+}
+
+/// What a plugin rendered, as the Core asks for it.
+pub(crate) struct Rendered {
+    /// One answer per request, in order.
+    pub(crate) lines: Vec<DisplayLines>,
+    /// What to tell the user, when the plugin has just been given up on.
+    pub(crate) warning: Option<String>,
+}
+
+impl ToolOwner {
+    /// The owner called `id` in the config, whose `display` gets `display_timeout` to answer.
+    pub(crate) fn new(id: &str, plugin: &Arc<dyn Plugin>, display_timeout: Duration) -> Self {
+        Self {
+            id: id.to_owned(),
+            plugin: Arc::clone(plugin),
+            display_timeout,
+            went_silent: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Asks the plugin to render `requests`.
+    pub(crate) async fn display(&self, requests: Vec<DisplayRequest>) -> Rendered {
+        let defaults = vec![None; requests.len()];
+        if self.went_silent.load(Ordering::Relaxed) {
+            return Rendered {
+                lines: defaults,
+                warning: None,
+            };
+        }
+        let asked = self.plugin.display(requests);
+        match tokio::time::timeout(self.display_timeout, asked).await {
+            Ok(lines) => Rendered {
+                lines,
+                warning: None,
+            },
+            Err(_) => Rendered {
+                lines: defaults,
+                warning: self.give_up(),
+            },
+        }
+    }
+
+    /// Stops asking the plugin to render. The warning is for whoever is first to give up.
+    fn give_up(&self) -> Option<String> {
+        let first = !self.went_silent.swap(true, Ordering::Relaxed);
+        first.then(|| {
+            format!(
+                "plugin `{}`: display did not answer within {}, its tool calls are drawn the \
+                 default way from now on",
+                self.id,
+                humantime::format_duration(self.display_timeout)
+            )
+        })
+    }
+}
 
 /// A tool and what the Core needs to call it.
 pub(crate) struct RegisteredTool {
-    pub(crate) plugin: Arc<dyn Plugin>,
+    pub(crate) owner: Arc<ToolOwner>,
     declaration: ToolDeclaration,
     arguments: Validator,
 }
@@ -23,11 +97,14 @@ impl RegisteredTool {
     }
 
     /// The header of `call`, as the tool renders it.
-    pub(crate) async fn display_call(&self, call: &ToolCall) -> DisplayLines {
-        self.display(DisplayRequest::Call {
-            tool: call.name.clone(),
-            args: call.args.clone(),
-        })
+    pub(crate) async fn display_call(&self, call: &ToolCall, events: &Emitter) -> DisplayLines {
+        self.display(
+            DisplayRequest::Call {
+                tool: call.name.clone(),
+                args: call.args.clone(),
+            },
+            events,
+        )
         .await
     }
 
@@ -37,23 +114,26 @@ impl RegisteredTool {
         call: &ToolCall,
         result: &ToolResult,
         partial: bool,
+        events: &Emitter,
     ) -> DisplayLines {
-        self.display(DisplayRequest::Result {
-            tool: call.name.clone(),
-            args: call.args.clone(),
-            result: result.clone(),
-            partial,
-        })
+        self.display(
+            DisplayRequest::Result {
+                tool: call.name.clone(),
+                args: call.args.clone(),
+                result: result.clone(),
+                partial,
+            },
+            events,
+        )
         .await
     }
 
-    async fn display(&self, request: DisplayRequest) -> DisplayLines {
-        self.plugin
-            .display(vec![request])
-            .await
-            .into_iter()
-            .next()
-            .flatten()
+    async fn display(&self, request: DisplayRequest, events: &Emitter) -> DisplayLines {
+        let rendered = self.owner.display(vec![request]).await;
+        if let Some(warning) = rendered.warning {
+            events.warn(warning);
+        }
+        rendered.lines.into_iter().next().flatten()
     }
 
     /// Checks `args` against the schema the tool declared; the error lists every violation.
@@ -89,7 +169,7 @@ pub(crate) struct ToolRegistry {
 }
 
 impl ToolRegistry {
-    /// Registers `declaration` as contributed by plugin `owner`.
+    /// Registers `declaration` as contributed by `owner`.
     ///
     /// Returns a warning instead when an earlier plugin already offers the name.
     ///
@@ -98,8 +178,7 @@ impl ToolRegistry {
     /// Returns [`PluginError`] when the declared argument schema is not a valid JSON Schema.
     pub(crate) fn register(
         &mut self,
-        owner: &str,
-        plugin: &Arc<dyn Plugin>,
+        owner: &Arc<ToolOwner>,
         declaration: ToolDeclaration,
     ) -> Result<Option<String>, PluginError> {
         if let Some((first, _)) = self
@@ -108,7 +187,7 @@ impl ToolRegistry {
             .find(|(_, tool)| tool.declaration.name == declaration.name)
         {
             return Ok(Some(collision_warning(
-                owner,
+                owner.id(),
                 "tool",
                 &declaration.name,
                 first,
@@ -121,9 +200,9 @@ impl ToolRegistry {
             ))
         })?;
         self.tools.push((
-            owner.to_owned(),
+            owner.id().to_owned(),
             RegisteredTool {
-                plugin: Arc::clone(plugin),
+                owner: Arc::clone(owner),
                 declaration,
                 arguments,
             },

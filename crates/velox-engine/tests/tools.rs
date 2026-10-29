@@ -11,7 +11,7 @@ use velox_protocol::{
     AssistantBlock, ContentBlock, ExecutionMode, Message, StyledLine, ToolCall, ToolOutput,
     ToolResult,
 };
-use velox_test_fakes::{Harness, collect, describe, plain};
+use velox_test_fakes::{Harness, collect, describe, plain, read_plugin, silent_display};
 
 /// Answers the harness's next provider request with tool calls.
 async fn model_calls(harness: &mut Harness, calls: &[(&str, &str, serde_json::Value)]) {
@@ -425,4 +425,82 @@ async fn a_resumed_sessions_tool_calls_are_rendered_in_one_go() {
     assert!(chatty.call.is_some() && chatty.result.is_some());
     assert_eq!(displays["e"], ToolDisplay::default());
     assert!(!displays.contains_key("gone"), "a tool that is not loaded");
+}
+
+/// A Core with a plugin `quiet`, whose `read` tool works but whose `display` never answers, and
+/// whose hooks (display included) get two seconds.
+async fn harness_with_a_silent_renderer() -> Harness {
+    Harness::with_configured_plugins(vec![(
+        "quiet",
+        "hook_timeout = \"2s\"\n",
+        silent_display(read_plugin("quiet")),
+    )])
+    .await
+}
+
+fn tool_displays_in(events: &[Event]) -> Vec<&Option<Vec<StyledLine>>> {
+    events
+        .iter()
+        .filter_map(tool_event)
+        .map(|(_, _, display)| display)
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_plugin_that_never_renders_delays_a_call_by_at_most_its_hook_timeout() {
+    let mut harness = harness_with_a_silent_renderer().await;
+    let started = Instant::now();
+
+    let events = harness.submit("go").unwrap();
+    model_calls(&mut harness, &[("r", "read", json!({}))]).await;
+    model_answers(&mut harness, "done").await;
+    let events = collect(events).await;
+
+    assert_eq!(started.elapsed(), Duration::from_secs(2));
+    assert_eq!(tool_displays_in(&events), [&None, &None]);
+    let (_, result) = tool_results(&events)[0];
+    assert_eq!(text(result), "ok", "the tool itself still runs");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_user_is_warned_once_and_later_calls_are_drawn_without_waiting() {
+    let mut harness = harness_with_a_silent_renderer().await;
+    let started = Instant::now();
+
+    let events = harness.submit("go").unwrap();
+    model_calls(&mut harness, &[("a", "read", json!({}))]).await;
+    model_calls(&mut harness, &[("b", "read", json!({}))]).await;
+    model_answers(&mut harness, "done").await;
+    let events = collect(events).await;
+
+    let warnings: Vec<_> = events
+        .iter()
+        .map(describe)
+        .filter(|line| line.starts_with("warning"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("`quiet`"), "{warnings:?}");
+    assert_eq!(
+        started.elapsed(),
+        Duration::from_secs(2),
+        "only the first call waited"
+    );
+    assert_eq!(tool_results(&events).len(), 2, "both calls ran");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_resumed_sessions_calls_are_drawn_by_default_when_the_plugin_never_renders() {
+    let mut harness = harness_with_a_silent_renderer().await;
+    let events = harness.submit("go").unwrap();
+    model_calls(&mut harness, &[("r", "read", json!({}))]).await;
+    model_answers(&mut harness, "done").await;
+    collect(events).await;
+    let history = harness.provider.recorded().await[1].messages.clone();
+    let harness = harness.resumed().await;
+    let asked_at = Instant::now();
+
+    let displays = harness.core().tool_displays(&history).await;
+
+    assert_eq!(asked_at.elapsed(), Duration::from_secs(2));
+    assert_eq!(displays["r"], ToolDisplay::default());
 }

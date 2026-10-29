@@ -15,6 +15,7 @@ mod raw_plugin;
 mod rogue;
 mod scripted;
 mod scripted_ui;
+mod silent_display;
 mod tools;
 mod transport;
 mod ui;
@@ -38,14 +39,15 @@ pub use login::{
 pub use plugins::{plugin_requiring_config, plugin_with_unreachable_catalog};
 pub use prompts::{counting_prompt_plugin, failing_prompt_plugin, prompt_plugin};
 pub use provider::{
-    CatalogGate, FakeProvider, FakeProviderHandle, PendingRequest, RENEWED_API_KEY,
+    CatalogGate, FakeProvider, FakeProviderHandle, PendingRequest, RENEWED_API_KEY, RefreshGate,
     UNRENEWABLE_API_KEY, fake_plugin, fake_plugin_named, fake_provider, gated_fake_plugin,
-    keyed_fake_plugin,
+    gated_refresh_fake_plugin, keyed_fake_plugin,
 };
 pub use raw_plugin::write_raw_plugin;
 pub use rogue::run_rogue_plugin;
 pub use scripted::run_fake_plugin;
 pub use scripted_ui::{Asked, Respond, ScriptedUi, Shown};
+pub use silent_display::silent_display;
 pub use tools::{ToolLog, bash_plugin, read_plugin, tools_plugin};
 pub use transport::{Transport, example_binary};
 pub use ui::{GUARDED, UI_ID, run_ui_plugin, ui_plugin};
