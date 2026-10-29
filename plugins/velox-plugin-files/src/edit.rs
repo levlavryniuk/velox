@@ -5,14 +5,22 @@ use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::json;
 use velox_sdk::{
     ExecutionMode, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput, ToolResult,
 };
 
 use crate::io_error;
+use crate::ledger::Ledger;
 
-pub(crate) struct Edit;
+pub(crate) struct Edit {
+    ledger: Ledger,
+}
+
+impl Edit {
+    pub(crate) fn new(ledger: Ledger) -> Self {
+        Self { ledger }
+    }
+}
 
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct EditArgs {
@@ -36,24 +44,28 @@ impl Tool for Edit {
     const NAME: &'static str = "edit";
     const DESCRIPTION: &'static str = "Edit a file by replacing exact pieces of text. Every \
         `old_text` must match the file exactly once, whitespace included; if any edit fails, the \
-        file is left untouched.";
+        file is left untouched. You must have `read` the file, and it must not have changed since.";
     // Two edits to one file in a group would each read the original and one would lose.
     const MODE: ExecutionMode = ExecutionMode::Sequential;
     type Args = EditArgs;
 
     async fn call(&self, args: EditArgs, _cx: &ToolCx) -> Result<ToolOutput, ToolError> {
         let path = Path::new(&args.path);
-        let original = tokio::fs::read_to_string(path)
+        let bytes = tokio::fs::read(path)
             .await
             .map_err(|error| io_error("read", path, &error))?;
+        self.ledger.ensure_current(path, &bytes).await?;
+        let original = String::from_utf8(bytes)
+            .map_err(|_| ToolError::new(format!("{} is not a UTF-8 text file", path.display())))?;
         let edited = apply(&original, &args.edits).map_err(ToolError::new)?;
-        tokio::fs::write(path, edited)
+        tokio::fs::write(path, &edited)
             .await
             .map_err(|error| io_error("write", path, &error))?;
+        let seen = self.ledger.record(path, edited.as_bytes()).await;
         let count = args.edits.len();
         Ok(
             ToolOutput::text(format!("Edited {}: {count} replacement(s)", args.path))
-                .with_details(json!({ "path": args.path, "edits": count })),
+                .with_details(seen.details([("edits", count.into())])),
         )
     }
 

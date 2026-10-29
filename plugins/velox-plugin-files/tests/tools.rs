@@ -10,8 +10,9 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use velox_plugin_files::{ID, plugin};
 use velox_sdk::{
-    Cancel, ContentBlock, DisplayRequest, ExecutionMode, Hook, InitializeParams, Manifest,
-    PROTOCOL_VERSION, Plugin, Role, ToolCx, ToolOutput, ToolResult,
+    Cancel, ContentBlock, DisplayRequest, EventKind, ExecutionMode, Hook, InitializeParams,
+    Manifest, PROTOCOL_VERSION, Plugin, PluginEvent, Role, SessionStartReason, ToolCx, ToolOutput,
+    ToolResult,
 };
 use velox_test_fakes::{Transport, plain};
 
@@ -31,6 +32,50 @@ async fn call(transport: Transport, tool: &str, args: Value) -> ToolResult {
     let (plugin, _) = load(transport).await;
     let cx = ToolCx::new(Cancel::new(), |_| {});
     plugin.call_tool(tool, args, &cx).await
+}
+
+/// One loaded plugin that keeps what it has read between calls, as a Core session does.
+struct Session {
+    plugin: Arc<dyn Plugin>,
+}
+
+impl Session {
+    async fn start(transport: Transport) -> Self {
+        Self {
+            plugin: load(transport).await.0,
+        }
+    }
+
+    async fn call(&self, tool: &str, args: Value) -> ToolResult {
+        let cx = ToolCx::new(Cancel::new(), |_| {});
+        self.plugin.call_tool(tool, args, &cx).await
+    }
+
+    async fn read(&self, path: &str) -> ToolResult {
+        self.call("read", json!({ "path": path })).await
+    }
+
+    async fn write(&self, path: &str, content: &str) -> ToolResult {
+        self.call("write", json!({ "path": path, "content": content }))
+            .await
+    }
+
+    async fn replace(&self, path: &str, old_text: &str, new_text: &str) -> ToolResult {
+        let edit = json!({ "old_text": old_text, "new_text": new_text });
+        self.call("edit", json!({ "path": path, "edits": [edit] }))
+            .await
+    }
+}
+
+/// A file made by someone else, as a Peer, an editor or a formatter would.
+fn file_with(dir: &TempDir, name: &str, content: &str) -> String {
+    let path = at(dir, name);
+    std::fs::write(&path, content).unwrap();
+    path
+}
+
+fn content(path: &str) -> String {
+    std::fs::read_to_string(path).unwrap()
 }
 
 /// What the plugin renders for one request, as text, and the role of its first span.
@@ -189,10 +234,13 @@ velox_test_fakes::over_both_transports! {
         let dir = TempDir::new().unwrap();
         let path = at(&dir, "a.txt");
         std::fs::write(&path, "old old old").unwrap();
+        let session = Session::start(transport).await;
+        session.read(&path).await;
 
-        call(transport, "write", json!({ "path": path, "content": "new" })).await;
+        let written = session.write(&path, "new").await;
 
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        assert!(!written.is_error, "{}", text(&written));
+        assert_eq!(content(&path), "new");
     }
 
     async fn read_returns_the_requested_lines_and_says_how_to_continue(transport) {
@@ -253,21 +301,26 @@ velox_test_fakes::over_both_transports! {
             image::ImageFormat::Png
         );
         assert_eq!((read.details["width"].as_u64(), read.details["height"].as_u64()), (Some(40), Some(30)));
+        assert_eq!(read.details["path"], std::fs::canonicalize(&path).unwrap().to_str().unwrap());
+        assert_eq!(read.details["fingerprint"]["size"], std::fs::metadata(&path).unwrap().len());
     }
 
     async fn edit_replaces_text_and_reports_the_count(transport) {
         let dir = TempDir::new().unwrap();
         let path = at(&dir, "code.rs");
         std::fs::write(&path, "fn a() {}\nfn b() {}\n").unwrap();
+        let session = Session::start(transport).await;
+        session.read(&path).await;
 
-        let edited = call(transport,
-            "edit",
-            json!({ "path": path, "edits": [
-                { "old_text": "fn a()", "new_text": "fn alpha()" },
-                { "old_text": "fn b()", "new_text": "fn beta()" },
-            ]}),
-        )
-        .await;
+        let edited = session
+            .call(
+                "edit",
+                json!({ "path": path, "edits": [
+                    { "old_text": "fn a()", "new_text": "fn alpha()" },
+                    { "old_text": "fn b()", "new_text": "fn beta()" },
+                ]}),
+            )
+            .await;
 
         assert!(!edited.is_error, "{}", text(&edited));
         assert_eq!(edited.details["edits"], 2);
@@ -281,15 +334,18 @@ velox_test_fakes::over_both_transports! {
         let dir = TempDir::new().unwrap();
         let path = at(&dir, "code.rs");
         std::fs::write(&path, "one two").unwrap();
+        let session = Session::start(transport).await;
+        session.read(&path).await;
 
-        let edited = call(transport,
-            "edit",
-            json!({ "path": path, "edits": [
-                { "old_text": "one", "new_text": "1" },
-                { "old_text": "three", "new_text": "3" },
-            ]}),
-        )
-        .await;
+        let edited = session
+            .call(
+                "edit",
+                json!({ "path": path, "edits": [
+                    { "old_text": "one", "new_text": "1" },
+                    { "old_text": "three", "new_text": "3" },
+                ]}),
+            )
+            .await;
 
         assert!(edited.is_error);
         assert!(text(&edited).starts_with("edit 2:"), "{}", text(&edited));
@@ -310,10 +366,236 @@ velox_test_fakes::over_both_transports! {
         assert!(!Path::new(&path).exists());
     }
 
+    async fn an_edit_or_write_to_a_file_changed_since_the_read_is_rejected(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = file_with(&dir, "a.txt", "mine");
+        let session = Session::start(transport).await;
+        session.read(&path).await;
+        std::fs::write(&path, "theirs").unwrap();
+
+        let edited = session.replace(&path, "theirs", "ours").await;
+        let written = session.write(&path, "ours").await;
+
+        for refused in [&edited, &written] {
+            assert!(refused.is_error);
+            assert!(text(refused).contains("changed since you last read"), "{}", text(refused));
+            assert!(text(refused).contains("`read`"), "{}", text(refused));
+        }
+        assert_eq!(content(&path), "theirs");
+    }
+
+    async fn rereading_a_changed_file_allows_changing_it(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = file_with(&dir, "a.txt", "mine");
+        let session = Session::start(transport).await;
+        session.read(&path).await;
+        std::fs::write(&path, "theirs").unwrap();
+        session.read(&path).await;
+
+        let edited = session.replace(&path, "theirs", "ours").await;
+
+        assert!(!edited.is_error, "{}", text(&edited));
+        assert_eq!(content(&path), "ours");
+    }
+
+    async fn rewriting_a_file_with_the_same_content_is_not_a_change(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = file_with(&dir, "a.txt", "same");
+        let session = Session::start(transport).await;
+        session.read(&path).await;
+        std::fs::write(&path, "same").unwrap();
+
+        let edited = session.replace(&path, "same", "other").await;
+
+        assert!(!edited.is_error, "{}", text(&edited));
+    }
+
+    async fn an_edit_or_write_to_an_existing_file_never_read_is_rejected(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = file_with(&dir, "a.txt", "untouched");
+        let session = Session::start(transport).await;
+
+        let edited = session.replace(&path, "untouched", "changed").await;
+        let written = session.write(&path, "changed").await;
+
+        for refused in [&edited, &written] {
+            assert!(refused.is_error);
+            assert!(text(refused).contains("has not been read"), "{}", text(refused));
+            assert!(text(refused).contains("`read`"), "{}", text(refused));
+        }
+        assert_eq!(content(&path), "untouched");
+    }
+
+    async fn a_file_may_be_created_and_then_changed_without_a_read(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "new/a.txt");
+        let session = Session::start(transport).await;
+
+        let created = session.write(&path, "one").await;
+        let edited = session.replace(&path, "one", "two").await;
+        let rewritten = session.write(&path, "three").await;
+        let edited_again = session.replace(&path, "three", "four").await;
+
+        for result in [&created, &edited, &rewritten, &edited_again] {
+            assert!(!result.is_error, "{}", text(result));
+        }
+        assert_eq!(content(&path), "four");
+    }
+
+    async fn a_partial_read_counts_as_having_read_the_file(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = file_with(&dir, "a.txt", "one\ntwo\nthree\n");
+        let session = Session::start(transport).await;
+        session
+            .call("read", json!({ "path": path, "offset": 2, "limit": 1 }))
+            .await;
+
+        let edited = session.replace(&path, "three", "3").await;
+
+        assert!(!edited.is_error, "{}", text(&edited));
+    }
+
+    async fn a_file_is_the_same_file_through_a_symlink(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = file_with(&dir, "real.txt", "one");
+        let link = at(&dir, "link.txt");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        let session = Session::start(transport).await;
+        session.read(&link).await;
+
+        let edited = session.replace(&path, "one", "two").await;
+
+        assert!(!edited.is_error, "{}", text(&edited));
+    }
+
+    async fn a_rejected_attempt_does_not_refresh_what_the_session_knows(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = file_with(&dir, "a.txt", "mine");
+        let session = Session::start(transport).await;
+        session.read(&path).await;
+        std::fs::write(&path, "theirs").unwrap();
+        session.write(&path, "ours").await;
+
+        let again = session.write(&path, "ours").await;
+
+        assert!(again.is_error);
+        assert_eq!(content(&path), "theirs");
+    }
+
+    async fn every_successful_tool_result_carries_the_path_and_fingerprint_it_remembers(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = file_with(&dir, "a.txt", "one\n");
+        let canonical = std::fs::canonicalize(&path).unwrap();
+        let session = Session::start(transport).await;
+
+        let read = session.read(&path).await;
+        let edited = session.replace(&path, "one", "two").await;
+        let reread = session.read(&path).await;
+        let rewritten = session.write(&path, "three\n").await;
+        let reread_after_write = session.read(&path).await;
+
+        for result in [&read, &edited, &reread, &rewritten, &reread_after_write] {
+            assert_eq!(result.details["path"], canonical.to_str().unwrap());
+        }
+        assert_eq!(read.details["fingerprint"]["size"], 4);
+        assert_eq!(read.details["fingerprint"]["sha256"].as_str().unwrap().len(), 64);
+        assert_eq!(edited.details["fingerprint"], reread.details["fingerprint"]);
+        assert_eq!(rewritten.details["fingerprint"], reread_after_write.details["fingerprint"]);
+        assert_ne!(read.details["fingerprint"], edited.details["fingerprint"]);
+    }
+
+    async fn a_failed_call_does_not_publish_a_fingerprint(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = file_with(&dir, "a.txt", "one");
+        let session = Session::start(transport).await;
+
+        let refused = session.replace(&path, "one", "two").await;
+
+        assert!(refused.is_error);
+        assert_eq!(refused.details, Value::Null);
+    }
+
+    async fn a_new_session_must_read_a_file_again_before_changing_it(transport) {
+        for reason in [
+            SessionStartReason::Startup,
+            SessionStartReason::Resume,
+            SessionStartReason::New,
+            SessionStartReason::Amend,
+            SessionStartReason::Reload,
+        ] {
+            let dir = TempDir::new().unwrap();
+            let path = file_with(&dir, "a.txt", "one");
+            let session = Session::start(transport).await;
+            session.read(&path).await;
+
+            start_session(&session, reason, &path).await;
+            let stale = session.replace(&path, "one", "two").await;
+            session.read(&path).await;
+            let fresh = session.replace(&path, "one", "two").await;
+
+            assert!(stale.is_error, "{reason:?}");
+            assert!(text(&stale).contains("has not been read"), "{reason:?}");
+            assert!(!fresh.is_error, "{reason:?}: {}", text(&fresh));
+        }
+    }
+
+    async fn a_file_changed_after_the_sessions_own_write_is_rejected(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "a.txt");
+        let session = Session::start(transport).await;
+        session.write(&path, "ours").await;
+        std::fs::write(&path, "theirs").unwrap();
+
+        let edited = session.replace(&path, "theirs", "ours again").await;
+
+        assert!(edited.is_error);
+        assert!(text(&edited).contains("changed since you last read"), "{}", text(&edited));
+        assert_eq!(content(&path), "theirs");
+    }
+
+    async fn an_image_that_cannot_be_decoded_does_not_count_as_read(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "broken.jpg");
+        std::fs::write(&path, [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01]).unwrap();
+        let session = Session::start(transport).await;
+
+        let read = session.read(&path).await;
+        let written = session.write(&path, "replaced").await;
+
+        assert!(read.is_error);
+        assert!(written.is_error);
+        assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01]);
+    }
+
     async fn malformed_arguments_are_an_error_result_not_a_crash(transport) {
         let result = call(transport, "read", json!({ "path": 7 })).await;
 
         assert!(result.is_error);
         assert!(text(&result).starts_with("invalid arguments"));
     }
+}
+
+/// Starts a session as the Core does, then waits until the plugin has handled it. A subprocess
+/// handles events apart from calls, so the event is only known to have landed once an edit that
+/// can change nothing (its `old_text` is nowhere in the file) is turned away for want of a read.
+async fn start_session(session: &Session, reason: SessionStartReason, path: &str) {
+    session
+        .plugin
+        .event(PluginEvent::SessionStart { reason })
+        .await;
+    for _ in 0..200 {
+        let probe = session.replace(path, "\0 never in the file", "").await;
+        if text(&probe).contains("has not been read") {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the plugin kept what it had read across {reason:?}");
+}
+
+#[tokio::test]
+async fn the_manifest_subscribes_to_session_start() {
+    let (_, manifest) = load(Transport::InProcess).await;
+
+    assert_eq!(manifest.events, [EventKind::SessionStart]);
 }
