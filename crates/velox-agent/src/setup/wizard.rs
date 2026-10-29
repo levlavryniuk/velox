@@ -19,6 +19,8 @@ pub(crate) struct Chosen {
     pub(crate) config: Option<Value>,
     /// The default model and the level it runs at.
     pub(crate) selection: Selection,
+    /// Whether the user opted in to the peers Extra.
+    pub(crate) peers: bool,
 }
 
 /// Asks the user to choose a provider, log in to it and pick a model, starting from what `config`
@@ -49,7 +51,23 @@ pub(crate) async fn choose(
         plugin: provider.plugin,
         config: filled_in,
         selection,
+        peers: pick_peers(interface, config).await?,
     })
+}
+
+async fn pick_peers(interface: &mut impl Interface, config: &Config) -> Result<bool, Stop> {
+    let current = config
+        .plugins
+        .iter()
+        .any(|entry| entry.id == velox_plugin_peers::ID && entry.enabled);
+    let options = if current {
+        vec!["On (current)".to_owned(), "Off".to_owned()]
+    } else {
+        vec!["Off (default)".to_owned(), "On".to_owned()]
+    };
+    interface.note("The peers Extra tells the agent when files it has read change in another session or outside velox.")?;
+    let picked = select(interface, "Peer change notices (Extra)", options).await?;
+    Ok(if current { picked == 0 } else { picked == 1 })
 }
 
 /// The provider to set up. The one in use now is first in the list and marked.

@@ -23,3 +23,7 @@ id = "files"
 
 [[plugin]]
 id = "shell"
+
+[[plugin]]
+id = "peers"
+enabled = false

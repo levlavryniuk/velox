@@ -4,9 +4,13 @@ A pi-inspired coding agent in Rust. A small headless Core owns the conversation;
 
 ## Start
 
-After a release is tagged, install it with `cargo install --git https://github.com/levlavryniuk/velox --tag velox-agent-v0.2.0 velox-agent`. Run `vx` in a terminal: the setup wizard enables the base `files` and `shell` plugins, offers a provider, asks you to log in if needed, and picks a default model. `vx setup` runs it again, preserving config it does not own. Linux and macOS are supported.
+After a release is tagged, install it with `cargo install --git https://github.com/levlavryniuk/velox --tag velox-agent-v0.2.0 velox-agent`. Run `vx` in a terminal: the setup wizard enables the base `files` and `shell` plugins, offers a provider, asks you to log in if needed, picks a default model, and offers the opt-in `peers` Extra (off by default). `vx setup` runs it again, preserving config it does not own. Linux and macOS are supported.
 
-The `files` plugin gives the agent `read`, `write` and `edit`. `edit` and `write` refuse to change an existing file the session has not `read`, or that changed since the session last read or wrote it (a formatter, an editor, a peer); the agent has to `read` it again first. A new session, including `/resume` and `/amend`, starts with nothing read. Changes made through `shell` are not tracked.
+The `files` plugin gives the agent `read`, `write` and `edit`. `edit` and `write` refuse to change an existing file the session has not `read`, or that changed since the session last read or wrote it (a formatter, an editor, a peer); the agent has to `read` it again first. A new session, including `/resume` and `/amend`, starts with nothing read. Changes made through `shell` are not tracked for stale-write protection.
+
+The `peers` Extra tells the agent when a file it has read or written changes: once per read, at a tool-result boundary or before the next run if the session was idle. It never starts a run. A notice names the Peer and its topic (the first line of its first user message) when the new content matches that Peer's `edit` or `write` journal; otherwise it says the change was not from a Peer's edit or write. The session's own `bash` changes are not announced unless another Peer's journal claims them. No files are locked, and a fresh `read` is still required before writing.
+
+Each session gets a two-word handle in the footer, restored on resume. Tracking comes from session history, so amend drops discarded reads. Attribution groups sessions by checkout (worktrees stay separate), without requiring Peers to still be running. Journals live under `<data dir>/plugin-data/peers/journal/<repo-hash>/`; files untouched for 24 hours are pruned. Without a data directory, change notices still work but cannot name Peers. The Extra needs `files`; without it, it warns once and stays inactive. Enable it with `vx setup` or a `[[plugin]]` entry with `id = "peers"`.
 
 No config yet and no terminal? Run `vx setup` in a terminal first, or write the config described by `vx docs config`. Offline documentation never needs setup:
 

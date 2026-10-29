@@ -79,6 +79,7 @@ async fn a_first_run_logs_in_and_writes_a_whole_config() {
         Do::Select(API_KEY),
         Do::Secret("sk-123"),
         Do::Model("idp/idp-1", ThinkingLevel::Off),
+        Do::Select(0),
     ]);
 
     let written = machine.run(&mut user, &[IDP_PLUGIN]).await.unwrap();
@@ -86,7 +87,12 @@ async fn a_first_run_logs_in_and_writes_a_whole_config() {
     insta::assert_snapshot!(written);
     assert_eq!(
         user.titles(),
-        ["Provider", "Log in to idp with", "Enter idp API key"],
+        [
+            "Provider",
+            "Log in to idp with",
+            "Enter idp API key",
+            "Peer change notices (Extra)"
+        ],
         "plugin dialogs and the wizard's own are asked in turn"
     );
     assert_eq!(
@@ -94,6 +100,34 @@ async fn a_first_run_logs_in_and_writes_a_whole_config() {
         Some(Credential::api_key("sk-123"))
     );
     assert!(Config::load(&machine.config_path()).is_ok(), "{written}");
+}
+
+#[tokio::test]
+async fn peers_is_opt_in_and_a_rerun_can_keep_or_disable_it() {
+    let machine = Machine::new();
+    machine
+        .credentials()
+        .put(IDP, Credential::api_key("sk-old"))
+        .unwrap();
+    for (choice, enabled) in [(1, true), (0, true), (1, false)] {
+        let mut user = User::new([
+            Do::Select(0),
+            Do::Confirm(false),
+            Do::Model("idp/idp-1", ThinkingLevel::Off),
+            Do::Select(choice),
+        ]);
+        machine.run(&mut user, &[IDP_PLUGIN]).await.unwrap();
+        let config = Config::load(&machine.config_path()).unwrap();
+        assert_eq!(
+            config
+                .plugins
+                .iter()
+                .find(|entry| entry.id == "peers")
+                .unwrap()
+                .enabled,
+            enabled
+        );
+    }
 }
 
 /// A server that serves `ids` as its models at `/v1/models`, where `authorization` is `Some`
@@ -132,6 +166,7 @@ async fn a_plugin_that_needs_config_has_it_asked_for_from_its_schema() {
         Do::Confirm(false),
         Do::Confirm(false),
         Do::Model("ollama/llama3.2", ThinkingLevel::Off),
+        Do::Select(0),
     ]);
 
     let written = machine.run(&mut user, &[COMPAT_PLUGIN]).await.unwrap();
@@ -144,7 +179,8 @@ async fn a_plugin_that_needs_config_has_it_asked_for_from_its_schema() {
             "providers[1].id",
             "providers[1].base_url",
             "providers[1].requires_api_key",
-            "Add another to providers?"
+            "Add another to providers?",
+            "Peer change notices (Extra)"
         ],
         "the models are not asked for: the endpoint lists them"
     );
@@ -161,6 +197,7 @@ async fn an_endpoint_the_user_names_is_asked_only_for_its_name_and_address_and_w
         Do::Input(leaked(format!("{}/v1", server.uri()))),
         Do::Secret("sk-mine"),
         Do::Model("mine/big", ThinkingLevel::Off),
+        Do::Select(0),
     ]);
 
     let written = machine.run(&mut user, &[OTHER_ENDPOINT]).await.unwrap();
@@ -172,7 +209,8 @@ async fn an_endpoint_the_user_names_is_asked_only_for_its_name_and_address_and_w
             "Provider",
             "Name of the provider",
             "Base URL of its OpenAI-compatible API",
-            "Enter mine API key"
+            "Enter mine API key",
+            "Peer change notices (Extra)"
         ]
     );
 }
@@ -194,12 +232,20 @@ async fn a_well_known_endpoint_is_logged_in_to_and_its_models_listed_without_ask
         Do::Select(0),
         Do::Secret("sk-or"),
         Do::Model("router/vendor/big", ThinkingLevel::Off),
+        Do::Select(0),
     ]);
 
     let written = machine.run(&mut user, &[router]).await.unwrap();
 
     insta::assert_snapshot!(anonymised(&written, &server));
-    assert_eq!(user.titles(), ["Provider", "Enter router API key"]);
+    assert_eq!(
+        user.titles(),
+        [
+            "Provider",
+            "Enter router API key",
+            "Peer change notices (Extra)"
+        ]
+    );
     assert!(Config::load(&machine.config_path()).is_ok(), "{written}");
 }
 
@@ -234,6 +280,7 @@ models = ["local-model"]
     let mut user = User::new([
         Do::Select(0),
         Do::Model("router/vendor/big", ThinkingLevel::Off),
+        Do::Select(0),
     ]);
 
     let written = machine.run(&mut user, &[router]).await.unwrap();
@@ -241,7 +288,7 @@ models = ["local-model"]
     insta::assert_snapshot!(anonymised(&written, &server));
     assert_eq!(
         user.titles(),
-        ["Provider"],
+        ["Provider", "Peer change notices (Extra)"],
         "the provider the user already logged in to is not asked about again"
     );
 }
@@ -282,6 +329,7 @@ hook_timeout = "3s"
         Do::Select(0),
         Do::Confirm(false),
         Do::Model("idp/idp-1", ThinkingLevel::Off),
+        Do::Select(0),
     ]);
 
     let written = machine
@@ -311,6 +359,7 @@ async fn a_login_that_fails_is_offered_again() {
         Do::Confirm(true),
         Do::Secret("sk-second"),
         Do::Model("idp/idp-1", ThinkingLevel::Off),
+        Do::Select(0),
     ]);
 
     machine.run(&mut user, &[IDP_PLUGIN]).await.unwrap();

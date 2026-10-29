@@ -112,6 +112,7 @@ velox_test_fakes::over_both_transports! {
         let info = json_of(&answers[2]);
         assert_eq!(info["cwd"], "/work/project");
         assert_eq!(info["velox_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(info["plugins"], json!(["fake", "tools", "calls"]));
         let data_dir = std::path::PathBuf::from(info["data_dir"].as_str().unwrap());
         assert!(data_dir.ends_with("plugin-data/calls"), "{data_dir:?}");
         assert!(data_dir.is_dir(), "the Core created it");

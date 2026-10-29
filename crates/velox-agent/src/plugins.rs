@@ -50,6 +50,7 @@ pub(crate) fn registry(config: &Config) -> Registry {
     let registry = Registry::new()
         .with(velox_plugin_files::ID, velox_plugin_files::plugin())
         .with(velox_plugin_shell::ID, velox_plugin_shell::plugin())
+        .with(velox_plugin_peers::ID, velox_plugin_peers::plugin())
         .with(velox_plugin_anthropic::ID, velox_plugin_anthropic::plugin())
         .with(velox_plugin_openai::ID, velox_plugin_openai::plugin())
         .with(

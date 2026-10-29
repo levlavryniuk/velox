@@ -2949,6 +2949,7 @@ dependencies = [
  "velox-plugin-files",
  "velox-plugin-openai",
  "velox-plugin-openai-compat",
+ "velox-plugin-peers",
  "velox-plugin-shell",
  "velox-protocol",
  "velox-terminal-ui",
@@ -3080,6 +3081,21 @@ dependencies = [
  "velox-sdk",
  "velox-test-fakes",
  "wiremock",
+]
+
+[[package]]
+name = "velox-plugin-peers"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "velox-plugin-files",
+ "velox-sdk",
+ "velox-test-fakes",
 ]
 
 [[package]]

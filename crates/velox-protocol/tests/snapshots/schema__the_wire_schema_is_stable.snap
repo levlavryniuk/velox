@@ -1077,6 +1077,13 @@ expression: "velox_protocol::schema()"
             "null"
           ]
         },
+        "plugins": {
+          "description": "The ids of the loaded plugins, in config order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "velox_version": {
           "description": "The version of velox, as `major.minor.patch`.",
           "type": "string"
@@ -1084,7 +1091,8 @@ expression: "velox_protocol::schema()"
       },
       "required": [
         "cwd",
-        "velox_version"
+        "velox_version",
+        "plugins"
       ],
       "type": "object"
     },
