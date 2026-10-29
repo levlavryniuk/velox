@@ -301,6 +301,8 @@ velox_test_fakes::over_both_transports! {
             image::ImageFormat::Png
         );
         assert_eq!((read.details["width"].as_u64(), read.details["height"].as_u64()), (Some(40), Some(30)));
+        assert_eq!(read.details["path"], std::fs::canonicalize(&path).unwrap().to_str().unwrap());
+        assert_eq!(read.details["fingerprint"]["size"], std::fs::metadata(&path).unwrap().len());
     }
 
     async fn edit_replaces_text_and_reports_the_count(transport) {
@@ -513,6 +515,58 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(refused.details, Value::Null);
     }
 
+    async fn a_new_session_must_read_a_file_again_before_changing_it(transport) {
+        for reason in [
+            SessionStartReason::Startup,
+            SessionStartReason::Resume,
+            SessionStartReason::New,
+            SessionStartReason::Amend,
+            SessionStartReason::Reload,
+        ] {
+            let dir = TempDir::new().unwrap();
+            let path = file_with(&dir, "a.txt", "one");
+            let session = Session::start(transport).await;
+            session.read(&path).await;
+
+            start_session(&session, reason, &path).await;
+            let stale = session.replace(&path, "one", "two").await;
+            session.read(&path).await;
+            let fresh = session.replace(&path, "one", "two").await;
+
+            assert!(stale.is_error, "{reason:?}");
+            assert!(text(&stale).contains("has not been read"), "{reason:?}");
+            assert!(!fresh.is_error, "{reason:?}: {}", text(&fresh));
+        }
+    }
+
+    async fn a_file_changed_after_the_sessions_own_write_is_rejected(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "a.txt");
+        let session = Session::start(transport).await;
+        session.write(&path, "ours").await;
+        std::fs::write(&path, "theirs").unwrap();
+
+        let edited = session.replace(&path, "theirs", "ours again").await;
+
+        assert!(edited.is_error);
+        assert!(text(&edited).contains("changed since you last read"), "{}", text(&edited));
+        assert_eq!(content(&path), "theirs");
+    }
+
+    async fn an_image_that_cannot_be_decoded_does_not_count_as_read(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "broken.jpg");
+        std::fs::write(&path, [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01]).unwrap();
+        let session = Session::start(transport).await;
+
+        let read = session.read(&path).await;
+        let written = session.write(&path, "replaced").await;
+
+        assert!(read.is_error);
+        assert!(written.is_error);
+        assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01]);
+    }
+
     async fn malformed_arguments_are_an_error_result_not_a_crash(transport) {
         let result = call(transport, "read", json!({ "path": 7 })).await;
 
@@ -521,34 +575,22 @@ velox_test_fakes::over_both_transports! {
     }
 }
 
-/// An event is delivered after the call that precedes it only in order, not in time, over a
-/// subprocess, so this runs in-process where the plugin handles it before returning.
-#[tokio::test]
-async fn a_new_session_must_read_a_file_again_before_changing_it() {
-    for reason in [
-        SessionStartReason::Startup,
-        SessionStartReason::Resume,
-        SessionStartReason::New,
-        SessionStartReason::Amend,
-        SessionStartReason::Reload,
-    ] {
-        let dir = TempDir::new().unwrap();
-        let path = file_with(&dir, "a.txt", "one");
-        let session = Session::start(Transport::InProcess).await;
-        session.read(&path).await;
-
-        session
-            .plugin
-            .event(PluginEvent::SessionStart { reason })
-            .await;
-        let stale = session.replace(&path, "one", "two").await;
-        session.read(&path).await;
-        let fresh = session.replace(&path, "one", "two").await;
-
-        assert!(stale.is_error, "{reason:?}");
-        assert!(text(&stale).contains("has not been read"), "{reason:?}");
-        assert!(!fresh.is_error, "{reason:?}: {}", text(&fresh));
+/// Starts a session as the Core does, then waits until the plugin has handled it. A subprocess
+/// handles events apart from calls, so the event is only known to have landed once an edit that
+/// can change nothing (its `old_text` is nowhere in the file) is turned away for want of a read.
+async fn start_session(session: &Session, reason: SessionStartReason, path: &str) {
+    session
+        .plugin
+        .event(PluginEvent::SessionStart { reason })
+        .await;
+    for _ in 0..200 {
+        let probe = session.replace(path, "\0 never in the file", "").await;
+        if text(&probe).contains("has not been read") {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
+    panic!("the plugin kept what it had read across {reason:?}");
 }
 
 #[tokio::test]

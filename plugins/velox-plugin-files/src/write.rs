@@ -5,7 +5,6 @@ use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::json;
 use velox_sdk::{ExecutionMode, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput};
 
 use crate::io_error;
@@ -24,7 +23,7 @@ impl Write {
     /// no file yet is free to create.
     async fn check_replaceable(&self, path: &Path) -> Result<(), ToolError> {
         match tokio::fs::read(path).await {
-            Ok(current) => self.ledger.allow_change(path, &current).await,
+            Ok(current) => self.ledger.ensure_current(path, &current).await,
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
             Err(error) => Err(io_error("read", path, &error)),
         }
@@ -66,11 +65,8 @@ impl Tool for Write {
         let seen = self.ledger.record(path, args.content.as_bytes()).await;
         let bytes = args.content.len();
         Ok(
-            ToolOutput::text(format!("Wrote {bytes} bytes to {}", args.path)).with_details(json!({
-                "path": seen.path(),
-                "fingerprint": seen.fingerprint(),
-                "bytes": bytes,
-            })),
+            ToolOutput::text(format!("Wrote {bytes} bytes to {}", args.path))
+                .with_details(seen.details([("bytes", bytes.into())])),
         )
     }
 

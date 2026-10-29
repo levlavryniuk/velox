@@ -7,15 +7,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
-use serde::Serialize;
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use velox_sdk::{EventCx, EventKind, Observer, PluginEvent, ToolError};
 
 /// A file's state at one moment: enough for a later look to tell whether it changed.
 ///
-/// Whether a file changed is decided by its content alone; the modification time is only
-/// published, for those who want a cheap check before hashing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// Whether a file changed is decided by its content alone. The size and modification time are
+/// published for a cheap check before hashing; the modification time is read just after the
+/// content was taken, so a change in between can show as a newer time than the hash is of.
+#[derive(Debug, Clone)]
 pub(crate) struct Fingerprint {
     size: usize,
     /// Nanoseconds since the Unix epoch, when the file system says and it fits.
@@ -37,6 +38,14 @@ impl Fingerprint {
             modified_ns: modified.and_then(|age| u64::try_from(age.as_nanos()).ok()),
             sha256: sha256_hex(content),
         }
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "size": self.size,
+            "modified_ns": self.modified_ns,
+            "sha256": self.sha256,
+        })
     }
 
     fn matches(&self, content: &[u8]) -> bool {
@@ -61,17 +70,21 @@ pub(crate) struct Seen {
 }
 
 impl Seen {
-    /// The absolute path the session knows the file by.
-    pub(crate) fn path(&self) -> String {
-        self.path.to_string_lossy().into_owned()
-    }
-
-    pub(crate) fn fingerprint(&self) -> &Fingerprint {
-        &self.fingerprint
+    /// The `details` of a tool result: the tool's own `fields`, the absolute path the session
+    /// knows the file by, and its fingerprint.
+    pub(crate) fn details(&self, fields: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
+        let mut details: Map<String, Value> = fields
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect();
+        details.insert("path".to_owned(), self.path.to_string_lossy().into());
+        details.insert("fingerprint".to_owned(), self.fingerprint.to_json());
+        Value::Object(details)
     }
 }
 
-/// The files this session has read or written, and what they held when it did.
+/// The files this session has read or written, and what they held when it did. Reading any part
+/// of a file counts as having read all of it.
 ///
 /// Cheap to clone: every tool of the plugin shares one ledger. It forgets everything when a
 /// session starts, so a resumed or amended session reads again before changing anything.
@@ -89,9 +102,13 @@ impl Ledger {
         Seen { path, fingerprint }
     }
 
-    /// Lets a change to the file at `path` through only when `current`, what it holds now, is
-    /// what the session last saw there.
-    pub(crate) async fn allow_change(&self, path: &Path, current: &[u8]) -> Result<(), ToolError> {
+    /// Succeeds only when `current`, what the file at `path` holds now, is what the session last
+    /// saw there; a change to it is allowed then and not otherwise.
+    pub(crate) async fn ensure_current(
+        &self,
+        path: &Path,
+        current: &[u8],
+    ) -> Result<(), ToolError> {
         let known = identify(path).await;
         let shown = path.display();
         match self.files().get(&known) {
@@ -110,7 +127,8 @@ impl Ledger {
     }
 }
 
-/// The one name a file goes by however it was spelled: absolute, with symlinks resolved.
+/// The one name a file goes by however it was spelled: absolute, with symlinks resolved when the
+/// file exists.
 async fn identify(path: &Path) -> PathBuf {
     match tokio::fs::canonicalize(path).await {
         Ok(resolved) => resolved,

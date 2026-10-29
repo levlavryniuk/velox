@@ -5,7 +5,6 @@ use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::json;
 use velox_sdk::{
     ExecutionMode, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput, ToolResult,
 };
@@ -55,7 +54,7 @@ impl Tool for Edit {
         let bytes = tokio::fs::read(path)
             .await
             .map_err(|error| io_error("read", path, &error))?;
-        self.ledger.allow_change(path, &bytes).await?;
+        self.ledger.ensure_current(path, &bytes).await?;
         let original = String::from_utf8(bytes)
             .map_err(|_| ToolError::new(format!("{} is not a UTF-8 text file", path.display())))?;
         let edited = apply(&original, &args.edits).map_err(ToolError::new)?;
@@ -65,13 +64,8 @@ impl Tool for Edit {
         let seen = self.ledger.record(path, edited.as_bytes()).await;
         let count = args.edits.len();
         Ok(
-            ToolOutput::text(format!("Edited {}: {count} replacement(s)", args.path)).with_details(
-                json!({
-                    "path": seen.path(),
-                    "fingerprint": seen.fingerprint(),
-                    "edits": count,
-                }),
-            ),
+            ToolOutput::text(format!("Edited {}: {count} replacement(s)", args.path))
+                .with_details(seen.details([("edits", count.into())])),
         )
     }
 
