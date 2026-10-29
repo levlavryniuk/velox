@@ -26,6 +26,7 @@ use crate::error::{
 };
 use crate::event::{Emitter, Events};
 use crate::load::{Loaded, Located, Offered, ProviderHandle, Registry};
+use crate::notices::Notices;
 use crate::prompt::Environment;
 use crate::run;
 use crate::session::{Session, SessionError, SessionInfo, SessionStore};
@@ -74,6 +75,8 @@ pub(crate) struct Inner {
     pub(crate) environment: Environment,
     registry: Registry,
     pub(crate) control: Control,
+    /// The agent notices plugins left that no run has taken yet.
+    pub(crate) notices: Notices,
     state: StdMutex<State>,
     /// Where the plugins' handles send their requests, which a reload gives to the new plugins.
     pub(crate) calls: Calls,
@@ -198,6 +201,15 @@ impl Inner {
         } else {
             None
         }
+    }
+
+    /// Tells the plugins a session started, after dropping the agent notices left for the one
+    /// before: they were about a conversation that is not the one the plugins now see.
+    fn announce_session_start(&self, reason: SessionStartReason) {
+        self.notices.drop_all();
+        self.loaded()
+            .events
+            .publish(&PluginEvent::SessionStart { reason });
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -398,6 +410,7 @@ impl Core {
             environment,
             registry,
             control: Control::default(),
+            notices: Notices::default(),
             state: StdMutex::new(State {
                 loaded: Arc::new(loaded),
                 selected: Selected::locate(
@@ -695,7 +708,7 @@ impl Core {
         let events = Arc::clone(&self.inner.loaded().events);
         events.publish(&PluginEvent::SessionEnd { reason: ended });
         *self.inner.session.lock().await = session;
-        events.publish(&PluginEvent::SessionStart { reason: started });
+        self.inner.announce_session_start(started);
     }
 
     /// Goes back to the model a resumed session used; a warning says why it could not.
@@ -738,11 +751,7 @@ impl Core {
         });
         previous.events.flush(SESSION_END_GRACE).await;
         self.inner
-            .loaded()
-            .events
-            .publish(&PluginEvent::SessionStart {
-                reason: SessionStartReason::Reload,
-            });
+            .announce_session_start(SessionStartReason::Reload);
         Ok(warnings)
     }
 
@@ -802,12 +811,7 @@ impl Core {
             session.amend(user_message)?;
             session.messages().to_vec()
         };
-        self.inner
-            .loaded()
-            .events
-            .publish(&PluginEvent::SessionStart {
-                reason: SessionStartReason::Amend,
-            });
+        self.inner.announce_session_start(SessionStartReason::Amend);
         Ok(Amended {
             kept,
             events: self.inner.spawn_run(Input::user(text), handle, busy),

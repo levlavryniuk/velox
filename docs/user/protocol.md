@@ -2,7 +2,7 @@
 
 What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json), also printed offline by `vx docs schema` (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
 
-Status: **draft, protocol version `1.9`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
+Status: **draft, protocol version `2.0`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
 
 ## Transport
 
@@ -32,8 +32,8 @@ Every method below is a request from the Core to the plugin, except `event`, whi
 
 | | |
 |---|---|
-| params | `InitializeParams`: `{ "protocol": "1.9", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "1.9", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
+| params | `InitializeParams`: `{ "protocol": "2.0", "config": { ... } }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "2.0", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start. For an invalid section it carries `config_schema` too, so the setup wizard can ask for what is missing |
 
 Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; a provider that declares any method makes the Core refuse to run it until it has a stored credential. A method is `{ "type": "api_key", "env_vars": ["MY_API_KEY"] }` (a static key; `env_vars` are the variables that may already hold it, which login offers) or `{ "type": "oauth" }` (the plugin runs the whole flow in `login`).
@@ -215,7 +215,7 @@ Tells the plugin that something happened in the session. The manifest's `events`
 - `session_start { reason }`: `startup`, `resume`, `new`, `amend` (the session was cut back and a run starts from the edit) or `reload`.
 - `session_end { reason }`: `new`, `resume` or `reload`; sent before the session is replaced.
 - `run_start` after input was accepted, `run_end { outcome }` with `outcome` `{ "status": "completed" | "aborted" }` or `{ "status": "error", "message": "..." }`.
-- `turn_start` before a provider request, after the `context` hook; `turn_end` after the turn's tool results were appended, before steers are taken. A turn that was aborted or failed has no `turn_end`.
+- `turn_start` before a provider request, after the `context` hook; `turn_end` after the turn's tool results were appended, before notices and steers are taken. A turn that was aborted or failed has no `turn_end`.
 - `message_end { message }` for each user, assistant and tool result message appended.
 - `tool_start { call }` with the arguments the call will run with, `tool_progress { id, output }` (at most about ten a second), and `tool_end { id, result }` after the `tool_result` hook.
 
@@ -228,7 +228,7 @@ Tells the plugin that something happened in the session. The manifest's `events`
 | result | depends on the call |
 | error | `PluginError`: the Core refused the call |
 
-What a plugin asks of the Core, from inside any request it is handling and from an event handler. A call never waits for the work it causes, so a handler can make any of them without deadlocking: `send_message` is queued and its answer only says the Core took it, `abort` and `set_model` take effect at once but only matter at a boundary (the next checkpoint, the next request), and `append_entry` answers once the entry is written. The one call that waits is `ask`, which waits for the user. The calls:
+What a plugin asks of the Core, from inside any request it is handling and from an event handler. A call never waits for the work it causes, so a handler can make any of them without deadlocking: `send_message` is queued and its answer only says the Core took it, `abort` and `set_model` take effect at once but only matter at a boundary (the next checkpoint, the next request), `notify_agent` queues a notice for the next boundary that takes one, and `append_entry` answers once the entry is written. The one call that waits is `ask`, which waits for the user. The calls:
 
 | `call` | other fields | answers |
 |---|---|---|
@@ -241,7 +241,8 @@ What a plugin asks of the Core, from inside any request it is handling and from 
 | `set_model` | `provider`, `model`, `thinking` | `null`, or an error when the Core does not offer the model |
 | `append_entry` | `kind`, `data` | `null` |
 | `ask` | `dialog`, `timeout` | `DialogOutcome` |
-| `notify` | `level`, `text` | `null` |
+| `notify_user` | `level`, `text` | `null` |
+| `notify_agent` | `text` | `null` |
 | `notify_login` | `notice` | `null` |
 | `set_status` | `key`, `text` | `null` |
 | `set_widget` | `key`, `lines` | `null` |
@@ -249,6 +250,7 @@ What a plugin asks of the Core, from inside any request it is handling and from 
 - **`send_message`** sends `text` as a user message, which goes through the `input` hook first (with `source` `command` when a command sends it, otherwise `plugin`; `user` counts as `plugin`). `delivery` `steer` hands it to the run in progress, which takes it at its next boundary, and starts a run when there is none. `next_run` queues it until the run in progress has ended and then starts a run from it, at once when there is none; it is the only way a plugin chains runs. Messages are delivered in the order the Core acknowledged them. An amend discards the ones not yet delivered.
 - **`abort`** aborts the run in progress at the next checkpoint: right after the hook or tool in progress returns, or mid-stream if the model is streaming. It does nothing when no run is in progress.
 - **`set_model`** makes the model the active one from the next request on. `thinking` is the level to run it at; when it is missing, the level in use stays, and a level the model does not support becomes the nearest one it does.
+- **`notify_agent`** leaves an **agent notice**: `text` goes to the model, from this plugin, rather than to the user. It is the way to tell the model something without speaking as the user: unlike a `steer` message it never starts a run, never makes the run skip tool calls that have not started, and is not seen by the `input` hook. The Core takes it at the next boundary of the run in progress, together with the steers, before them. When the run is ending (the model answered without calling a tool and nobody steered) the notice waits for the next run, which takes it right after its input message and before its first request. A notice never keeps a run going. Notices not yet taken are dropped on every `session_start` (new, resume, amend and reload). A taken notice is stored in the session as a `Message` with `role: "agent_notice"` (`plugin`, `text`), which plugins see in `messages` and in the `context` hook; amend drops it with the turns after the edited message. Providers send it as a user-role message, `<agent-notice from="plugin-id">text</agent-notice>` unless a provider has something better. The TUI shows one muted line, `· notice from <plugin>`; print mode shows nothing.
 - **`append_entry`** writes an entry into the session file. The model never sees it, and it is discarded, with everything after it, when the user amends an earlier message, so a plugin's state stays consistent with the conversation. Entries of a plugin that is not loaded stay in the file untouched.
 
 The session's entries are how a plugin restores state: read `entries` when a `session_start` event arrives.
@@ -256,12 +258,12 @@ The session's entries are how a plugin restores state: read `entries` when a `se
 **Talking to the user.** The UI points are plain data; how they look is up to the Front-end.
 
 - **`ask`** puts a `dialog` to the user, tagged by `kind`: `select` (`title`, `options`; answered with the index of the option chosen), `confirm` (`title`, optional `message`; answered with a boolean) `input` (`title`, optional `placeholder`; answered with the text typed) or `secret` (`title`; like `input`, but what is typed is masked and never echoed). The answer is a `DialogOutcome`, tagged by `outcome`: `{ "outcome": "answered", "value": 1 }`, `{ "outcome": "cancelled" }` when the user dismissed the dialog (the run is *not* aborted) or there was nobody to ask, or `{ "outcome": "timed_out" }` when the optional `timeout` (a `Duration`, counted from when the dialog is shown) ran out first. A plugin that guards something treats a cancel and a timeout as a refusal. Dialogs from several plugins, or from tools running in parallel, queue and are shown one at a time in the order they were asked. `ask` is the one call that is not answered at once, so a plugin should not hold a lock across it.
-- **`notify`** says something as a line in the conversation, at `level` `info`, `warning` or `error`. It is not stored in the session.
+- **`notify_user`** says something as a line in the conversation, at `level` `info`, `warning` or `error`. It is not stored in the session.
 - **`notify_login`** tells the user how a login is going, as a `notice` tagged by `type`: `auth_url` (`url`, optional `instructions`: a page to sign in at, which a Front-end that can opens in the browser), `device_code` (`url`, `code`) or `progress` (`message`). It is not stored in the session.
 - **`set_status`** shows `text` in the footer under `key`, after the Core's own information and in config order of the plugins, cut to fit. Setting the same `key` again replaces it; a missing `text` removes it. Keys are the plugin's own.
 - **`set_widget`** shows `lines` (`StyledLine[]`) as a block above the editor under `key`. An empty `lines` removes it.
 
-In print mode there is no one to ask: every dialog is answered `cancelled` (with a note on stderr), warnings and errors from `notify` go to stderr (all levels with `-v`), and statuses and widgets are dropped.
+In print mode there is no one to ask: every dialog is answered `cancelled` (with a note on stderr), warnings and errors from `notify_user` go to stderr (all levels with `-v`), and statuses and widgets are dropped.
 
 ### Cancelling
 
@@ -289,6 +291,10 @@ A provider reports a tool call as one complete `tool_call` event, `{"type":"tool
 ## Replaying failed and aborted answers
 
 The partial answer of a request that failed is kept in the conversation as an assistant message with `stop_reason: "error"`, and one the user aborted with `stop_reason: "aborted"`; either may have no content at all. The Core answers their tool calls, and those of an abort that never ran, with error results. A plugin replays such a message like any other, but must leave out one that is empty, since most APIs reject an empty assistant message.
+
+## Replaying agent notices
+
+A request's `messages` may hold an `agent_notice` message (`plugin`, `text`): something a plugin left for the model. A provider sends it as a user-role message, since no API has a role for it. The shared mapping, which `velox_sdk::replay::agent_notice_text` implements, is the text `<agent-notice from="plugin-id">text</agent-notice>`; a provider whose API has something better may use that instead. A provider that merges adjacent messages of one role may merge it with its neighbours.
 
 ## Credentials
 

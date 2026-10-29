@@ -36,7 +36,7 @@ Use `.observe(...)` with `Observer` for notifications such as `session_start`, `
 
 Implement `Command` and register it with `.command(...)`. Its `run` receives the trimmed argument text as `&str` and `CommandCx`; optional completion supplies argument choices. Commands can run while the agent works.
 
-A handler's context exposes a `CoreHandle`: read messages, your plugin's entries, the active model and host info; queue a message with `send_message`; abort; set the active model; append a plugin entry; ask a dialog; notify; or set a status/widget. See `vx docs protocol` under `core` for exact effects and ordering. Plugin entries are private to their plugin and are truncated on amend. Use the plugin's data directory from host info for state that outlives a session. There are no cross-plugin calls.
+A handler's context exposes a `CoreHandle`: read messages, your plugin's entries, the active model and host info; queue a message with `send_message`; abort; set the active model; append a plugin entry; ask a dialog; tell the user (`notify_user`) or the model (`notify_agent`); or set a status/widget. See `vx docs protocol` under `core` for exact effects and ordering. Plugin entries are private to their plugin and are truncated on amend. Use the plugin's data directory from host info for state that outlives a session. There are no cross-plugin calls.
 
 Dialogs return answered, cancelled or timed-out outcomes. Treat cancellation as refusal, especially in guard hooks. Print mode always cancels dialogs. Do not hold locks while waiting for the user.
 
@@ -46,7 +46,7 @@ Implement `Provider`: `id`, `models` and `stream`. Register with `.provider(...)
 
 `stream` receives a `Request`, `ProviderCx` and `EventSink`. Emit ordered text/thinking deltas, complete tool calls (never argument fragments), optional usage, then `Done { stop_reason }`. Return a structured `ProviderError` on failure. The Core assembles messages and owns retries; do not retry in the provider. Before first content, rate-limit/overload/network errors may be retried. A failure after content ends the run and persists the partial message.
 
-`ProviderCx` supplies the credential and cancellation. Declare `auth` methods and implement `login` and optional `refresh` if needed. The Core owns credential storage; login uses its dialogs/notices. Do not read the credential file yourself. `velox_sdk::cost::calculate` prices normalized usage; replay helpers handle model/provider changes and incomplete answers. Preserve opaque thinking `provider_data` for providers that require signatures on replay.
+`ProviderCx` supplies the credential and cancellation. Declare `auth` methods and implement `login` and optional `refresh` if needed. The Core owns credential storage; login uses its dialogs/notices. Do not read the credential file yourself. `velox_sdk::cost::calculate` prices normalized usage; replay helpers handle model/provider changes and incomplete answers, and `replay::agent_notice_text` is the shared user-role text for a `Message::AgentNotice`. Preserve opaque thinking `provider_data` for providers that require signatures on replay.
 
 The provider example is deliberately offline: it emits a fixed greeting and needs no credential. Replace its stream with a service integration, cancellation and error classification when building a real provider.
 

@@ -168,7 +168,7 @@ impl Tool for NotifyTool {
     type Args = NotifyArgs;
 
     async fn call(&self, args: NotifyArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
-        cx.core().notify(args.level, args.text).await?;
+        cx.core().notify_user(args.level, args.text).await?;
         Ok(ToolOutput::text("shown"))
     }
 }
@@ -241,7 +241,9 @@ async fn report<T: std::fmt::Debug>(
     core: &CoreHandle,
     reply: Result<Reply<T>, PluginError>,
 ) -> Result<(), CommandError> {
-    Ok(core.notify(NotifyLevel::Info, describe(&reply?)).await?)
+    Ok(core
+        .notify_user(NotifyLevel::Info, describe(&reply?))
+        .await?)
 }
 
 struct Pick;
@@ -298,7 +300,7 @@ impl Command for Notify {
             "error" => NotifyLevel::Error,
             other => return Err(CommandError::new(format!("no level `{other}`"))),
         };
-        Ok(cx.core().notify(level, text).await?)
+        Ok(cx.core().notify_user(level, text).await?)
     }
 }
 

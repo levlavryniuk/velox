@@ -30,6 +30,7 @@ fn texts(messages: &[Message]) -> Vec<String> {
         .map(|message| match message {
             Message::User { text } => format!("user: {text}"),
             Message::Assistant(answer) => format!("assistant: {}", answer.text()),
+            Message::AgentNotice { plugin, text } => format!("notice from {plugin}: {text}"),
             Message::ToolResult { call_id, .. } => format!("result: {call_id}"),
         })
         .collect()

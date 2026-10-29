@@ -488,7 +488,7 @@
           "description": "Tells the user something, as a line in the conversation. Not stored in the session.\nAnswers `null`.",
           "properties": {
             "call": {
-              "const": "notify",
+              "const": "notify_user",
               "type": "string"
             },
             "level": {
@@ -503,6 +503,24 @@
           "required": [
             "call",
             "level",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Leaves an agent notice: `text` goes to the model, from this plugin, rather than to the\nuser. The Core queues it and answers `null` at once. It is taken at the next boundary of\nthe run in progress, together with the steers but without skipping any tool call, or,\nwhen none is in progress or it is ending, right after the input message of the next run.\nA notice never starts a run and never keeps one going. Notices not yet taken are dropped\nwhenever a session starts (new, resume, amend, reload). A taken notice is stored in the\nsession as a [`Message::AgentNotice`](crate::Message::AgentNotice).",
+          "properties": {
+            "call": {
+              "const": "notify_agent",
+              "type": "string"
+            },
+            "text": {
+              "description": "What to tell the model.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "call",
             "text"
           ],
           "type": "object"
@@ -1357,6 +1375,29 @@
           "type": "object"
         },
         {
+          "description": "Something a plugin left for the model rather than the user, taken at a boundary of a run.\nProviders send it as a user-role message that says who it is from.",
+          "properties": {
+            "plugin": {
+              "description": "The id of the plugin that left it.",
+              "type": "string"
+            },
+            "role": {
+              "const": "agent_notice",
+              "type": "string"
+            },
+            "text": {
+              "description": "What it told the model.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "role",
+            "plugin",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
           "description": "What a tool call returned.",
           "properties": {
             "call_id": {
@@ -1667,7 +1708,7 @@
           "type": "object"
         },
         {
-          "description": "The tool results of a turn were appended, before steers are taken.",
+          "description": "The tool results of a turn were appended, before notices and steers are taken.",
           "properties": {
             "type": {
               "const": "turn_end",

@@ -6,6 +6,16 @@
 
 use velox_protocol::{AssistantBlock, AssistantMessage, Message, Origin};
 
+/// The text of the user-role message that carries an agent notice from `plugin` to a model:
+/// the shared mapping, for a provider whose API has nothing better.
+///
+/// [`transform`] leaves a [`Message::AgentNotice`] as it is, so each provider decides how to send
+/// it and the ones that use this mapping all say it the same way.
+#[must_use]
+pub fn agent_notice_text(plugin: &str, text: &str) -> String {
+    format!("<agent-notice from=\"{plugin}\">{text}</agent-notice>")
+}
+
 /// `messages`, rewritten for a request to `target`.
 ///
 /// - Tool-call ids, in calls and in the results that answer them, go through `normalize_id`. It
@@ -27,7 +37,7 @@ pub fn transform(
     messages
         .iter()
         .filter_map(|message| match message {
-            Message::User { .. } => Some(message.clone()),
+            Message::User { .. } | Message::AgentNotice { .. } => Some(message.clone()),
             Message::Assistant(assistant) => {
                 replay_assistant(assistant, target, &normalize_id).map(Message::Assistant)
             }
@@ -161,6 +171,22 @@ mod tests {
         let replayed = replay_one(target(), vec![redacted.clone(), text("done")]);
 
         assert_eq!(content_of(&replayed), [redacted, text("done")]);
+    }
+
+    #[test]
+    fn an_agent_notice_is_left_for_the_provider_and_has_one_shared_user_text() {
+        let notice = Message::AgentNotice {
+            plugin: "peers".to_owned(),
+            text: "src/lib.rs changed".to_owned(),
+        };
+
+        let replayed = transform(std::slice::from_ref(&notice), &target(), str::to_owned);
+
+        assert_eq!(replayed, [notice]);
+        assert_eq!(
+            agent_notice_text("peers", "src/lib.rs changed"),
+            r#"<agent-notice from="peers">src/lib.rs changed</agent-notice>"#
+        );
     }
 
     #[test]

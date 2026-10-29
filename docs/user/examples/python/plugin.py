@@ -4,7 +4,7 @@
 import json
 import sys
 
-PROTOCOL = "1.9"
+PROTOCOL = "2.0"
 
 
 def result(request):

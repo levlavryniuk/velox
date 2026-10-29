@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use velox_sdk::{
     AssistantMessage, AuthMethod, ContentBlock, Credential, EventSink, Message, Model, Provider,
     ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent, Request, SseParser, StopReason,
-    ToolCall, ToolDeclaration, ToolResult, Usage, cost,
+    ToolCall, ToolDeclaration, ToolResult, Usage, cost, replay,
 };
 
 use crate::config::ProviderConfig;
@@ -227,6 +227,9 @@ fn wire_tools(tools: &[ToolDeclaration]) -> Value {
 fn wire_message(message: &Message) -> Value {
     match message {
         Message::User { text } => json!({ "role": "user", "content": text }),
+        Message::AgentNotice { plugin, text } => {
+            json!({ "role": "user", "content": replay::agent_notice_text(plugin, text) })
+        }
         Message::Assistant(assistant) => wire_assistant(assistant),
         Message::ToolResult { call_id, result } => {
             json!({ "role": "tool", "tool_call_id": call_id, "content": tool_content(result) })

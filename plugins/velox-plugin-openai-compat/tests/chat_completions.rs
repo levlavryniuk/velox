@@ -202,6 +202,29 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(roles, ["user", "user"]);
     }
 
+    async fn an_agent_notice_is_sent_as_a_user_message(transport) {
+        let endpoint = endpoint(transport, sse(include_str!("fixtures/text.sse"))).await;
+        let request = Request {
+            messages: vec![
+                Message::user("hi"),
+                Message::AgentNotice { plugin: "peers".to_owned(), text: "src/lib.rs changed".to_owned() },
+            ],
+            ..request()
+        };
+
+        stream_request(&endpoint, request).await.1.unwrap();
+
+        let received = endpoint.server.received_requests().await.unwrap();
+        let body: Value = serde_json::from_slice(&received[0].body).unwrap();
+        assert_eq!(
+            body["messages"][1],
+            json!({
+                "role": "user",
+                "content": r#"<agent-notice from="peers">src/lib.rs changed</agent-notice>"#,
+            })
+        );
+    }
+
     async fn requests_are_keyless(transport) {
         let endpoint = endpoint(transport, sse(include_str!("fixtures/text.sse"))).await;
 

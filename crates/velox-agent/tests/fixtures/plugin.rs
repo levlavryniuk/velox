@@ -15,9 +15,9 @@ pub fn run(kind: &str) {
     let id = request_id(&request);
     let reply = match kind {
         "old" => accept(id, "fixture", "99.0"),
-        "token" if request.contains("\"token\"") => accept(id, "token-plugin", "1.0"),
+        "token" if request.contains("\"token\"") => accept(id, "token-plugin", "2.0"),
         "token" => refuse(id),
-        _ => accept(id, "fixture", "1.0"),
+        _ => accept(id, "fixture", "2.0"),
     };
     println!("{reply}");
     for _ in stdin.lines() {}

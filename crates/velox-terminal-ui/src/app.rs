@@ -220,7 +220,9 @@ impl App {
         self.escape_armed = false;
         self.editor = Editor::with_history(history.iter().filter_map(|message| match message {
             Message::User { text } => Some(text.clone()),
-            Message::Assistant(_) | Message::ToolResult { .. } => None,
+            Message::Assistant(_) | Message::AgentNotice { .. } | Message::ToolResult { .. } => {
+                None
+            }
         }));
         self.refresh_completion();
         self.footer.reset_usage();
@@ -710,6 +712,7 @@ impl App {
             }
             Event::MessageEnd(Message::User { text }) => self.input_taken(&text),
             Event::RunStart => self.run_started(),
+            Event::MessageEnd(Message::AgentNotice { plugin, .. }) => self.agent_noticed(&plugin),
             Event::MessageEnd(Message::ToolResult { .. }) => {}
             Event::ToolStart { call, display } => {
                 self.end_stream();
@@ -857,6 +860,7 @@ impl App {
                     self.footer.record(usage);
                 }
             }
+            Message::AgentNotice { plugin, .. } => self.agent_noticed(plugin),
             Message::ToolResult { call_id, result } => {
                 let Some(call) = calls.remove(call_id) else {
                     return;
@@ -917,6 +921,11 @@ impl App {
     fn commit_answer(&mut self, lines: Vec<Line>) {
         let lines = blocks::answer(lines, &mut self.answer_marked);
         self.commit(Kind::Assistant, lines);
+    }
+
+    /// A plugin left a notice for the agent: one muted line, since its text is not for the user.
+    fn agent_noticed(&mut self, plugin: &str) {
+        self.commit(Kind::Notice, vec![blocks::agent_notice(plugin)]);
     }
 
     fn commit(&mut self, kind: Kind, lines: Vec<Line>) {

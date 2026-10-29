@@ -519,6 +519,30 @@ velox_test_fakes::over_both_transports! {
         insta::assert_json_snapshot!("the_request_body_for_an_api_key_is_stable", sent_body(&endpoint).await);
     }
 
+    async fn an_agent_notice_is_sent_as_a_user_message(transport) {
+        let endpoint = endpoint(transport, sse(include_str!("fixtures/text.sse"))).await;
+        let request = Request {
+            messages: vec![
+                Message::user("hi"),
+                Message::AgentNotice { plugin: "peers".to_owned(), text: "src/lib.rs changed".to_owned() },
+            ],
+            ..request()
+        };
+
+        stream_request(&endpoint, request, api_key()).await.1.unwrap();
+
+        assert_eq!(
+            sent_body(&endpoint).await["input"][1],
+            json!({
+                "role": "user",
+                "content": [{
+                    "type": "input_text",
+                    "text": r#"<agent-notice from="peers">src/lib.rs changed</agent-notice>"#,
+                }],
+            })
+        );
+    }
+
     async fn the_request_body_for_a_subscription_is_stable(transport) {
         let endpoint = endpoint(transport, sse(include_str!("fixtures/text.sse"))).await;
 

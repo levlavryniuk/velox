@@ -197,7 +197,9 @@ fn preview<'a>(mut messages: impl Iterator<Item = &'a Message>) -> String {
     messages
         .find_map(|message| match message {
             Message::User { text } => text.lines().find(|line| !line.trim().is_empty()),
-            Message::Assistant(_) | Message::ToolResult { .. } => None,
+            Message::Assistant(_) | Message::AgentNotice { .. } | Message::ToolResult { .. } => {
+                None
+            }
         })
         .map(|line| line.trim().chars().take(PREVIEW_CHARS).collect())
         .unwrap_or_default()

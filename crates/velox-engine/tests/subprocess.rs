@@ -198,7 +198,7 @@ async fn a_plugin_on_another_major_protocol_version_is_refused_with_a_clear_erro
         .await
         .unwrap_err();
 
-    assert!(error.message.contains("protocol 2.0"), "{error}");
+    assert!(error.message.contains("protocol 1.9"), "{error}");
     assert!(
         error.message.contains("major versions must match"),
         "{error}"
@@ -210,7 +210,7 @@ async fn a_plugin_is_refused_by_the_core_that_speaks_another_major_version() {
     let plugin = spawn("fake-plugin");
 
     let error = within(plugin.initialize(InitializeParams {
-        protocol: "2.0".to_owned(),
+        protocol: "1.9".to_owned(),
         config: json!({}),
     }))
     .await
@@ -683,7 +683,7 @@ mod hooks {
             .iter()
             .find_map(|message| match message {
                 Message::ToolResult { result, .. } => Some(result.clone()),
-                Message::User { .. } | Message::Assistant(_) => None,
+                Message::User { .. } | Message::AgentNotice { .. } | Message::Assistant(_) => None,
             })
             .unwrap();
         second.finish();
@@ -749,7 +749,7 @@ mod hooks {
                 .iter()
                 .find_map(|message| match message {
                     Message::ToolResult { result, .. } => Some(result.text()),
-                    Message::User { .. } | Message::Assistant(_) => None,
+                    Message::User { .. } | Message::AgentNotice { .. } | Message::Assistant(_) => None,
                 })
                 .unwrap();
             second.finish();

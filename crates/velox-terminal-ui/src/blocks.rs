@@ -77,6 +77,11 @@ pub(crate) fn notice(text: &str) -> Line {
     Line::styled(text, Style::of(Role::Muted))
 }
 
+/// A plugin left a notice for the agent. Its text is for the model, so only who it is from shows.
+pub(crate) fn agent_notice(plugin: &str) -> Line {
+    notice(&format!("· notice from {plugin}"))
+}
+
 /// What a provider says while the user logs in: the page to sign in at, a code to enter there,
 /// or how it is going.
 pub(crate) fn login(said: &LoginNotice) -> Vec<Line> {

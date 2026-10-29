@@ -13,7 +13,7 @@ const ID: &str = "rogue";
 
 /// The body of the rogue plugin binary. Modes:
 ///
-/// - `old_protocol`: answers the handshake with protocol `2.0`.
+/// - `old_protocol`: answers the handshake with protocol `1.9`.
 /// - `garbage`: answers the handshake with a line that is not a message.
 /// - `asks_core`: asks the Core for a method before answering the handshake, and gives up if
 ///   the Core does not say it has no such method.
@@ -32,7 +32,7 @@ pub fn run_rogue_plugin() -> ExitCode {
     let mode = params.pointer("/config/mode").and_then(Value::as_str);
     match mode.unwrap_or_default() {
         "old_protocol" => {
-            wire.answer(id, &manifest("2.0", Vec::new()));
+            wire.answer(id, &manifest("1.9", Vec::new()));
             wire.read_until_closed()
         }
         "garbage" => {

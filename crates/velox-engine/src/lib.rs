@@ -22,6 +22,7 @@ mod instructions;
 mod linked;
 mod load;
 mod model_cache;
+mod notices;
 mod plugin_events;
 mod preset;
 mod prompt;

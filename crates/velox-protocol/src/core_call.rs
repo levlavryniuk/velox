@@ -123,10 +123,21 @@ pub enum CoreRequest {
     },
     /// Tells the user something, as a line in the conversation. Not stored in the session.
     /// Answers `null`.
-    Notify {
+    NotifyUser {
         /// How much it matters.
         level: NotifyLevel,
         /// What to say.
+        text: String,
+    },
+    /// Leaves an agent notice: `text` goes to the model, from this plugin, rather than to the
+    /// user. The Core queues it and answers `null` at once. It is taken at the next boundary of
+    /// the run in progress, together with the steers but without skipping any tool call, or,
+    /// when none is in progress or it is ending, right after the input message of the next run.
+    /// A notice never starts a run and never keeps one going. Notices not yet taken are dropped
+    /// whenever a session starts (new, resume, amend, reload). A taken notice is stored in the
+    /// session as a [`Message::AgentNotice`](crate::Message::AgentNotice).
+    NotifyAgent {
+        /// What to tell the model.
         text: String,
     },
     /// Tells the user how a login is going: where to sign in, a code to enter, or progress. Not

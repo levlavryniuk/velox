@@ -21,7 +21,9 @@ pub(crate) fn candidates(history: &[Message], show: impl Fn(&str) -> String) -> 
         .iter()
         .filter_map(|message| match message {
             Message::User { text } => Some(text),
-            Message::Assistant(_) | Message::ToolResult { .. } => None,
+            Message::Assistant(_) | Message::AgentNotice { .. } | Message::ToolResult { .. } => {
+                None
+            }
         })
         .enumerate()
         .map(|(index, text)| Candidate {

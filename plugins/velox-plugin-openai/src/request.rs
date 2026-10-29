@@ -112,6 +112,13 @@ fn wire_input(messages: &[Message]) -> Vec<Value> {
                 "role": "user",
                 "content": [{ "type": "input_text", "text": text }],
             })],
+            Message::AgentNotice { plugin, text } => vec![json!({
+                "role": "user",
+                "content": [{
+                    "type": "input_text",
+                    "text": replay::agent_notice_text(plugin, text),
+                }],
+            })],
             Message::Assistant(assistant) => wire_assistant(assistant),
             Message::ToolResult { call_id, result } => vec![json!({
                 "type": "function_call_output",

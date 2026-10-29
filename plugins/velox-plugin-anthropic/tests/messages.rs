@@ -332,6 +332,27 @@ velox_test_fakes::over_both_transports! {
         insta::assert_json_snapshot!("the_request_body_is_stable", sent_body(&endpoint).await);
     }
 
+    async fn an_agent_notice_is_sent_as_user_text_in_the_same_message_as_its_neighbours(transport) {
+        let endpoint = endpoint(transport, sse(include_str!("fixtures/text.sse"))).await;
+        let request = Request {
+            messages: vec![
+                Message::user("hi"),
+                Message::AgentNotice { plugin: "peers".to_owned(), text: "src/lib.rs changed".to_owned() },
+            ],
+            ..request()
+        };
+
+        stream_request(&endpoint, request).await.1.unwrap();
+
+        assert_eq!(
+            sent_body(&endpoint).await["messages"],
+            json!([{ "role": "user", "content": [
+                { "type": "text", "text": "hi" },
+                { "type": "text", "text": r#"<agent-notice from="peers">src/lib.rs changed</agent-notice>"# },
+            ]}])
+        );
+    }
+
     async fn an_empty_answer_left_by_a_failed_request_is_not_replayed(transport) {
         let endpoint = endpoint(transport, sse(include_str!("fixtures/text.sse"))).await;
         let failed = assistant("anthropic", "claude-sonnet-4-6", Vec::new());

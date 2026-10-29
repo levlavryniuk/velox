@@ -77,7 +77,7 @@ fn result_of(messages: &[Message]) -> ToolResult {
         .iter()
         .find_map(|message| match message {
             Message::ToolResult { result, .. } => Some(result.clone()),
-            Message::User { .. } | Message::Assistant(_) => None,
+            Message::User { .. } | Message::AgentNotice { .. } | Message::Assistant(_) => None,
         })
         .unwrap()
 }
