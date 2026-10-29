@@ -104,7 +104,7 @@ async fn a_config_that_no_longer_offers_the_active_model_is_refused() {
         matches!(error, ReloadError::Failed(StartError::UnknownModel { .. })),
         "{error}"
     );
-    assert_eq!(harness.core().model().id, "fake-1");
+    assert_eq!(harness.core().model().unwrap().id, "fake-1");
 }
 
 #[tokio::test]

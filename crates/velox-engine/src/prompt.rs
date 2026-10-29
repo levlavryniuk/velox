@@ -20,6 +20,9 @@ pub struct Environment {
     /// The directory the Core keeps its data in, under which each plugin gets a directory of its
     /// own; `None` means plugins have none.
     pub data_dir: Option<PathBuf>,
+    /// The directory the Core keeps what it can fetch again in, such as the models each provider
+    /// last listed; `None` means nothing is kept.
+    pub cache_dir: Option<PathBuf>,
 }
 
 impl Environment {
@@ -34,6 +37,7 @@ impl Environment {
             home: std::env::home_dir(),
             today: || jiff::Zoned::now().date().to_string(),
             data_dir: None,
+            cache_dir: None,
         })
     }
 

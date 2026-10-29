@@ -167,6 +167,7 @@ fn host(env: Option<&str>, xdg: Option<&str>, home: Option<&str>) -> HostDirs {
         velox_data_dir: env.map(PathBuf::from),
         xdg_data_home: xdg.map(PathBuf::from),
         home: home.map(PathBuf::from),
+        ..HostDirs::default()
     }
 }
 
@@ -259,4 +260,31 @@ fn a_source_that_mixes_where_a_plugin_comes_from_is_refused() {
         let error = source_of(source).unwrap_err();
         assert!(message(&error).contains(wanted), "{source}: {error}");
     }
+}
+
+#[test]
+fn the_cache_dir_is_the_env_var_then_xdg_cache_home_then_the_home_cache() {
+    let cache = |env: Option<&str>, xdg: Option<&str>, home: Option<&str>| {
+        HostDirs {
+            velox_cache_dir: env.map(PathBuf::from),
+            xdg_cache_home: xdg.map(PathBuf::from),
+            home: home.map(PathBuf::from),
+            ..HostDirs::default()
+        }
+        .cache_dir()
+    };
+
+    assert_eq!(
+        cache(Some("/env"), Some("/xdg"), Some("/home/u")),
+        Some(PathBuf::from("/env"))
+    );
+    assert_eq!(
+        cache(None, Some("/xdg"), Some("/home/u")),
+        Some(PathBuf::from("/xdg/velox"))
+    );
+    assert_eq!(
+        cache(None, Some("relative"), Some("/home/u")),
+        Some(PathBuf::from("/home/u/.cache/velox"))
+    );
+    assert_eq!(cache(None, None, None), None);
 }

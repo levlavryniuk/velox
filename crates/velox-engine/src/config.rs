@@ -510,6 +510,10 @@ pub struct HostDirs {
     pub velox_data_dir: Option<PathBuf>,
     /// `XDG_DATA_HOME`.
     pub xdg_data_home: Option<PathBuf>,
+    /// `VELOX_CACHE_DIR`.
+    pub velox_cache_dir: Option<PathBuf>,
+    /// `XDG_CACHE_HOME`.
+    pub xdg_cache_home: Option<PathBuf>,
     /// The user's home directory.
     pub home: Option<PathBuf>,
 }
@@ -522,8 +526,27 @@ impl HostDirs {
         Self {
             velox_data_dir: path_var("VELOX_DATA_DIR"),
             xdg_data_home: path_var("XDG_DATA_HOME"),
+            velox_cache_dir: path_var("VELOX_CACHE_DIR"),
+            xdg_cache_home: path_var("XDG_CACHE_HOME"),
             home: std::env::home_dir(),
         }
+    }
+
+    /// Where velox keeps what it can fetch again: `VELOX_CACHE_DIR`, then
+    /// `$XDG_CACHE_HOME/velox`, then `~/.cache/velox`.
+    ///
+    /// Returns `None` only when nothing is configured and there is no home directory.
+    #[must_use]
+    pub fn cache_dir(&self) -> Option<PathBuf> {
+        if let Some(dir) = &self.velox_cache_dir {
+            return Some(dir.clone());
+        }
+        let cache_home = match (&self.xdg_cache_home, &self.home) {
+            (Some(xdg), _) if xdg.is_absolute() => xdg.clone(),
+            (_, Some(home)) => home.join(".cache"),
+            (_, None) => return None,
+        };
+        Some(cache_home.join("velox"))
     }
 
     /// Where `vx plugin new` puts the source of a plugin unless told otherwise:

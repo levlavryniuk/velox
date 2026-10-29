@@ -48,6 +48,11 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
     for warning in started.core.warnings() {
         warn(&format!("warning: {warning}"));
     }
+    // Models are listed in the background, which only a cold cache makes print mode wait for;
+    // a model that cannot be had is a usage or provider failure, not a failed run.
+    if let Err(error) = started.core.await_model().await {
+        return fail(&error.to_string(), start_exit_code(&error));
+    }
 
     match answer(&started.core, prompt, verbose).await {
         Ok(text) => match write_answer(&text) {
@@ -90,7 +95,9 @@ pub(crate) async fn start_core(cli: Cli, choice: SessionChoice) -> Result<Starte
             EXIT_FAILURE,
         )
     })?;
-    environment.data_dir = config.data_dir(&HostDirs::from_process());
+    let host = HostDirs::from_process();
+    environment.data_dir = config.data_dir(&host);
+    environment.cache_dir = host.cache_dir();
     let session = session::open(choice, &config, &environment.cwd)
         .map_err(|message| (message, EXIT_USAGE))?;
     config.model = chosen_model(model_flag, &session, config.model);

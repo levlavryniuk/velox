@@ -277,7 +277,7 @@ velox_test_fakes::over_both_transports! {
 
         assert!(failed);
         assert!(text.contains("fake/nope"), "{text}");
-        assert_eq!(harness.core().model().id, "fake-1");
+        assert_eq!(harness.core().model().unwrap().id, "fake-1");
     }
 
     async fn an_event_handler_can_call_the_core_too(transport) {

@@ -7,6 +7,7 @@
 
 mod auth;
 mod calls;
+mod catalog;
 mod commands;
 mod config;
 mod config_file;
@@ -20,6 +21,7 @@ mod hooks;
 mod instructions;
 mod linked;
 mod load;
+mod model_cache;
 mod plugin_events;
 mod preset;
 mod prompt;

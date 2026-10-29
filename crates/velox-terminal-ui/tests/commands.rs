@@ -282,7 +282,7 @@ async fn typing_filters_the_models_and_escape_leaves_the_model_as_it_was() {
         "{}",
         pictures.of("closed")
     );
-    assert_eq!(harness.core().model().id, "fake-1");
+    assert_eq!(harness.core().model().unwrap().id, "fake-1");
 }
 
 #[tokio::test]

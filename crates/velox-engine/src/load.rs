@@ -5,9 +5,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::mpsc::UnboundedSender;
 use velox_plugin::{Plugin, ProviderCx};
 use velox_protocol::{
     InitializeParams, Manifest, Model, PROTOCOL_VERSION, ProviderDeclaration, ProviderError,
@@ -15,6 +16,7 @@ use velox_protocol::{
 };
 
 use crate::calls::Calls;
+use crate::catalog::{Lister, ProviderCatalog, Unoffered};
 use crate::commands::Commands;
 use crate::config::{Config, ModelRef, PluginEntry, PluginSource};
 use crate::credentials::Credentials;
@@ -22,11 +24,13 @@ use crate::error::{SelectError, StartError};
 use crate::hooks::Hooks;
 use crate::instructions::Instructions;
 use crate::linked::{BuildOutput, Linker};
+use crate::model_cache::ModelCache;
 use crate::plugin_events::PluginEvents;
 use crate::prompt::{Environment, PromptPipeline};
 use crate::retry::RetryPolicy;
 use crate::subprocess::{Launch, SubprocessPlugin};
 use crate::tools::ToolRegistry;
+use crate::ui::UiEvent;
 
 /// Where the Core finds the plugins a config names: the first-party plugins a binary was built
 /// with, by id, and the directory third-party plugins are installed in.
@@ -140,23 +144,13 @@ impl ProviderHandle {
     }
 }
 
-/// A provider and the models it listed, or why it could not.
+/// A provider and the models it offers, which are listed in the background.
 struct LoadedProvider {
     owner: String,
     handle: Arc<ProviderHandle>,
     /// Listed again when the user logs in or out, since what a provider offers may depend on its
     /// credential.
-    models: Mutex<Result<Vec<Model>, ProviderError>>,
-}
-
-impl LoadedProvider {
-    fn models(&self) -> Result<Vec<Model>, ProviderError> {
-        // The list is replaced whole, so it is valid whatever a panicking holder was doing.
-        self.models
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
+    models: ProviderCatalog,
 }
 
 /// A model and the provider that serves it.
@@ -172,6 +166,13 @@ impl Offered {
             model: self.model.id.clone(),
         }
     }
+}
+
+/// A model's provider, and the model once the provider has listed it.
+pub(crate) struct Located {
+    pub(crate) provider: Arc<ProviderHandle>,
+    /// `None` while the provider may still list it.
+    pub(crate) model: Option<Model>,
 }
 
 /// What the loaded plugins contribute, which a run reads and a reload replaces.
@@ -190,21 +191,30 @@ pub(crate) struct Loaded {
 impl Loaded {
     /// Runs the handshake of every enabled plugin of `config`, in order, and registers what they
     /// contribute. The warnings say what was dropped or skipped.
+    ///
+    /// The providers' models are not waited for: each starts from the cache and is listed in the
+    /// background, and a failure to list is reported to `notices`.
     pub(crate) async fn load(
         config: Config,
         registry: &Registry,
         environment: &Environment,
-        credentials: &Credentials,
+        credentials: &Arc<Credentials>,
         calls: &Calls,
+        notices: &UnboundedSender<UiEvent>,
     ) -> Result<(Self, Vec<String>), StartError> {
         let entries: Vec<PluginEntry> = config.plugins.into_iter().filter(|e| e.enabled).collect();
         reject_repeated_ids(&entries)?;
         let plugins = entries.iter().map(|entry| entry.id.clone()).collect();
 
-        let mut contributions = Contributions::new(config.hook_timeout, calls.clone());
+        let lister = Lister {
+            credentials: Arc::clone(credentials),
+            cache: ModelCache::in_dir(environment.cache_dir.as_deref()),
+            notices: notices.clone(),
+        };
+        let mut contributions = Contributions::new(config.hook_timeout, calls.clone(), lister);
         for entry in entries {
             let plugin = registry.load(&entry).await?;
-            contributions.load(entry, plugin, credentials).await?;
+            contributions.load(entry, plugin).await?;
         }
         let (instructions, instruction_warnings) =
             Instructions::discover(environment, &contributions.tools);
@@ -224,41 +234,55 @@ impl Loaded {
         Ok((loaded, warnings))
     }
 
-    /// The model `selected` names, when a loaded provider lists it.
-    pub(crate) fn find(&self, selected: &ModelRef) -> Result<Offered, SelectError> {
-        let unknown = || SelectError::Unknown {
-            model: selected.clone(),
-        };
-        let provider = self
-            .providers
-            .iter()
-            .find(|provider| provider.handle.id() == selected.provider)
-            .ok_or_else(unknown)?;
-        let models = provider.models().map_err(|source| SelectError::ModelList {
-            provider: selected.provider.clone(),
-            source,
-        })?;
-        let model = models
-            .into_iter()
-            .find(|model| model.id == selected.model)
-            .ok_or_else(unknown)?;
+    /// The provider of `selected` and, when it is listed, the model.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SelectError`] when no loaded provider has that id, or its listing says the model
+    /// is not offered.
+    pub(crate) fn locate(&self, selected: &ModelRef) -> Result<Located, SelectError> {
+        let provider = self.provider_of(selected)?;
+        let model = provider
+            .models
+            .lookup(&selected.model)
+            .map_err(|why| unoffered(selected, why))?;
+        Ok(Located {
+            provider: Arc::clone(&provider.handle),
+            model,
+        })
+    }
+
+    /// The model `selected` names, once its provider has listed it: waits while the provider has
+    /// not answered and the model is not in what is known.
+    pub(crate) async fn find(&self, selected: &ModelRef) -> Result<Offered, SelectError> {
+        let provider = self.provider_of(selected)?;
+        let model = provider
+            .models
+            .find(&selected.model)
+            .await
+            .map_err(|why| unoffered(selected, why))?;
         Ok(Offered {
             provider: Arc::clone(&provider.handle),
             model,
         })
     }
 
-    /// Every model the loaded providers list, in config order.
+    fn provider_of(&self, selected: &ModelRef) -> Result<&LoadedProvider, SelectError> {
+        self.providers
+            .iter()
+            .find(|provider| provider.handle.id() == selected.provider)
+            .ok_or_else(|| SelectError::Unknown {
+                model: selected.clone(),
+            })
+    }
+
+    /// Every model the loaded providers are known to offer, in config order.
     pub(crate) fn offered(&self) -> impl Iterator<Item = Offered> {
         self.providers.iter().flat_map(|provider| {
-            provider
-                .models()
-                .into_iter()
-                .flatten()
-                .map(|model| Offered {
-                    provider: Arc::clone(&provider.handle),
-                    model,
-                })
+            provider.models.models().into_iter().map(|model| Offered {
+                provider: Arc::clone(&provider.handle),
+                model,
+            })
         })
     }
 
@@ -279,16 +303,27 @@ impl Loaded {
     }
 
     /// Asks `provider` for its models again, with the credential it has now.
-    pub(crate) async fn relist_models(&self, provider: &ProviderHandle, credentials: &Credentials) {
-        let Some(listed) = self
+    pub(crate) async fn relist_models(&self, provider: &ProviderHandle) {
+        if let Some(listed) = self
             .providers
             .iter()
             .find(|listed| listed.handle.id() == provider.id())
-        else {
-            return;
-        };
-        let models = list_models(provider, credentials).await;
-        *listed.models.lock().unwrap_or_else(PoisonError::into_inner) = models;
+        {
+            listed.models.relist().await;
+        }
+    }
+}
+
+/// Why `selected` is not offered, as the error to report.
+fn unoffered(selected: &ModelRef, why: Unoffered) -> SelectError {
+    match why {
+        Unoffered::ListFailed(source) => SelectError::ModelList {
+            provider: selected.provider.clone(),
+            source,
+        },
+        Unoffered::Missing => SelectError::Unknown {
+            model: selected.clone(),
+        },
     }
 }
 
@@ -330,11 +365,13 @@ struct Contributions {
     hook_timeout: Duration,
     /// Where the plugins' calls to the Core go.
     calls: Calls,
+    /// Lists the models of the providers as they are registered.
+    lister: Lister,
     warnings: Vec<String>,
 }
 
 impl Contributions {
-    fn new(hook_timeout: Duration, calls: Calls) -> Self {
+    fn new(hook_timeout: Duration, calls: Calls, lister: Lister) -> Self {
         Self {
             providers: Vec::new(),
             tools: ToolRegistry::default(),
@@ -343,6 +380,7 @@ impl Contributions {
             events: PluginEvents::default(),
             hook_timeout,
             calls,
+            lister,
             warnings: Vec::new(),
         }
     }
@@ -352,7 +390,6 @@ impl Contributions {
         &mut self,
         entry: PluginEntry,
         plugin: Arc<dyn Plugin>,
-        credentials: &Credentials,
     ) -> Result<(), StartError> {
         let manifest = handshake(&plugin, &entry.id, entry.config, &self.calls).await?;
         self.add_tools(&entry.id, &plugin, manifest.tools)?;
@@ -365,8 +402,7 @@ impl Contributions {
         self.hooks
             .subscribe(&entry.id, &plugin, &manifest.hooks, timeout, &dialogs);
         self.events.subscribe(Arc::clone(&plugin), manifest.events);
-        self.add_providers(&entry.id, &plugin, manifest.providers, credentials)
-            .await;
+        self.add_providers(&entry.id, &plugin, manifest.providers);
         Ok(())
     }
 
@@ -389,12 +425,11 @@ impl Contributions {
         Ok(())
     }
 
-    async fn add_providers(
+    fn add_providers(
         &mut self,
         owner: &str,
         plugin: &Arc<dyn Plugin>,
         declarations: Vec<ProviderDeclaration>,
-        credentials: &Credentials,
     ) {
         for declaration in declarations {
             if let Some(first) = self
@@ -414,17 +449,11 @@ impl Contributions {
                 plugin: Arc::clone(plugin),
                 declaration,
             });
-            let models = list_models(&handle, credentials).await;
-            if let Err(error) = &models {
-                self.warnings.push(format!(
-                    "provider `{}`: could not list models: {error}",
-                    handle.id()
-                ));
-            }
+            let models = ProviderCatalog::start(Arc::clone(&handle), &self.lister);
             self.providers.push(LoadedProvider {
                 owner: owner.to_owned(),
                 handle,
-                models: Mutex::new(models),
+                models,
             });
         }
     }

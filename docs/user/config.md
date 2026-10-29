@@ -30,6 +30,7 @@ The model is `provider_id/model_id` (a model id may itself contain `/`). `thinki
 | `model` | No default; selected by setup or the model picker. |
 | `thinking` | `off` when no saved selection supplies it. |
 | `data_dir` | `VELOX_DATA_DIR` takes precedence; otherwise OS data directory + `velox`. |
+| (cache) | `VELOX_CACHE_DIR`, else `$XDG_CACHE_HOME/velox`, else `~/.cache/velox`; holds each provider's last model list in `models/<provider>.json`. Safe to delete. |
 | `sessions_dir` | `<data dir>/sessions`. |
 | `[retry] attempts` | 4 total attempts, including the first. 1 disables retries. |
 | `[retry] base_delay` | `"2s"`; doubles between attempts without a service-provided delay. |

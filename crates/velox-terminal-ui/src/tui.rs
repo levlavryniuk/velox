@@ -71,7 +71,7 @@ impl<W: Write> Tui<W> {
             &options.cwd,
             options.home.as_deref(),
             &core.selection(),
-            &core.model(),
+            core.model().as_ref(),
         );
         let app = App::new(
             Roots::new(&options.cwd, options.home.as_deref()),
@@ -110,8 +110,14 @@ impl<W: Write> Tui<W> {
         }
     }
 
-    fn event(&mut self, event: Event) {
+    fn event(&mut self, core: &Core, event: Event) {
+        // A run waits for the model to be listed before it takes the user's message, so the
+        // footer can have the model's details by then.
+        let model_may_be_known = matches!(event, Event::MessageEnd(Message::User { .. }));
         self.app.on_event(event);
+        if model_may_be_known {
+            self.show_footer(core);
+        }
     }
 
     fn tick(&mut self) {
@@ -359,7 +365,7 @@ where
             }
             next = next_event(&mut events) => match next {
                 Some(event) => {
-                    tui.event(event);
+                    tui.event(core, event);
                     if redraw {
                         tui.present()?;
                     }

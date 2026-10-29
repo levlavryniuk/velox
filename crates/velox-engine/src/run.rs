@@ -128,7 +128,8 @@ async fn run_turns(
         session: &inner.session,
         events,
     };
-    record_selection(inner, &inner.active()).await?;
+    let active = active_model(inner, run).await?;
+    record_selection(inner, &active).await?;
     context.push(Message::user(text)).await?;
     loop {
         checkpoint(run)?;
@@ -151,6 +152,15 @@ async fn run_turns(
         for steer in steers {
             context.push(Message::user(steer)).await?;
         }
+    }
+}
+
+/// The model and level to request with, once the provider has listed the model. An abort ends the
+/// wait.
+async fn active_model(inner: &Inner, run: &RunHandle) -> Result<Arc<Active>, Halt> {
+    tokio::select! {
+        active = inner.resolve_active() => Ok(active?),
+        () = run.cancel().cancelled() => Err(Halt::Aborted),
     }
 }
 
@@ -186,7 +196,7 @@ async fn request_answer(
     run: &RunHandle,
     context: &Context<'_>,
 ) -> Result<AssistantMessage, Halt> {
-    let active = inner.active();
+    let active = active_model(inner, run).await?;
     let provider = &active.provider;
     record_selection(inner, &active).await?;
     let messages = loaded

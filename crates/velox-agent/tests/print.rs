@@ -198,7 +198,8 @@ async fn the_config_path_comes_from_the_flag_then_the_env_then_home() {
         .args(["-p", "hi"])
         .env_clear()
         .env("VELOX_CONFIG", env.config_path())
-        .env("VELOX_DATA_DIR", env.dir.path().join("data"));
+        .env("VELOX_DATA_DIR", env.dir.path().join("data"))
+        .env("VELOX_CACHE_DIR", env.dir.path().join("cache"));
     let output = tokio::task::spawn_blocking(move || command.output().unwrap())
         .await
         .unwrap();
@@ -211,7 +212,8 @@ async fn the_config_path_comes_from_the_flag_then_the_env_then_home() {
         .arg(env.config_path())
         .env_clear()
         .env("VELOX_CONFIG", &broken)
-        .env("VELOX_DATA_DIR", env.dir.path().join("data"));
+        .env("VELOX_DATA_DIR", env.dir.path().join("data"))
+        .env("VELOX_CACHE_DIR", env.dir.path().join("cache"));
     let output = tokio::task::spawn_blocking(move || command.output().unwrap())
         .await
         .unwrap();
