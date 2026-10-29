@@ -1,7 +1,7 @@
 //! Blocking checks put a notice in the queue before the boundary that will take it.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -78,9 +78,19 @@ enum Receipt {
 impl Receipt {
     fn delivered(self, messages: &[Message]) -> Option<BTreeMap<PathBuf, Baseline>> {
         match self {
-            Self::Notice { text, after, files } => messages.iter().skip(after).any(|message| {
-                matches!(message, Message::AgentNotice { plugin, text: delivered } if plugin == crate::ID && delivered == &text)
-            }).then_some(files),
+            Self::Notice { text, after, files } => messages
+                .iter()
+                .skip(after)
+                .any(|message| match message {
+                    Message::AgentNotice {
+                        plugin,
+                        text: delivered,
+                    } => plugin == crate::ID && delivered == &text,
+                    Message::Assistant(_) | Message::User { .. } | Message::ToolResult { .. } => {
+                        false
+                    }
+                })
+                .then_some(files),
             Self::Suppressed { files } => Some(files),
         }
     }
@@ -213,7 +223,7 @@ impl State {
             };
             let writers = match &writers {
                 Some(writers) => writers,
-                None => writers.insert(journal.writers().await?),
+                None => writers.insert(journal.writers().await),
             };
             let writer = hash.as_deref().and_then(|hash| {
                 writers
@@ -284,7 +294,7 @@ impl State {
     }
 }
 
-fn still_tracked(tracked: &BTreeMap<PathBuf, Seen>, path: &PathBuf, baseline: &Baseline) -> bool {
+fn still_tracked(tracked: &BTreeMap<PathBuf, Seen>, path: &Path, baseline: &Baseline) -> bool {
     tracked
         .get(path)
         .is_some_and(|seen| Baseline::from(seen) == *baseline)

@@ -430,6 +430,37 @@ over_both_transports! {
         assert_eq!(a.peers.system_prompt().await.unwrap(), []);
     }
 
+    async fn unreadable_journals_do_not_silence_change_notices(transport) {
+        let dir = repo();
+        let data = tempfile::tempdir().unwrap();
+        let path = file(&dir, "tracked");
+        let a = Session::new(transport, dir.path(), Some(data.path())).await;
+        a.input("inspect").await;
+        a.read(&path).await;
+        let group = std::fs::read_dir(data.path().join("journal")).unwrap().next().unwrap().unwrap().path();
+        std::fs::create_dir(group.join("unreadable-peer.jsonl")).unwrap();
+        std::fs::write(&path, "outside change").unwrap();
+        a.input("continue").await;
+        assert_eq!(a.notices().len(), 1, "an unreadable journal must only lose attribution");
+        assert!(a.notices()[0].contains("not from a Peer's edit or write"));
+    }
+
+    async fn a_failed_prune_in_another_checkout_does_not_silence_notices(transport) {
+        let dir = repo();
+        let data = tempfile::tempdir().unwrap();
+        let path = file(&dir, "tracked");
+        let a = Session::new(transport, dir.path(), Some(data.path())).await;
+        a.input("inspect").await;
+        a.read(&path).await;
+        let unremovable = data.path().join("journal/inactive-checkout/invalid-peer.jsonl");
+        std::fs::create_dir_all(&unremovable).unwrap();
+        let yesterday = std::time::SystemTime::now() - std::time::Duration::from_hours(25);
+        std::fs::File::open(&unremovable).unwrap().set_times(std::fs::FileTimes::new().set_modified(yesterday)).unwrap();
+        std::fs::write(&path, "outside change").unwrap();
+        a.input("continue").await;
+        assert_eq!(a.notices().len(), 1, "optional journal cleanup must not prevent change detection");
+    }
+
     async fn stale_journals_are_pruned_even_for_an_inactive_checkout(transport) {
         let dir = repo();
         let data = tempfile::tempdir().unwrap();

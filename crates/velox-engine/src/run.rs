@@ -88,8 +88,12 @@ impl Context<'_> {
 
     /// Saves and announces the agent notices plugins left since the last boundary.
     async fn push_notices(&self) -> Result<(), RunError> {
-        for notice in self.notices.take() {
-            self.push(notice).await?;
+        let mut pending = self.notices.take().into_iter();
+        while let Some(notice) = pending.next() {
+            if let Err(error) = self.push(notice.clone()).await {
+                self.notices.restore(std::iter::once(notice).chain(pending));
+                return Err(error);
+            }
         }
         Ok(())
     }

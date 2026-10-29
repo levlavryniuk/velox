@@ -46,7 +46,7 @@ impl Journal {
         tokio::fs::create_dir_all(&dir)
             .await
             .map_err(|error| io_error(&dir, &error))?;
-        prune(&journals).await?;
+        prune(&journals).await;
         Ok(Self { dir: Some(dir) })
     }
 
@@ -109,16 +109,15 @@ impl Journal {
             .map_err(|error| io_error(&path, &error))
     }
 
-    pub(crate) async fn writers(&self) -> Result<Vec<Writer>, PluginError> {
+    pub(crate) async fn writers(&self) -> Vec<Writer> {
         let Some(dir) = &self.dir else {
-            return Ok(Vec::new());
+            return Vec::new();
         };
         let mut writers = Vec::new();
-        for path in jsonl_entries(dir).await? {
-            let text = match tokio::fs::read_to_string(&path).await {
-                Ok(text) => text,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(io_error(&path, &error)),
+        // Attribution is optional: a broken journal must not disable change detection.
+        for path in jsonl_entries(dir).await.unwrap_or_default() {
+            let Ok(text) = tokio::fs::read_to_string(&path).await else {
+                continue;
             };
             // Ignore an incomplete last line: another session may be appending it right now.
             for line in text.split_terminator('\n') {
@@ -127,7 +126,7 @@ impl Journal {
                 }
             }
         }
-        Ok(writers)
+        writers
     }
 }
 
@@ -158,24 +157,15 @@ async fn jsonl_entries(dir: &Path) -> Result<Vec<PathBuf>, PluginError> {
     Ok(paths)
 }
 
-async fn prune(root: &Path) -> Result<(), PluginError> {
-    let mut groups = tokio::fs::read_dir(root)
-        .await
-        .map_err(|error| io_error(root, &error))?;
-    while let Some(group) = groups
-        .next_entry()
-        .await
-        .map_err(|error| io_error(root, &error))?
-    {
-        if !group
-            .file_type()
-            .await
-            .map_err(|error| io_error(&group.path(), &error))?
-            .is_dir()
-        {
+async fn prune(root: &Path) {
+    let Ok(mut groups) = tokio::fs::read_dir(root).await else {
+        return;
+    };
+    while let Ok(Some(group)) = groups.next_entry().await {
+        if !group.file_type().await.is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
-        for path in jsonl_entries(&group.path()).await? {
+        for path in jsonl_entries(&group.path()).await.unwrap_or_default() {
             let old = tokio::fs::metadata(&path)
                 .await
                 .ok()
@@ -183,15 +173,10 @@ async fn prune(root: &Path) -> Result<(), PluginError> {
                 .and_then(|time| SystemTime::now().duration_since(time).ok())
                 .is_some_and(|age| age > RETENTION);
             if old {
-                match tokio::fs::remove_file(&path).await {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(io_error(&path, &error)),
-                }
+                tokio::fs::remove_file(&path).await.ok();
             }
         }
     }
-    Ok(())
 }
 
 async fn repo_root(cwd: &Path) -> PathBuf {
