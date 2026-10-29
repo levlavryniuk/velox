@@ -7,7 +7,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, watch};
 use velox_sdk::{
     AuthMethod, CostRates, Credential, EventSink, Modality, Model, ModelCost, Plugin,
     PluginBuilder, Provider, ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent, Request,
@@ -73,12 +73,26 @@ pub struct FakeProvider {
     pending: mpsc::UnboundedSender<PendingRequest>,
     recorded: Arc<Mutex<Vec<Request>>>,
     auth: Vec<AuthMethod>,
+    /// `models` answers once this is `true`.
+    catalog_open: watch::Receiver<bool>,
 }
 
 /// The test's side of a [`FakeProvider`].
 pub struct FakeProviderHandle {
     pending: mpsc::UnboundedReceiver<PendingRequest>,
     recorded: Arc<Mutex<Vec<Request>>>,
+}
+
+/// Holds back the models of a gated fake provider until the test opens it.
+pub struct CatalogGate {
+    open: watch::Sender<bool>,
+}
+
+impl CatalogGate {
+    /// Lets the provider answer `models`, now and from then on.
+    pub fn open(&self) {
+        self.open.send_replace(true);
+    }
 }
 
 /// A request the provider received and is waiting on the test to answer.
@@ -95,6 +109,14 @@ pub fn fake_provider() -> (FakeProvider, FakeProviderHandle) {
 }
 
 fn fake_provider_with(auth: Vec<AuthMethod>) -> (FakeProvider, FakeProviderHandle) {
+    let (_, catalog_open) = watch::channel(true);
+    fake_provider_listing(auth, catalog_open)
+}
+
+fn fake_provider_listing(
+    auth: Vec<AuthMethod>,
+    catalog_open: watch::Receiver<bool>,
+) -> (FakeProvider, FakeProviderHandle) {
     let (pending_sender, pending_receiver) = mpsc::unbounded_channel();
     let recorded = Arc::new(Mutex::new(Vec::new()));
     (
@@ -102,6 +124,7 @@ fn fake_provider_with(auth: Vec<AuthMethod>) -> (FakeProvider, FakeProviderHandl
             pending: pending_sender,
             recorded: Arc::clone(&recorded),
             auth,
+            catalog_open,
         },
         FakeProviderHandle {
             pending: pending_receiver,
@@ -131,6 +154,19 @@ pub fn fake_plugin_named(plugin_id: &str) -> (Arc<dyn Plugin>, FakeProviderHandl
     (
         PluginBuilder::new(plugin_id).provider(provider).build(),
         handle,
+    )
+}
+
+/// Like [`fake_plugin`], but the provider does not answer `models` until the returned gate is
+/// opened, as a provider does while its catalog is out on the network.
+#[must_use]
+pub fn gated_fake_plugin() -> (Arc<dyn Plugin>, FakeProviderHandle, CatalogGate) {
+    let (open, catalog_open) = watch::channel(false);
+    let (provider, handle) = fake_provider_listing(Vec::new(), catalog_open);
+    (
+        PluginBuilder::new(ID).provider(provider).build(),
+        handle,
+        CatalogGate { open },
     )
 }
 
@@ -255,11 +291,10 @@ impl Provider for FakeProvider {
         })
     }
 
-    fn models(
-        &self,
-        _cx: &ProviderCx,
-    ) -> impl Future<Output = Result<Vec<Model>, ProviderError>> + Send {
-        std::future::ready(Ok(vec![fake_model(), reasoning_model()]))
+    async fn models(&self, _cx: &ProviderCx) -> Result<Vec<Model>, ProviderError> {
+        // A gate dropped while closed means the test is over, and the answer no longer matters.
+        self.catalog_open.clone().wait_for(|open| *open).await.ok();
+        Ok(vec![fake_model(), reasoning_model()])
     }
 
     async fn stream(

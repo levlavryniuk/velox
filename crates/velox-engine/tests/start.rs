@@ -60,14 +60,27 @@ async fn no_model_is_an_error() {
     assert!(matches!(error, StartError::NoModel), "{error}");
 }
 
+const UNKNOWN_MODEL: &str =
+    "unknown model `fake/nope`: no loaded provider offers it; `vx models` lists what you can use";
+
 #[tokio::test]
-async fn a_model_no_provider_offers_is_an_error() {
-    let source = "model = \"fake/nope\"\n[[plugin]]\nid = \"fake\"\n";
+async fn a_provider_no_plugin_has_is_an_error_at_start() {
+    let source = "model = \"ghost/nope\"\n[[plugin]]\nid = \"fake\"\n";
     let error = start(source, fake_registry()).await.err().unwrap();
     assert_eq!(
         error.to_string(),
-        "unknown model `fake/nope`: no loaded provider offers it; `vx models` lists what you can use"
+        "unknown model `ghost/nope`: no loaded provider offers it; `vx models` lists what you can use"
     );
+}
+
+#[tokio::test]
+async fn a_model_its_provider_does_not_list_is_found_out_once_the_provider_has_listed() {
+    let source = "model = \"fake/nope\"\n[[plugin]]\nid = \"fake\"\n";
+    let core = start(source, fake_registry()).await.unwrap();
+
+    let error = core.await_model().await.unwrap_err();
+
+    assert_eq!(error.to_string(), UNKNOWN_MODEL);
 }
 
 #[tokio::test]
@@ -133,14 +146,14 @@ async fn a_later_plugin_contributing_the_same_provider_is_dropped_with_a_warning
 }
 
 #[tokio::test]
-async fn a_selected_provider_that_cannot_list_models_fails_the_start_with_that_error() {
+async fn a_selected_provider_that_cannot_list_models_fails_waiting_for_the_model() {
     let plugin = plugin_with_unreachable_catalog("broken");
     let source = format!("{MODEL}[[plugin]]\nid = \"broken\"\n");
-
-    let error = start(&source, Registry::new().with("broken", plugin))
+    let core = start(&source, Registry::new().with("broken", plugin))
         .await
-        .err()
         .unwrap();
+
+    let error = core.await_model().await.unwrap_err();
 
     assert_eq!(
         error.to_string(),

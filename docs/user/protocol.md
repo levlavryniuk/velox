@@ -48,7 +48,7 @@ Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the w
 | result | an array of `Model` |
 | error | `ProviderError` |
 
-The models one of the plugin's providers offers. The Core addresses a model as `provider_id/model_id` and calls this when it starts and on reload.
+The models one of the plugin's providers offers. The Core addresses a model as `provider_id/model_id` and calls this in the background when it starts and on reload, and again after a login or logout of that provider.
 
 ### `login`
 

@@ -241,6 +241,10 @@ pub enum RunError {
     /// rejected.
     #[error("{0}")]
     Credential(String),
+    /// The model could not be found among those its provider lists, or its provider could not
+    /// list them.
+    #[error("{0}")]
+    Model(String),
     /// The provider's stream ended without a `done` event.
     #[error("provider ended the stream without finishing the response")]
     IncompleteStream,
@@ -261,6 +265,12 @@ impl From<ProviderError> for RunError {
             | ProviderErrorKind::Cancelled
             | ProviderErrorKind::Other => Self::Provider(error),
         }
+    }
+}
+
+impl From<SelectError> for RunError {
+    fn from(error: SelectError) -> Self {
+        Self::Model(error.to_string())
     }
 }
 

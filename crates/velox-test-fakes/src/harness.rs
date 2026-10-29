@@ -204,6 +204,7 @@ impl Harness {
             .await
             .expect("start core")
             .with_session_store(Self::store_in(&dir));
+        core.await_model().await.expect("list the models");
         Self {
             dir,
             keyed,
@@ -368,6 +369,7 @@ pub async fn start_core(
     )
     .await
     .expect("start core");
+    core.await_model().await.expect("list the models");
     (core, provider)
 }
 
@@ -379,6 +381,7 @@ pub fn environment() -> Environment {
         home: None,
         today: || "2026-10-17".to_owned(),
         data_dir: None,
+        cache_dir: None,
     }
 }
 

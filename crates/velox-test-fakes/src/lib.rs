@@ -38,8 +38,9 @@ pub use login::{
 pub use plugins::{plugin_requiring_config, plugin_with_unreachable_catalog};
 pub use prompts::{counting_prompt_plugin, failing_prompt_plugin, prompt_plugin};
 pub use provider::{
-    FakeProvider, FakeProviderHandle, PendingRequest, RENEWED_API_KEY, UNRENEWABLE_API_KEY,
-    fake_plugin, fake_plugin_named, fake_provider, keyed_fake_plugin,
+    CatalogGate, FakeProvider, FakeProviderHandle, PendingRequest, RENEWED_API_KEY,
+    UNRENEWABLE_API_KEY, fake_plugin, fake_plugin_named, fake_provider, gated_fake_plugin,
+    keyed_fake_plugin,
 };
 pub use raw_plugin::write_raw_plugin;
 pub use rogue::run_rogue_plugin;

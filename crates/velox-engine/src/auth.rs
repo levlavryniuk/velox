@@ -93,8 +93,5 @@ fn find(inner: &Inner, provider: &str) -> Result<Arc<ProviderHandle>, AuthError>
 }
 
 async fn relist_models(inner: &Inner, handle: &ProviderHandle) {
-    inner
-        .loaded()
-        .relist_models(handle, &inner.credentials)
-        .await;
+    inner.loaded().relist_models(handle).await;
 }

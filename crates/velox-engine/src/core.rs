@@ -25,7 +25,7 @@ use crate::error::{
     SubmitError, SwitchError,
 };
 use crate::event::{Emitter, Events};
-use crate::load::{Loaded, Offered, ProviderHandle, Registry};
+use crate::load::{Loaded, Located, Offered, ProviderHandle, Registry};
 use crate::prompt::Environment;
 use crate::run;
 use crate::session::{Session, SessionError, SessionInfo, SessionStore};
@@ -69,7 +69,7 @@ pub struct Core {
 
 /// State shared with the spawned run.
 pub(crate) struct Inner {
-    pub(crate) credentials: Credentials,
+    pub(crate) credentials: Arc<Credentials>,
     pub(crate) session: Mutex<Session>,
     pub(crate) environment: Environment,
     registry: Registry,
@@ -86,7 +86,54 @@ pub(crate) struct Inner {
 /// What a reload replaces and a model change swaps.
 struct State {
     loaded: Arc<Loaded>,
-    active: Arc<Active>,
+    selected: Selected,
+}
+
+/// The model and level the next request is made with, once the model is known.
+#[derive(Clone)]
+enum Selected {
+    Ready(Arc<Active>),
+    /// The model's provider has not listed it yet, which is the case from a launch with nothing
+    /// cached until the listing arrives. A run waits for it.
+    Listing(Selection),
+}
+
+impl Selected {
+    /// `selection`, as ready as what the provider has listed makes it.
+    fn locate(located: Located, selection: Selection) -> Self {
+        match located.model {
+            Some(model) => Self::Ready(Arc::new(Active::new(
+                Offered {
+                    provider: located.provider,
+                    model,
+                },
+                selection.level,
+            ))),
+            None => Self::Listing(selection),
+        }
+    }
+
+    fn selection(&self) -> Selection {
+        match self {
+            Self::Ready(active) => active.selection(),
+            Self::Listing(selection) => selection.clone(),
+        }
+    }
+
+    /// The same model, run at `level` or the nearest one it supports.
+    fn at_level(&self, level: ThinkingLevel) -> Self {
+        match self {
+            Self::Ready(active) => Self::Ready(Arc::new(Active {
+                provider: Arc::clone(&active.provider),
+                model: active.model.clone(),
+                level: level.clamped_to(&active.model.thinking_levels),
+            })),
+            Self::Listing(selection) => Self::Listing(Selection {
+                model: selection.model.clone(),
+                level,
+            }),
+        }
+    }
 }
 
 impl Inner {
@@ -95,13 +142,67 @@ impl Inner {
         Arc::clone(&self.state().loaded)
     }
 
-    /// The model and level to make the next request with.
-    pub(crate) fn active(&self) -> Arc<Active> {
-        Arc::clone(&self.state().active)
+    /// The model and level the next request is made with, as far as they are known.
+    fn selected(&self) -> Selected {
+        self.state().selected.clone()
+    }
+
+    /// The model and level to make the next request with: `None` until the provider has listed
+    /// the model, and for good when it lists the model as not offered.
+    pub(crate) fn active(&self) -> Option<Arc<Active>> {
+        match self.selected() {
+            Selected::Ready(active) => Some(active),
+            Selected::Listing(selection) => {
+                let located = self.loaded().locate(&selection.model).ok()?;
+                let model = located.model?;
+                self.settle(
+                    &selection,
+                    Offered {
+                        provider: located.provider,
+                        model,
+                    },
+                )
+            }
+        }
+    }
+
+    /// The model and level to make the next request with, waiting for the provider to list the
+    /// model if it has not.
+    pub(crate) async fn resolve_active(&self) -> Result<Arc<Active>, SelectError> {
+        loop {
+            let selection = match self.selected() {
+                Selected::Ready(active) => return Ok(active),
+                Selected::Listing(selection) => selection,
+            };
+            match self.loaded().find(&selection.model).await {
+                Ok(offered) => {
+                    if let Some(active) = self.settle(&selection, offered) {
+                        return Ok(active);
+                    }
+                }
+                Err(error) if self.selected().selection() == selection => return Err(error),
+                // Another model was chosen meanwhile, which is not the one that failed.
+                Err(_) => {}
+            }
+        }
+    }
+
+    /// Makes `offered` the active model, unless what was selected has changed since `selection`
+    /// was read, which leaves it as it is and returns `None`.
+    fn settle(&self, selection: &Selection, offered: Offered) -> Option<Arc<Active>> {
+        let active = Arc::new(Active::new(offered, selection.level));
+        let mut state = self.state();
+        if matches!(&state.selected, Selected::Listing(now) if now == selection) {
+            state.selected = Selected::Ready(Arc::clone(&active));
+            Some(active)
+        } else {
+            None
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        // The state is two pointers, valid whatever a panicking holder was doing.
+        // A pointer and a selection, each replaced whole, so valid whatever a panicking holder
+        // was doing.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -143,10 +244,14 @@ impl Inner {
         model: &ModelRef,
         level: Option<ThinkingLevel>,
     ) -> Result<(), SelectError> {
-        let offered = self.loaded().find(model)?;
-        self.credentials.required(&offered.provider).await?;
-        let level = level.unwrap_or_else(|| self.active().level);
-        self.state().active = Arc::new(Active::new(offered, level));
+        let located = self.loaded().locate(model)?;
+        self.credentials.required(&located.provider).await?;
+        let level = level.unwrap_or_else(|| self.selected().selection().level);
+        let selection = Selection {
+            model: model.clone(),
+            level,
+        };
+        self.state().selected = Selected::locate(located, selection);
         Ok(())
     }
 
@@ -244,8 +349,13 @@ impl Core {
     /// # Errors
     ///
     /// Returns [`StartError`] when no model is configured, a plugin is unknown or fails its
-    /// handshake, the selected model is not offered by any loaded provider, or its provider
-    /// needs a credential and has none.
+    /// handshake, no loaded provider has the selected model's provider, or that provider needs a
+    /// credential and has none.
+    ///
+    /// Models are not listed before this returns: each provider starts from the list it gave
+    /// last launch, if the environment has a cache directory, and lists in the background. A
+    /// model its provider does not offer is found out by [`await_model`](Self::await_model) or
+    /// by the first run.
     pub async fn start(
         config: Config,
         registry: Registry,
@@ -259,12 +369,20 @@ impl Core {
             .map(|used| used.level)
             .or(config.thinking)
             .unwrap_or_default();
-        let credentials = Credentials::new(credential_store);
+        let credentials = Arc::new(Credentials::new(credential_store));
         let (calls, requests) = Calls::channel();
-        let (loaded, mut warnings) =
-            Loaded::load(config, &registry, &environment, &credentials, &calls).await?;
-        let offered = loaded.find(&selected)?;
-        credentials.required(&offered.provider).await?;
+        let (ui_events, ui) = unbounded_channel();
+        let (loaded, mut warnings) = Loaded::load(
+            config,
+            &registry,
+            &environment,
+            &credentials,
+            &calls,
+            &ui_events,
+        )
+        .await?;
+        let located = loaded.locate(&selected)?;
+        credentials.required(&located.provider).await?;
         warnings.extend(session.warnings().iter().cloned());
         let reason = if session.messages().is_empty() {
             SessionStartReason::Startup
@@ -274,7 +392,6 @@ impl Core {
         loaded.events.publish(&PluginEvent::SessionStart { reason });
 
         let (unasked_runs, runs) = unbounded_channel();
-        let (ui_events, ui) = unbounded_channel();
         let inner = Arc::new(Inner {
             credentials,
             session: Mutex::new(session),
@@ -283,7 +400,13 @@ impl Core {
             control: Control::default(),
             state: StdMutex::new(State {
                 loaded: Arc::new(loaded),
-                active: Arc::new(Active::new(offered, level)),
+                selected: Selected::locate(
+                    located,
+                    Selection {
+                        model: selected,
+                        level,
+                    },
+                ),
             }),
             calls,
             unasked_runs,
@@ -332,20 +455,36 @@ impl Core {
         self.inner.loaded().plugins.clone()
     }
 
-    /// The active model, as the provider described it.
+    /// The active model, as the provider described it. `None` while the provider has not listed
+    /// it, which a launch with nothing cached starts with, and if it lists it as not offered;
+    /// [`await_model`](Self::await_model) says which.
     #[must_use]
-    pub fn model(&self) -> Model {
-        self.inner.active().model.clone()
+    pub fn model(&self) -> Option<Model> {
+        self.inner.active().map(|active| active.model.clone())
     }
 
     /// The active model and the thinking level it runs at.
     #[must_use]
     pub fn selection(&self) -> Selection {
-        self.inner.active().selection()
+        self.inner.selected().selection()
     }
 
-    /// Every model the loaded providers offer, in config order. A provider that could not list
-    /// its models offers none, and the warning at startup or reload says why.
+    /// Waits until the provider of the active model has listed it, which is what the first run
+    /// does before its first request.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StartError`] when the provider could not list its models or does not offer the
+    /// active one.
+    pub async fn await_model(&self) -> Result<(), StartError> {
+        self.inner.resolve_active().await?;
+        Ok(())
+    }
+
+    /// Every model the loaded providers are known to offer, in config order. Providers list
+    /// their models in the background, so one that has not answered offers what the last launch
+    /// found, or nothing; one that could not list its models offers what it had, and the notice
+    /// it sent says why.
     #[must_use]
     pub fn models(&self) -> Vec<ModelChoice> {
         self.inner
@@ -428,13 +567,7 @@ impl Core {
     /// supports; [`selection`](Self::selection) says which.
     pub fn set_thinking(&self, level: ThinkingLevel) {
         let mut state = self.inner.state();
-        let current = &state.active;
-        let active = Active {
-            provider: Arc::clone(&current.provider),
-            model: current.model.clone(),
-            level: level.clamped_to(&current.model.thinking_levels),
-        };
-        state.active = Arc::new(active);
+        state.selected = state.selected.at_level(level);
     }
 
     /// Every command the user can type: the reserved ones a Front-end carries out, the plugins',
@@ -578,7 +711,8 @@ impl Core {
 
     /// Loads the plugins again from `config` and swaps them in: the tools, commands, providers,
     /// models, skills and retry policy it describes take effect from the next run. The active
-    /// model stays, at its level, and must still be offered. The warnings say what was dropped.
+    /// model stays, at its level, and must still be offered: a provider with no cached models
+    /// is waited for. The warnings say what was dropped.
     ///
     /// Nothing changes unless everything loads, so a config that fails keeps the plugins that
     /// were running. The data directory and where sessions are kept do not change.
@@ -595,19 +729,10 @@ impl Core {
             &self.inner.environment,
             &self.inner.credentials,
             &self.inner.calls,
+            &self.inner.ui,
         )
         .await?;
-        let current = self.inner.active();
-        let offered = loaded
-            .find(&current.selection().model)
-            .map_err(StartError::from)?;
-        let active = Active::new(offered, current.level);
-        let previous = {
-            let mut state = self.inner.state();
-            let previous = std::mem::replace(&mut state.loaded, Arc::new(loaded));
-            state.active = Arc::new(active);
-            previous
-        };
+        let previous = self.swap_in(loaded).await?;
         previous.events.publish(&PluginEvent::SessionEnd {
             reason: SessionEndReason::Reload,
         });
@@ -619,6 +744,22 @@ impl Core {
                 reason: SessionStartReason::Reload,
             });
         Ok(warnings)
+    }
+
+    /// Makes `loaded` what the Core runs on, with the model in use now taken from it: waited for
+    /// when its provider has not listed it. Returns what it replaces.
+    ///
+    /// A model chosen while that waits is the one that is kept, so the wait starts again from it.
+    async fn swap_in(&self, loaded: Loaded) -> Result<Arc<Loaded>, StartError> {
+        loop {
+            let current = self.inner.selected().selection();
+            let offered = loaded.find(&current.model).await?;
+            let mut state = self.inner.state();
+            if state.selected.selection() == current {
+                state.selected = Selected::Ready(Arc::new(Active::new(offered, current.level)));
+                return Ok(std::mem::replace(&mut state.loaded, Arc::new(loaded)));
+            }
+        }
     }
 
     /// Starts a run from `text` and returns its events. A `/skill-name` is first expanded to

@@ -138,6 +138,7 @@ impl Home {
             .arg(self.config())
             .write_stdin("")
             .env("VELOX_DATA_DIR", self.data_dir())
+            .env("VELOX_CACHE_DIR", self.dir.path().join("cache"))
             .output()
             .unwrap()
     }

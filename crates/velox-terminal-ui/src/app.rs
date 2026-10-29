@@ -693,7 +693,7 @@ impl App {
     }
 
     /// Requests now go to `model` at `selection`'s level.
-    pub(crate) fn select(&mut self, selection: &Selection, model: &Model) {
+    pub(crate) fn select(&mut self, selection: &Selection, model: Option<&Model>) {
         self.footer.select(selection, model);
     }
 
@@ -1101,7 +1101,7 @@ mod tests {
             },
             level: ThinkingLevel::Off,
         };
-        let footer = Footer::new(Path::new("/w"), None, &selection, &model);
+        let footer = Footer::new(Path::new("/w"), None, &selection, Some(&model));
         let commands = vec![
             command("review", CommandKind::Skill),
             command("echo", CommandKind::Plugin),

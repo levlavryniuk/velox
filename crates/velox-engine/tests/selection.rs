@@ -52,7 +52,7 @@ async fn a_new_model_and_level_apply_to_the_next_request() {
         .await
         .unwrap();
 
-    assert_eq!(harness.core().model().id, "fake-2");
+    assert_eq!(harness.core().model().unwrap().id, "fake-2");
     assert_eq!(
         model_and_level_of_next_run(&mut harness).await,
         ("fake-2".to_owned(), ThinkingLevel::High)

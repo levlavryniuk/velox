@@ -117,7 +117,11 @@ impl<W: Write> Tui<W> {
     }
 
     fn open_thinking(&mut self, core: &Core) {
-        let model = core.model();
+        let Some(model) = core.model() else {
+            self.app
+                .notice("the model is still being listed, its thinking levels are not known yet");
+            return;
+        };
         if model.thinking_levels.len() > 1 {
             let current = core.selection().level;
             self.app
@@ -151,14 +155,21 @@ impl<W: Write> Tui<W> {
     /// Shows the footer and a line saying what requests are made with now.
     fn show_selection(&mut self, core: &Core, what: &str) {
         let Selection { model, level } = core.selection();
-        let chosen = core.model();
-        self.app.select(&core.selection(), &chosen);
-        let level = if chosen.thinking_levels.is_empty() {
-            String::new()
-        } else {
+        self.show_footer(core);
+        let reasons = core
+            .model()
+            .is_some_and(|chosen| !chosen.thinking_levels.is_empty());
+        let level = if reasons {
             format!(" ({})", level.name())
+        } else {
+            String::new()
         };
         self.app.notice(&format!("{what}: {model}{level}"));
+    }
+
+    /// Shows the footer for the model in use now.
+    pub(crate) fn show_footer(&mut self, core: &Core) {
+        self.app.select(&core.selection(), core.model().as_ref());
     }
 
     /// The Core changed sessions, or could not: on success the screen is wiped and the new
@@ -182,7 +193,7 @@ impl<W: Write> Tui<W> {
         for warning in &warnings {
             self.app.warn(warning);
         }
-        self.app.select(&core.selection(), &core.model());
+        self.show_footer(core);
         self.present()
     }
 
@@ -218,7 +229,7 @@ impl<W: Write> Tui<W> {
         }
         self.app.set_commands(core.commands());
         self.app.set_plugins(core.plugins());
-        self.app.select(&core.selection(), &core.model());
+        self.show_footer(core);
     }
 }
 

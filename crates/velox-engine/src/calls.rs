@@ -191,7 +191,7 @@ async fn answer(
     match request {
         CoreRequest::Messages => encode(&inner.session.lock().await.messages()),
         CoreRequest::Entries => encode(&inner.session.lock().await.plugin_entries(plugin)),
-        CoreRequest::Model => encode(&active_model(inner)),
+        CoreRequest::Model => encode(&active_model(inner).await?),
         CoreRequest::Info => encode(&host_info(inner, plugin)?),
         CoreRequest::SendMessage {
             text,
@@ -317,13 +317,17 @@ pub(crate) async fn ask_user(
     outcome.await.unwrap_or(DialogOutcome::Cancelled)
 }
 
-fn active_model(inner: &Inner) -> ActiveModel {
-    let active = inner.active();
-    ActiveModel {
+/// The active model, waiting for its provider to list it if it has not.
+async fn active_model(inner: &Inner) -> Result<ActiveModel, PluginError> {
+    let active = inner
+        .resolve_active()
+        .await
+        .map_err(|error| PluginError::new(error.to_string()))?;
+    Ok(ActiveModel {
         provider: active.provider.id().to_owned(),
         model: active.model.clone(),
         thinking: active.level,
-    }
+    })
 }
 
 /// Where the Core runs, with the data directory of `plugin` created.

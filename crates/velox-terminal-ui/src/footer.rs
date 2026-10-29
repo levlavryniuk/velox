@@ -36,7 +36,7 @@ impl Footer {
         cwd: &Path,
         home: Option<&Path>,
         selection: &Selection,
-        model: &Model,
+        model: Option<&Model>,
     ) -> Self {
         let mut footer = Self {
             cwd: display_path(cwd, home),
@@ -53,11 +53,14 @@ impl Footer {
     }
 
     /// Shows that requests now go to `model` at `selection`'s level. What was spent stays spent.
-    pub(crate) fn select(&mut self, selection: &Selection, model: &Model) {
+    /// A model its provider has not listed yet shows by name alone.
+    pub(crate) fn select(&mut self, selection: &Selection, model: Option<&Model>) {
         self.model = selection.model.to_string();
-        self.thinking = (!model.thinking_levels.is_empty()).then_some(selection.level);
-        self.context_window = model.context_window;
-        self.priced = model.cost.is_some();
+        self.thinking = model
+            .filter(|model| !model.thinking_levels.is_empty())
+            .map(|_| selection.level);
+        self.context_window = model.map_or(0, |model| model.context_window);
+        self.priced = model.is_some_and(|model| model.cost.is_some());
     }
 
     /// Shows `statuses` after the rest, where they are cut first when there is no room.
@@ -205,7 +208,7 @@ mod tests {
             Path::new("/home/me/work/velox"),
             Some(Path::new("/home/me")),
             &selection(ThinkingLevel::Off),
-            model,
+            Some(model),
         )
     }
 
@@ -214,6 +217,15 @@ mod tests {
         let line = footer(&model(true, true)).line(80);
 
         assert_eq!(line.text(), "~/work/velox · p/m (off) · 0/200k · $0.000");
+    }
+
+    #[test]
+    fn a_model_not_listed_yet_shows_by_name_alone() {
+        let mut footer = footer(&model(true, true));
+
+        footer.select(&selection(ThinkingLevel::High), None);
+
+        assert_eq!(footer.line(80).text(), "~/work/velox · p/m · 0/0");
     }
 
     #[test]
@@ -267,7 +279,7 @@ mod tests {
             }),
         });
 
-        footer.select(&selection(ThinkingLevel::Low), &model(true, false));
+        footer.select(&selection(ThinkingLevel::Low), Some(&model(true, false)));
 
         assert_eq!(
             footer.line(80).text(),

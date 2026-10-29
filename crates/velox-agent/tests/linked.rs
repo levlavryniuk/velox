@@ -62,7 +62,8 @@ impl Home {
         velox
             .write_stdin("")
             .env("VELOX_CONFIG", self.config())
-            .env("VELOX_DATA_DIR", self.path("data"));
+            .env("VELOX_DATA_DIR", self.path("data"))
+            .env("VELOX_CACHE_DIR", self.path("cache"));
         velox
     }
 
