@@ -13,7 +13,7 @@ pub(crate) struct Fingerprint {
     pub(crate) sha256: String,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct FileState {
     pub(crate) path: PathBuf,
     pub(crate) fingerprint: Fingerprint,
@@ -31,6 +31,12 @@ pub(crate) fn file_result(name: &str, result: &ToolResult) -> Option<FileState> 
         return None;
     }
     serde_json::from_value(result.details.clone()).ok()
+}
+
+pub(crate) fn write_result(name: &str, result: &ToolResult) -> Option<FileState> {
+    matches!(name, "write" | "edit")
+        .then(|| file_result(name, result))
+        .flatten()
 }
 
 #[derive(Default)]
@@ -98,7 +104,7 @@ impl Pending {
 }
 
 fn contains_call(message: &Message, call: &ToolCall) -> bool {
-    matches!(message, Message::Assistant(answer) if answer.tool_calls().any(|candidate| candidate == call))
+    matches!(message, Message::Assistant(answer) if answer.tool_calls().any(|candidate| candidate.id == call.id))
 }
 
 pub(crate) fn topic(messages: &[Message], input: Option<&str>) -> String {

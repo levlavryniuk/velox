@@ -1084,6 +1084,12 @@ expression: "velox_protocol::schema()"
           },
           "type": "array"
         },
+        "session_generation": {
+          "description": "A process-local counter advanced whenever a session starts, including amend and reload.\nTemporary plugin state about the previous session is stale when this changes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "velox_version": {
           "description": "The version of velox, as `major.minor.patch`.",
           "type": "string"
@@ -1092,7 +1098,8 @@ expression: "velox_protocol::schema()"
       "required": [
         "cwd",
         "velox_version",
-        "plugins"
+        "plugins",
+        "session_generation"
       ],
       "type": "object"
     },

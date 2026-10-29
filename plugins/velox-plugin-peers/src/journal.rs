@@ -8,7 +8,7 @@ use tokio::io::AsyncWriteExt as _;
 use velox_sdk::PluginError;
 
 use crate::files::{digest, io_error};
-use crate::history::{FileState, Fingerprint};
+use crate::history::FileState;
 
 const RETENTION: Duration = Duration::from_hours(24);
 const COLORS: [&str; 32] = [
@@ -27,8 +27,8 @@ const ANIMALS: [&str; 32] = [
 pub(crate) struct Writer {
     pub(crate) handle: String,
     pub(crate) topic: String,
-    path: PathBuf,
-    fingerprint: Fingerprint,
+    #[serde(flatten)]
+    file: FileState,
 }
 
 pub(crate) struct Journal {
@@ -41,15 +41,13 @@ impl Journal {
             return Ok(Self { dir: None });
         };
         let root = repo_root(cwd).await;
-        let dir = data_dir
-            .join("journal")
-            .join(digest(root.as_os_str().as_encoded_bytes()));
+        let journals = data_dir.join("journal");
+        let dir = journals.join(digest(root.as_os_str().as_encoded_bytes()));
         tokio::fs::create_dir_all(&dir)
             .await
             .map_err(|error| io_error(&dir, &error))?;
-        let journal = Self { dir: Some(dir) };
-        journal.prune().await?;
-        Ok(journal)
+        prune(&journals).await?;
+        Ok(Self { dir: Some(dir) })
     }
 
     pub(crate) async fn new_handle(&self) -> Result<String, PluginError> {
@@ -95,8 +93,7 @@ impl Journal {
         let writer = Writer {
             handle: handle.to_owned(),
             topic: topic.to_owned(),
-            path: file.path.clone(),
-            fingerprint: file.fingerprint.clone(),
+            file: file.clone(),
         };
         let mut line =
             serde_json::to_vec(&writer).map_err(|error| PluginError::new(error.to_string()))?;
@@ -116,22 +113,8 @@ impl Journal {
         let Some(dir) = &self.dir else {
             return Ok(Vec::new());
         };
-        let mut entries = tokio::fs::read_dir(dir)
-            .await
-            .map_err(|error| io_error(dir, &error))?;
         let mut writers = Vec::new();
-        while let Some(entry) = entries
-            .next_entry()
-            .await
-            .map_err(|error| io_error(dir, &error))?
-        {
-            let path = entry.path();
-            if path
-                .extension()
-                .is_none_or(|extension| extension != "jsonl")
-            {
-                continue;
-            }
+        for path in jsonl_entries(dir).await? {
             let text = match tokio::fs::read_to_string(&path).await {
                 Ok(text) => text,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -146,28 +129,54 @@ impl Journal {
         }
         Ok(writers)
     }
+}
 
-    async fn prune(&self) -> Result<(), PluginError> {
-        let Some(dir) = &self.dir else {
-            return Ok(());
-        };
-        let mut entries = tokio::fs::read_dir(dir)
-            .await
-            .map_err(|error| io_error(dir, &error))?;
-        while let Some(entry) = entries
-            .next_entry()
-            .await
-            .map_err(|error| io_error(dir, &error))?
+impl Writer {
+    pub(crate) fn claims(&self, path: &Path, hash: &str, own_handle: &str) -> bool {
+        self.handle != own_handle && self.file.path == path && self.file.fingerprint.sha256 == hash
+    }
+}
+
+async fn jsonl_entries(dir: &Path) -> Result<Vec<PathBuf>, PluginError> {
+    let mut entries = tokio::fs::read_dir(dir)
+        .await
+        .map_err(|error| io_error(dir, &error))?;
+    let mut paths = Vec::new();
+    while let Some(entry) = entries
+        .next_entry()
+        .await
+        .map_err(|error| io_error(dir, &error))?
+    {
+        let path = entry.path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "jsonl")
         {
-            let path = entry.path();
-            if path
-                .extension()
-                .is_none_or(|extension| extension != "jsonl")
-            {
-                continue;
-            }
-            let old = entry
-                .metadata()
+            paths.push(path);
+        }
+    }
+    Ok(paths)
+}
+
+async fn prune(root: &Path) -> Result<(), PluginError> {
+    let mut groups = tokio::fs::read_dir(root)
+        .await
+        .map_err(|error| io_error(root, &error))?;
+    while let Some(group) = groups
+        .next_entry()
+        .await
+        .map_err(|error| io_error(root, &error))?
+    {
+        if !group
+            .file_type()
+            .await
+            .map_err(|error| io_error(&group.path(), &error))?
+            .is_dir()
+        {
+            continue;
+        }
+        for path in jsonl_entries(&group.path()).await? {
+            let old = tokio::fs::metadata(&path)
                 .await
                 .ok()
                 .and_then(|meta| meta.modified().ok())
@@ -181,14 +190,8 @@ impl Journal {
                 }
             }
         }
-        Ok(())
     }
-}
-
-impl Writer {
-    pub(crate) fn claims(&self, path: &Path, hash: &str, own_handle: &str) -> bool {
-        self.handle != own_handle && self.path == path && self.fingerprint.sha256 == hash
-    }
+    Ok(())
 }
 
 async fn repo_root(cwd: &Path) -> PathBuf {

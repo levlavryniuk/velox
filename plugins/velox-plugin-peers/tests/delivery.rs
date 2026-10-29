@@ -19,16 +19,51 @@ fn notices(messages: &[Message]) -> Vec<&str> {
         .collect()
 }
 
+async fn harness(transport: velox_test_fakes::Transport) -> Harness {
+    let peers = transport.load(
+        velox_plugin_peers::plugin(),
+        env!("CARGO_BIN_EXE_velox-plugin-peers"),
+    );
+    Harness::with_plugins(vec![
+        ("files", velox_plugin_files::plugin()),
+        ("peers", peers),
+    ])
+    .await
+}
+
 over_both_transports! {
+    async fn amending_the_input_that_received_a_notice_delivers_it_again(transport) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tracked");
+        std::fs::write(&path, "before").unwrap();
+        let mut harness = harness(transport).await;
+        let events = harness.submit("read the file").unwrap();
+        let request = harness.provider.next_request().await.unwrap();
+        request.tool_call("read-1", "read", json!({"path": path}));
+        request.finish_tool_use();
+        let request = harness.provider.next_request().await.unwrap();
+        request.finish();
+        collect(events).await;
+
+        std::fs::write(&path, "outside change").unwrap();
+        let events = harness.submit("continue").unwrap();
+        let request = harness.provider.next_request().await.unwrap();
+        assert_eq!(notices(&request.request().messages).len(), 1);
+        request.finish();
+        collect(events).await;
+
+        let amended = harness.core().amend(1, "amended input").await.unwrap();
+        let request = harness.provider.next_request().await.unwrap();
+        assert_eq!(notices(&request.request().messages).len(), 1, "amend discarded the delivered notice, so it must be queued again");
+        request.finish();
+        collect(amended.events).await;
+    }
+
     async fn notices_reach_the_correct_request_without_starting_a_run(transport) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tracked");
         std::fs::write(&path, "before").unwrap();
-        let peers = transport.load(velox_plugin_peers::plugin(), env!("CARGO_BIN_EXE_velox-plugin-peers"));
-        let mut harness = Harness::with_plugins(vec![
-            ("files", velox_plugin_files::plugin()),
-            ("peers", peers),
-        ]).await;
+        let mut harness = harness(transport).await;
         let events = harness.submit("read the file").unwrap();
         let request = harness.provider.next_request().await.unwrap();
         request.tool_call("read-1", "read", json!({"path": path}));

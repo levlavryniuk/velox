@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use velox_sdk::{
-    CoreHandle, HookCx, Input, InputAction, InputHook, NotifyLevel, PluginError, PromptSection,
-    SystemPrompt, ToolCall, ToolResult, ToolResultHook,
+    CoreHandle, HookCx, Input, InputAction, InputHook, Message, NotifyLevel, PluginEntry,
+    PluginError, PromptSection, SystemPrompt, ToolCall, ToolResult, ToolResultHook,
 };
 
 use crate::files::{self, Stamp};
@@ -37,11 +37,12 @@ impl Default for Peers {
 
 #[derive(Default)]
 struct State {
-    handle: Option<String>,
+    session: Option<(String, u64)>,
     warned_missing: bool,
     pending: Pending,
+    queued: BTreeMap<PathBuf, Baseline>,
     notified: BTreeMap<PathBuf, Baseline>,
-    checked: BTreeMap<PathBuf, (Baseline, Stamp)>,
+    stat_verified: BTreeMap<PathBuf, (Baseline, Stamp)>,
 }
 
 #[derive(PartialEq, Eq, Clone, Deserialize, Serialize)]
@@ -49,12 +50,6 @@ struct Baseline {
     call_id: String,
     turn: usize,
     hash: String,
-}
-
-#[derive(Deserialize, Serialize)]
-struct Receipt {
-    path: PathBuf,
-    baseline: Baseline,
 }
 
 impl From<&Seen> for Baseline {
@@ -67,6 +62,35 @@ impl From<&Seen> for Baseline {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "delivery", rename_all = "snake_case")]
+enum Receipt {
+    Notice {
+        text: String,
+        after: usize,
+        files: BTreeMap<PathBuf, Baseline>,
+    },
+    Suppressed {
+        files: BTreeMap<PathBuf, Baseline>,
+    },
+}
+
+impl Receipt {
+    fn delivered(self, messages: &[Message]) -> Option<BTreeMap<PathBuf, Baseline>> {
+        match self {
+            Self::Notice { text, after, files } => messages.iter().skip(after).any(|message| {
+                matches!(message, Message::AgentNotice { plugin, text: delivered } if plugin == crate::ID && delivered == &text)
+            }).then_some(files),
+            Self::Suppressed { files } => Some(files),
+        }
+    }
+}
+
+enum Observation {
+    Unchanged,
+    Changed(Option<String>),
+}
+
 impl Peers {
     async fn check(
         &self,
@@ -74,8 +98,7 @@ impl Peers {
         input: Option<&str>,
         completed: Option<(ToolCall, ToolResult)>,
     ) -> Result<(), PluginError> {
-        // Tool-result hooks for parallel calls can arrive together; only one check may decide
-        // which files have just been announced or initialize a session's handle.
+        // Parallel tool-result hooks must not race delivery or handle initialization.
         let mut state = self.state.lock().await;
         let info = core.info().await?;
         let enabled = info.plugins.iter().any(|id| id == "files");
@@ -93,44 +116,33 @@ impl Peers {
         }
         let journal = Journal::open(&info.cwd, info.data_dir.as_deref()).await?;
         let entries = core.entries().await?;
-        let handle = if let Some(handle) = entries
-            .iter()
-            .find(|entry| entry.kind == HANDLE_ENTRY)
-            .and_then(|entry| entry.data.as_str())
-        {
-            handle.to_owned()
-        } else {
-            let handle = journal.new_handle().await?;
-            core.append_entry(HANDLE_ENTRY, serde_json::json!(handle))
-                .await?;
-            handle
-        };
-        if state.handle.as_ref() != Some(&handle) {
+        let handle = session_handle(core, &journal, &entries).await?;
+        let session = (handle.clone(), info.session_generation);
+        if state.session.as_ref() != Some(&session) {
             state.pending = Pending::default();
-            state.notified.clear();
-            state.checked.clear();
+            state.queued.clear();
+            state.stat_verified.clear();
             core.set_status("handle", Some(handle.clone())).await?;
-            state.handle = Some(handle.clone());
+            state.session = Some(session);
         }
-        // Receipts remember delivery, not the tracked set. Like the handle, they survive
-        // resume/reload and are cut with the turn, including own-bash suppressions.
+        let messages = core.messages().await?;
+        // Queueing is not delivery. An input's receipt precedes its user message, so amend can
+        // keep that receipt while cutting the notice. Only surviving messages prove delivery.
         state.notified = entries
             .iter()
             .filter(|entry| entry.kind == NOTICED_ENTRY)
-            .filter_map(|entry| serde_json::from_value::<Vec<Receipt>>(entry.data.clone()).ok())
+            .filter_map(|entry| serde_json::from_value::<Receipt>(entry.data.clone()).ok())
+            .filter_map(|receipt| receipt.delivered(&messages))
             .flatten()
-            .map(|receipt| (receipt.path, receipt.baseline))
             .collect();
-        let messages = core.messages().await?;
-        let topic = history::topic(&messages, input);
         let own_bash = completed
             .as_ref()
             .is_some_and(|(call, _)| call.name == "bash");
         if let Some((call, result)) = completed {
-            if matches!(call.name.as_str(), "write" | "edit")
-                && let Some(file) = history::file_result(&call.name, &result)
-            {
-                journal.append(&handle, &topic, &file).await?;
+            if let Some(file) = history::write_result(&call.name, &result) {
+                journal
+                    .append(&handle, &history::topic(&messages, input), &file)
+                    .await?;
             }
             state.pending.push(call, &result, &messages);
         }
@@ -140,52 +152,65 @@ impl Peers {
     }
 }
 
+async fn session_handle(
+    core: &CoreHandle,
+    journal: &Journal,
+    entries: &[PluginEntry],
+) -> Result<String, PluginError> {
+    if let Some(handle) = entries
+        .iter()
+        .find(|entry| entry.kind == HANDLE_ENTRY)
+        .and_then(|entry| entry.data.as_str())
+    {
+        return Ok(handle.to_owned());
+    }
+    let handle = journal.new_handle().await?;
+    core.append_entry(HANDLE_ENTRY, serde_json::json!(handle))
+        .await?;
+    Ok(handle)
+}
+
 impl State {
     async fn detect(
         &mut self,
         core: &CoreHandle,
         journal: &Journal,
         handle: &str,
-        messages: &[velox_sdk::Message],
+        messages: &[Message],
         own_bash: bool,
     ) -> Result<(), PluginError> {
         let tracked = self.pending.tracked(messages);
-        self.notified.retain(|path, baseline| {
-            tracked
-                .get(path)
-                .is_some_and(|seen| Baseline::from(seen) == *baseline)
-        });
-        self.checked.retain(|path, (baseline, _)| {
-            tracked
-                .get(path)
-                .is_some_and(|seen| Baseline::from(seen) == *baseline)
-        });
+        self.queued
+            .retain(|path, baseline| still_tracked(&tracked, path, baseline));
+        self.stat_verified
+            .retain(|path, (baseline, _)| still_tracked(&tracked, path, baseline));
         let mut writers = None;
         let mut changes = Vec::new();
-        let mut announced = Vec::new();
+        let mut announced = BTreeMap::new();
+        let mut suppressed = BTreeMap::new();
         for (path, seen) in tracked {
             let baseline = Baseline::from(&seen);
-            if self.notified.get(&path) == Some(&baseline) {
-                continue;
-            }
-            let stamp = Stamp::of(&path).await?;
-            if let Some(stamp) = &stamp
-                && self
-                    .checked
-                    .get(&path)
-                    .is_some_and(|(checked, old)| checked == &baseline && old == stamp)
+            if self.notified.get(&path) == Some(&baseline)
+                || self.queued.get(&path) == Some(&baseline)
             {
                 continue;
             }
-            // The published fingerprint has no inode. Hash the first observation of a new
-            // baseline too, rather than trusting a rename that preserved size and mtime.
-            let hash = files::hash(&path).await?;
-            if hash.as_deref() == Some(&seen.file.fingerprint.sha256) {
-                if let Some(stamp) = stamp {
-                    self.checked.insert(path, (baseline, stamp));
+            let hash = match self.inspect(&seen).await {
+                Ok(Observation::Unchanged) => continue,
+                Ok(Observation::Changed(hash)) => hash,
+                Err(error) => {
+                    if own_bash {
+                        suppressed.insert(path, baseline);
+                    } else {
+                        changes.push(format!(
+                            "Could not inspect {} since you read it — {error}",
+                            path.display()
+                        ));
+                        announced.insert(path, baseline);
+                    }
+                    continue;
                 }
-                continue;
-            }
+            };
             let writers = match &writers {
                 Some(writers) => writers,
                 None => writers.insert(journal.writers().await?),
@@ -196,33 +221,79 @@ impl State {
                     .rev()
                     .find(|writer| writer.claims(&path, hash, handle))
             });
-            if !own_bash || writer.is_some() {
-                let attribution = writer.map_or_else(
-                    || "not from a Peer's edit or write".to_owned(),
-                    |writer| format!("by Peer {} ({:?})", writer.handle, writer.topic),
-                );
-                let change = if hash.is_none() {
-                    "was deleted"
-                } else {
-                    "changed"
-                };
-                changes.push(format!(
-                    "{} {change} since you read it — {attribution}",
-                    path.display()
-                ));
+            if own_bash && writer.is_none() {
+                suppressed.insert(path, baseline);
+                continue;
             }
-            announced.push(Receipt { path, baseline });
+            let attribution = writer.map_or_else(
+                || "not from a Peer's edit or write".to_owned(),
+                |writer| format!("by Peer {} ({:?})", writer.handle, writer.topic),
+            );
+            let change = if hash.is_none() {
+                "was deleted"
+            } else {
+                "changed"
+            };
+            changes.push(format!(
+                "{} {change} since you read it — {attribution}",
+                path.display()
+            ));
+            announced.insert(path, baseline);
         }
         if !changes.is_empty() {
-            core.notify_agent(changes.join("\n")).await?;
+            let text = changes.join("\n");
+            core.notify_agent(text.clone()).await?;
+            self.queued.extend(announced.clone());
+            append_receipt(
+                core,
+                Receipt::Notice {
+                    text,
+                    after: messages.len(),
+                    files: announced,
+                },
+            )
+            .await?;
         }
-        if !announced.is_empty() {
-            let data = serde_json::to_value(&announced)
-                .map_err(|error| PluginError::new(error.to_string()))?;
-            core.append_entry(NOTICED_ENTRY, data).await?;
+        if !suppressed.is_empty() {
+            append_receipt(core, Receipt::Suppressed { files: suppressed }).await?;
         }
         Ok(())
     }
+
+    async fn inspect(&mut self, seen: &Seen) -> Result<Observation, PluginError> {
+        let path = &seen.file.path;
+        let baseline = Baseline::from(seen);
+        let stamp = Stamp::of(path).await?;
+        if let Some(stamp) = &stamp
+            && self
+                .stat_verified
+                .get(path)
+                .is_some_and(|(checked, old)| checked == &baseline && old == stamp)
+        {
+            return Ok(Observation::Unchanged);
+        }
+        // Published fingerprints have no inode, so the first observation must be hashed too.
+        let hash = files::hash(path).await?;
+        if hash.as_deref() != Some(&seen.file.fingerprint.sha256) {
+            return Ok(Observation::Changed(hash));
+        }
+        if let Some(stamp) = stamp {
+            self.stat_verified.insert(path.clone(), (baseline, stamp));
+        }
+        Ok(Observation::Unchanged)
+    }
+}
+
+fn still_tracked(tracked: &BTreeMap<PathBuf, Seen>, path: &PathBuf, baseline: &Baseline) -> bool {
+    tracked
+        .get(path)
+        .is_some_and(|seen| Baseline::from(seen) == *baseline)
+}
+
+async fn append_receipt(core: &CoreHandle, receipt: Receipt) -> Result<(), PluginError> {
+    let data =
+        serde_json::to_value(receipt).map_err(|error| PluginError::new(error.to_string()))?;
+    core.append_entry(NOTICED_ENTRY, data).await
 }
 
 impl InputHook for Peers {

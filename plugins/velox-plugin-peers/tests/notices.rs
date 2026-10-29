@@ -18,9 +18,24 @@ struct History {
     messages: Vec<Message>,
     entries: Vec<Value>,
     notices: Vec<String>,
+    pending_notices: Vec<String>,
+    generation: u64,
     warnings: Vec<String>,
     handle: Option<String>,
     files_loaded: bool,
+}
+
+impl History {
+    fn deliver_notices(&mut self) {
+        self.messages.extend(
+            self.pending_notices
+                .drain(..)
+                .map(|text| Message::AgentNotice {
+                    plugin: "peers".to_owned(),
+                    text,
+                }),
+        );
+    }
 }
 
 struct Host {
@@ -36,6 +51,7 @@ impl CoreLink for Host {
             Ok(match request {
                 CoreRequest::Info => json!({
                     "cwd": self.cwd, "data_dir": self.data, "velox_version": "test",
+                    "session_generation": history.generation,
                     "plugins": if history.files_loaded { vec!["files", "peers"] } else { vec!["peers"] },
                 }),
                 CoreRequest::Messages => json!(history.messages),
@@ -45,7 +61,8 @@ impl CoreLink for Host {
                     Value::Null
                 }
                 CoreRequest::NotifyAgent { text } => {
-                    history.notices.push(text);
+                    history.notices.push(text.clone());
+                    history.pending_notices.push(text);
                     Value::Null
                 }
                 CoreRequest::NotifyUser { text, .. } => {
@@ -97,12 +114,9 @@ impl Session {
             .input(Input::user(text), &HookCx::default())
             .await
             .unwrap();
-        self.host
-            .history
-            .lock()
-            .unwrap()
-            .messages
-            .push(Message::user(text));
+        let mut history = self.host.history.lock().unwrap();
+        history.messages.push(Message::user(text));
+        history.deliver_notices();
     }
 
     async fn call(&self, name: &str, args: Value) -> ToolResult {
@@ -135,15 +149,12 @@ impl Session {
             .await
             .unwrap();
         assert_eq!(returned, result, "peers must not rewrite tool output");
-        self.host
-            .history
-            .lock()
-            .unwrap()
-            .messages
-            .push(Message::ToolResult {
-                call_id: call.id,
-                result: result.clone(),
-            });
+        let mut history = self.host.history.lock().unwrap();
+        history.messages.push(Message::ToolResult {
+            call_id: call.id,
+            result: result.clone(),
+        });
+        history.deliver_notices();
         result
     }
 
@@ -176,6 +187,11 @@ fn params() -> InitializeParams {
 }
 
 async fn load(transport: Transport, host: &Arc<Host>) -> Arc<dyn Plugin> {
+    {
+        let mut history = host.history.lock().unwrap();
+        history.generation += 1;
+        history.pending_notices.clear();
+    }
     let plugin = transport.load(
         velox_plugin_peers::plugin(),
         env!("CARGO_BIN_EXE_velox-plugin-peers"),
@@ -208,12 +224,14 @@ over_both_transports! {
         std::fs::create_dir(&nested).unwrap();
         let b = Session::new(transport, &nested, Some(data.path())).await;
         a.input("inspect auth").await;
+        let prompt_without_writes = a.peers.system_prompt().await.unwrap();
         b.input("add retry to OAuth refresh\nmore context").await;
         a.read(&path).await;
         b.read(&path).await;
         let result = b.call("edit", json!({"path": path, "edits": [{"old_text": "before", "new_text": "peer's change"}]})).await;
         assert!(!result.is_error, "{result:?}");
         assert!(b.notices().is_empty(), "a session's edits are not changes by others");
+        assert_eq!(a.peers.system_prompt().await.unwrap(), prompt_without_writes, "Peer writes do not change the prompt");
         let peer_handle = b.handle();
         drop(b);
 
@@ -232,6 +250,61 @@ over_both_transports! {
         let notices = a.notices();
         assert_eq!(notices.len(), 2);
         assert!(notices[1].contains("not from a Peer's edit or write"), "{notices:?}");
+    }
+
+    async fn dropped_queued_notices_are_retried_after_a_session_transition(transport) {
+        let dir = repo();
+        let path = file(&dir, "tracked");
+        let a = Session::new(transport, dir.path(), None).await;
+        a.input("inspect").await;
+        a.read(&path).await;
+        std::fs::write(&path, "outside change").unwrap();
+        for _ in 0..2 {
+            a.peers.input(Input::user("queued input"), &HookCx::default()).await.unwrap();
+        }
+        assert_eq!(a.notices().len(), 1, "checks before delivery must not queue duplicates");
+        {
+            let mut history = a.host.history.lock().unwrap();
+            history.generation += 1;
+            history.pending_notices.clear();
+        }
+        a.input("after transition").await;
+        assert_eq!(a.notices().len(), 2, "a receipt for a dropped notice is not proof of delivery");
+        let reloaded = load(transport, &a.host).await;
+        reloaded.input(Input::user("after reload"), &HookCx::default()).await.unwrap();
+        assert_eq!(a.notices().len(), 2, "a genuinely delivered notice stays suppressed after reload");
+    }
+
+    async fn one_unreadable_file_does_not_silence_other_changes(transport) {
+        let dir = repo();
+        let unreadable = file(&dir, "a-unreadable");
+        let changed = file(&dir, "b-changed");
+        let a = Session::new(transport, dir.path(), None).await;
+        a.input("inspect").await;
+        a.read(&unreadable).await;
+        a.read(&changed).await;
+        std::fs::remove_file(&unreadable).unwrap();
+        std::fs::create_dir(&unreadable).unwrap();
+        std::fs::write(&changed, "outside change").unwrap();
+        a.input("continue").await;
+        let notices = a.notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].contains("b-changed"), "{notices:?}");
+        assert!(notices[0].contains("a-unreadable"), "the uncheckable path should be named too: {notices:?}");
+    }
+
+    async fn rewritten_tool_arguments_still_track_the_pending_result(transport) {
+        let dir = repo();
+        let path = file(&dir, "tracked");
+        let a = Session::new(transport, dir.path(), None).await;
+        a.input("inspect").await;
+        a.read(&path).await;
+        let original = a.begin("write", json!({"path": "relative", "content": "new"}));
+        let rewritten = ToolCall { args: json!({"path": path, "content": "new"}), ..original };
+        let result = a.files.call_tool("write", rewritten.args.clone(), &ToolCx::new(Cancel::new(), |_| {})).await;
+        assert!(!result.is_error, "{result:?}");
+        a.peers.tool_result(rewritten, result, &HookCx::default()).await.unwrap();
+        assert!(a.notices().is_empty(), "the session's rewritten write must not look like an outside change");
     }
 
     async fn metadata_changes_with_identical_content_are_silent(transport) {
@@ -357,7 +430,20 @@ over_both_transports! {
         assert_eq!(a.peers.system_prompt().await.unwrap(), []);
     }
 
-    async fn worktrees_do_not_share_attribution_and_stale_journals_are_pruned(transport) {
+    async fn stale_journals_are_pruned_even_for_an_inactive_checkout(transport) {
+        let dir = repo();
+        let data = tempfile::tempdir().unwrap();
+        let stale = data.path().join("journal/inactive-checkout/stale-peer.jsonl");
+        std::fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        std::fs::write(&stale, "{}\n").unwrap();
+        let yesterday = std::time::SystemTime::now() - std::time::Duration::from_hours(25);
+        std::fs::File::open(&stale).unwrap().set_times(std::fs::FileTimes::new().set_modified(yesterday)).unwrap();
+        let a = Session::new(transport, dir.path(), Some(data.path())).await;
+        a.input("prune").await;
+        assert!(!stale.exists(), "journals older than 24h are removed across checkouts");
+    }
+
+    async fn worktrees_do_not_share_attribution(transport) {
         let first = repo();
         let second = tempfile::tempdir().unwrap();
         std::fs::write(second.path().join(".git"), "gitdir: ../main/.git/worktrees/second").unwrap();
@@ -373,15 +459,5 @@ over_both_transports! {
         a.input("continue").await;
         assert!(!a.notices()[0].contains(&b.handle()), "worktrees are separate even for the same file path");
 
-        let groups: Vec<_> = std::fs::read_dir(data.path().join("journal")).unwrap().map(|entry| entry.unwrap().path()).collect();
-        let stale: Vec<_> = groups.iter().map(|group| group.join("stale-peer.jsonl")).collect();
-        for path in &stale {
-            std::fs::write(path, "{}\n").unwrap();
-            let yesterday = std::time::SystemTime::now() - std::time::Duration::from_hours(25);
-            std::fs::File::open(path).unwrap().set_times(std::fs::FileTimes::new().set_modified(yesterday)).unwrap();
-        }
-        a.input("prune first").await;
-        b.input("prune second").await;
-        assert!(stale.iter().all(|path| !path.exists()), "journals older than 24h are removed");
     }
 }

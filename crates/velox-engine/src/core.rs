@@ -88,6 +88,7 @@ pub(crate) struct Inner {
 
 /// What a reload replaces and a model change swaps.
 struct State {
+    session_generation: u64,
     loaded: Arc<Loaded>,
     selected: Selected,
 }
@@ -143,6 +144,10 @@ impl Inner {
     /// What the plugins contribute right now. A run keeps the value it started with.
     pub(crate) fn loaded(&self) -> Arc<Loaded> {
         Arc::clone(&self.state().loaded)
+    }
+
+    pub(crate) fn session_generation(&self) -> u64 {
+        self.state().session_generation
     }
 
     /// The model and level the next request is made with, as far as they are known.
@@ -207,14 +212,14 @@ impl Inner {
     /// before: they were about a conversation that is not the one the plugins now see.
     fn announce_session_start(&self, reason: SessionStartReason) {
         self.notices.drop_all();
+        self.state().session_generation += 1;
         self.loaded()
             .events
             .publish(&PluginEvent::SessionStart { reason });
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        // A pointer and a selection, each replaced whole, so valid whatever a panicking holder
-        // was doing.
+        // Each field stays valid even if a holder panics while changing it.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -412,6 +417,7 @@ impl Core {
             control: Control::default(),
             notices: Notices::default(),
             state: StdMutex::new(State {
+                session_generation: 0,
                 loaded: Arc::new(loaded),
                 selected: Selected::locate(
                     located,

@@ -235,7 +235,7 @@ What a plugin asks of the Core, from inside any request it is handling and from 
 | `messages` | | `Message[]`: the session's messages, oldest first |
 | `entries` | | `PluginEntry[]` (`{ "kind", "data" }`): the entries this plugin appended, oldest first. Another plugin's entries are never visible |
 | `model` | | `ActiveModel`: `{ "provider", "model": Model, "thinking" }`, what the next request is made with |
-| `info` | | `HostInfo`: `{ "cwd", "velox_version", "plugins", "data_dir" }`. `plugins` lists the loaded plugin ids in config order. `data_dir` is a directory only this plugin uses, for state that outlives a session; the Core creates it, and it is `null` when velox keeps no data on disk |
+| `info` | | `HostInfo`: `{ "cwd", "velox_version", "plugins", "session_generation", "data_dir" }`. `plugins` lists the loaded plugin ids in config order. `session_generation` is a process-local counter advanced on every session start (new, resume, amend, reload); use it to invalidate temporary state, not as a persisted session id. `data_dir` is a directory only this plugin uses, for state that outlives a session; the Core creates it, and it is `null` when velox keeps no data on disk |
 | `send_message` | `text`, `delivery`, `source` | `null` |
 | `abort` | | `null` |
 | `set_model` | `provider`, `model`, `thinking` | `null`, or an error when the Core does not offer the model |
