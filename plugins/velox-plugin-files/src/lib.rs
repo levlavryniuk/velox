@@ -2,8 +2,12 @@
 //!
 //! Relative paths resolve against the process's working directory. File operations are short,
 //! so the tools do not poll `Cancel`.
+//!
+//! The tools share a ledger of what the session has read or written, and `edit` and `write`
+//! refuse to change an existing file that is not as the session last saw it.
 
 mod edit;
+mod ledger;
 mod picture;
 mod read;
 mod write;
@@ -15,6 +19,7 @@ use std::sync::Arc;
 use velox_sdk::{Plugin, PluginBuilder, ToolError};
 
 use crate::edit::Edit;
+use crate::ledger::Ledger;
 use crate::read::Read;
 use crate::write::Write;
 
@@ -26,13 +31,17 @@ Use `read` to look at a file, not shell commands such as cat or sed; it shows im
 the user writes after an `@` (`@src/lib.rs`, `@\"My Docs/a.png\"`) is a file or directory they \
 want you to look at: read it, without the `@`. Use `edit` for targeted \
 changes: each `old_text` must match exactly one place in the file, so include enough \
-surrounding text to be unambiguous. Use `write` only to create a file or replace one completely.";
+surrounding text to be unambiguous. Use `write` only to create a file or replace one completely. \
+`edit` and `write` refuse to change an existing file you have not `read` in this session, or that \
+changed since you last read or wrote it (someone else may have edited it): `read` it again first.";
 
 fn builder() -> PluginBuilder {
+    let ledger = Ledger::default();
     PluginBuilder::new(ID)
-        .tool(Read)
-        .tool(Write)
-        .tool(Edit)
+        .tool(Read::new(ledger.clone()))
+        .tool(Write::new(ledger.clone()))
+        .tool(Edit::new(ledger.clone()))
+        .observe(ledger)
         .prompt_section(ID, PROMPT)
 }
 

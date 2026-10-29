@@ -6,6 +6,8 @@ A pi-inspired coding agent in Rust. A small headless Core owns the conversation;
 
 After a release is tagged, install it with `cargo install --git https://github.com/levlavryniuk/velox --tag velox-agent-v0.2.0 velox-agent`. Run `vx` in a terminal: the setup wizard enables the base `files` and `shell` plugins, offers a provider, asks you to log in if needed, and picks a default model. `vx setup` runs it again, preserving config it does not own. Linux and macOS are supported.
 
+The `files` plugin gives the agent `read`, `write` and `edit`. `edit` and `write` refuse to change an existing file the session has not `read`, or that changed since the session last read or wrote it (a formatter, an editor, another agent); the agent has to `read` it again first. A new session, including `/resume` and `/amend`, starts with nothing read. Changes made through `shell` are not tracked.
+
 No config yet and no terminal? Run `vx setup` in a terminal first, or write the config described by `vx docs config`. Offline documentation never needs setup:
 
 ```sh

@@ -8,6 +8,7 @@ use serde_json::json;
 use velox_sdk::{ContentBlock, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput};
 
 use crate::io_error;
+use crate::ledger::{Ledger, Seen};
 use crate::picture::Picture;
 
 /// The most lines one call returns.
@@ -15,7 +16,15 @@ const MAX_LINES: usize = 2000;
 /// The most bytes of text one call returns.
 const MAX_BYTES: usize = 50 * 1024;
 
-pub(crate) struct Read;
+pub(crate) struct Read {
+    ledger: Ledger,
+}
+
+impl Read {
+    pub(crate) fn new(ledger: Ledger) -> Self {
+        Self { ledger }
+    }
+}
 
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct ReadArgs {
@@ -40,13 +49,16 @@ impl Tool for Read {
             .await
             .map_err(|error| io_error("read", path, &error))?;
         if Picture::is_readable(&bytes) {
-            return look_at(&args.path, bytes).await;
+            let seen = self.ledger.record(path, &bytes).await;
+            return look_at(&args.path, bytes, &seen).await;
         }
         let text = String::from_utf8(bytes)
             .map_err(|_| ToolError::new(format!("{} is not a UTF-8 text file", path.display())))?;
         let slice = LineSlice::of(&text, args.offset, args.limit)?;
+        let seen = self.ledger.record(path, text.as_bytes()).await;
         Ok(ToolOutput::text(slice.render()).with_details(json!({
-            "path": args.path,
+            "path": seen.path(),
+            "fingerprint": seen.fingerprint(),
             "start_line": slice.start,
             "end_line": slice.end,
             "total_lines": slice.total,
@@ -65,7 +77,7 @@ impl Tool for Read {
 }
 
 /// What `read` returns for an image file: the image, and a line saying what it is.
-async fn look_at(path: &str, bytes: Vec<u8>) -> Result<ToolOutput, ToolError> {
+async fn look_at(path: &str, bytes: Vec<u8>, seen: &Seen) -> Result<ToolOutput, ToolError> {
     let picture = tokio::task::spawn_blocking(move || Picture::from_file(&bytes))
         .await
         .map_err(|error| ToolError::new(format!("could not decode {path}: {error}")))?
@@ -76,7 +88,8 @@ async fn look_at(path: &str, bytes: Vec<u8>) -> Result<ToolOutput, ToolError> {
             ContentBlock::image(picture.png),
         ],
         details: json!({
-            "path": path,
+            "path": seen.path(),
+            "fingerprint": seen.fingerprint(),
             "width": picture.width,
             "height": picture.height,
         }),
