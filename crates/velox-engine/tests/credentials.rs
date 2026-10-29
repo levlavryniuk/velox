@@ -10,8 +10,8 @@ use velox_engine::{
 };
 use velox_protocol::{Credential, ProviderError, ProviderErrorKind};
 use velox_test_fakes::{
-    Harness, RENEWED_API_KEY, UNRENEWABLE_API_KEY, collect, environment, keyed_fake_plugin,
-    no_credentials,
+    FakeProviderHandle, Harness, RENEWED_API_KEY, RefreshGate, UNRENEWABLE_API_KEY, collect,
+    environment, gated_refresh_fake_plugin, keyed_fake_plugin, no_credentials,
 };
 
 fn key(key: &str) -> Credential {
@@ -220,4 +220,152 @@ async fn a_credential_that_cannot_be_renewed_ends_the_run_saying_both_things() {
         message.contains("could not renew the credential for fake"),
         "{message}"
     );
+}
+
+/// A Core whose provider does not answer a renewal until the gate is opened.
+struct Gated {
+    core: Core,
+    provider: FakeProviderHandle,
+    gate: RefreshGate,
+    store: CredentialStore,
+    _dir: tempfile::TempDir,
+}
+
+impl Gated {
+    /// Started with `stored`, which is not about to expire, as the credential.
+    async fn start(stored: Credential) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "model = \"fake/fake-1\"\n[[plugin]]\nid = \"fake\"\n",
+        )
+        .unwrap();
+        let store = CredentialStore::new(dir.path().join("credentials.json"));
+        store.put("fake", stored).unwrap();
+        let (plugin, provider, gate) = gated_refresh_fake_plugin();
+        let core = Core::start(
+            Config::load(&path).unwrap(),
+            Registry::new().with("fake", plugin),
+            environment(),
+            Session::ephemeral(),
+            store.clone(),
+        )
+        .await
+        .unwrap();
+        core.await_model().await.unwrap();
+        Self {
+            core,
+            provider,
+            gate,
+            store,
+            _dir: dir,
+        }
+    }
+
+    /// The credential the store holds once a renewal that outlived its run has landed.
+    async fn renewed_credential(&self) -> Option<Credential> {
+        for _ in 0..100 {
+            let stored = self.store.get("fake").unwrap();
+            if stored.as_ref().and_then(Credential::as_api_key) != Some("old") {
+                return stored;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        self.store.get("fake").unwrap()
+    }
+}
+
+fn expired() -> Credential {
+    let mut credential = key("old");
+    credential.expires_at = Some(1);
+    credential
+}
+
+mod a_renewal_on_the_run_path {
+    use std::time::Duration;
+
+    use tokio::time::Instant;
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn is_not_waited_for_when_the_run_is_aborted_before_the_first_request() {
+        let mut gated = Gated::start(key("old")).await;
+        gated.store.put("fake", expired()).unwrap();
+        let events = gated.core.submit("hi").unwrap();
+        gated.gate.asked().await;
+        let aborted_at = Instant::now();
+
+        gated.core.abort();
+        let events = collect(events).await;
+
+        assert_eq!(events.last(), Some(&Event::RunEnd(RunOutcome::Aborted)));
+        assert_eq!(aborted_at.elapsed(), Duration::ZERO);
+        assert_eq!(gated.provider.recorded().await, []);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn still_lands_after_the_run_it_was_made_for_was_aborted() {
+        let mut gated = Gated::start(key("old")).await;
+        gated.store.put("fake", expired()).unwrap();
+        let events = gated.core.submit("hi").unwrap();
+        gated.gate.asked().await;
+        gated.core.abort();
+        collect(events).await;
+
+        gated.gate.open();
+
+        assert_eq!(gated.renewed_credential().await, Some(key(RENEWED_API_KEY)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn is_not_waited_for_when_the_run_is_aborted_after_a_rejection() {
+        let mut gated = Gated::start(key("old")).await;
+        let events = gated.core.submit("hi").unwrap();
+        gated
+            .provider
+            .next_request()
+            .await
+            .unwrap()
+            .fail(rejected());
+        gated.gate.asked().await;
+        let aborted_at = Instant::now();
+
+        gated.core.abort();
+        let events = collect(events).await;
+        gated.gate.open();
+
+        assert_eq!(events.last(), Some(&Event::RunEnd(RunOutcome::Aborted)));
+        assert_eq!(aborted_at.elapsed(), Duration::ZERO);
+        assert_eq!(gated.provider.recorded().await.len(), 1);
+        assert_eq!(
+            gated.renewed_credential().await,
+            Some(key(RENEWED_API_KEY)),
+            "the renewal the provider already began is not lost"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn that_never_answers_is_abandoned_and_tried_again_by_the_next_request() {
+        let mut gated = Gated::start(key("old")).await;
+        gated.store.put("fake", expired()).unwrap();
+
+        let events = collect(gated.core.submit("hi").unwrap()).await;
+
+        let Some(Event::RunEnd(RunOutcome::Failed(RunError::Credential(reason)))) = events.last()
+        else {
+            panic!("the run did not fail on its credential: {events:?}");
+        };
+        assert!(reason.contains("no answer within"), "{reason}");
+        assert_eq!(gated.store.get("fake").unwrap(), Some(expired()));
+
+        gated.gate.open();
+        let events = gated.core.submit("again").unwrap();
+        let pending = gated.provider.next_request().await.unwrap();
+        assert_eq!(pending.credential(), Some(&key(RENEWED_API_KEY)));
+        pending.finish();
+        collect(events).await;
+        assert_eq!(gated.store.get("fake").unwrap(), Some(key(RENEWED_API_KEY)));
+    }
 }

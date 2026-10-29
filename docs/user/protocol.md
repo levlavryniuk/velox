@@ -68,7 +68,7 @@ Logs the user in by one of the methods the provider declared. The Core stores th
 | result | the renewed `Credential` |
 | error | `ProviderError` |
 
-The Core calls it shortly before a credential's `expires_at`, and once after a `stream` failed with an `auth` error. It stores the result. A provider that cannot renew its credential answers with an error, which ends the run. Renewals are serialised across velox processes, so a rotating refresh token is spent once.
+The Core calls it shortly before a credential's `expires_at`, and once after a `stream` failed with an `auth` error. It stores the result. A provider that cannot renew its credential answers with an error, which ends the run. Renewals are serialised across velox processes, so a rotating refresh token is spent once. Aborting a run does not cancel a renewal in progress, since that could lose a rotated refresh token: the Core stops waiting for it, lets it finish and stores the result. A renewal that has not answered after 30 seconds is abandoned and the stored credential stays as it was, so the next request asks again.
 
 ### `stream`
 
@@ -122,7 +122,7 @@ While the call runs the plugin may send partial output:
 
 How the user sees a tool call. The Core asks when a call starts (`{"type":"call","tool":"read","args":{...}}`, the header), each time it passes on progress and when the call ends (`{"type":"result","tool":...,"args":{...},"result":ToolResult,"partial":true}`, the body; `partial` is true while the call still runs and `result` then holds the progress), and once for a whole stored session when the user resumes it, which is why requests come in a batch. An answer of `null`, an unknown tool, a call whose `args` the tool cannot read, or an error leaves the Front-end to render its default: the tool's name and compact arguments as the header, and the text of the result as the body. A tool renders nothing unless its author wrote `display_call` or `display_result`, so a plugin that has none may answer `null` for everything. The Core never sends a `display` request to a plugin that has no tools.
 
-A `display` request must be pure: it runs again whenever a session is shown, and never changes anything. The Front-end shows the last few lines of the body and offers all of it in a pager, so send every line.
+A plugin gets the hook timeout (below) to answer a `display` request. One that does not is not waited for again until the next reload: its calls are drawn the default way, the user is told once, and the plugin stays enabled. A `display` request must be pure: it runs again whenever a session is shown, and never changes anything. The Front-end shows the last few lines of the body and offers all of it in a pager, so send every line.
 
 ### Styled lines
 

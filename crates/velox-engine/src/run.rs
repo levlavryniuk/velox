@@ -158,10 +158,10 @@ async fn run_turns(
 /// The model and level to request with, once the provider has listed the model. An abort ends the
 /// wait.
 async fn active_model(inner: &Inner, run: &RunHandle) -> Result<Arc<Active>, Halt> {
-    tokio::select! {
-        active = inner.resolve_active() => Ok(active?),
-        () = run.cancel().cancelled() => Err(Halt::Aborted),
-    }
+    let active = until_aborted(run, inner.resolve_active())
+        .await
+        .ok_or(Halt::Aborted)?;
+    Ok(active?)
 }
 
 /// Notes in the session which model and level the next request is made with, when that changed:
@@ -174,6 +174,16 @@ async fn record_selection(inner: &Inner, active: &Active) -> Result<(), RunError
         .await
         .record_model(&active.selection())?;
     Ok(())
+}
+
+/// Awaits `work` unless the run is aborted first, which is `None`. `work` is dropped then, so it
+/// must be fine to stop waiting for.
+async fn until_aborted<T>(run: &RunHandle, work: impl Future<Output = T>) -> Option<T> {
+    tokio::select! {
+        biased;
+        () = run.cancel().cancelled() => None,
+        done = work => Some(done),
+    }
 }
 
 fn checkpoint(run: &RunHandle) -> Result<(), Halt> {
@@ -218,7 +228,9 @@ async fn request_answer(
     };
     let cancel = run.cancel();
     let mut retries = Retries::new(&loaded.retry);
-    let mut credential = inner.credentials.required(provider).await?;
+    let mut credential = until_aborted(run, inner.credentials.required(provider))
+        .await
+        .ok_or(Halt::Aborted)??;
 
     let (partial, error) = loop {
         let cx = ProviderCx::new(cancel.clone()).with_credential(credential.clone());
@@ -246,17 +258,21 @@ async fn request_answer(
                 }
                 return Err(save_aborted(context, message_assembler).await);
             }
-            Next::RenewCredential => match renewed(inner, provider, credential.as_ref()).await {
-                Ok(fresh) => {
-                    credential = Some(fresh);
-                    continue;
+            Next::RenewCredential => {
+                let renewal = until_aborted(run, renewed(inner, provider, credential.as_ref()));
+                match renewal.await {
+                    None => return Err(save_aborted(context, message_assembler).await),
+                    Some(Ok(fresh)) => {
+                        credential = Some(fresh);
+                        continue;
+                    }
+                    Some(Err(Some(renewal))) => {
+                        let failure = format!("{error}; {renewal}");
+                        break (message_assembler.fail(), RunError::Credential(failure));
+                    }
+                    Some(Err(None)) => error,
                 }
-                Err(Some(renewal)) => {
-                    let failure = format!("{error}; {renewal}");
-                    break (message_assembler.fail(), RunError::Credential(failure));
-                }
-                Err(None) => error,
-            },
+            }
             Next::GiveUp => error,
         };
         break (message_assembler.fail(), run_error(error, provider.id()));

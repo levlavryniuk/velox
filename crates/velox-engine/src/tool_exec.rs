@@ -120,7 +120,7 @@ async fn run_group(
 ) -> Vec<Message> {
     let headers = join_all(prepared.iter().map(|prepared| async move {
         match prepared {
-            Prepared::Ready(call, tool) => tool.display_call(call).await,
+            Prepared::Ready(call, tool) => tool.display_call(call, events).await,
             Prepared::Rejected(..) => None,
         }
     }))
@@ -148,7 +148,7 @@ async fn run_prepared(
         Prepared::Ready(call, tool) => {
             let returned = call_tool(tool, &call, events, run).await;
             let result = loaded.hooks.tool_result(&call, returned, events).await;
-            let display = tool.display_result(&call, &result, false).await;
+            let display = tool.display_result(&call, &result, false, events).await;
             (call, result, display)
         }
         Prepared::Rejected(call, reason) => (call, ToolResult::error(reason), None),
@@ -177,7 +177,9 @@ async fn call_tool(
     });
     let running = within_grace(
         run.cancel(),
-        tool.plugin.call_tool(&call.name, call.args.clone(), &cx),
+        tool.owner
+            .plugin
+            .call_tool(&call.name, call.args.clone(), &cx),
     );
     tokio::select! {
         biased;
@@ -199,7 +201,7 @@ async fn report_progress(
             continue;
         };
         let display = tool
-            .display_result(call, &ToolResult::success(output.clone()), true)
+            .display_result(call, &ToolResult::success(output.clone()), true, events)
             .await;
         events.send(Event::ToolProgress {
             id: call.id.clone(),
