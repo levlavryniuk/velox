@@ -2,7 +2,7 @@
 
 What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json), also printed offline by `vx docs schema` (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
 
-Status: **draft, protocol version `2.0`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
+Status: **draft, protocol version `3.0`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
 
 ## Transport
 
@@ -32,8 +32,8 @@ Every method below is a request from the Core to the plugin, except `event`, whi
 
 | | |
 |---|---|
-| params | `InitializeParams`: `{ "protocol": "2.0", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "2.0", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
+| params | `InitializeParams`: `{ "protocol": "3.0", "config": { ... } }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "3.0", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start. For an invalid section it carries `config_schema` too, so the setup wizard can ask for what is missing |
 
 Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; a provider that declares any method makes the Core refuse to run it until it has a stored credential. A method is `{ "type": "api_key", "env_vars": ["MY_API_KEY"] }` (a static key; `env_vars` are the variables that may already hold it, which login offers) or `{ "type": "oauth" }` (the plugin runs the whole flow in `login`).
@@ -235,7 +235,7 @@ What a plugin asks of the Core, from inside any request it is handling and from 
 | `messages` | | `Message[]`: the session's messages, oldest first |
 | `entries` | | `PluginEntry[]` (`{ "kind", "data" }`): the entries this plugin appended, oldest first. Another plugin's entries are never visible |
 | `model` | | `ActiveModel`: `{ "provider", "model": Model, "thinking" }`, what the next request is made with |
-| `info` | | `HostInfo`: `{ "cwd", "velox_version", "data_dir" }`. `data_dir` is a directory only this plugin uses, for state that outlives a session; the Core creates it, and it is `null` when velox keeps no data on disk |
+| `info` | | `HostInfo`: `{ "cwd", "velox_version", "plugins", "session_generation", "data_dir" }`. `plugins` lists the loaded plugin ids in config order. `session_generation` is a process-local counter advanced on every session start (new, resume, amend, reload); use it to invalidate temporary state, not as a persisted session id. `data_dir` is a directory only this plugin uses, for state that outlives a session; the Core creates it, and it is `null` when velox keeps no data on disk |
 | `send_message` | `text`, `delivery`, `source` | `null` |
 | `abort` | | `null` |
 | `set_model` | `provider`, `model`, `thinking` | `null`, or an error when the Core does not offer the model |

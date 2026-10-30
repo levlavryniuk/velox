@@ -103,10 +103,16 @@ async fn configure(
 }
 
 /// What the wizard owns of the config: the base plugins and the provider's entry, and the default
-/// model and level. The rest of the file is the user's.
+/// model and level, and the peers Extra. The rest of the file is the user's.
 fn apply(file: &mut ConfigFile, chosen: &Chosen) {
     for base in BASE_PLUGINS {
         file.ensure_plugin(base);
+    }
+    file.ensure_plugin(velox_plugin_peers::ID);
+    if chosen.peers {
+        file.enable_plugin(velox_plugin_peers::ID);
+    } else {
+        file.disable_plugin(velox_plugin_peers::ID);
     }
     file.enable_plugin(chosen.plugin);
     if let Some(section) = &chosen.config {

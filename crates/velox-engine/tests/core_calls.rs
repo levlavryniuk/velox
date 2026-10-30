@@ -94,6 +94,17 @@ async fn answer_ok(harness: &mut Harness) -> Vec<Message> {
 }
 
 velox_test_fakes::over_both_transports! {
+    async fn session_generation_changes_when_amend_starts_the_session_again(transport) {
+        let mut harness = harness(transport).await;
+        let before = json_of(&call(&mut harness, json!({"call": "info"})).await);
+        let amended = harness.core().amend(0, "amended").await.unwrap();
+        answer_ok(&mut harness).await;
+        collect(amended.events).await;
+        let after = json_of(&call(&mut harness, json!({"call": "info"})).await);
+        assert_eq!(before["session_generation"], 0);
+        assert_eq!(after["session_generation"], 1);
+    }
+
     async fn a_plugin_reads_the_session_the_model_and_where_it_runs(transport) {
         let mut harness = harness(transport).await;
 
@@ -112,6 +123,8 @@ velox_test_fakes::over_both_transports! {
         let info = json_of(&answers[2]);
         assert_eq!(info["cwd"], "/work/project");
         assert_eq!(info["velox_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(info["plugins"], json!(["fake", "tools", "calls"]));
+        assert_eq!(info["session_generation"], 0);
         let data_dir = std::path::PathBuf::from(info["data_dir"].as_str().unwrap());
         assert!(data_dir.ends_with("plugin-data/calls"), "{data_dir:?}");
         assert!(data_dir.is_dir(), "the Core created it");

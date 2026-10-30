@@ -27,6 +27,14 @@ impl Notices {
         std::mem::take(&mut *self.queue())
     }
 
+    /// Puts undelivered notices ahead of anything left while the Core was saving them.
+    pub(crate) fn restore(&self, pending: impl IntoIterator<Item = Message>) {
+        let mut queue = self.queue();
+        let mut restored: Vec<_> = pending.into_iter().collect();
+        restored.append(&mut queue);
+        *queue = restored;
+    }
+
     /// Drops the notices no run has taken: a session starts, and they were about the one before.
     pub(crate) fn drop_all(&self) {
         self.queue().clear();
@@ -61,6 +69,23 @@ mod tests {
             [notice("peers", "one"), notice("lint", "two")]
         );
         assert_eq!(notices.take(), []);
+    }
+
+    #[test]
+    fn an_undelivered_remainder_is_restored_ahead_of_new_notices() {
+        let notices = Notices::default();
+        notices.leave("peers", "saved".to_owned());
+        notices.leave("peers", "not saved".to_owned());
+        let mut pending = notices.take().into_iter();
+        assert_eq!(pending.next(), Some(notice("peers", "saved")));
+        notices.leave("lint", "newer".to_owned());
+
+        notices.restore(pending);
+
+        assert_eq!(
+            notices.take(),
+            [notice("peers", "not saved"), notice("lint", "newer")]
+        );
     }
 
     #[test]

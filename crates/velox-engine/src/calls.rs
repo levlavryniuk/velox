@@ -351,6 +351,8 @@ fn host_info(inner: &Inner, plugin: &str) -> Result<HostInfo, PluginError> {
     Ok(HostInfo {
         cwd: inner.environment.cwd.clone(),
         velox_version: env!("CARGO_PKG_VERSION").to_owned(),
+        plugins: inner.loaded().plugins.clone(),
+        session_generation: inner.session_generation(),
         data_dir,
     })
 }

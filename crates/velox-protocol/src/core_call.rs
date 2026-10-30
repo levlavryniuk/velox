@@ -50,6 +50,11 @@ pub struct HostInfo {
     pub cwd: PathBuf,
     /// The version of velox, as `major.minor.patch`.
     pub velox_version: String,
+    /// The ids of the loaded plugins, in config order.
+    pub plugins: Vec<String>,
+    /// A process-local counter advanced whenever a session starts, including amend and reload.
+    /// Temporary plugin state about the previous session is stale when this changes.
+    pub session_generation: u64,
     /// A directory only this plugin uses, for state that outlives a session; the Core creates
     /// it. `None` when this velox keeps no data on disk.
     pub data_dir: Option<PathBuf>,
