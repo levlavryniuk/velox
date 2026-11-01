@@ -1,0 +1,36 @@
+{
+  "models": [
+    {
+      "slug": "gpt-7-nova",
+      "display_name": "GPT-7 Nova",
+      "visibility": "list",
+      "context_window": 600000,
+      "input_modalities": ["text", "image"],
+      "supported_reasoning_levels": [
+        { "effort": "low", "description": "Fast" },
+        { "effort": "high", "description": "Deep" },
+        { "effort": "xhigh", "description": "Deeper" },
+        { "effort": "max", "description": "Deepest" },
+        { "effort": "ultra", "description": "With delegation" }
+      ],
+      "supported_in_api": true,
+      "priority": 1
+    },
+    {
+      "slug": "gpt-7-text",
+      "display_name": "GPT-7 Text",
+      "visibility": "list",
+      "context_window": 100000,
+      "input_modalities": ["text"],
+      "supported_reasoning_levels": []
+    },
+    {
+      "slug": "gpt-hidden",
+      "display_name": "Hidden",
+      "visibility": "hide",
+      "context_window": 1,
+      "input_modalities": ["text"],
+      "supported_reasoning_levels": [{ "effort": "low", "description": "Fast" }]
+    }
+  ]
+}

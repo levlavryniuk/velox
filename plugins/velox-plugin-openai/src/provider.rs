@@ -1,7 +1,7 @@
 //! The provider: requests to the Responses API or the Codex backend, whichever the credential
 //! calls for.
 
-use std::future::Future;
+use std::sync::{PoisonError, RwLock};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -13,6 +13,7 @@ use velox_sdk::{
 use crate::catalog::{self, Billing};
 use crate::config::{Config, Endpoints};
 use crate::credential::{Access, Subscription};
+use crate::discovery;
 use crate::error::http_error;
 use crate::oauth::{OAuth, ORIGINATOR};
 use crate::request;
@@ -32,6 +33,8 @@ pub(crate) struct OpenAi {
     endpoints: Endpoints,
     /// The models the config adds to the built-in ones.
     added: Vec<Model>,
+    /// What the Codex backend last said the subscription offers; none until it has been asked.
+    discovered: RwLock<Option<Vec<Model>>>,
     client: reqwest::Client,
     oauth: OAuth,
 }
@@ -54,12 +57,37 @@ impl OpenAi {
             oauth: OAuth::new(client.clone(), &endpoints),
             endpoints,
             added: config.models(),
+            discovered: RwLock::new(None),
             client,
         })
     }
 
+    /// The models offered for `billing`: for a subscription what the backend last listed, else
+    /// the built-in snapshot, and the config's on top.
     fn models_for(&self, billing: Billing) -> Vec<Model> {
-        catalog::models(billing, &self.added)
+        let discovered = match billing {
+            Billing::Subscription => self
+                .discovered
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+            Billing::PerToken => None,
+        };
+        let models = discovered.unwrap_or_else(|| catalog::built_in(billing));
+        catalog::with_added(models, &self.added)
+    }
+
+    /// Asks the Codex backend what `subscription` offers and remembers the answer. A backend that
+    /// cannot be asked, or answers nonsense, leaves what was known before.
+    async fn discover(&self, subscription: &Subscription) {
+        let listed =
+            discovery::list(&self.client, &self.endpoints.subscription, subscription).await;
+        if let Ok(models) = listed {
+            *self
+                .discovered
+                .write()
+                .unwrap_or_else(PoisonError::into_inner) = Some(models);
+        }
     }
 
     /// Where requests made with `access` go.
@@ -170,15 +198,15 @@ impl Provider for OpenAi {
         }
     }
 
-    fn models(
-        &self,
-        cx: &ProviderCx,
-    ) -> impl Future<Output = Result<Vec<Model>, ProviderError>> + Send {
-        let billing = cx
+    async fn models(&self, cx: &ProviderCx) -> Result<Vec<Model>, ProviderError> {
+        let access = cx
             .credential()
-            .and_then(|credential| Access::of(Some(credential)).ok())
-            .map_or(Billing::PerToken, |access| access.billing());
-        std::future::ready(Ok(self.models_for(billing)))
+            .and_then(|credential| Access::of(Some(credential)).ok());
+        if let Some(Access::Subscription(subscription)) = &access {
+            self.discover(subscription).await;
+        }
+        let billing = access.map_or(Billing::PerToken, |access| access.billing());
+        Ok(self.models_for(billing))
     }
 
     async fn stream(
@@ -197,7 +225,9 @@ impl Provider for OpenAi {
 }
 
 /// Sends `call`, and turns an unsuccessful answer into the error it describes.
-async fn send(call: reqwest::RequestBuilder) -> Result<reqwest::Response, ProviderError> {
+pub(crate) async fn send(
+    call: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, ProviderError> {
     let response = call.send().await.map_err(|error| network_error(&error))?;
     let status = response.status();
     if status.is_success() {

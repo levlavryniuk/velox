@@ -1,8 +1,8 @@
 //! The models this provider offers.
 //!
-//! Neither backend lists capabilities: the API's models list holds ids and nothing else, and the
-//! subscription backend has no public list. So the catalog is a snapshot built into velox,
-//! which `[plugin.config]` adds to.
+//! The API's models list holds ids and nothing else, so for an API key the catalog is a snapshot
+//! built into velox, which `[plugin.config]` adds to. The subscription backend lists its models
+//! with their capabilities (see `discovery`), and the snapshot stands in when it cannot be asked.
 
 use velox_sdk::ThinkingLevel::{High, Low, Medium, Minimal, Off, Xhigh};
 use velox_sdk::{CostRates, Modality, Model, ModelCost, ThinkingLevel};
@@ -38,7 +38,8 @@ struct Row {
 }
 
 const GPT5_CONTEXT: u32 = 400_000;
-const GPT5_OUTPUT: u32 = 128_000;
+/// The output limit of the GPT-5 models and those since.
+pub(crate) const MAX_OUTPUT: u32 = 128_000;
 /// The window the newest models are known to give in Codex; the API may allow more.
 const CODEX_CONTEXT: u32 = 272_000;
 
@@ -54,7 +55,7 @@ const fn row(
         name,
         served,
         context_window: GPT5_CONTEXT,
-        max_output: GPT5_OUTPUT,
+        max_output: MAX_OUTPUT,
         vision: true,
         levels,
         price,
@@ -282,14 +283,17 @@ impl Row {
     }
 }
 
-/// The models offered for `billing`: the built-in ones, with `added` replacing any of them that
-/// has the same id and the rest following.
-pub(crate) fn models(billing: Billing, added: &[Model]) -> Vec<Model> {
-    let mut models: Vec<Model> = BUILT_IN
+/// The models of the built-in snapshot that `billing` can use.
+pub(crate) fn built_in(billing: Billing) -> Vec<Model> {
+    BUILT_IN
         .iter()
         .filter(|row| row.served_with(billing))
         .map(|row| row.model(billing))
-        .collect();
+        .collect()
+}
+
+/// `models`, with `added` replacing any of them that has the same id and the rest following.
+pub(crate) fn with_added(mut models: Vec<Model>, added: &[Model]) -> Vec<Model> {
     for model in added {
         match models.iter_mut().find(|known| known.id == model.id) {
             Some(known) => *known = model.clone(),

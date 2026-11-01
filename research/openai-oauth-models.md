@@ -36,3 +36,14 @@ Source: [Codex model catalogue](https://github.com/openai/codex/blob/main/codex-
 ## velox update
 
 `velox-plugin-openai` now matches the observed flow: its OAuth request and Codex backend header identify as `codex_cli_rs`; it uses the current scopes and `127.0.0.1` registered callback ports; and it sends JSON refreshes with `proactive_expiry`. Its subscription model list is the eight current list-visible Codex models above. The provider retains older API-key-only rows because the Codex catalogue does not establish that those public Responses API models are retired.
+
+## Live model listing
+
+Codex does not rely on the bundled `models.json`. Its models manager calls `GET {base_url}/models?client_version=<codex version>` with the same bearer token and `ChatGPT-Account-ID` header as a Responses request, and decodes `{"models": [ModelInfo]}` (with an `ETag` header it uses for cache invalidation); the bundled file is only the fallback. [models endpoint client](https://github.com/openai/codex/blob/main/codex-rs/codex-api/src/endpoint/models.rs) · [models manager](https://github.com/openai/codex/blob/main/codex-rs/models-manager/src/manager.rs)
+
+Each `ModelInfo` carries `slug`, `display_name`, `visibility` (`list` is what the picker shows), `context_window`, `input_modalities` and `supported_reasoning_levels`. It has no output limit and no prices. Every entry also has a `minimal_client_version`, and the `client_version` query parameter is how the backend hides models that need a newer client. That is why velox sends a Codex release number (`CODEX_CLIENT_VERSION` in `discovery.rs`, 0.166.0 when written); it must be raised when a model's `minimal_client_version` passes it.
+
+The velox side: a subscription login lists the `list`-visible models from this endpoint, falling back to the built-in table when the call fails. `gpt-6.1-terra` (500,000-token window) was in the live catalogue but missing from the built-in table, which is what prompted this.
+
+The behaviour of the live endpoint (response shape, whether `client_version` gates as described) is read from the Codex source, not yet checked against the service: run the ignored `live` test with a subscription credential to check it.
+

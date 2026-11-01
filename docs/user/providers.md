@@ -38,7 +38,7 @@ model = "openai/gpt-6.1-sol"
 id = "openai"
 ```
 
-`/login` offers an API key (including `$OPENAI_API_KEY` when exported) or a ChatGPT subscription that includes Codex. API keys use the Responses API at `api.openai.com`. Subscription login opens a browser and receives a callback at `127.0.0.1:1455`; when that port is busy, velox uses OpenAI's registered fallback, `127.0.0.1:1457`. On another machine paste the final redirect address into the login prompt. Tokens refresh automatically. The subscription uses ChatGPT's Codex backend, not a documented public API, so it may change. It reports no per-token cost.
+`/login` offers an API key (including `$OPENAI_API_KEY` when exported) or a ChatGPT subscription that includes Codex. API keys use the Responses API at `api.openai.com`. Subscription login opens a browser and receives a callback at `127.0.0.1:1455`; when that port is busy, velox uses OpenAI's registered fallback, `127.0.0.1:1457`. On another machine paste the final redirect address into the login prompt. Tokens refresh automatically. The subscription uses ChatGPT's Codex backend, not a documented public API, so it may change. It reports no per-token cost. A subscription offers the models the Codex backend lists for the account, so new Codex models appear without a velox release; when the backend cannot be asked, velox falls back to a built-in list. An API key always uses the built-in list, because the public API reports model ids and nothing else; add newer models with `[[plugin.config.models]]`.
 
 The model catalog is shipped with velox; the subscription has a smaller catalog than the API. Add new models or override existing ones in config:
 

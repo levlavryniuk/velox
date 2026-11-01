@@ -20,7 +20,7 @@ use velox_sdk::{
     ToolDeclaration, ToolOutput, ToolResult, Usage,
 };
 use velox_test_fakes::Transport;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{method, path, query_param_contains};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 /// Where the mock serves the public API, relative to its root, and the Codex backend.
@@ -666,6 +666,78 @@ velox_test_fakes::over_both_transports! {
         let request = Request { model: "gpt-9".to_owned(), thinking: High, ..request() };
         let (events, _) = stream_request(&endpoint, request, api_key()).await;
         close(last_usage(&events).cost.unwrap().input, 600.0 * 2.0 / 1e6);
+    }
+
+    async fn a_subscription_offers_the_models_the_codex_backend_lists(transport) {
+        let endpoint = endpoint(transport, sse(include_str!("fixtures/text.sse"))).await;
+        Mock::given(method("GET"))
+            .and(path("/codex/models"))
+            .and(query_param_contains("client_version", "."))
+            .and(wiremock::matchers::header("authorization", "Bearer access-1"))
+            .and(wiremock::matchers::header("chatgpt-account-id", "acct-1"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                include_str!("fixtures/codex_models.json").as_bytes().to_vec(),
+                "application/json",
+            ))
+            .mount(&endpoint.server)
+            .await;
+        let cx = ProviderCx::default().with_credential(Some(subscription()));
+
+        let models = endpoint.plugin.models("openai", &cx).await.unwrap();
+
+        let ids: Vec<_> = models.iter().map(|model| model.id.as_str()).collect();
+        assert_eq!(ids, ["gpt-7-nova", "gpt-7-text"]);
+        let nova = &models[0];
+        assert_eq!(nova.name, "GPT-7 Nova");
+        assert_eq!(nova.context_window, 600_000);
+        assert_eq!(nova.input, [Modality::Text, Modality::Image]);
+        assert_eq!(nova.thinking_levels, [Low, High, Xhigh]);
+        assert_eq!(nova.cost, None);
+        assert_eq!(models[1].input, [Modality::Text]);
+        assert_eq!(models[1].thinking_levels, []);
+    }
+
+    async fn a_listed_model_is_requested_the_way_the_backend_describes_it(transport) {
+        let endpoint = endpoint(transport, sse(include_str!("fixtures/text.sse"))).await;
+        Mock::given(method("GET"))
+            .and(path("/codex/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                include_str!("fixtures/codex_models.json").as_bytes().to_vec(),
+                "application/json",
+            ))
+            .mount(&endpoint.server)
+            .await;
+        let cx = ProviderCx::default().with_credential(Some(subscription()));
+        endpoint.plugin.models("openai", &cx).await.unwrap();
+
+        // `gpt-7-text` does not reason, so no effort is asked of it, whatever the user chose.
+        let request = Request { model: "gpt-7-text".to_owned(), thinking: High, ..request() };
+        stream_request(&endpoint, request, subscription()).await.1.unwrap();
+
+        let received = endpoint.server.received_requests().await.unwrap();
+        let body: Value = serde_json::from_slice(&received.last().unwrap().body).unwrap();
+        assert_eq!(body["model"], "gpt-7-text");
+        assert!(body.get("reasoning").is_none(), "{body}");
+    }
+
+    async fn a_backend_that_cannot_be_asked_leaves_the_built_in_models(transport) {
+        let endpoint = endpoint(transport, sse(include_str!("fixtures/text.sse"))).await;
+        let cx = ProviderCx::default().with_credential(Some(subscription()));
+
+        // Nothing is mounted at `/codex/models`, so the mock answers 404.
+        let models = endpoint.plugin.models("openai", &cx).await.unwrap();
+
+        assert!(models.iter().any(|model| model.id == "gpt-6.1-sol"));
+        assert!(models.iter().all(|model| model.id != "gpt-5-mini"));
+    }
+
+    async fn an_api_key_never_asks_the_codex_backend(transport) {
+        let endpoint = endpoint(transport, sse(include_str!("fixtures/text.sse"))).await;
+        let cx = ProviderCx::default().with_credential(Some(api_key()));
+
+        endpoint.plugin.models("openai", &cx).await.unwrap();
+
+        assert!(endpoint.server.received_requests().await.unwrap().is_empty());
     }
 
     async fn the_handshake_declares_one_provider_with_both_ways_to_log_in(transport) {
