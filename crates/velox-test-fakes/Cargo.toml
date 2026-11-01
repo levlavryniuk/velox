@@ -12,9 +12,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tempfile = "3.27.0"
 tokio = { version = "1.53.3", features = ["sync", "macros", "rt", "time"] }
-velox-engine = { version = "0.2.2", path = "../velox-engine" }
-velox-protocol = { version = "0.2.2", path = "../velox-protocol" }
-velox-sdk = { version = "0.2.2", path = "../velox-sdk" }
+velox-engine = { version = "0.2.3", path = "../velox-engine" }
+velox-protocol = { version = "0.2.3", path = "../velox-protocol" }
+velox-sdk = { version = "0.2.3", path = "../velox-sdk" }
 vt100 = "0.18.1"
 
 [lints]
