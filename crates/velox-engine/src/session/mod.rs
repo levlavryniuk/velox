@@ -126,6 +126,28 @@ struct WriteFault {
     fail_rollback: bool,
 }
 
+/// What an amend cut from a session.
+#[derive(Debug, Default)]
+pub struct Discarded {
+    /// The amended message and everything after it, oldest first.
+    pub messages: Vec<Message>,
+    /// The entries plugins wrote in that stretch, oldest first, each with the plugin that wrote
+    /// it.
+    pub entries: Vec<(String, PluginEntry)>,
+}
+
+impl Discarded {
+    /// The entries `plugin` wrote, oldest first.
+    #[must_use]
+    pub fn entries_of(&self, plugin: &str) -> Vec<PluginEntry> {
+        self.entries
+            .iter()
+            .filter(|(writer, _)| writer == plugin)
+            .map(|(_, entry)| entry.clone())
+            .collect()
+    }
+}
+
 /// An entry a plugin appended, and where its line starts in the file.
 struct StoredEntry {
     /// Bytes before the entry.
@@ -243,6 +265,15 @@ impl Session {
             .map(|location| location.header.id.as_str())
     }
 
+    /// The file the session is stored in, which exists once the first entry is written; `None`
+    /// for an ephemeral session.
+    #[must_use]
+    pub fn file(&self) -> Option<&Path> {
+        self.location
+            .as_ref()
+            .map(|location| location.path.as_path())
+    }
+
     /// The conversation so far.
     #[must_use]
     pub fn messages(&self) -> &[Message] {
@@ -322,14 +353,14 @@ impl Session {
     /// Goes back to just before the `n`th user message (counting from 0): it and everything
     /// after it is discarded, from the file too. The session is then as it was when that message
     /// was about to be written, so the edited message is appended like any other. This cannot be
-    /// undone.
+    /// undone. Answers what was discarded.
     ///
     /// # Errors
     ///
     /// Returns [`SessionError::NoSuchMessage`] when there is no such message,
     /// [`SessionError::Io`] when the file cannot be cut, or [`SessionError::RestartRequired`]
     /// after a failed write rollback; the session is then unchanged.
-    pub fn amend(&mut self, n: usize) -> Result<(), SessionError> {
+    pub fn amend(&mut self, n: usize) -> Result<Discarded, SessionError> {
         self.ensure_writable()?;
         let no_such_message = || SessionError::NoSuchMessage {
             index: n,
@@ -351,11 +382,18 @@ impl Session {
         }
         self.len = cut_start;
         self.model = cut_at.model.clone();
-        self.messages.truncate(first_discarded);
         self.user_messages.truncate(n);
-        self.plugin_entries
-            .retain(|stored| stored.start < cut_start);
-        Ok(())
+        let (kept, cut): (Vec<_>, Vec<_>) = std::mem::take(&mut self.plugin_entries)
+            .into_iter()
+            .partition(|stored| stored.start < cut_start);
+        self.plugin_entries = kept;
+        Ok(Discarded {
+            messages: self.messages.split_off(first_discarded),
+            entries: cut
+                .into_iter()
+                .map(|stored| (stored.plugin, stored.entry))
+                .collect(),
+        })
     }
 
     fn note_user_message(&mut self, start: usize) {

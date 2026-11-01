@@ -65,7 +65,7 @@ Type `/` for completion of reserved commands, plugin commands and skills. A rese
 | `/reload` | Reload config, plugins, skills and context files. A failure keeps the old working state. |
 | `/quit` | Exit. |
 
-Input typed while the agent works is steering: it enters at the next tool-group or assistant-message boundary. Esc aborts a run. Amend aborts a running run before truncating the session; it does **not** undo file changes. `/new`, `/resume` and `/reload` wait for the run to finish.
+Input typed while the agent works is steering: it enters at the next tool-group or assistant-message boundary. Esc aborts a run. Amend aborts a running run before truncating the session. It puts back the files that `edit` and `write` changed in the discarded turns (created files are deleted), and leaves alone any file changed outside the session since, such as by you, a peer or a formatter. It does not revert what `bash` did: the commands are listed in a warning instead. An amend cannot be undone. `/new`, `/resume` and `/reload` wait for the run to finish.
 
 Sessions are linear JSONL files under `<data dir>/sessions/`, grouped by working directory. One process may open a session at a time. A torn last line after a crash is dropped with a warning. Resuming restores its model and thinking level unless the CLI overrides the model.
 

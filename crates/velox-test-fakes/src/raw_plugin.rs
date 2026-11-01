@@ -14,7 +14,7 @@ fn main() {
     let rest = &request[request.find("\"id\":").unwrap() + 5..];
     let id = &rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap()];
     println!(
-        r#"{{"jsonrpc":"2.0","id":{id},"result":{{"id":"{id_}","protocol":"3.0","providers":[],"tools":[{{"name":"{tool}","description":"A tool.","parameters":{{"type":"object"}}}}]}}}}"#
+        r#"{{"jsonrpc":"2.0","id":{id},"result":{{"id":"{id_}","protocol":"4.0","providers":[],"tools":[{{"name":"{tool}","description":"A tool.","parameters":{{"type":"object"}}}}]}}}}"#
     );
     for _ in stdin.lines() {}
 }

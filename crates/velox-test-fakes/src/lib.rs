@@ -20,7 +20,7 @@ mod tools;
 mod transport;
 mod ui;
 
-pub use calls::{AMEND_ENTRY, CALLS_ID, INPUT_ENTRY, calls_plugin, run_calls_plugin};
+pub use calls::{AMEND_ENTRY, CALLS_ID, INPUT_ENTRY, amend_report, calls_plugin, run_calls_plugin};
 pub use commands::{commands_plugin, plugin_taking_a_reserved_name};
 pub use emulator::Emulator;
 pub use harness::{

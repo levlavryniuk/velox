@@ -58,6 +58,10 @@ pub struct HostInfo {
     /// A directory only this plugin uses, for state that outlives a session; the Core creates
     /// it. `None` when this velox keeps no data on disk.
     pub data_dir: Option<PathBuf>,
+    /// The file the session is stored in, which the Core creates when the first entry is
+    /// written. `None` when the session is not saved. A plugin that keeps files for a session
+    /// puts them beside it, so they go away with it.
+    pub session_file: Option<PathBuf>,
 }
 
 /// Params of `core`: one thing a plugin asks of the Core, tagged by `call`.

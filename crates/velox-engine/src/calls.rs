@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::ops::ControlFlow;
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
@@ -193,7 +194,7 @@ async fn answer(
         CoreRequest::Messages => encode(&inner.session.lock().await.messages()),
         CoreRequest::Entries => encode(&inner.session.lock().await.plugin_entries(plugin)),
         CoreRequest::Model => encode(&active_model(inner).await?),
-        CoreRequest::Info => encode(&host_info(inner, plugin)?),
+        CoreRequest::Info => encode(&host_info(inner, plugin).await?),
         CoreRequest::SendMessage {
             text,
             delivery,
@@ -337,7 +338,7 @@ async fn active_model(inner: &Inner) -> Result<ActiveModel, PluginError> {
 }
 
 /// Where the Core runs, with the data directory of `plugin` created.
-fn host_info(inner: &Inner, plugin: &str) -> Result<HostInfo, PluginError> {
+async fn host_info(inner: &Inner, plugin: &str) -> Result<HostInfo, PluginError> {
     let data_dir = inner
         .environment
         .data_dir
@@ -354,6 +355,7 @@ fn host_info(inner: &Inner, plugin: &str) -> Result<HostInfo, PluginError> {
         plugins: inner.loaded().plugins.clone(),
         session_generation: inner.session_generation(),
         data_dir,
+        session_file: inner.session.lock().await.file().map(Path::to_path_buf),
     })
 }
 

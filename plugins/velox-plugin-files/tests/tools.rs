@@ -203,7 +203,7 @@ velox_test_fakes::over_both_transports! {
     async fn it_contributes_one_prompt_section_naming_its_tools(transport) {
         let (plugin, manifest) = load(transport).await;
 
-        assert_eq!(manifest.hooks, [Hook::SystemPrompt]);
+        assert_eq!(manifest.hooks, [Hook::SystemPrompt, Hook::Amend]);
         let sections = plugin.system_prompt().await.unwrap();
         assert_eq!(sections.len(), 1);
         for tool in ["`read`", "`edit`", "`write`"] {

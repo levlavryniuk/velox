@@ -57,7 +57,9 @@ mod tool;
 
 pub use builder::PluginBuilder;
 pub use command::{Command, CommandError};
-pub use hooks::{ContextHook, InputHook, Observer, SystemPrompt, ToolCallHook, ToolResultHook};
+pub use hooks::{
+    AmendHook, ContextHook, InputHook, Observer, SystemPrompt, ToolCallHook, ToolResultHook,
+};
 pub use provider::Provider;
 pub use serve::run;
 pub use sse::SseParser;
@@ -67,12 +69,13 @@ pub use velox_plugin::{
     LoginCx, Plugin, ProviderCx, Reply, ToolCx,
 };
 pub use velox_protocol::{
-    ActiveModel, Answer, AssistantBlock, AssistantMessage, AuthMethod, CommandDeclaration,
-    Completion, ContentBlock, CoreRequest, Cost, CostRates, CostTier, Credential, Delivery, Dialog,
-    DialogOutcome, DisplayLines, DisplayRequest, EventKind, ExecutionMode, Hook, HostInfo,
-    InitializeParams, Input, InputAction, InputSource, LoginNotice, Manifest, Message, Modality,
-    Model, ModelCost, NotifyLevel, Origin, PROTOCOL_VERSION, PluginEntry, PluginError, PluginEvent,
-    PromptSection, ProviderDeclaration, ProviderError, ProviderErrorKind, ProviderEvent, Request,
-    Role, RunStatus, SessionEndReason, SessionStartReason, StopReason, StyledLine, StyledSpan,
-    ThinkingLevel, ToolCall, ToolCallAction, ToolDeclaration, ToolOutput, ToolResult, Usage,
+    ActiveModel, AmendParams, Answer, AssistantBlock, AssistantMessage, AuthMethod,
+    CommandDeclaration, Completion, ContentBlock, CoreRequest, Cost, CostRates, CostTier,
+    Credential, Delivery, Dialog, DialogOutcome, DisplayLines, DisplayRequest, EventKind,
+    ExecutionMode, Hook, HostInfo, InitializeParams, Input, InputAction, InputSource, LoginNotice,
+    Manifest, Message, Modality, Model, ModelCost, NotifyLevel, Origin, PROTOCOL_VERSION,
+    PluginEntry, PluginError, PluginEvent, PromptSection, ProviderDeclaration, ProviderError,
+    ProviderErrorKind, ProviderEvent, Request, Role, RunStatus, SessionEndReason,
+    SessionStartReason, StopReason, StyledLine, StyledSpan, ThinkingLevel, ToolCall,
+    ToolCallAction, ToolDeclaration, ToolOutput, ToolResult, Usage,
 };

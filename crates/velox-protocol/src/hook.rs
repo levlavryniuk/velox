@@ -3,6 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::core_call::PluginEntry;
 use crate::message::Message;
 use crate::tool::{ToolCall, ToolResult};
 
@@ -26,6 +27,9 @@ pub enum Hook {
     ToolCall,
     /// Sees a tool's result before the model does: may replace it. Method `tool_result`.
     ToolResult,
+    /// Sees what an amend discarded, after the Core cut the session and before the run starts
+    /// again from the edit; cannot veto it. Method `amend`.
+    Amend,
 }
 
 impl Hook {
@@ -38,6 +42,7 @@ impl Hook {
             Self::Context => "context",
             Self::ToolCall => "tool_call",
             Self::ToolResult => "tool_result",
+            Self::Amend => "amend",
         }
     }
 }
@@ -122,6 +127,17 @@ pub struct ToolResultParams {
     pub call: ToolCall,
     /// What it returned.
     pub result: ToolResult,
+}
+
+/// Params of the `amend` hook: what the user's amend discarded from the session. The answer is
+/// `null`; a plugin that has something to say about it tells the user itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AmendParams {
+    /// The messages that were discarded, oldest first: the amended message and everything after.
+    pub discarded_messages: Vec<Message>,
+    /// The plugin's own entries that were discarded, oldest first. Other plugins' are not
+    /// shown.
+    pub discarded_entries: Vec<PluginEntry>,
 }
 
 /// A piece of the system prompt, contributed by a plugin.

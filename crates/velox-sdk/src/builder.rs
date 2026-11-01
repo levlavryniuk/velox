@@ -11,16 +11,16 @@ use velox_plugin::{
     ToolCx,
 };
 use velox_protocol::{
-    AuthMethod, CommandDeclaration, Completion, Credential, DisplayLines, DisplayRequest,
-    InitializeParams, Input, InputAction, Manifest, Message, Model, PROTOCOL_VERSION, PluginError,
-    PluginEvent, PromptSection, ProviderDeclaration, ProviderError, ProviderErrorKind, Request,
-    ToolCall, ToolCallAction, ToolDeclaration, ToolResult,
+    AmendParams, AuthMethod, CommandDeclaration, Completion, Credential, DisplayLines,
+    DisplayRequest, InitializeParams, Input, InputAction, Manifest, Message, Model,
+    PROTOCOL_VERSION, PluginError, PluginEvent, PromptSection, ProviderDeclaration, ProviderError,
+    ProviderErrorKind, Request, ToolCall, ToolCallAction, ToolDeclaration, ToolResult,
 };
 
 use crate::command::Command;
 use crate::hooks::{
-    ContextHook, HookSet, InputHook, Observer, StaticSection, SystemPrompt, ToolCallHook,
-    ToolResultHook,
+    AmendHook, ContextHook, HookSet, InputHook, Observer, StaticSection, SystemPrompt,
+    ToolCallHook, ToolResultHook,
 };
 use crate::provider::Provider;
 use crate::tool::Tool;
@@ -174,6 +174,12 @@ impl<C: 'static> PluginBuilder<C> {
     /// Subscribes to the `tool_result` hook. A plugin has at most one, or the handshake fails.
     pub fn tool_result(mut self, hook: impl ToolResultHook) -> Self {
         self.hooks.add_tool_result(hook);
+        self
+    }
+
+    /// Subscribes to the `amend` hook. A plugin has at most one, or the handshake fails.
+    pub fn amend(mut self, hook: impl AmendHook) -> Self {
+        self.hooks.add_amend(hook);
         self
     }
 
@@ -473,6 +479,17 @@ impl<C: 'static> Plugin for Built<C> {
         Box::pin(async move {
             let cx = cx.clone().with_core(self.core());
             self.hooks.tool_result(call, result, &cx).await
+        })
+    }
+
+    fn amend<'a>(
+        &'a self,
+        params: AmendParams,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        Box::pin(async move {
+            let cx = cx.clone().with_core(self.core());
+            self.hooks.amend(params, &cx).await
         })
     }
 

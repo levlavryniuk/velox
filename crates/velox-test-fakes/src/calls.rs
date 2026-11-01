@@ -7,9 +7,9 @@ use std::sync::Arc;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use velox_sdk::{
-    Command, CommandCx, CommandError, CoreRequest, Delivery, EventCx, EventKind, HookCx, Input,
-    InputAction, InputHook, Observer, Plugin, PluginBuilder, PluginError, PluginEvent,
-    SessionStartReason, Tool, ToolCx, ToolError, ToolOutput,
+    AmendHook, AmendParams, Command, CommandCx, CommandError, CoreRequest, Delivery, EventCx,
+    EventKind, HookCx, Input, InputAction, InputHook, NotifyLevel, Observer, Plugin, PluginBuilder,
+    PluginError, PluginEvent, SessionStartReason, Tool, ToolCx, ToolError, ToolOutput,
 };
 
 /// The id of the plugin [`calls_plugin`] serves.
@@ -28,6 +28,7 @@ pub const AMEND_ENTRY: &str = "amended";
 /// - the `notice` command leaves its arguments as an agent notice.
 /// - the `stop` command aborts the run.
 /// - its `input` hook writes an [`INPUT_ENTRY`] for everything it sees, and lets it through.
+/// - its `amend` hook tells the user what it was given, in the form of [`amend_report`].
 /// - it writes an [`AMEND_ENTRY`] when it is told the session started again after an amend.
 #[must_use]
 pub fn calls_plugin() -> Arc<dyn Plugin> {
@@ -48,6 +49,7 @@ fn calls_builder() -> PluginBuilder {
         .command(Notice)
         .command(Stop)
         .input(Recording)
+        .amend(Reporting)
         .observe(StartRecording)
 }
 
@@ -121,6 +123,35 @@ impl InputHook for Recording {
         let seen = serde_json::json!({ "text": input.text, "source": input.source });
         cx.core().append_entry(INPUT_ENTRY, seen).await?;
         Ok(InputAction::Continue { text: input.text })
+    }
+}
+
+/// What the calls plugin's `amend` hook tells the user, for a hook given `discarded_messages`
+/// messages and the entries of the kinds `entry_kinds`, when the session holds `session_messages`.
+#[must_use]
+pub fn amend_report(
+    discarded_messages: usize,
+    entry_kinds: &[&str],
+    session_messages: usize,
+) -> String {
+    format!(
+        "amend: {discarded_messages} messages and entries {entry_kinds:?} discarded, \
+         session holds {session_messages} messages"
+    )
+}
+
+struct Reporting;
+
+impl AmendHook for Reporting {
+    async fn amend(&self, params: AmendParams, cx: &HookCx) -> Result<(), PluginError> {
+        let kinds: Vec<&str> = params
+            .discarded_entries
+            .iter()
+            .map(|entry| entry.kind.as_str())
+            .collect();
+        let session_messages = cx.core().messages().await?.len();
+        let report = amend_report(params.discarded_messages.len(), &kinds, session_messages);
+        cx.core().notify_user(NotifyLevel::Info, report).await
     }
 }
 

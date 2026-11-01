@@ -99,7 +99,7 @@ One linear conversation between the user and the agent, persisted and resumable;
 _Avoid_: thread, chat, tree
 
 **Amend**:
-Editing an earlier user message in a session, discarding every turn after it, and re-running the agent from the edited message.
+Editing an earlier user message in a session, discarding every turn after it, reverting the file changes those turns made through `edit` and `write`, and re-running the agent from the edited message.
 _Avoid_: fork, branch, rewind
 
 **Run**:

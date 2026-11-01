@@ -232,19 +232,35 @@ impl Inner {
 
     /// Spawns a run from `input` in the place `handle` and `busy` hold.
     fn spawn_run(self: &Arc<Self>, input: Input, handle: RunHandle, busy: BusyGuard) -> Events {
+        let (emitter, events) = self.open_events();
+        self.start_run(input, handle, busy, emitter);
+        events
+    }
+
+    /// The events a run will report, and where it reports them.
+    fn open_events(&self) -> (Emitter, Events) {
         let (sender, receiver) = mpsc::unbounded_channel();
-        let loaded = self.loaded();
-        let emitter = Emitter::new(sender, Arc::clone(&loaded.events));
+        let emitter = Emitter::new(sender, Arc::clone(&self.loaded().events));
+        (emitter, Events::new(receiver))
+    }
+
+    /// Spawns a run from `input` in the place `handle` and `busy` hold, reporting to `emitter`.
+    fn start_run(
+        self: &Arc<Self>,
+        input: Input,
+        handle: RunHandle,
+        busy: BusyGuard,
+        emitter: Emitter,
+    ) {
         handle.attach(emitter.clone());
         tokio::spawn(run::run(
             Arc::clone(self),
-            loaded,
+            self.loaded(),
             input,
             emitter,
             handle,
             busy,
         ));
-        Events::new(receiver)
     }
 
     /// Runs `input` in the place `handle` holds, for a Front-end that did not ask for it: the
@@ -812,16 +828,18 @@ impl Core {
         let text = self.expand(text.into())?;
         let handle = self.inner.control.take_over().await;
         let busy = BusyGuard(Arc::clone(&self.inner));
-        let kept = {
+        let (kept, discarded) = {
             let mut session = self.inner.session.lock().await;
-            session.amend(user_message)?;
-            session.messages().to_vec()
+            let discarded = session.amend(user_message)?;
+            (session.messages().to_vec(), discarded)
         };
+        // Told with the session unlocked, so that a plugin can read the session it is told about.
+        let (emitter, events) = self.inner.open_events();
+        self.inner.loaded().hooks.amend(&discarded, &emitter).await;
         self.inner.announce_session_start(SessionStartReason::Amend);
-        Ok(Amended {
-            kept,
-            events: self.inner.spawn_run(Input::user(text), handle, busy),
-        })
+        self.inner
+            .start_run(Input::user(text), handle, busy, emitter);
+        Ok(Amended { kept, events })
     }
 
     /// The events of the next run the Core started on its own: one a plugin started by sending a

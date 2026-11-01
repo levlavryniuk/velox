@@ -560,6 +560,40 @@ fn amending_discards_the_plugin_entries_written_after_the_message_and_keeps_earl
 }
 
 #[test]
+fn amending_answers_what_it_discarded_with_the_entries_of_each_plugin() {
+    let dir = TempDir::new().unwrap();
+    let mut session = store(&dir).create(&cwd());
+    session.append_message(Message::user("one")).unwrap();
+    session
+        .append_plugin_entry("todo", "kept", json!(0))
+        .unwrap();
+    session.append_message(Message::user("two")).unwrap();
+    session
+        .append_plugin_entry("todo", "first", json!(1))
+        .unwrap();
+    session
+        .append_plugin_entry("notes", "other", json!(2))
+        .unwrap();
+    session.append_message(Message::user("three")).unwrap();
+    session
+        .append_plugin_entry("todo", "second", json!(3))
+        .unwrap();
+
+    let discarded = session.amend(1).unwrap();
+
+    assert_eq!(
+        discarded.messages,
+        [Message::user("two"), Message::user("three")]
+    );
+    assert_eq!(
+        discarded.entries_of("todo"),
+        [entry("first", json!(1)), entry("second", json!(3))]
+    );
+    assert_eq!(discarded.entries_of("notes"), [entry("other", json!(2))]);
+    assert_eq!(session.messages(), [Message::user("one")]);
+}
+
+#[test]
 fn amending_a_message_that_is_not_there_changes_nothing() {
     let dir = TempDir::new().unwrap();
     let mut session = store(&dir).create(&cwd());

@@ -31,8 +31,8 @@ pub use handshake::{
     InitializeParams, Manifest, PROTOCOL_VERSION, PluginError, ProviderDeclaration, is_compatible,
 };
 pub use hook::{
-    ContextParams, Hook, Input, InputAction, InputSource, PromptSection, ToolCallAction,
-    ToolResultParams,
+    AmendParams, ContextParams, Hook, Input, InputAction, InputSource, PromptSection,
+    ToolCallAction, ToolResultParams,
 };
 pub use message::{AssistantBlock, AssistantMessage, Message, Origin, StopReason, Usage};
 pub use methods::{

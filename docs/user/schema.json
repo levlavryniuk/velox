@@ -23,6 +23,30 @@
       ],
       "type": "object"
     },
+    "AmendParams": {
+      "description": "Params of the `amend` hook: what the user's amend discarded from the session. The answer is\n`null`; a plugin that has something to say about it tells the user itself.",
+      "properties": {
+        "discarded_entries": {
+          "description": "The plugin's own entries that were discarded, oldest first. Other plugins' are not\nshown.",
+          "items": {
+            "$ref": "#/$defs/PluginEntry"
+          },
+          "type": "array"
+        },
+        "discarded_messages": {
+          "description": "The messages that were discarded, oldest first: the amended message and everything after.",
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "discarded_messages",
+        "discarded_entries"
+      ],
+      "type": "object"
+    },
     "Answer": {
       "anyOf": [
         {
@@ -1056,6 +1080,11 @@
           "const": "tool_result",
           "description": "Sees a tool's result before the model does: may replace it. Method `tool_result`.",
           "type": "string"
+        },
+        {
+          "const": "amend",
+          "description": "Sees what an amend discarded, after the Core cut the session and before the run starts\nagain from the edit; cannot veto it. Method `amend`.",
+          "type": "string"
         }
       ]
     },
@@ -1079,6 +1108,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "session_file": {
+          "description": "The file the session is stored in, which the Core creates when the first entry is\nwritten. `None` when the session is not saved. A plugin that keeps files for a session\nputs them beside it, so they go away with it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "session_generation": {
           "description": "A process-local counter advanced whenever a session starts, including amend and reload.\nTemporary plugin state about the previous session is stale when this changes.",

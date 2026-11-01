@@ -2,7 +2,7 @@
 
 What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json), also printed offline by `vx docs schema` (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
 
-Status: **draft, protocol version `3.0`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
+Status: **draft, protocol version `4.0`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
 
 ## Transport
 
@@ -32,8 +32,8 @@ Every method below is a request from the Core to the plugin, except `event`, whi
 
 | | |
 |---|---|
-| params | `InitializeParams`: `{ "protocol": "3.0", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "3.0", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
+| params | `InitializeParams`: `{ "protocol": "4.0", "config": { ... } }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "4.0", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start. For an invalid section it carries `config_schema` too, so the setup wizard can ask for what is missing |
 
 Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; a provider that declares any method makes the Core refuse to run it until it has a stored credential. A method is `{ "type": "api_key", "env_vars": ["MY_API_KEY"] }` (a static key; `env_vars` are the variables that may already hold it, which login offers) or `{ "type": "oauth" }` (the plugin runs the whole flow in `login`).
@@ -163,7 +163,7 @@ Like every hook below, it gets a timeout (see [Hooks](#hooks)), and a plugin tha
 
 ### Hooks
 
-A hook is a request the Core sends to a plugin whose manifest lists the hook in `hooks`: `system_prompt` (above), `input`, `context`, `tool_call` and `tool_result`. The plugins subscribed to a hook form a chain in config order, and each sees what the one before it answered. A plugin is subscribed to a hook once: it has one handler for each.
+A hook is a request the Core sends to a plugin whose manifest lists the hook in `hooks`: `system_prompt` (above), `input`, `context`, `tool_call`, `tool_result` and `amend`. The plugins subscribed to a hook form a chain in config order, and each sees what the one before it answered. A plugin is subscribed to a hook once: it has one handler for each.
 
 **Timeouts.** A hook gets `[hooks] timeout` from the config (10 seconds by default), or the `hook_timeout` of the plugin's `[[plugin]]` entry. When it runs out the Core stops waiting, sends `cancel` for the request, and treats the hook as failed. A failed hook (an error response, or a timeout) is skipped and the user is told, except for `tool_call`, where it blocks the call. A plugin in the middle of a hook is not disabled; later requests are sent as usual. Time the plugin spends waiting for the user in a dialog (an `ask` call, below) does not count towards the timeout: the clock stops while any of the plugin's dialogs is open.
 
@@ -203,6 +203,15 @@ Sent for a call that passed validation against its tool's schema, right before t
 
 Sent for a call that ran, after it ended: the plugin answers the result the model gets, which may be what it was given. `call.args` are the arguments the call ran with. A call that was blocked or rejected has no result to hook.
 
+#### `amend`
+
+| | |
+|---|---|
+| params | `AmendParams`: `{ "discarded_messages": Message[], "discarded_entries": PluginEntry[] }` |
+| result | `null` |
+
+Sent when the user amends an earlier message, to the plugins that subscribed to it, in config order. The Core has already cut the session back, so `messages` and `entries` show what was kept; the run from the edited message starts once every subscribed plugin has answered. `discarded_messages` are the amended message and everything after it, oldest first; `discarded_entries` are the entries the plugin itself appended in that stretch (never another plugin's). The hook cannot veto the amend: a plugin that has something to say, such as what it did not put back, says it with `notify_user`. A hook that fails or times out is skipped, the amend goes ahead, and the user is told that what the plugin changed in the discarded turns was not reverted.
+
 ### `event`
 
 | | |
@@ -235,7 +244,7 @@ What a plugin asks of the Core, from inside any request it is handling and from 
 | `messages` | | `Message[]`: the session's messages, oldest first |
 | `entries` | | `PluginEntry[]` (`{ "kind", "data" }`): the entries this plugin appended, oldest first. Another plugin's entries are never visible |
 | `model` | | `ActiveModel`: `{ "provider", "model": Model, "thinking" }`, what the next request is made with |
-| `info` | | `HostInfo`: `{ "cwd", "velox_version", "plugins", "session_generation", "data_dir" }`. `plugins` lists the loaded plugin ids in config order. `session_generation` is a process-local counter advanced on every session start (new, resume, amend, reload); use it to invalidate temporary state, not as a persisted session id. `data_dir` is a directory only this plugin uses, for state that outlives a session; the Core creates it, and it is `null` when velox keeps no data on disk |
+| `info` | | `HostInfo`: `{ "cwd", "velox_version", "plugins", "session_generation", "data_dir", "session_file" }`. `plugins` lists the loaded plugin ids in config order. `session_generation` is a process-local counter advanced on every session start (new, resume, amend, reload); use it to invalidate temporary state, not as a persisted session id. `data_dir` is a directory only this plugin uses, for state that outlives a session; the Core creates it, and it is `null` when velox keeps no data on disk. `session_file` is the file the session is stored in, which exists once the first entry is written, and `null` when the session is not saved; a plugin that keeps files for a session puts them beside it, so they go away with it |
 | `send_message` | `text`, `delivery`, `source` | `null` |
 | `abort` | | `null` |
 | `set_model` | `provider`, `model`, `thinking` | `null`, or an error when the Core does not offer the model |

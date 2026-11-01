@@ -56,7 +56,7 @@ pub use load::Registry;
 pub use preset::{Endpoint, NamedEndpoint, Preset, PresetKind, name_endpoint};
 pub use prompt::Environment;
 pub use retry::RetryPolicy;
-pub use session::{Session, SessionError, SessionInfo, SessionStore};
+pub use session::{Discarded, Session, SessionError, SessionInfo, SessionStore};
 pub use setup::{Models, Setup, SetupPlugin};
 pub use subprocess::{Launch, SubprocessPlugin};
 pub use ui::{DialogRequest, Ui, UiEvent};

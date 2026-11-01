@@ -53,7 +53,7 @@ impl Fingerprint {
     }
 }
 
-fn sha256_hex(content: &[u8]) -> String {
+pub(crate) fn sha256_hex(content: &[u8]) -> String {
     Sha256::digest(content)
         .iter()
         .fold(String::with_capacity(64), |mut hex, byte| {
@@ -70,6 +70,16 @@ pub(crate) struct Seen {
 }
 
 impl Seen {
+    /// The absolute path the session knows the file by.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The hash of the content the session now knows the file to hold.
+    pub(crate) fn sha256(&self) -> &str {
+        &self.fingerprint.sha256
+    }
+
     /// The `details` of a tool result: the tool's own `fields`, the absolute path the session
     /// knows the file by, and its fingerprint.
     pub(crate) fn details(&self, fields: impl IntoIterator<Item = (&'static str, Value)>) -> Value {

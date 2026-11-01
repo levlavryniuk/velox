@@ -14,7 +14,7 @@ use velox_test_fakes::write_raw_plugin;
 /// A plugin written in shell: it answers the handshake as the plugin `script`.
 const SCRIPT: &str = r#"read request
 id=$(echo "$request" | sed 's/.*"id":\([0-9]*\).*/\1/')
-echo '{"jsonrpc":"2.0","id":'$id',"result":{"id":"script","protocol":"3.0","providers":[],"tools":[{"name":"ping","description":"Pings.","parameters":{"type":"object"}}]}}'
+echo '{"jsonrpc":"2.0","id":'$id',"result":{"id":"script","protocol":"4.0","providers":[],"tools":[{"name":"ping","description":"Pings.","parameters":{"type":"object"}}]}}'
 cat > /dev/null
 "#;
 

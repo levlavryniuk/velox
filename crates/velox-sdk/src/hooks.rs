@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use velox_plugin::{BoxFuture, EventCx, HookCx};
 use velox_protocol::{
-    EventKind, Hook, Input, InputAction, Message, PluginError, PluginEvent, PromptSection,
-    ToolCall, ToolCallAction, ToolResult,
+    AmendParams, EventKind, Hook, Input, InputAction, Message, PluginError, PluginEvent,
+    PromptSection, ToolCall, ToolCallAction, ToolResult,
 };
 
 /// The `system_prompt` hook: adds sections to the system prompt.
@@ -88,6 +88,22 @@ pub trait ToolResultHook: Send + Sync + 'static {
     ) -> impl Future<Output = Result<ToolResult, PluginError>> + Send;
 }
 
+/// The `amend` hook: sees what the user's amend discarded, once the Core has cut the session
+/// back and before the run starts again from the edit.
+///
+/// It cannot veto the amend. Tell the user what it means through
+/// [`notify_user`](velox_plugin::CoreHandle::notify_user). A hook that fails or takes longer than
+/// its timeout is skipped, the amend goes ahead, and the user is told that the plugin's changes
+/// were not undone.
+pub trait AmendHook: Send + Sync + 'static {
+    /// Reacts to `params`, which holds the messages and this plugin's own entries that were cut.
+    fn amend(
+        &self,
+        params: AmendParams,
+        cx: &HookCx,
+    ) -> impl Future<Output = Result<(), PluginError>> + Send;
+}
+
 /// Observes plugin events: notifications that something happened, which cannot be changed.
 ///
 /// The Core delivers them in order, one at a time, and never waits for one to be handled, so a
@@ -119,6 +135,7 @@ pub(crate) struct HookSet {
     contexts: Vec<Arc<dyn DynContext>>,
     tool_calls: Vec<Arc<dyn DynToolCall>>,
     tool_results: Vec<Arc<dyn DynToolResult>>,
+    amends: Vec<Arc<dyn DynAmend>>,
     observers: Vec<Arc<dyn DynObserver>>,
 }
 
@@ -143,6 +160,10 @@ impl HookSet {
         self.tool_results.push(Arc::new(hook));
     }
 
+    pub(crate) fn add_amend(&mut self, hook: impl AmendHook) {
+        self.amends.push(Arc::new(hook));
+    }
+
     pub(crate) fn add_observer(&mut self, observer: impl Observer) {
         self.observers.push(Arc::new(observer));
     }
@@ -155,6 +176,7 @@ impl HookSet {
             (!self.contexts.is_empty(), Hook::Context),
             (!self.tool_calls.is_empty(), Hook::ToolCall),
             (!self.tool_results.is_empty(), Hook::ToolResult),
+            (!self.amends.is_empty(), Hook::Amend),
         ]
         .into_iter()
         .filter_map(|(registered, hook)| registered.then_some(hook))
@@ -180,6 +202,7 @@ impl HookSet {
             ("context", self.contexts.len()),
             ("tool_call", self.tool_calls.len()),
             ("tool_result", self.tool_results.len()),
+            ("amend", self.amends.len()),
         ] {
             if count > 1 {
                 return Err(PluginError::new(format!(
@@ -244,6 +267,17 @@ impl HookSet {
         match self.tool_results.first() {
             Some(hook) => hook.tool_result(call, result, cx),
             None => Box::pin(std::future::ready(Ok(result))),
+        }
+    }
+
+    pub(crate) fn amend<'a>(
+        &'a self,
+        params: AmendParams,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        match self.amends.first() {
+            Some(hook) => hook.amend(params, cx),
+            None => Box::pin(std::future::ready(Ok(()))),
         }
     }
 
@@ -343,6 +377,25 @@ impl<H: ToolResultHook> DynToolResult for H {
         cx: &'a HookCx,
     ) -> BoxFuture<'a, Result<ToolResult, PluginError>> {
         Box::pin(ToolResultHook::tool_result(self, call, result, cx))
+    }
+}
+
+/// Object-safe twin of [`AmendHook`].
+trait DynAmend: Send + Sync {
+    fn amend<'a>(
+        &'a self,
+        params: AmendParams,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<(), PluginError>>;
+}
+
+impl<H: AmendHook> DynAmend for H {
+    fn amend<'a>(
+        &'a self,
+        params: AmendParams,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        Box::pin(AmendHook::amend(self, params, cx))
     }
 }
 

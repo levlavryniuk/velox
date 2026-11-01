@@ -5,12 +5,12 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
 
 use crate::{
-    ActiveModel, CallToolParams, CancelParams, CompleteParams, ContextParams, CoreRequest,
-    DialogOutcome, DisplayParams, HostInfo, InitializeParams, Input, InputAction, LoginParams,
-    Manifest, Message, Model, ModelsParams, PluginEntry, PluginError, PluginEvent, PromptSection,
-    ProviderError, ProviderEvent, Request, RpcError, RunCommandParams, StreamEventParams,
-    StreamParams, StyledLine, ToolCall, ToolCallAction, ToolOutput, ToolProgressParams, ToolResult,
-    ToolResultParams,
+    ActiveModel, AmendParams, CallToolParams, CancelParams, CompleteParams, ContextParams,
+    CoreRequest, DialogOutcome, DisplayParams, HostInfo, InitializeParams, Input, InputAction,
+    LoginParams, Manifest, Message, Model, ModelsParams, PluginEntry, PluginError, PluginEvent,
+    PromptSection, ProviderError, ProviderEvent, Request, RpcError, RunCommandParams,
+    StreamEventParams, StreamParams, StyledLine, ToolCall, ToolCallAction, ToolOutput,
+    ToolProgressParams, ToolResult, ToolResultParams,
 };
 
 /// The JSON Schema (draft 2020-12) of the wire types, one `$defs` entry per type.
@@ -49,6 +49,7 @@ pub fn schema() -> Value {
     generator.subschema_for::<ToolCall>();
     generator.subschema_for::<ToolCallAction>();
     generator.subschema_for::<ToolResultParams>();
+    generator.subschema_for::<AmendParams>();
     generator.subschema_for::<PluginEvent>();
     generator.subschema_for::<CoreRequest>();
     generator.subschema_for::<PluginEntry>();

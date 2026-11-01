@@ -23,7 +23,7 @@ use velox_plugin::{
     BoxFuture, CommandCx, CoreHandle, EventSink, HookCx, LoginCx, Plugin, ProviderCx, ToolCx,
 };
 use velox_protocol::{
-    AuthMethod, CallToolParams, CompleteParams, Completion, ContextParams, Credential,
+    AmendParams, AuthMethod, CallToolParams, CompleteParams, Completion, ContextParams, Credential,
     DisplayLines, DisplayParams, DisplayRequest, InitializeParams, Input, InputAction, LoginParams,
     Manifest, Message, Model, ModelsParams, PROTOCOL_VERSION, PluginError, PluginEvent,
     PromptSection, ProviderError, RefreshParams, Request, RunCommandParams, StreamParams, ToolCall,
@@ -378,6 +378,14 @@ impl Plugin for SubprocessPlugin {
         cx: &'a HookCx,
     ) -> BoxFuture<'a, Result<ToolResult, PluginError>> {
         Box::pin(self.call_hook(method::TOOL_RESULT, ToolResultParams { call, result }, cx))
+    }
+
+    fn amend<'a>(
+        &'a self,
+        params: AmendParams,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        Box::pin(self.call_hook(method::AMEND, params, cx))
     }
 
     fn event(&self, event: PluginEvent) -> BoxFuture<'_, ()> {

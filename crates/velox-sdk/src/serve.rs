@@ -18,7 +18,7 @@ use velox_plugin::{
     Cancel, CommandCx, CoreHandle, EventSink, HookCx, LoginCx, Plugin, ProviderCx, ToolCx,
 };
 use velox_protocol::{
-    CallToolParams, CancelParams, CompleteParams, ContextParams, DisplayParams, Frame,
+    AmendParams, CallToolParams, CancelParams, CompleteParams, ContextParams, DisplayParams, Frame,
     InitializeParams, Input, LoginParams, ModelsParams, PROTOCOL_VERSION, PluginError, PluginEvent,
     RefreshParams, RpcError, RunCommandParams, StreamEventParams, StreamParams, ToolCall,
     ToolProgressParams, ToolResultParams, is_compatible, method,
@@ -235,6 +235,7 @@ impl Call {
             method::CONTEXT => self.context(decode(params)?).await,
             method::TOOL_CALL => self.tool_call(decode(params)?).await,
             method::TOOL_RESULT => self.tool_result(decode(params)?).await,
+            method::AMEND => self.amend(decode(params)?).await,
             other => Err(RpcError::method_not_found(other)),
         }
     }
@@ -398,6 +399,11 @@ impl Call {
                 .until_cancelled(self.plugin.tool_result(params.call, params.result, &cx))
                 .await?,
         )
+    }
+
+    async fn amend(&self, params: AmendParams) -> Result<Value, RpcError> {
+        let cx = self.hook_cx();
+        encode(&self.until_cancelled(self.plugin.amend(params, &cx)).await?)
     }
 }
 

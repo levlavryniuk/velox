@@ -26,9 +26,9 @@ Optional `display_call` and `display_result` return semantic-role styled lines f
 
 ## Hooks and plugin events
 
-Register one handler per chain hook using `.input(...)`, `.context(...)`, `.tool_call(...)` or `.tool_result(...)`. Hook traits are `InputHook`, `ContextHook`, `ToolCallHook`, `ToolResultHook`. `.system_prompt(...)` accepts `SystemPrompt`; `.prompt_section(id, text)` adds fixed text conveniently.
+Register one handler per chain hook using `.input(...)`, `.context(...)`, `.tool_call(...)`, `.tool_result(...)` or `.amend(...)`. Hook traits are `InputHook`, `ContextHook`, `ToolCallHook`, `ToolResultHook`, `AmendHook`. `.system_prompt(...)` accepts `SystemPrompt`; `.prompt_section(id, text)` adds fixed text conveniently.
 
-Hooks chain in config order. Input may rewrite or consume text. Context changes only the next request, not stored history. A tool-call hook may rewrite arguments or block a call; rewritten arguments are validated again. A tool-result hook changes the result given to the model. Hook failure normally warns and skips that handler, but a failed tool-call hook blocks the call. Hooks have configurable timeouts, paused while waiting for a user dialog.
+Hooks chain in config order. Input may rewrite or consume text. Context changes only the next request, not stored history. A tool-call hook may rewrite arguments or block a call; rewritten arguments are validated again. A tool-result hook changes the result given to the model. An amend hook is told what an amend discarded, after the session was cut and before the run starts again; it cannot veto it, and reports to the user with `notify_user`. Hook failure normally warns and skips that handler, but a failed tool-call hook blocks the call. Hooks have configurable timeouts, paused while waiting for a user dialog.
 
 Use `.observe(...)` with `Observer` for notifications such as `session_start`, `message_end` or `tool_end`. Declare the event kinds in `Observer::EVENTS`. Events cannot rewrite work and the Core does not wait for their handlers. Restore plugin state on `session_start` by reading your own session entries.
 

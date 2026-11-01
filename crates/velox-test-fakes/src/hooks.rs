@@ -10,9 +10,10 @@ use std::time::Duration;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use velox_sdk::{
-    ContentBlock, ContextHook, EventCx, EventKind, Hook, HookCx, Input, InputAction, InputHook,
-    Message, Observer, Plugin, PluginBuilder, PluginError, PluginEvent, Tool, ToolCall,
-    ToolCallAction, ToolCallHook, ToolCx, ToolError, ToolOutput, ToolResult, ToolResultHook,
+    AmendHook, AmendParams, ContentBlock, ContextHook, EventCx, EventKind, Hook, HookCx, Input,
+    InputAction, InputHook, Message, Observer, Plugin, PluginBuilder, PluginError, PluginEvent,
+    Tool, ToolCall, ToolCallAction, ToolCallHook, ToolCx, ToolError, ToolOutput, ToolResult,
+    ToolResultHook,
 };
 
 /// A hook written as a closure, so a test says what the hook does and nothing else.
@@ -179,8 +180,19 @@ fn faulty_plugin(plugin_id: &str, fault: Fault, hooks: &[Hook]) -> Arc<dyn Plugi
             Hook::ToolCall => builder.tool_call(Faulty(fault)),
             Hook::ToolResult => builder.tool_result(Faulty(fault)),
             Hook::SystemPrompt => builder.system_prompt(Faulty(fault)),
+            Hook::Amend => builder.amend(Faulty(fault)),
         })
         .build()
+}
+
+impl AmendHook for Faulty {
+    fn amend(
+        &self,
+        _params: AmendParams,
+        _cx: &HookCx,
+    ) -> impl Future<Output = Result<(), PluginError>> + Send {
+        self.0.answer()
+    }
 }
 
 impl velox_sdk::SystemPrompt for Faulty {

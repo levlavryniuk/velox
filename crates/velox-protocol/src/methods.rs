@@ -46,6 +46,8 @@ pub mod method {
     pub const TOOL_CALL: &str = "tool_call";
     /// Request, Core to plugin. Params: `ToolResultParams`; result: `ToolResult`.
     pub const TOOL_RESULT: &str = "tool_result";
+    /// Request, Core to plugin. Params: `AmendParams`; result: `null`.
+    pub const AMEND: &str = "amend";
     /// Notification, Core to plugin. Params: `PluginEvent`.
     pub const EVENT: &str = "event";
     /// Request, Core to plugin. Params: [`DisplayParams`](super::DisplayParams); result:

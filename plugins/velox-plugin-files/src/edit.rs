@@ -9,6 +9,7 @@ use velox_sdk::{
     ExecutionMode, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput, ToolResult,
 };
 
+use crate::change;
 use crate::io_error;
 use crate::ledger::Ledger;
 
@@ -49,7 +50,7 @@ impl Tool for Edit {
     const MODE: ExecutionMode = ExecutionMode::Sequential;
     type Args = EditArgs;
 
-    async fn call(&self, args: EditArgs, _cx: &ToolCx) -> Result<ToolOutput, ToolError> {
+    async fn call(&self, args: EditArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
         let path = Path::new(&args.path);
         let bytes = tokio::fs::read(path)
             .await
@@ -62,6 +63,7 @@ impl Tool for Edit {
             .await
             .map_err(|error| io_error("write", path, &error))?;
         let seen = self.ledger.record(path, edited.as_bytes()).await;
+        change::record(cx.core(), Some(original.as_bytes()), &seen).await;
         let count = args.edits.len();
         Ok(
             ToolOutput::text(format!("Edited {}: {count} replacement(s)", args.path))

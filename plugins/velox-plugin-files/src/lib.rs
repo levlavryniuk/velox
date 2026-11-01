@@ -5,11 +5,17 @@
 //!
 //! The tools share a ledger of what the session has read or written, and `edit` and `write`
 //! refuse to change an existing file that is not as the session last saw it.
+//!
+//! Each change `edit` and `write` make is recorded in the session, with the content it replaced
+//! kept beside it, so that an amend puts the files back: see the `amend` hook in `revert`.
 
+mod change;
+mod checkpoint;
 mod edit;
 mod ledger;
 mod picture;
 mod read;
+mod revert;
 mod write;
 
 use std::path::Path;
@@ -21,6 +27,7 @@ use velox_sdk::{Plugin, PluginBuilder, ToolError};
 use crate::edit::Edit;
 use crate::ledger::Ledger;
 use crate::read::Read;
+use crate::revert::Revert;
 use crate::write::Write;
 
 /// The plugin id, as used in `[[plugin]] id = "files"`.
@@ -42,6 +49,7 @@ fn builder() -> PluginBuilder {
         .tool(Write::new(ledger.clone()))
         .tool(Edit::new(ledger.clone()))
         .observe(ledger)
+        .amend(Revert)
         .prompt_section(ID, PROMPT)
 }
 

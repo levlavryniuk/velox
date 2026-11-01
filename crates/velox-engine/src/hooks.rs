@@ -12,11 +12,12 @@ use std::time::Duration;
 
 use velox_plugin::{BoxFuture, HookCx, Plugin};
 use velox_protocol::{
-    Hook, Input, InputAction, InputSource, Message, PluginError, PromptSection, ToolCall,
-    ToolCallAction, ToolResult,
+    AmendParams, Hook, Input, InputAction, InputSource, Message, PluginError, PromptSection,
+    ToolCall, ToolCallAction, ToolResult,
 };
 
 use crate::event::Emitter;
+use crate::session::Discarded;
 use crate::ui::OpenDialogs;
 
 /// A plugin subscribed to a hook, and how long its calls get.
@@ -82,6 +83,7 @@ pub(crate) struct Hooks {
     context: Vec<Subscriber>,
     tool_call: Vec<Subscriber>,
     tool_result: Vec<Subscriber>,
+    amend: Vec<Subscriber>,
 }
 
 impl Hooks {
@@ -102,6 +104,7 @@ impl Hooks {
                 Hook::Context => &mut self.context,
                 Hook::ToolCall => &mut self.tool_call,
                 Hook::ToolResult => &mut self.tool_result,
+                Hook::Amend => &mut self.amend,
             };
             chain.push(Subscriber {
                 owner: owner.to_owned(),
@@ -218,5 +221,25 @@ impl Hooks {
             }
         }
         result
+    }
+
+    /// Tells every subscribed plugin what an amend discarded, each only its own entries. A plugin
+    /// that fails is skipped and the user is told; the amend goes ahead either way.
+    pub(crate) async fn amend(&self, discarded: &Discarded, emit: &Emitter) {
+        for subscriber in &self.amend {
+            let params = AmendParams {
+                discarded_messages: discarded.messages.clone(),
+                discarded_entries: discarded.entries_of(&subscriber.owner),
+            };
+            let answer = subscriber.call(|plugin, cx| plugin.amend(params, cx)).await;
+            if let Err(failure) = answer {
+                subscriber.warn(
+                    "amend",
+                    "what it changed in the discarded turns was not reverted",
+                    &failure,
+                    emit,
+                );
+            }
+        }
     }
 }

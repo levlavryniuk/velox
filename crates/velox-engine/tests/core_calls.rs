@@ -128,6 +128,9 @@ velox_test_fakes::over_both_transports! {
         let data_dir = std::path::PathBuf::from(info["data_dir"].as_str().unwrap());
         assert!(data_dir.ends_with("plugin-data/calls"), "{data_dir:?}");
         assert!(data_dir.is_dir(), "the Core created it");
+        let session_file = std::path::PathBuf::from(info["session_file"].as_str().unwrap());
+        assert_eq!(session_file.extension().unwrap(), "jsonl");
+        assert!(session_file.is_file(), "the first message was written to it");
     }
 
     async fn entries_are_stored_in_the_session_and_read_back_by_their_plugin(transport) {

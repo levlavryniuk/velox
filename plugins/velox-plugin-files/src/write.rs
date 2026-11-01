@@ -7,6 +7,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use velox_sdk::{ExecutionMode, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput};
 
+use crate::change;
 use crate::io_error;
 use crate::ledger::Ledger;
 
@@ -19,12 +20,15 @@ impl Write {
         Self { ledger }
     }
 
-    /// An existing file may only be replaced if it is as the session last saw it; a path with
-    /// no file yet is free to create.
-    async fn check_replaceable(&self, path: &Path) -> Result<(), ToolError> {
+    /// What the existing file at `path` holds, which may only be replaced if it is as the session
+    /// last saw it; `None` for a path with no file yet, which is free to create.
+    async fn replaceable_content(&self, path: &Path) -> Result<Option<Vec<u8>>, ToolError> {
         match tokio::fs::read(path).await {
-            Ok(current) => self.ledger.ensure_current(path, &current).await,
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Ok(current) => {
+                self.ledger.ensure_current(path, &current).await?;
+                Ok(Some(current))
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(io_error("read", path, &error)),
         }
     }
@@ -48,9 +52,9 @@ impl Tool for Write {
     const MODE: ExecutionMode = ExecutionMode::Sequential;
     type Args = WriteArgs;
 
-    async fn call(&self, args: WriteArgs, _cx: &ToolCx) -> Result<ToolOutput, ToolError> {
+    async fn call(&self, args: WriteArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
         let path = Path::new(&args.path);
-        self.check_replaceable(path).await?;
+        let before = self.replaceable_content(path).await?;
         if let Some(parent) = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -63,6 +67,7 @@ impl Tool for Write {
             .await
             .map_err(|error| io_error("write", path, &error))?;
         let seen = self.ledger.record(path, args.content.as_bytes()).await;
+        change::record(cx.core(), before.as_deref(), &seen).await;
         let bytes = args.content.len();
         Ok(
             ToolOutput::text(format!("Wrote {bytes} bytes to {}", args.path))

@@ -4,9 +4,9 @@ use std::future::Future;
 use std::pin::Pin;
 
 use velox_protocol::{
-    AuthMethod, Completion, Credential, DisplayLines, DisplayRequest, InitializeParams, Input,
-    InputAction, Manifest, Message, Model, PluginError, PluginEvent, PromptSection, ProviderError,
-    Request, ToolCall, ToolCallAction, ToolResult,
+    AmendParams, AuthMethod, Completion, Credential, DisplayLines, DisplayRequest,
+    InitializeParams, Input, InputAction, Manifest, Message, Model, PluginError, PluginEvent,
+    PromptSection, ProviderError, Request, ToolCall, ToolCallAction, ToolResult,
 };
 
 use crate::cx::{CommandCx, HookCx, LoginCx, ProviderCx, ToolCx};
@@ -182,6 +182,20 @@ pub trait Plugin: Send + Sync {
     ) -> BoxFuture<'a, Result<ToolResult, PluginError>> {
         let _ = (call, cx);
         Box::pin(std::future::ready(Ok(result)))
+    }
+
+    /// The `amend` hook: what the user's amend discarded, which the Core has cut from the session
+    /// by now. The Core calls it only on plugins that subscribed to
+    /// [`Hook::Amend`](velox_protocol::Hook::Amend), and starts the run again once it returns.
+    ///
+    /// The default does nothing, for a plugin that did not subscribe.
+    fn amend<'a>(
+        &'a self,
+        params: AmendParams,
+        cx: &'a HookCx,
+    ) -> BoxFuture<'a, Result<(), PluginError>> {
+        let _ = (params, cx);
+        Box::pin(std::future::ready(Ok(())))
     }
 
     /// Tells the plugin something happened. The Core calls it in order, one event at a time,

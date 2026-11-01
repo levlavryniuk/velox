@@ -181,7 +181,7 @@ read request
 id=$(echo "$request" | sed 's/.*"id":\([0-9]*\).*/\1/')
 case "$request" in
 *'"token":"s3cret"'*)
-    echo '{"jsonrpc":"2.0","id":'$id',"result":{"id":"guarded","protocol":"3.0","providers":[]}}' ;;
+    echo '{"jsonrpc":"2.0","id":'$id',"result":{"id":"guarded","protocol":"4.0","providers":[]}}' ;;
 *)
     schema='{"type":"object","properties":{"token":{"type":"string"}},"required":["token"]}'
     echo '{"jsonrpc":"2.0","id":'$id',"error":{"code":-32000,"message":"no token","data":{"message":"no token","config_schema":'$schema'}}}' ;;
