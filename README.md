@@ -9,7 +9,7 @@ Vocabulary: [CONTEXT.md](CONTEXT.md). Agent rules: [AGENTS.md](AGENTS.md).
 After a release is tagged, install it:
 
 ```sh
-cargo install --git https://github.com/levlavryniuk/velox --tag velox-agent-v0.2.0 velox-agent
+cargo install --git https://github.com/levlavryniuk/velox --tag latest velox-agent
 vx setup
 vx
 vx -p "Explain this project"

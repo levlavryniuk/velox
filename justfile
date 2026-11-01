@@ -66,8 +66,9 @@ publish-sdk:
     git tag "$tag"
     git push origin "$tag"
 
-# Tag the binary source for `cargo install --git`. Unlike `publish-sdk`, this only publishes a
-# git tag: the binary's runtime crates stay private until their public API is ready.
+# Tag the binary source for `cargo install --git`, and move the `latest` tag to it so the install
+# line in the docs never needs a version. Unlike `publish-sdk`, this only publishes git tags: the
+# binary's runtime crates stay private until their public API is ready.
 release-agent:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -79,7 +80,9 @@ release-agent:
     read -r -p "Tag the vx source as $tag? [y/N] " answer
     [ "$answer" = y ] || fail "not tagged"
     git tag "$tag"
+    git tag --force latest
     git push origin "$tag"
+    git push --force origin latest
 
 # Regenerate the wire schema published for plugin authors in other languages.
 protocol-schema:
