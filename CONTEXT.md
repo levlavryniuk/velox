@@ -135,6 +135,24 @@ A `SKILL.md` instruction bundle the agent loads on demand; format-compatible wit
 A project instruction file such as `AGENTS.md`, discovered and given to the agent; compatible with pi.
 _Avoid_: system prompt, rules file
 
+### Keyboard
+
+**Key action**:
+A named front-end behaviour a keybinding can trigger, such as moving to line end or opening the external editor; some take a target, such as a specific model or Command. Never a Command or a Tool itself.
+_Avoid_: action, shortcut, hotkey
+
+**Keybinding**:
+One single-stroke key combination mapped to one key action within one focus.
+_Avoid_: shortcut, hotkey
+
+**Focus**:
+The part of the front-end currently receiving keys, such as the draft, a picker, or a confirmation dialog; keys are matched from the innermost focus outward.
+_Avoid_: context, mode, scope
+
+**Keymap**:
+All keybindings in effect: velox's defaults with the user's personal overrides applied.
+_Avoid_: key config, bindings
+
 ### Modes
 
 **Print mode**:
