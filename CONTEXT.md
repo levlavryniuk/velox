@@ -50,6 +50,21 @@ _Avoid_: engine
 How much reasoning effort the user asks of a model, from a fixed scale (off to xhigh); each model supports a subset.
 _Avoid_: reasoning mode, effort
 
+**Selection**:
+A model and thinking level chosen together for model requests.
+
+**Staged selection**:
+The selection the user has chosen for their next message but has not yet submitted with it.
+_Avoid_: active model, working selection
+
+**Working selection**:
+The selection a Run uses for its requests until a later consumed message group supplies another selection.
+_Avoid_: staged selection, next-request model
+
+**Favourite**:
+A model the user has marked for inclusion in their personal, ordered list for model cycling. It can carry a remembered thinking-level preference.
+_Avoid_: scoped model, enabled model
+
 **Credential**:
 The stored login for a provider (an API key or OAuth tokens), owned by the Core and handed to the provider per request.
 _Avoid_: token, secret, auth file
