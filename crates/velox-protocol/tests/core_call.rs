@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use serde_json::json;
 use velox_protocol::{
-    Answer, CoreRequest, Delivery, Dialog, DialogOutcome, InputSource, Role, StyledLine,
+    Answer, CoreRequest, Delivery, Dialog, DialogOutcome, InputSource, ModelSelection, Role,
+    StyledLine,
 };
 
 #[test]
@@ -15,6 +16,7 @@ fn a_call_is_tagged_by_name_with_its_arguments_beside_the_tag() {
         text: "go".to_owned(),
         delivery: Delivery::NextRun,
         source: InputSource::Command,
+        selection: None,
     };
 
     assert_eq!(
@@ -40,24 +42,44 @@ fn a_message_without_a_source_comes_from_a_plugin() {
             text: "go".to_owned(),
             delivery: Delivery::Steer,
             source: InputSource::Plugin,
+            selection: None,
         }
     );
 }
 
 #[test]
-fn a_model_without_a_level_keeps_the_level_in_use() {
-    let request: CoreRequest =
-        serde_json::from_value(json!({ "call": "set_model", "provider": "p", "model": "m" }))
-            .unwrap();
+fn a_message_carries_the_model_it_asks_the_run_to_continue_with() {
+    let request: CoreRequest = serde_json::from_value(json!({
+        "call": "send_message",
+        "text": "go",
+        "delivery": "next_run",
+        "selection": { "provider": "p", "model": "m" },
+    }))
+    .unwrap();
 
     assert_eq!(
         request,
-        CoreRequest::SetModel {
-            provider: "p".to_owned(),
-            model: "m".to_owned(),
-            thinking: None,
-        }
+        CoreRequest::SendMessage {
+            text: "go".to_owned(),
+            delivery: Delivery::NextRun,
+            source: InputSource::Plugin,
+            selection: Some(ModelSelection {
+                provider: "p".to_owned(),
+                model: "m".to_owned(),
+                thinking: None,
+            }),
+        },
+        "a model without a level keeps the level in use when the message is taken"
     );
+}
+
+#[test]
+fn the_call_that_switched_the_model_at_once_is_gone() {
+    let removed = serde_json::from_value::<CoreRequest>(
+        json!({ "call": "set_model", "provider": "p", "model": "m" }),
+    );
+
+    assert!(removed.is_err());
 }
 
 #[test]

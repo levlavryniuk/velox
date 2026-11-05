@@ -5,8 +5,8 @@ expression: "pictures.of(\"all\")"
 ────────────────────────────────────────────────────────
  /
 ────────────────────────────────────────────────────────
- /model     Switch the model and its thinking level
- /thinking  Set the thinking level
+ /model     Choose the next message's model
+ /thinking  Choose the next message's thinking level
  /new       Start a new session
  /resume    Resume an earlier session
  /amend     Edit an earlier message

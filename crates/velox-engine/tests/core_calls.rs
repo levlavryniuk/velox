@@ -45,6 +45,27 @@ async fn calling(harness: &mut Harness, input: &str, requests: &[Value]) -> Vec<
         .collect()
 }
 
+/// Runs a prompt during which the plugin command `command` is run with `args`, and returns the
+/// model of the request made before it and of the one made after the answer ended.
+async fn models_around(harness: &mut Harness, command: &str, args: &str) -> (String, String) {
+    let events = harness.submit("go").unwrap();
+    let first = harness.provider.next_request().await.unwrap();
+    let before = first.request().model.clone();
+    harness
+        .core()
+        .run_command(command, args, &Cancel::new())
+        .await
+        .unwrap();
+    // The message is taken when the answer ends, which it does not do before it is queued.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    first.finish();
+    let second = harness.provider.next_request().await.unwrap();
+    let after = second.request().model.clone();
+    second.finish();
+    collect(events).await;
+    (before, after)
+}
+
 async fn call(harness: &mut Harness, request: Value) -> Answer {
     calling(harness, "go", &[request]).await.remove(0)
 }
@@ -280,36 +301,68 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(events.last(), Some(&Event::RunEnd(RunOutcome::Aborted)));
     }
 
-    async fn a_model_set_by_a_plugin_is_used_from_the_next_request(transport) {
+    async fn a_message_a_plugin_steers_with_carries_its_model_to_the_turn_that_takes_it(transport) {
+        let mut harness = harness(transport).await;
+
+        let (before, after) = models_around(&mut harness, "say_on", "fake/fake-2@high go on").await;
+
+        assert_eq!((before.as_str(), after.as_str()), ("fake-1", "fake-2"));
+        assert_eq!(harness.core().selection().level, velox_protocol::ThinkingLevel::High);
+    }
+
+    async fn a_message_a_plugin_sends_without_a_model_never_changes_it(transport) {
+        let mut harness = harness(transport).await;
+
+        let (before, after) = models_around(&mut harness, "say", "go on").await;
+
+        assert_eq!((before.as_str(), after.as_str()), ("fake-1", "fake-1"));
+    }
+
+    async fn a_plugin_message_for_a_run_of_its_own_brings_its_model_to_that_run(transport) {
         let mut harness = harness(transport).await;
         let events = harness.submit("go").unwrap();
         let first = harness.provider.next_request().await.unwrap();
-        first.tool_call(
-            "c1",
-            "core_call",
-            json!({ "request": { "call": "set_model", "provider": "fake", "model": "fake-2", "thinking": "high" } }),
-        );
-        first.finish_tool_use();
-        let second = harness.provider.next_request().await.unwrap();
-        let (before, after) = (first.request().model.clone(), second.request().model.clone());
-        second.text("ok");
-        second.finish();
+        harness.core().run_command("next_on", "fake/fake-2 chained", &Cancel::new()).await.unwrap();
+        let in_first_run = first.request().model.clone();
+        first.finish();
         collect(events).await;
+        let chained = started_run(&harness).await;
+        let second = harness.provider.next_request().await.unwrap();
+        let in_chained_run = second.request().model.clone();
+        second.finish();
+        collect(chained).await;
 
-        assert_eq!((before.as_str(), after.as_str()), ("fake-1", "fake-2"));
+        assert_eq!((in_first_run.as_str(), in_chained_run.as_str()), ("fake-1", "fake-2"));
     }
 
-    async fn a_model_the_core_does_not_offer_is_refused_to_the_plugin(transport) {
+    async fn a_model_the_core_does_not_offer_fails_the_run_that_takes_the_message(transport) {
+        let mut harness = harness(transport).await;
+        let events = harness.submit("go").unwrap();
+        let first = harness.provider.next_request().await.unwrap();
+        harness.core().run_command("say_on", "fake/nope go on", &Cancel::new()).await.unwrap();
+        // The message is taken when the answer ends, which it does not do before it is queued.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        first.finish();
+
+        let events = collect(events).await;
+
+        let Some(Event::RunEnd(RunOutcome::Failed(error))) = events.last() else {
+            panic!("the run fails on the model: {:?}", describe_all(&events));
+        };
+        assert!(error.to_string().contains("fake/nope"), "{error}");
+        assert_eq!(harness.core().model().unwrap().id, "fake-1");
+    }
+
+    async fn the_call_that_switched_the_model_at_once_is_gone(transport) {
         let mut harness = harness(transport).await;
 
-        let (failed, text) = call(
+        let (failed, _) = call(
             &mut harness,
-            json!({ "call": "set_model", "provider": "fake", "model": "nope" }),
+            json!({ "call": "set_model", "provider": "fake", "model": "fake-2" }),
         )
         .await;
 
         assert!(failed);
-        assert!(text.contains("fake/nope"), "{text}");
         assert_eq!(harness.core().model().unwrap().id, "fake-1");
     }
 

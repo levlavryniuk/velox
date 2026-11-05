@@ -19,9 +19,9 @@ pub enum Builtin {
     Login,
     /// Forget a provider's credential.
     Logout,
-    /// Switch the model and its thinking level.
+    /// Choose the model for the next message.
     Model,
-    /// Set the thinking level.
+    /// Choose the thinking level for the next message.
     Thinking,
     /// Start a new session.
     New,
@@ -75,8 +75,8 @@ impl Builtin {
         match self {
             Self::Login => "Log in to a provider",
             Self::Logout => "Forget a provider's credential",
-            Self::Model => "Switch the model and its thinking level",
-            Self::Thinking => "Set the thinking level",
+            Self::Model => "Choose the next message's model",
+            Self::Thinking => "Choose the next message's thinking level",
             Self::New => "Start a new session",
             Self::Resume => "Resume an earlier session",
             Self::Amend => "Edit an earlier message",

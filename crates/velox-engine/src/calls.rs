@@ -11,8 +11,9 @@
 //!
 //! `send_message` is acknowledged as soon as it is in line to be delivered, so a hook that sends
 //! a message cannot wait on the hook its message passes through. The other requests that change
-//! something (`abort`, `set_model`, `notify_agent`, `append_entry`) are applied at once and never
-//! wait for a run.
+//! something (`abort`, `notify_agent`, `append_entry`) are applied at once and never wait for a
+//! run. A model change is not one of them: a plugin asks for one by attaching it to a message,
+//! and the run adopts it when it takes that message.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -31,8 +32,8 @@ use velox_protocol::{
     PluginError,
 };
 
-use crate::config::ModelRef;
 use crate::core::Inner;
+use crate::submission::{Choice, Incoming};
 use crate::ui::{DialogRequest, OpenDialogs, UiEvent};
 
 /// The directory of the Core's data dir where plugins keep their own state, one directory each.
@@ -156,7 +157,7 @@ async fn respond(
 
 /// A message a plugin sent, waiting for its turn.
 struct Sent {
-    input: Input,
+    incoming: Incoming,
     delivery: Delivery,
     /// The amend epoch it was acknowledged in.
     epoch: u64,
@@ -166,7 +167,7 @@ struct Sent {
 /// a message passes through the `input` hook, which may take its time.
 async fn deliver_messages(inner: Weak<Inner>, mut messages: UnboundedReceiver<Sent>) {
     while let Some(Sent {
-        input,
+        incoming,
         delivery,
         epoch,
     }) = messages.recv().await
@@ -174,7 +175,7 @@ async fn deliver_messages(inner: Weak<Inner>, mut messages: UnboundedReceiver<Se
         let Some(inner) = inner.upgrade() else { return };
         // An amend discards what was sent before it and not yet delivered.
         if epoch == inner.control.epoch() {
-            inner.send_message(input, delivery).await;
+            inner.send_message(incoming, delivery).await;
         }
     }
 }
@@ -199,17 +200,21 @@ async fn answer(
             text,
             delivery,
             source,
+            selection,
         } => {
             let source = if source == InputSource::Command {
                 InputSource::Command
             } else {
                 InputSource::Plugin
             };
-            let input = Input { text, source };
+            let incoming = Incoming {
+                input: Input { text, source },
+                choice: selection.map(Choice::from),
+            };
             let epoch = inner.control.epoch();
             messages
                 .send(Sent {
-                    input,
+                    incoming,
                     delivery,
                     epoch,
                 })
@@ -220,18 +225,6 @@ async fn answer(
             if let Some(run) = inner.control.current() {
                 run.abort();
             }
-            Ok(Value::Null)
-        }
-        CoreRequest::SetModel {
-            provider,
-            model,
-            thinking,
-        } => {
-            let model = ModelRef { provider, model };
-            inner
-                .set_model(&model, thinking)
-                .await
-                .map_err(|error| PluginError::new(error.to_string()))?;
             Ok(Value::Null)
         }
         CoreRequest::NotifyAgent { text } => {
@@ -286,7 +279,6 @@ async fn answer_ui(
         | CoreRequest::Info
         | CoreRequest::SendMessage { .. }
         | CoreRequest::Abort
-        | CoreRequest::SetModel { .. }
         | CoreRequest::NotifyAgent { .. }
         | CoreRequest::AppendEntry { .. }) => return ControlFlow::Continue(other),
     };

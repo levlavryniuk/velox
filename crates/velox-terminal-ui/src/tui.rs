@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use crossterm::event::Event as Input;
 use futures_util::{Stream, StreamExt};
 use tokio::time::{MissedTickBehavior, interval};
-use velox_engine::{AuthError, Core, Event, Events, Preset, SteerError, ToolDisplay, UiEvent};
+use velox_engine::{
+    AuthError, Core, Event, Events, Preset, Selection, SteerError, ToolDisplay, UiEvent,
+};
 use velox_protocol::{AuthMethod, LoginNotice, Message, ProviderErrorKind};
 
 use crate::app::{Action, App};
@@ -68,6 +70,9 @@ pub trait Terminal: Stream<Item = io::Result<Input>> + Unpin {
 pub(crate) struct Tui<W> {
     pub(crate) app: App,
     pub(crate) screen: Screen<W>,
+    /// What the user has chosen for their next message. Every message they submit carries it
+    /// until a run has taken the messages it went with and runs on it.
+    pub(crate) staged: Option<Selection>,
 }
 
 impl<W: Write> Tui<W> {
@@ -92,6 +97,7 @@ impl<W: Write> Tui<W> {
         let mut tui = Self {
             app,
             screen: Screen::new(out, size),
+            staged: None,
         };
         tui.present()?;
         Ok(tui)
@@ -344,14 +350,16 @@ where
                     match tui.input(next) {
                         Some(Action::Quit) => break,
                         Some(Action::Page(lines)) => tui.page(&mut terminal, &lines).await?,
-                        Some(Action::Submit(text)) => match core.submit(text) {
+                        Some(Action::Submit(text)) => match core.submit(tui.submission(text)) {
                             Ok(started) => events = Some(started),
                             Err(error) => tui.submit_failed(&error.to_string()),
                         },
                         // A steer that finds the run over stays queued, and returns to the
                         // editor with the rest when the run's end is shown.
                         Some(Action::Steer(text)) => {
-                            if let Err(SteerError::Skill(error)) = core.steer(&text).await {
+                            if let Err(SteerError::Skill(error)) =
+                                core.steer(tui.submission(text.clone())).await
+                            {
                                 tui.app.steer_refused(&text, &error.to_string());
                             }
                         }

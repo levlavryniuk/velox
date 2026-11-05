@@ -23,7 +23,7 @@ mod tool;
 mod ui;
 
 pub use command::{CommandDeclaration, Completion};
-pub use core_call::{ActiveModel, CoreRequest, Delivery, HostInfo, PluginEntry};
+pub use core_call::{ActiveModel, CoreRequest, Delivery, HostInfo, ModelSelection, PluginEntry};
 pub use cost::{Cost, CostRates, CostTier, ModelCost};
 pub use credential::{AuthMethod, Credential};
 pub use event::{EventKind, PluginEvent, RunStatus, SessionEndReason, SessionStartReason};

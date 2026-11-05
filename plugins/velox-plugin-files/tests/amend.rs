@@ -62,7 +62,6 @@ impl CoreLink for StandInCore {
                 | CoreRequest::Model
                 | CoreRequest::SendMessage { .. }
                 | CoreRequest::Abort
-                | CoreRequest::SetModel { .. }
                 | CoreRequest::Ask { .. }
                 | CoreRequest::NotifyAgent { .. }
                 | CoreRequest::NotifyLogin { .. }

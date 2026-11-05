@@ -52,9 +52,9 @@ pub(crate) enum Action {
     Command { name: String, args: String },
     /// Tell the plugin command that is running to stop.
     CancelCommand,
-    /// `/model`: put the models to the user.
+    /// `/model`: put the models to the user, to stage one.
     OpenModels,
-    /// `/thinking`: put the thinking levels of the model in use to the user.
+    /// `/thinking`: put the thinking levels of the model the next message asks for to the user.
     OpenThinking,
     /// `/resume`: put the saved sessions to the user.
     OpenSessions,
@@ -75,12 +75,12 @@ pub(crate) enum Action {
     NewSession,
     /// `/reload`: load the config and the plugins again.
     Reload,
-    /// Switch to this model, at this thinking level or the one in use.
+    /// Stage this model for the next message, at this thinking level or the one it would use.
     SetModel {
         model: ModelRef,
         level: Option<ThinkingLevel>,
     },
-    /// Run the model in use at this thinking level.
+    /// Stage this thinking level for the next message.
     SetThinking(ThinkingLevel),
     /// Open the saved session with this id.
     Resume(String),
@@ -787,6 +787,17 @@ impl App {
     /// Requests now go to `model` at `selection`'s level.
     pub(crate) fn select(&mut self, selection: &Selection, model: Option<&Model>) {
         self.footer.select(selection, model);
+    }
+
+    /// The user's next message asks for `staged`, which is not the selection in use; `None` when
+    /// it asks for nothing different.
+    pub(crate) fn stage(&mut self, staged: Option<&Selection>, model: Option<&Model>) {
+        self.footer.stage(staged, model);
+    }
+
+    /// Whether steers the user submitted are waiting for the run to take them.
+    pub(crate) fn has_queued_steers(&self) -> bool {
+        !self.queued.is_empty()
     }
 
     pub(crate) fn on_event(&mut self, event: Event) {

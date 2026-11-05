@@ -13,12 +13,15 @@ const SEPARATOR: &str = " · ";
 const ELLIPSIS: &str = "…";
 
 /// What the footer says. `cwd · model (level) · context used/window · session cost`, then what
-/// plugins say.
+/// plugins say. While the user has staged another selection for their next message it follows the
+/// model: `cwd · model (level) · next: other (level) · ...`.
 pub(crate) struct Footer {
     cwd: String,
     model: String,
     /// The thinking level, for a model that reasons.
     thinking: Option<ThinkingLevel>,
+    /// What the user has chosen for their next message, when that differs from the above.
+    staged: Option<String>,
     context_window: u32,
     /// Tokens the last request held, which is what the next one starts from.
     context_used: u64,
@@ -42,6 +45,7 @@ impl Footer {
             cwd: display_path(cwd, home),
             model: String::new(),
             thinking: None,
+            staged: None,
             context_window: 0,
             context_used: 0,
             cost: 0.0,
@@ -61,6 +65,26 @@ impl Footer {
             .map(|_| selection.level);
         self.context_window = model.map_or(0, |model| model.context_window);
         self.priced = model.is_some_and(|model| model.cost.is_some());
+    }
+
+    /// Shows what the user has staged for their next message beside the model in use, or nothing
+    /// for `None`. A level the model does not support shows as the nearest one it does, with what
+    /// was asked for beside it; a model its provider has not listed yet shows by name alone.
+    pub(crate) fn stage(&mut self, staged: Option<&Selection>, model: Option<&Model>) {
+        self.staged = staged.map(|staged| {
+            let reasons = model.filter(|model| !model.thinking_levels.is_empty());
+            match reasons {
+                Some(model) => {
+                    let effective = staged.level.clamped_to(&model.thinking_levels);
+                    format!(
+                        "next: {} ({})",
+                        staged.model,
+                        level_with_request(effective, staged.level)
+                    )
+                }
+                None => format!("next: {}", staged.model),
+            }
+        });
     }
 
     /// Shows `statuses` after the rest, where they are cut first when there is no room.
@@ -93,7 +117,9 @@ impl Footer {
             tokens(self.context_used),
             tokens(u64::from(self.context_window))
         );
-        let mut segments = vec![self.cwd.clone(), model, context];
+        let mut segments = vec![self.cwd.clone(), model];
+        segments.extend(self.staged.clone());
+        segments.push(context);
         if self.priced || self.cost > 0.0 {
             segments.push(format!("${:.3}", self.cost));
         }
@@ -114,6 +140,15 @@ impl Footer {
         ];
         spans.extend(self.line(room).spans);
         Line::new(spans)
+    }
+}
+
+/// `effective`, with `requested` beside it when the model could not run at that level.
+pub(crate) fn level_with_request(effective: ThinkingLevel, requested: ThinkingLevel) -> String {
+    if effective == requested {
+        effective.name().to_owned()
+    } else {
+        format!("{}, {} requested", effective.name(), requested.name())
     }
 }
 
@@ -226,6 +261,53 @@ mod tests {
         footer.select(&selection(ThinkingLevel::High), None);
 
         assert_eq!(footer.line(80).text(), "~/work/velox · p/m · 0/0");
+    }
+
+    #[test]
+    fn what_is_staged_for_the_next_message_shows_beside_the_model_in_use() {
+        let mut footer = footer(&model(true, true));
+
+        footer.stage(
+            Some(&selection(ThinkingLevel::Low)),
+            Some(&model(true, true)),
+        );
+
+        assert_eq!(
+            footer.line(80).text(),
+            "~/work/velox · p/m (off) · next: p/m (low) · 0/200k · $0.000"
+        );
+        footer.stage(None, None);
+        assert_eq!(
+            footer.line(80).text(),
+            "~/work/velox · p/m (off) · 0/200k · $0.000"
+        );
+    }
+
+    #[test]
+    fn a_staged_level_the_model_cannot_run_shows_as_the_nearest_with_the_request_beside_it() {
+        let mut footer = footer(&model(true, false));
+
+        footer.stage(
+            Some(&selection(ThinkingLevel::High)),
+            Some(&model(true, false)),
+        );
+
+        assert_eq!(
+            footer.line(80).text(),
+            "~/work/velox · p/m (off) · next: p/m (low, high requested) · 0/200k"
+        );
+    }
+
+    #[test]
+    fn a_staged_model_that_is_not_listed_yet_shows_by_name_alone() {
+        let mut footer = footer(&model(true, false));
+
+        footer.stage(Some(&selection(ThinkingLevel::High)), None);
+
+        assert_eq!(
+            footer.line(80).text(),
+            "~/work/velox · p/m (off) · next: p/m · 0/200k"
+        );
     }
 
     #[test]

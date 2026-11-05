@@ -2,8 +2,8 @@
 
 #![cfg(test)]
 
-use velox_engine::{Cancel, Config, ReloadError, StartError};
-use velox_test_fakes::{Harness, collect, commands_plugin};
+use velox_engine::{Cancel, Config, ReloadError, StartError, Submission};
+use velox_test_fakes::{Harness, collect, commands_plugin, fake_selection};
 
 fn config(source: &str) -> Config {
     let dir = tempfile::tempdir().unwrap();
@@ -109,15 +109,16 @@ async fn a_config_that_no_longer_offers_the_active_model_is_refused() {
 
 #[tokio::test]
 async fn the_active_model_and_level_survive() {
-    let harness = Harness::new().await;
-    harness
-        .core()
-        .set_model(
-            &"fake/fake-2".parse().unwrap(),
-            Some(velox_protocol::ThinkingLevel::High),
-        )
-        .await
+    let mut harness = Harness::new().await;
+    let events = harness
+        .submit(Submission::new("hi").with_selection(fake_selection(
+            "fake-2",
+            velox_protocol::ThinkingLevel::High,
+        )))
         .unwrap();
+    let pending = harness.provider.next_request().await.unwrap();
+    pending.finish();
+    collect(events).await;
 
     harness.core().reload(config(FAKE_ONLY)).await.unwrap();
 

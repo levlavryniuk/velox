@@ -28,6 +28,7 @@ mod plugin_dialog;
 mod prompter;
 mod screen;
 mod shown;
+mod staging;
 mod style;
 mod terminal;
 mod tui;

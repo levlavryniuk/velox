@@ -63,7 +63,7 @@ async fn escape_closes_the_candidates_without_aborting_anything() {
     let (_, pictures) = play(&mut harness, options(), steps, silent).await;
 
     let closed = pictures.of("closed");
-    assert!(!closed.contains("Switch the model"), "{closed}");
+    assert!(!closed.contains("next message's model"), "{closed}");
     assert!(closed.contains("/mo"), "the text stays: {closed}");
 }
 
@@ -202,7 +202,7 @@ async fn a_command_runs_while_the_agent_is_working() {
 }
 
 #[tokio::test]
-async fn model_opens_a_picker_with_details_then_asks_for_the_level() {
+async fn model_opens_a_picker_with_details_and_choosing_one_stages_it_in_one_step() {
     let mut harness = Harness::new().await;
     let mut steps = command("/model");
     steps.extend([
@@ -210,21 +210,39 @@ async fn model_opens_a_picker_with_details_then_asks_for_the_level() {
         key(KeyCode::Down),
         Shot("second"),
         enter(),
+        Wait(100),
+        Shot("staged"),
+    ]);
+    steps.extend(command("/thinking"));
+    steps.extend([
+        key(KeyCode::Down),
+        key(KeyCode::Down),
         Shot("levels"),
-        key(KeyCode::Down),
-        key(KeyCode::Down),
         enter(),
-        Shot("switched"),
+        Wait(100),
+        Shot("staged with a level"),
     ]);
     steps.extend(command("hello"));
+    steps.extend([Wait(300), Shot("after the message")]);
     steps.extend(quit());
 
     let (_, pictures) = play(&mut harness, options(), steps, answer_all).await;
 
     insta::assert_snapshot!("the_model_picker", pictures.of("models"));
     insta::assert_snapshot!("the_detail_pane_follows_the_cursor", pictures.of("second"));
-    insta::assert_snapshot!("the_level_picker", pictures.of("levels"));
-    insta::assert_snapshot!("after_switching_model_and_level", pictures.of("switched"));
+    insta::assert_snapshot!("a_chosen_model_is_staged_not_used", pictures.of("staged"));
+    insta::assert_snapshot!(
+        "the_level_picker_is_for_the_staged_model",
+        pictures.of("levels")
+    );
+    insta::assert_snapshot!(
+        "a_staged_level_shows_beside_the_model_in_use",
+        pictures.of("staged with a level")
+    );
+    insta::assert_snapshot!(
+        "the_message_took_the_staged_selection_with_it",
+        pictures.of("after the message")
+    );
     let requests = harness.provider.recorded().await;
     let request = requests.last().unwrap();
     assert_eq!(
@@ -234,18 +252,14 @@ async fn model_opens_a_picker_with_details_then_asks_for_the_level() {
 }
 
 #[tokio::test]
-async fn the_level_picker_starts_from_the_level_in_use() {
+async fn the_level_picker_starts_from_the_level_staged() {
     let mut harness = Harness::new().await;
-    harness
-        .core()
-        .set_model(
-            &"fake/fake-2".parse().unwrap(),
-            Some(velox_protocol::ThinkingLevel::High),
-        )
-        .await
-        .unwrap();
     let mut steps = command("/model");
-    steps.extend([enter(), Shot("levels"), key(KeyCode::Esc)]);
+    steps.extend([key(KeyCode::Down), enter(), Wait(100)]);
+    steps.extend(command("/thinking"));
+    steps.extend([key(KeyCode::Down), key(KeyCode::Down), enter(), Wait(100)]);
+    steps.extend(command("/thinking"));
+    steps.extend([Shot("levels"), key(KeyCode::Esc)]);
     steps.extend(quit());
 
     let (_, pictures) = play(&mut harness, options(), steps, silent).await;
@@ -291,7 +305,7 @@ async fn thinking_is_a_select_for_a_model_that_reasons_and_a_notice_for_one_that
     let mut steps = command("/thinking");
     steps.push(Shot("plain model"));
     steps.extend(command("/model"));
-    steps.extend([key(KeyCode::Down), enter(), enter(), Wait(100)]);
+    steps.extend([key(KeyCode::Down), enter(), Wait(100)]);
     steps.extend(command("/thinking"));
     steps.extend([key(KeyCode::Down), Shot("select"), enter(), Shot("chosen")]);
     steps.extend(quit());

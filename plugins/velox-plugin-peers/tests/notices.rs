@@ -76,7 +76,6 @@ impl CoreLink for Host {
                 CoreRequest::Model
                 | CoreRequest::SendMessage { .. }
                 | CoreRequest::Abort
-                | CoreRequest::SetModel { .. }
                 | CoreRequest::Ask { .. }
                 | CoreRequest::NotifyLogin { .. }
                 | CoreRequest::SetWidget { .. } => {

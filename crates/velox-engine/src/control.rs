@@ -12,12 +12,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::Notify;
-use velox_plugin::Cancel;
-use velox_protocol::Input;
-
 use crate::error::SteerError;
 use crate::event::Emitter;
+use crate::submission::{Choice, Incoming};
+use tokio::sync::Notify;
+use velox_plugin::Cancel;
 
 /// How long a provider or a tool gets to return once it is told to stop. One that does not is
 /// abandoned, so a plugin that ignores the cancellation cannot hold an abort up.
@@ -38,7 +37,7 @@ pub(crate) struct Control {
 struct Slot {
     current: Option<RunHandle>,
     /// The input of the runs plugins queued, in the order they will run.
-    next: VecDeque<Input>,
+    next: VecDeque<Incoming>,
 }
 
 impl Slot {
@@ -74,12 +73,12 @@ impl Control {
 
     /// Starts the run for `input` and returns its handle when none is in progress; otherwise
     /// queues `input` to run once the ones before it have.
-    pub(crate) fn begin_or_queue(&self, input: Input) -> Option<(RunHandle, Input)> {
+    pub(crate) fn begin_or_queue(&self, incoming: Incoming) -> Option<(RunHandle, Incoming)> {
         let mut slot = lock(&self.slot);
         if let Some(run) = slot.begin() {
-            return Some((run, input));
+            return Some((run, incoming));
         }
-        slot.next.push_back(input);
+        slot.next.push_back(incoming);
         None
     }
 
@@ -115,13 +114,13 @@ impl Control {
 
     /// Ends the run in progress, discarding the steers it did not take. When a plugin queued a
     /// run, that one takes the place at once and is returned with its input.
-    pub(crate) fn end(&self) -> Option<(RunHandle, Input)> {
+    pub(crate) fn end(&self) -> Option<(RunHandle, Incoming)> {
         let next = {
             let mut slot = lock(&self.slot);
             slot.current.take();
             slot.next
                 .pop_front()
-                .and_then(|input| slot.begin().map(|run| (run, input)))
+                .and_then(|incoming| slot.begin().map(|run| (run, incoming)))
         };
         self.ended.notify_waiters();
         next
@@ -142,9 +141,31 @@ struct Shared {
 
 #[derive(Default)]
 struct Steers {
-    queue: VecDeque<String>,
+    queue: VecDeque<Steer>,
     /// The run took its last steers and is ending: it takes no more.
     closed: bool,
+}
+
+/// A steer, and the model choice it was submitted with.
+struct Steer {
+    text: String,
+    choice: Option<Choice>,
+}
+
+/// The steers a run takes at one boundary: they all reach the same next turn.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Batch {
+    /// The messages, in the order they arrived.
+    pub(crate) texts: Vec<String>,
+    /// What the latest message that carried a choice asked for, which governs the whole batch.
+    /// A message without one has no opinion and leaves an earlier one's standing.
+    pub(crate) choice: Option<Choice>,
+}
+
+impl Batch {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.texts.is_empty()
+    }
 }
 
 /// Why a call that was never started is skipped.
@@ -175,13 +196,14 @@ impl RunHandle {
         self.0.emitter.get()
     }
 
-    /// Queues `text` for the run to take at its next boundary.
-    pub(crate) fn steer(&self, text: String) -> Result<(), SteerError> {
+    /// Queues `text` for the run to take at its next boundary, asking it to continue with
+    /// `choice` from then on.
+    pub(crate) fn steer(&self, text: String, choice: Option<Choice>) -> Result<(), SteerError> {
         let mut steers = lock(&self.0.steers);
         if steers.closed {
             return Err(SteerError::NotRunning);
         }
-        steers.queue.push_back(text);
+        steers.queue.push_back(Steer { text, choice });
         Ok(())
     }
 
@@ -194,11 +216,15 @@ impl RunHandle {
     /// Takes every queued steer, in arrival order. With `closing`, a run that finds none is
     /// over: nothing can be queued after, so no steer is lost to a run that has stopped
     /// looking.
-    pub(crate) fn take_steers(&self, closing: bool) -> Vec<String> {
+    pub(crate) fn take_steers(&self, closing: bool) -> Batch {
         let mut steers = lock(&self.0.steers);
-        let taken: Vec<String> = steers.queue.drain(..).collect();
-        steers.closed |= closing && taken.is_empty();
-        taken
+        let mut batch = Batch::default();
+        for steer in steers.queue.drain(..) {
+            batch.texts.push(steer.text);
+            batch.choice = steer.choice.or(batch.choice);
+        }
+        steers.closed |= closing && batch.is_empty();
+        batch
     }
 
     /// Asks the run to stop. Steers it has not taken are discarded, and it takes no more.
@@ -248,9 +274,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
-    use velox_protocol::InputSource;
+    use velox_protocol::{Input, InputSource};
 
     use super::*;
+    use crate::config::ModelRef;
 
     #[test]
     fn only_one_run_exists_at_a_time() {
@@ -261,10 +288,23 @@ mod tests {
         assert!(control.begin().is_some());
     }
 
-    fn input(text: &str) -> Input {
-        Input {
-            text: text.to_owned(),
-            source: InputSource::Plugin,
+    fn input(text: &str) -> Incoming {
+        Incoming {
+            input: Input {
+                text: text.to_owned(),
+                source: InputSource::Plugin,
+            },
+            choice: None,
+        }
+    }
+
+    fn choice(model: &str) -> Choice {
+        Choice {
+            model: ModelRef {
+                provider: "fake".to_owned(),
+                model: model.to_owned(),
+            },
+            level: None,
         }
     }
 
@@ -330,7 +370,7 @@ mod tests {
     async fn taking_over_aborts_the_run_in_progress_and_waits_for_it_to_end() {
         let control = Arc::new(Control::default());
         let old = control.begin().unwrap();
-        old.steer("lost".to_owned()).unwrap();
+        old.steer("lost".to_owned(), None).unwrap();
         let unwinding = {
             let control = Arc::clone(&control);
             let old = old.clone();
@@ -344,7 +384,7 @@ mod tests {
         let new = control.take_over().await;
 
         assert!(old.is_aborted(), "the old run was told to stop");
-        assert_eq!(new.take_steers(false), Vec::<String>::new());
+        assert!(new.take_steers(false).is_empty());
         assert!(
             control.begin().is_none(),
             "the new run is the one in progress"
@@ -364,22 +404,47 @@ mod tests {
     #[test]
     fn steers_are_taken_in_arrival_order_and_once() {
         let run = RunHandle::default();
-        run.steer("one".to_owned()).unwrap();
-        run.steer("two".to_owned()).unwrap();
-        assert_eq!(run.take_steers(false), ["one", "two"]);
-        assert_eq!(run.take_steers(false), Vec::<String>::new());
+        run.steer("one".to_owned(), None).unwrap();
+        run.steer("two".to_owned(), None).unwrap();
+        assert_eq!(run.take_steers(false).texts, ["one", "two"]);
+        assert!(run.take_steers(false).is_empty());
+    }
+
+    #[test]
+    fn the_latest_choice_governs_the_batch_and_a_message_without_one_leaves_it_standing() {
+        let run = RunHandle::default();
+        run.steer("one".to_owned(), Some(choice("b"))).unwrap();
+        run.steer("two".to_owned(), Some(choice("c"))).unwrap();
+        run.steer("three".to_owned(), None).unwrap();
+
+        let batch = run.take_steers(false);
+
+        assert_eq!(batch.texts, ["one", "two", "three"]);
+        assert_eq!(batch.choice, Some(choice("c")));
+        assert_eq!(
+            run.take_steers(false).choice,
+            None,
+            "the next batch is fresh"
+        );
     }
 
     #[test]
     fn a_run_that_found_nothing_to_take_when_closing_takes_no_more() {
         let run = RunHandle::default();
-        run.steer("early".to_owned()).unwrap();
-        assert_eq!(run.take_steers(true), ["early"], "it still had one to take");
-        assert!(run.steer("next".to_owned()).is_ok(), "so it is not over");
-        assert_eq!(run.take_steers(true), ["next"]);
-        assert_eq!(run.take_steers(true), Vec::<String>::new());
+        run.steer("early".to_owned(), None).unwrap();
+        assert_eq!(
+            run.take_steers(true).texts,
+            ["early"],
+            "it still had one to take"
+        );
+        assert!(
+            run.steer("next".to_owned(), None).is_ok(),
+            "so it is not over"
+        );
+        assert_eq!(run.take_steers(true).texts, ["next"]);
+        assert!(run.take_steers(true).is_empty());
         assert!(matches!(
-            run.steer("late".to_owned()),
+            run.steer("late".to_owned(), None),
             Err(SteerError::NotRunning)
         ));
     }
@@ -388,13 +453,13 @@ mod tests {
     fn an_abort_outranks_a_steer_and_discards_the_queue() {
         let run = RunHandle::default();
         assert_eq!(run.skip_reason(), None);
-        run.steer("hey".to_owned()).unwrap();
+        run.steer("hey".to_owned(), None).unwrap();
         assert_eq!(run.skip_reason(), Some(Skip::Steered));
         run.abort();
         assert_eq!(run.skip_reason(), Some(Skip::Aborted));
-        assert_eq!(run.take_steers(false), Vec::<String>::new());
+        assert!(run.take_steers(false).is_empty());
         assert!(matches!(
-            run.steer("late".to_owned()),
+            run.steer("late".to_owned(), None),
             Err(SteerError::NotRunning)
         ));
     }

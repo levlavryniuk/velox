@@ -1,0 +1,14 @@
+---
+source: crates/velox-terminal-ui/tests/selection.rs
+expression: "pictures.of(\"staged\")"
+---
+
+> go
+
+Next message: fake/fake-2 (off)
+● working on it
+* Working… (Esc to abort)
+────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────
+/work/project · fake/fake-1 (off) · next: fake/fake-2 (…

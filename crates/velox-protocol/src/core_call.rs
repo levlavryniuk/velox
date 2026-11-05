@@ -32,7 +32,7 @@ pub struct PluginEntry {
     pub data: serde_json::Value,
 }
 
-/// The model the next request is made with.
+/// The model a run is making its requests with: its working selection.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ActiveModel {
     /// The id of the provider that serves it.
@@ -41,6 +41,20 @@ pub struct ActiveModel {
     pub model: Model,
     /// The level it runs at, which is one of the model's own.
     pub thinking: ThinkingLevel,
+}
+
+/// The model, and optionally the level, a message asks the run to continue with once it takes
+/// that message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ModelSelection {
+    /// The provider that serves the model.
+    pub provider: String,
+    /// The model's id.
+    pub model: String,
+    /// The level to run it at, or the level in use when the message is taken. A level the model
+    /// does not support becomes the nearest one it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<ThinkingLevel>,
 }
 
 /// Where and what the Core is running.
@@ -67,9 +81,9 @@ pub struct HostInfo {
 /// Params of `core`: one thing a plugin asks of the Core, tagged by `call`.
 ///
 /// The reads answer at once. `send_message` is queued: the answer only says the Core took it, and
-/// the Core delivers it in turn, so a call cannot wait on the work it asked for. `abort` and
-/// `set_model` take effect at once but only matter at a boundary (the next checkpoint, the next
-/// request), and `append_entry` answers once the entry is written. `ask` is the one call that
+/// the Core delivers it in turn, so a call cannot wait on the work it asked for. `abort` takes
+/// effect at once but only matters at a boundary (the next checkpoint), and `append_entry`
+/// answers once the entry is written. `ask` is the one call that
 /// waits, for the user; the others that show something answer at once.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "call", rename_all = "snake_case")]
@@ -79,7 +93,7 @@ pub enum CoreRequest {
     /// The entries this plugin appended to the session, oldest first. Answers `PluginEntry[]`.
     /// A plugin never sees another plugin's entries.
     Entries,
-    /// The model the next request is made with. Answers [`ActiveModel`].
+    /// The model the run is making its requests with. Answers [`ActiveModel`].
     Model,
     /// Where and what the Core is running. Answers [`HostInfo`].
     Info,
@@ -93,23 +107,17 @@ pub enum CoreRequest {
         /// `user` counts as `plugin`.
         #[serde(default = "plugin_source")]
         source: InputSource,
+        /// The model to continue with once the Core takes this message, which is the only way a
+        /// plugin changes the model: the change follows the message, so it never lands halfway
+        /// through a run's turns. Messages taken together as one batch use the latest one's.
+        /// Without it the message continues with the model in use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selection: Option<ModelSelection>,
     },
     /// Aborts the run in progress, at the next checkpoint: right after the current hook or tool
     /// returns, or at once if the model is streaming. Answers `null`; does nothing when there is
     /// no run.
     Abort,
-    /// Makes the model the active one from the next request on. Answers `null`, or an error when
-    /// the Core does not offer the model.
-    SetModel {
-        /// The provider that serves it.
-        provider: String,
-        /// Its id.
-        model: String,
-        /// The level to run it at, or the level in use now. A level the model does not support
-        /// becomes the nearest one it does.
-        #[serde(default)]
-        thinking: Option<ThinkingLevel>,
-    },
     /// Writes an entry into the session: never sent to the model, replayed to the plugin through
     /// `entries`, and discarded with the turns after it when the user amends an earlier message.
     /// Answers `null`.

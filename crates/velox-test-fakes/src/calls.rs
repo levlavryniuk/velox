@@ -8,8 +8,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use velox_sdk::{
     AmendHook, AmendParams, Command, CommandCx, CommandError, CoreRequest, Delivery, EventCx,
-    EventKind, HookCx, Input, InputAction, InputHook, NotifyLevel, Observer, Plugin, PluginBuilder,
-    PluginError, PluginEvent, SessionStartReason, Tool, ToolCx, ToolError, ToolOutput,
+    EventKind, HookCx, Input, InputAction, InputHook, ModelSelection, NotifyLevel, Observer,
+    Plugin, PluginBuilder, PluginError, PluginEvent, SessionStartReason, ThinkingLevel, Tool,
+    ToolCx, ToolError, ToolOutput,
 };
 
 /// The id of the plugin [`calls_plugin`] serves.
@@ -25,6 +26,8 @@ pub const AMEND_ENTRY: &str = "amended";
 /// - the `core_call` tool makes the call its `request` argument describes and answers with what
 ///   the Core answered, as JSON, or fails with what the Core refused with.
 /// - the `say` command sends its arguments as a steer, and `next` as the next run's input.
+/// - the `say_on` command sends `provider/model[@level] text` as a steer that asks for the model,
+///   and `next_on` as the next run's input that does.
 /// - the `notice` command leaves its arguments as an agent notice.
 /// - the `stop` command aborts the run.
 /// - its `input` hook writes an [`INPUT_ENTRY`] for everything it sees, and lets it through.
@@ -46,6 +49,8 @@ fn calls_builder() -> PluginBuilder {
         .tool(CoreCall)
         .command(Say)
         .command(Next)
+        .command(SayOn)
+        .command(NextOn)
         .command(Notice)
         .command(Stop)
         .input(Recording)
@@ -91,6 +96,57 @@ impl Command for Next {
 
     async fn run(&self, args: &str, cx: &CommandCx) -> Result<(), CommandError> {
         Ok(cx.core().send_message(args, Delivery::NextRun).await?)
+    }
+}
+
+/// `provider/model[@level] text`, as the model a message asks for and its text.
+fn parse_model_and_text(args: &str) -> Result<(ModelSelection, &str), CommandError> {
+    let invalid = || CommandError::from(PluginError::new("expected `provider/model[@level] text`"));
+    let (model, text) = args.split_once(' ').ok_or_else(invalid)?;
+    let (reference, level) = match model.split_once('@') {
+        Some((reference, level)) => (reference, Some(level)),
+        None => (model, None),
+    };
+    let (provider, model) = reference.split_once('/').ok_or_else(invalid)?;
+    let thinking = level
+        .map(|level| serde_json::from_value::<ThinkingLevel>(level.into()))
+        .transpose()
+        .map_err(|_| invalid())?;
+    let selection = ModelSelection {
+        provider: provider.to_owned(),
+        model: model.to_owned(),
+        thinking,
+    };
+    Ok((selection, text))
+}
+
+struct SayOn;
+
+impl Command for SayOn {
+    const NAME: &'static str = "say_on";
+    const DESCRIPTION: &'static str = "Sends a steer that asks for a model";
+
+    async fn run(&self, args: &str, cx: &CommandCx) -> Result<(), CommandError> {
+        let (selection, text) = parse_model_and_text(args)?;
+        Ok(cx
+            .core()
+            .send_message_with(text, Delivery::Steer, selection)
+            .await?)
+    }
+}
+
+struct NextOn;
+
+impl Command for NextOn {
+    const NAME: &'static str = "next_on";
+    const DESCRIPTION: &'static str = "Sends the input of the next run, asking for a model";
+
+    async fn run(&self, args: &str, cx: &CommandCx) -> Result<(), CommandError> {
+        let (selection, text) = parse_model_and_text(args)?;
+        Ok(cx
+            .core()
+            .send_message_with(text, Delivery::NextRun, selection)
+            .await?)
     }
 }
 

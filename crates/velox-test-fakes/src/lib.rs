@@ -25,7 +25,7 @@ pub use commands::{commands_plugin, plugin_taking_a_reserved_name};
 pub use emulator::Emulator;
 pub use harness::{
     Harness, assistant_messages, check_transcript, collect, describe, describe_all, environment,
-    no_credentials, plain, start_core, tool_results, until,
+    fake_selection, no_credentials, plain, start_core, tool_results, until,
 };
 pub use hooks::{
     CHECKED, CONTEXT_NOTE, EventLog, FORBIDDEN, HANG, HOOKS_ID, SWALLOW, context_plugin,

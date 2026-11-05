@@ -21,7 +21,7 @@ id = "ollama"
 base_url = "http://localhost:11434/v1"
 ```
 
-The model is `provider_id/model_id` (a model id may itself contain `/`). `thinking` is `off`, `minimal`, `low`, `medium`, `high` or `xhigh`, clamped to the nearest level the model supports. Both keys are optional, but a run needs a selected model. `--model` overrides the default and a resumed session's model. A resumed session otherwise uses its last model and thinking level.
+The model is `provider_id/model_id` (a model id may itself contain `/`). `thinking` is `off`, `minimal`, `low`, `medium`, `high` or `xhigh`, clamped to the nearest level the model supports. Both keys are optional, but a run needs a selected model. `--model` overrides the default and a resumed session's model. A resumed session otherwise uses its last model and thinking level. Choosing a model or level with `/model` or `/thinking` never rewrites these defaults.
 
 ## Top-level keys
 

@@ -58,12 +58,14 @@ Type `/` for completion of reserved commands, plugin commands and skills. A rese
 
 | Command | Purpose |
 |---|---|
-| `/model`, `/thinking` | Choose the model and thinking level for the next request. |
+| `/model`, `/thinking` | Choose the model and thinking level for your next message. Choosing stages the selection, it does not change the run in progress; choosing a model is one step. |
 | `/login`, `/logout` | Store or forget a provider credential. `/login` also lists the providers the config does not have yet, and enabling one writes it to the config and reloads. Login stays a human act. |
 | `/new`, `/resume` | Start a new session or select an earlier one of this directory. |
 | `/amend` | Edit an earlier user message, discard everything after it, and run again. Also Esc twice on an empty editor. |
 | `/reload` | Reload config, plugins, skills and context files. A failure keeps the old working state. |
 | `/quit` | Exit. |
+
+A model or thinking level you choose is **staged** for your next message: the footer shows it as `next: <model> (<level>)` beside the one in use until a run takes the message it was sent with, so a response never changes model halfway through. Messages you steer a run with carry the staged selection, are taken together at the next boundary, and the latest one's selection is used for them all. Choosing alone never submits, steers or interrupts, and a level the model cannot run shows as the nearest it can, with what you asked for beside it. `/new` keeps what is staged and `/resume` drops it.
 
 Input typed while the agent works is steering: it enters at the next tool-group or assistant-message boundary. Esc aborts a run. Amend aborts a running run before truncating the session. It puts back the files that `edit` and `write` changed in the discarded turns (created files are deleted), and leaves alone any file changed outside the session since, such as by you, a peer or a formatter. It does not revert what `bash` did: the commands are listed in a warning instead. An amend cannot be undone. `/new`, `/resume` and `/reload` wait for the run to finish.
 

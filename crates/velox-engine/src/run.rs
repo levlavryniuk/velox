@@ -6,9 +6,8 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 use velox_plugin::{EventSink, ProviderCx};
 use velox_protocol::{
-    AssistantBlock, AssistantMessage, Credential, Input, Message, Origin, PluginEvent,
-    ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason, ToolCall, ToolResult,
-    Usage,
+    AssistantBlock, AssistantMessage, Credential, Message, Origin, PluginEvent, ProviderError,
+    ProviderErrorKind, ProviderEvent, Request, StopReason, ToolCall, ToolResult, Usage,
 };
 
 use crate::control::{RunHandle, Skip, within_grace};
@@ -20,6 +19,7 @@ use crate::load::{Loaded, ProviderHandle};
 use crate::notices::Notices;
 use crate::retry::{Next, Retries, wait};
 use crate::session::Session;
+use crate::submission::{Choice, Incoming};
 use crate::tool_exec;
 
 /// The result of a tool call the model made in a response that failed before the call ran.
@@ -40,19 +40,20 @@ where
     }
 }
 
-/// Runs `input` as one run of `loaded`, which is what the plugins contribute for all of it.
+/// Runs `incoming` as one run of `loaded`, which is what the plugins contribute for all of it.
 pub(crate) async fn run(
     inner: Arc<Inner>,
     loaded: Arc<Loaded>,
-    input: Input,
+    incoming: Incoming,
     events: Emitter,
     handle: RunHandle,
     busy: BusyGuard,
 ) {
     // A plugin may consume the input, which then starts no run and has no events but its end.
+    let Incoming { input, choice } = incoming;
     let accepted = loaded.hooks.input(input.text, input.source, &events).await;
     let outcome = match accepted {
-        Some(text) => match run_turns(&inner, &loaded, &handle, text, &events).await {
+        Some(text) => match run_turns(&inner, &loaded, &handle, text, choice, &events).await {
             Ok(()) => Some(RunOutcome::Completed),
             Err(Halt::Aborted) => Some(RunOutcome::Aborted),
             Err(Halt::Failed(error)) => Some(RunOutcome::Failed(error)),
@@ -124,29 +125,30 @@ impl Context<'_> {
 
 /// Takes turns until the model answers without calling a tool and nobody has steered it.
 ///
-/// A turn ends at a boundary, where the steers queued so far are taken as user messages after
-/// the tool results, and the agent notices left so far before them. A run that is ending takes
-/// no notices: they wait for the next run, which takes them right after its input. An abort is
-/// noticed at a checkpoint: before a request, after the tools, and mid-request through the
-/// provider's cancellation.
+/// The run starts on `choice`, the model its input asks for, if any. A turn ends at a boundary,
+/// where the steers queued so far are taken together as user messages after the tool results,
+/// and the agent notices left so far before them; the latest choice among them governs the next
+/// turn. A run that is ending takes no notices: they wait for the next run, which takes them
+/// right after its input. An abort is noticed at a checkpoint: before a request, after the
+/// tools, and mid-request through the provider's cancellation.
 async fn run_turns(
     inner: &Inner,
     loaded: &Loaded,
     run: &RunHandle,
     text: String,
+    choice: Option<Choice>,
     events: &Emitter,
 ) -> Result<(), Halt> {
     events.send(Event::RunStart);
-    // What the plugins contribute is fixed for the run; the model is not, and is read for each
-    // request.
+    // What the plugins contribute is fixed for the run, and so is the model, until the run takes
+    // a message that asks for another.
     let context = Context {
         system: loaded.prompt.build(&loaded.hooks, events).await,
         session: &inner.session,
         notices: &inner.notices,
         events,
     };
-    let active = active_model(inner, run).await?;
-    record_selection(inner, &active).await?;
+    adopt(inner, run, choice).await?;
     context.push(Message::user(text)).await?;
     context.push_notices().await?;
     loop {
@@ -168,10 +170,25 @@ async fn run_turns(
             return Ok(());
         }
         context.push_notices().await?;
-        for steer in steers {
+        adopt(inner, run, steers.choice).await?;
+        for steer in steers.texts {
             context.push(Message::user(steer)).await?;
         }
     }
+}
+
+/// Makes what `choice` names the working selection, if there is one, and notes it in the
+/// session: before the messages it applies to. An abort ends the wait for a model that its
+/// provider has not listed yet.
+async fn adopt(inner: &Inner, run: &RunHandle, choice: Option<Choice>) -> Result<(), Halt> {
+    if let Some(choice) = choice {
+        until_aborted(run, inner.adopt(&choice))
+            .await
+            .ok_or(Halt::Aborted)??;
+    }
+    let active = active_model(inner, run).await?;
+    record_selection(inner, &active).await?;
+    Ok(())
 }
 
 /// The model and level to request with, once the provider has listed the model. An abort ends the
@@ -184,8 +201,8 @@ async fn active_model(inner: &Inner, run: &RunHandle) -> Result<Arc<Active>, Hal
 }
 
 /// Notes in the session which model and level the next request is made with, when that changed:
-/// at the start of a run, so a model change comes before the messages it applies to, and again
-/// before each request, to catch a change made during the run.
+/// when the run adopts one, so the change comes before the messages it applies to, and again
+/// before each request, to catch the model of a provider that had not listed it yet.
 async fn record_selection(inner: &Inner, active: &Active) -> Result<(), RunError> {
     inner
         .session

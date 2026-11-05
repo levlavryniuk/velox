@@ -3,10 +3,10 @@
 
 #![cfg(test)]
 
-use velox_engine::{AmendError, ModelRef, SessionError};
+use velox_engine::{AmendError, SessionError, Submission};
 use velox_protocol::Message;
 use velox_test_fakes::{
-    Harness, assistant_messages, check_transcript, collect, describe_all, until,
+    Harness, assistant_messages, check_transcript, collect, describe_all, fake_selection, until,
 };
 
 fn user(text: &str) -> Message {
@@ -174,15 +174,38 @@ async fn amending_a_run_that_is_running_tools_waits_for_them_to_stop() {
 }
 
 #[tokio::test]
+async fn the_edit_runs_on_the_selection_it_was_submitted_with() {
+    let mut harness = Harness::new().await;
+    exchange(&mut harness, "first", "one").await;
+
+    let edited = Submission::new("first, again").with_selection(fake_selection(
+        "fake-2",
+        velox_protocol::ThinkingLevel::High,
+    ));
+    let amended = harness.core().amend(0, edited).await.unwrap();
+    let pending = harness.provider.next_request().await.unwrap();
+    let used = (pending.request().model.clone(), pending.request().thinking);
+    pending.finish();
+    collect(amended.events).await;
+
+    assert_eq!(
+        used,
+        ("fake-2".to_owned(), velox_protocol::ThinkingLevel::High)
+    );
+}
+
+#[tokio::test]
 async fn the_model_in_use_stays_and_is_recorded_again_after_an_amend() {
     let mut harness = Harness::new().await;
     exchange(&mut harness, "first", "one").await;
-    let fake_2 = ModelRef {
-        provider: "fake".to_owned(),
-        model: "fake-2".to_owned(),
-    };
-    harness.core().set_model(&fake_2, None).await.unwrap();
-    exchange(&mut harness, "second", "two").await;
+    let fake_2 = fake_selection("fake-2", velox_protocol::ThinkingLevel::Off);
+    let events = harness
+        .submit(Submission::new("second").with_selection(fake_2))
+        .unwrap();
+    let pending = harness.provider.next_request().await.unwrap();
+    pending.text("two");
+    pending.finish();
+    collect(events).await;
 
     let amended = harness.core().amend(0, "first, again").await.unwrap();
     let pending = harness.provider.next_request().await.unwrap();

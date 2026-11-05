@@ -4,7 +4,7 @@
 use std::time::SystemTime;
 
 use crossterm::event::KeyEvent;
-use velox_engine::{ModelChoice, ModelRef, Preset, ProviderLogin, Selection, SessionInfo};
+use velox_engine::{ModelChoice, ModelRef, Preset, ProviderLogin, SessionInfo};
 use velox_protocol::{AuthMethod, Modality, Model, ThinkingLevel};
 
 use crate::amend::Candidate;
@@ -23,8 +23,7 @@ pub(crate) enum Outcome {
     Chose(Action),
     /// The user chose a message to amend: its number and the text the session holds.
     Amend { index: usize, text: String },
-    /// The user chose a model that has thinking levels to choose among, which this dialog asks
-    /// next.
+    /// The user's choice leads to a question of this dialog.
     Next(Dialog),
 }
 
@@ -46,13 +45,10 @@ pub(crate) enum Account {
 
 /// A choice being put to the user.
 pub(crate) enum Dialog {
-    /// A model to switch to. `level` is the thinking level in use, which the level picker that
-    /// may follow starts from.
-    Model {
-        picker: Picker<ModelChoice>,
-        level: ThinkingLevel,
-    },
-    /// A thinking level, for `model` when switching to it, else for the model in use.
+    /// A model to stage for the next message.
+    Model(Picker<ModelChoice>),
+    /// A thinking level, for `model` when picking one for a model, else for the model the next
+    /// message asks for.
     Level {
         model: Option<ModelRef>,
         picker: Picker<ThinkingLevel>,
@@ -73,11 +69,11 @@ pub(crate) enum Dialog {
 }
 
 impl Dialog {
-    /// The models to switch to, with `current` under the cursor. `None` when there are none.
-    pub(crate) fn models(choices: Vec<ModelChoice>, current: &Selection) -> Option<Self> {
+    /// The models to choose from, with `current` under the cursor. `None` when there are none.
+    pub(crate) fn models(choices: Vec<ModelChoice>, current: &ModelRef) -> Option<Self> {
         let selected = choices
             .iter()
-            .position(|choice| choice.reference == current.model)
+            .position(|choice| choice.reference == *current)
             .unwrap_or_default();
         let entries: Vec<_> = choices
             .into_iter()
@@ -88,10 +84,7 @@ impl Dialog {
                 value: choice,
             })
             .collect();
-        (!entries.is_empty()).then(|| Self::Model {
-            picker: Picker::new("Model", entries, selected),
-            level: current.level,
-        })
+        (!entries.is_empty()).then(|| Self::Model(Picker::new("Model", entries, selected)))
     }
 
     /// The thinking levels to pick from, with `current` under the cursor.
@@ -224,10 +217,13 @@ impl Dialog {
 
     pub(crate) fn handle(&mut self, key: KeyEvent) -> Outcome {
         match self {
-            Self::Model { picker, level } => match picker.handle(key) {
+            Self::Model(picker) => match picker.handle(key) {
                 Pick::Open => Outcome::Open,
                 Pick::Cancelled => Outcome::Closed,
-                Pick::Chosen(choice) => Self::after_model(choice, *level),
+                Pick::Chosen(choice) => Outcome::Chose(Action::SetModel {
+                    model: choice.reference,
+                    level: None,
+                }),
             },
             Self::Level { model, picker } => match picker.handle(key) {
                 Pick::Open => Outcome::Open,
@@ -270,7 +266,7 @@ impl Dialog {
     /// Adds pasted text to the filter.
     pub(crate) fn paste(&mut self, text: &str) {
         match self {
-            Self::Model { picker, .. } => picker.paste(text),
+            Self::Model(picker) => picker.paste(text),
             Self::Level { picker, .. } => picker.paste(text),
             Self::Session(picker) => picker.paste(text),
             Self::Amend(picker) => picker.paste(text),
@@ -299,24 +295,9 @@ impl Dialog {
         }
     }
 
-    /// A model that reasons at several levels asks for one, starting from the level in use or
-    /// the nearest the model has; any other is switched to as it is.
-    fn after_model(choice: ModelChoice, in_use: ThinkingLevel) -> Outcome {
-        let levels = &choice.model.thinking_levels;
-        if levels.len() > 1 {
-            let start = in_use.clamped_to(levels);
-            Outcome::Next(Self::levels(levels, start, Some(choice.reference)))
-        } else {
-            Outcome::Chose(Action::SetModel {
-                model: choice.reference,
-                level: None,
-            })
-        }
-    }
-
     pub(crate) fn view(&self, width: usize, height: usize) -> View {
         match self {
-            Self::Model { picker, .. } => picker.view(width, height),
+            Self::Model(picker) => picker.view(width, height),
             Self::Level { picker, .. } => picker.view(width, height),
             Self::Session(picker) => picker.view(width, height),
             Self::Amend(picker) => picker.view(width, height),

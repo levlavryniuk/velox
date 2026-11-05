@@ -1,4 +1,4 @@
-//! The Core: plugin host, active-model selection, and the Front-end seam.
+//! The Core: plugin host, working selection, and the Front-end seam.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
@@ -30,6 +30,7 @@ use crate::notices::Notices;
 use crate::prompt::Environment;
 use crate::run;
 use crate::session::{Session, SessionError, SessionInfo, SessionStore};
+use crate::submission::{Choice, Incoming, Submission};
 use crate::ui::{Ui, UiEvent};
 
 /// How long a reload waits for the plugins it replaces to hear that the session ended, before it
@@ -86,14 +87,15 @@ pub(crate) struct Inner {
     pub(crate) ui: UnboundedSender<UiEvent>,
 }
 
-/// What a reload replaces and a model change swaps.
+/// What a reload replaces and a run's adopted selection swaps.
 struct State {
     session_generation: u64,
     loaded: Arc<Loaded>,
     selected: Selected,
 }
 
-/// The model and level the next request is made with, once the model is known.
+/// The working selection: the model and level a run's requests are made with, once the model is
+/// known.
 #[derive(Clone)]
 enum Selected {
     Ready(Arc<Active>),
@@ -123,21 +125,6 @@ impl Selected {
             Self::Listing(selection) => selection.clone(),
         }
     }
-
-    /// The same model, run at `level` or the nearest one it supports.
-    fn at_level(&self, level: ThinkingLevel) -> Self {
-        match self {
-            Self::Ready(active) => Self::Ready(Arc::new(Active {
-                provider: Arc::clone(&active.provider),
-                model: active.model.clone(),
-                level: level.clamped_to(&active.model.thinking_levels),
-            })),
-            Self::Listing(selection) => Self::Listing(Selection {
-                model: selection.model.clone(),
-                level,
-            }),
-        }
-    }
 }
 
 impl Inner {
@@ -150,7 +137,7 @@ impl Inner {
         self.state().session_generation
     }
 
-    /// The model and level the next request is made with, as far as they are known.
+    /// The working selection, as far as it is known.
     fn selected(&self) -> Selected {
         self.state().selected.clone()
     }
@@ -230,10 +217,15 @@ impl Inner {
         Some((handle, BusyGuard(Arc::clone(self))))
     }
 
-    /// Spawns a run from `input` in the place `handle` and `busy` hold.
-    fn spawn_run(self: &Arc<Self>, input: Input, handle: RunHandle, busy: BusyGuard) -> Events {
+    /// Spawns a run from `incoming` in the place `handle` and `busy` hold.
+    fn spawn_run(
+        self: &Arc<Self>,
+        incoming: Incoming,
+        handle: RunHandle,
+        busy: BusyGuard,
+    ) -> Events {
         let (emitter, events) = self.open_events();
-        self.start_run(input, handle, busy, emitter);
+        self.start_run(incoming, handle, busy, emitter);
         events
     }
 
@@ -244,10 +236,11 @@ impl Inner {
         (emitter, Events::new(receiver))
     }
 
-    /// Spawns a run from `input` in the place `handle` and `busy` hold, reporting to `emitter`.
+    /// Spawns a run from `incoming` in the place `handle` and `busy` hold, reporting to
+    /// `emitter`.
     fn start_run(
         self: &Arc<Self>,
-        input: Input,
+        incoming: Incoming,
         handle: RunHandle,
         busy: BusyGuard,
         emitter: Emitter,
@@ -256,40 +249,51 @@ impl Inner {
         tokio::spawn(run::run(
             Arc::clone(self),
             self.loaded(),
-            input,
+            incoming,
             emitter,
             handle,
             busy,
         ));
     }
 
-    /// Runs `input` in the place `handle` holds, for a Front-end that did not ask for it: the
+    /// Runs `incoming` in the place `handle` holds, for a Front-end that did not ask for it: the
     /// run's events wait for [`Core::next_started_run`].
-    pub(crate) fn run_unasked(self: &Arc<Self>, input: Input, handle: RunHandle) {
-        let events = self.spawn_run(input, handle, BusyGuard(Arc::clone(self)));
+    pub(crate) fn run_unasked(self: &Arc<Self>, incoming: Incoming, handle: RunHandle) {
+        let events = self.spawn_run(incoming, handle, BusyGuard(Arc::clone(self)));
         // The Core holds the receiver for as long as it holds this.
         self.unasked_runs.send(events).ok();
     }
 
-    /// Makes `model` the active model from the next request on.
-    pub(crate) async fn set_model(
-        &self,
-        model: &ModelRef,
-        level: Option<ThinkingLevel>,
-    ) -> Result<(), SelectError> {
+    /// Whether `model` can be selected: a provider offers it and has a credential.
+    pub(crate) async fn check_model(&self, model: &ModelRef) -> Result<(), SelectError> {
         let located = self.loaded().locate(model)?;
         self.credentials.required(&located.provider).await?;
-        let level = level.unwrap_or_else(|| self.selected().selection().level);
+        Ok(())
+    }
+
+    /// Makes what `choice` names the working selection, at the level in use when it names none.
+    /// The run's next request is the first to use it.
+    pub(crate) async fn adopt(&self, choice: &Choice) -> Result<(), SelectError> {
+        let located = self.loaded().locate(&choice.model)?;
+        self.credentials.required(&located.provider).await?;
+        let level = choice
+            .level
+            .unwrap_or_else(|| self.selected().selection().level);
         let selection = Selection {
-            model: model.clone(),
+            model: choice.model.clone(),
             level,
         };
         self.state().selected = Selected::locate(located, selection);
         Ok(())
     }
 
-    /// Steers the run in progress with `input`, once the `input` hooks have seen it.
-    pub(crate) async fn steer(&self, input: Input) -> Result<(), SteerError> {
+    /// Steers the run in progress with `input`, once the `input` hooks have seen it. The run
+    /// continues with `choice`, if there is one, from the turn that takes the steer.
+    pub(crate) async fn steer(
+        &self,
+        input: Input,
+        choice: Option<Choice>,
+    ) -> Result<(), SteerError> {
         let run = self.control.current().ok_or(SteerError::NotRunning)?;
         // A run an amend is still setting up has nowhere to report to yet; it is not running.
         let emit = run.emitter().ok_or(SteerError::NotRunning)?;
@@ -299,34 +303,37 @@ impl Inner {
         }
         let loaded = self.loaded();
         match loaded.hooks.input(input.text, input.source, emit).await {
-            Some(text) => run.steer(text),
+            Some(text) => run.steer(text, choice),
             None => Ok(()),
         }
     }
 
     /// Delivers a message a plugin sent: it steers the run in progress or waits for the next.
-    pub(crate) async fn send_message(self: &Arc<Self>, input: Input, delivery: Delivery) {
+    pub(crate) async fn send_message(self: &Arc<Self>, incoming: Incoming, delivery: Delivery) {
         match delivery {
             Delivery::NextRun => {
-                if let Some((handle, input)) = self.control.begin_or_queue(input) {
-                    self.run_unasked(input, handle);
+                if let Some((handle, incoming)) = self.control.begin_or_queue(incoming) {
+                    self.run_unasked(incoming, handle);
                 }
             }
-            Delivery::Steer => self.steer_or_start(input).await,
+            Delivery::Steer => self.steer_or_start(incoming).await,
         }
     }
 
     /// Steers the run in progress, or starts one when there is none.
-    async fn steer_or_start(self: &Arc<Self>, input: Input) {
+    async fn steer_or_start(self: &Arc<Self>, incoming: Incoming) {
         loop {
             // Listen before looking, so an end that comes in between is not missed.
             let ended = self.control.ended();
             tokio::pin!(ended);
             ended.as_mut().enable();
             if let Some(handle) = self.control.begin() {
-                return self.run_unasked(input, handle);
+                return self.run_unasked(incoming, handle);
             }
-            match self.steer(input.clone()).await {
+            match self
+                .steer(incoming.input.clone(), incoming.choice.clone())
+                .await
+            {
                 Ok(()) | Err(SteerError::Skill(_)) => return,
                 // The run is over or about to be: look again once it has ended.
                 Err(SteerError::NotRunning) => ended.await,
@@ -368,8 +375,8 @@ pub(crate) struct BusyGuard(Arc<Inner>);
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
-        if let Some((handle, input)) = self.0.control.end() {
-            self.0.run_unasked(input, handle);
+        if let Some((handle, incoming)) = self.0.control.end() {
+            self.0.run_unasked(incoming, handle);
         }
     }
 }
@@ -498,7 +505,8 @@ impl Core {
         self.inner.active().map(|active| active.model.clone())
     }
 
-    /// The active model and the thinking level it runs at.
+    /// The working selection: the model and thinking level the requests of a run are made with,
+    /// which changes only when a run takes a message that was submitted with another.
     #[must_use]
     pub fn selection(&self) -> Selection {
         self.inner.selected().selection()
@@ -532,21 +540,15 @@ impl Core {
             .collect()
     }
 
-    /// Makes `model` the active model from the next request on, at `level` or, when that is
-    /// `None`, the level in use now. A level the model does not support becomes the nearest one
-    /// it does; [`selection`](Self::selection) says which. A run in progress goes on with the
-    /// request it is in and switches for the next.
+    /// Whether `model` can be chosen, so that a Front-end refuses a staged selection the Core
+    /// would fail the run for.
     ///
     /// # Errors
     ///
     /// Returns [`SelectError`] when no provider offers the model or its provider has no
-    /// credential; the active model is then unchanged.
-    pub async fn set_model(
-        &self,
-        model: &ModelRef,
-        level: Option<ThinkingLevel>,
-    ) -> Result<(), SelectError> {
-        self.inner.set_model(model, level).await
+    /// credential.
+    pub async fn check_model(&self, model: &ModelRef) -> Result<(), SelectError> {
+        self.inner.check_model(model).await
     }
 
     /// Puts `dialog` to the user on the Core's own behalf, through the same [`Ui`] that plugins'
@@ -596,13 +598,6 @@ impl Core {
     /// Returns [`AuthError`] when the provider is unknown or the store cannot be written.
     pub async fn logout(&self, provider: &str) -> Result<(), AuthError> {
         auth::logout(&self.inner, provider).await
-    }
-
-    /// Runs the active model at `level` from the next request on, or at the nearest level it
-    /// supports; [`selection`](Self::selection) says which.
-    pub fn set_thinking(&self, level: ThinkingLevel) {
-        let mut state = self.inner.state();
-        state.selected = state.selected.at_level(level);
     }
 
     /// Every command the user can type: the reserved ones a Front-end carries out, the plugins',
@@ -735,7 +730,7 @@ impl Core {
 
     /// Goes back to the model a resumed session used; a warning says why it could not.
     async fn restore(&self, used: &Selection) -> Option<String> {
-        let restored = self.set_model(&used.model, Some(used.level)).await;
+        let restored = self.inner.adopt(&Choice::from(used.clone())).await;
         restored.err().map(|error| {
             format!(
                 "the session used {}, which is not available ({error}); keeping the current model",
@@ -793,19 +788,20 @@ impl Core {
         }
     }
 
-    /// Starts a run from `text` and returns its events. A `/skill-name` is first expanded to
-    /// the skill's instructions.
+    /// Starts a run from `submission` and returns its events. A `/skill-name` is first expanded
+    /// to the skill's instructions. The run adopts the selection the submission carries, if any,
+    /// as its working selection before its first request.
     ///
     /// # Errors
     ///
     /// Returns [`SubmitError::Busy`] while another run is in progress, and
     /// [`SubmitError::Skill`] when a skill's file cannot be read.
-    pub fn submit(&self, text: impl Into<String>) -> Result<Events, SubmitError> {
-        let text = self.expand(text.into())?;
+    pub fn submit(&self, submission: impl Into<Submission>) -> Result<Events, SubmitError> {
+        let incoming = self.expand(submission.into())?;
         let Some((handle, busy)) = self.inner.begin() else {
             return Err(SubmitError::Busy);
         };
-        Ok(self.inner.spawn_run(Input::user(text), handle, busy))
+        Ok(self.inner.spawn_run(incoming, handle, busy))
     }
 
     /// Replaces the user message numbered `user_message` (counting from 0, in the order of
@@ -814,7 +810,8 @@ impl Core {
     /// undone. A `/skill-name` is first expanded to the skill's instructions.
     ///
     /// A run in progress is aborted and waited for, and the steers it had not taken are
-    /// discarded. The model and thinking level in use stay.
+    /// discarded. The run that starts adopts the selection the submission carries; without one,
+    /// the model and thinking level in use stay.
     ///
     /// # Errors
     ///
@@ -823,9 +820,9 @@ impl Core {
     pub async fn amend(
         &self,
         user_message: usize,
-        text: impl Into<String>,
+        submission: impl Into<Submission>,
     ) -> Result<Amended, AmendError> {
-        let text = self.expand(text.into())?;
+        let incoming = self.expand(submission.into())?;
         let handle = self.inner.control.take_over().await;
         let busy = BusyGuard(Arc::clone(&self.inner));
         let (kept, discarded) = {
@@ -837,8 +834,7 @@ impl Core {
         let (emitter, events) = self.inner.open_events();
         self.inner.loaded().hooks.amend(&discarded, &emitter).await;
         self.inner.announce_session_start(SessionStartReason::Amend);
-        self.inner
-            .start_run(Input::user(text), handle, busy, emitter);
+        self.inner.start_run(incoming, handle, busy, emitter);
         Ok(Amended { kept, events })
     }
 
@@ -857,20 +853,22 @@ impl Core {
         }
     }
 
-    /// Steers the run in progress with `text`: the run takes it as a user message at its next
-    /// boundary, after the tool results of the turn that is under way. Every steer queued by
-    /// then is taken, in the order they came. A `/skill-name` is first expanded to the skill's
-    /// instructions, and the plugins' `input` hooks see the text before it is queued; one that
-    /// consumes it leaves nothing to take.
+    /// Steers the run in progress with `submission`: the run takes it as a user message at its
+    /// next boundary, after the tool results of the turn that is under way. Every steer queued
+    /// by then is taken together, in the order they came, for the same next turn, and the
+    /// selection of the latest one that carries any becomes the working selection from that
+    /// turn on. A `/skill-name` is first expanded to the skill's instructions, and the plugins'
+    /// `input` hooks see the text before it is queued; one that consumes it leaves nothing to
+    /// take.
     ///
     /// # Errors
     ///
     /// Returns [`SteerError::NotRunning`] when there is no run to steer; the text is then
     /// ordinary input for [`submit`](Self::submit). Returns [`SteerError::Skill`] when a skill's
     /// file cannot be read.
-    pub async fn steer(&self, text: impl Into<String>) -> Result<(), SteerError> {
-        let text = self.expand(text.into())?;
-        self.inner.steer(Input::user(text)).await
+    pub async fn steer(&self, submission: impl Into<Submission>) -> Result<(), SteerError> {
+        let Incoming { input, choice } = self.expand(submission.into())?;
+        self.inner.steer(input, choice).await
     }
 
     /// Aborts the run in progress: its request is cancelled at once, running tools are told to
@@ -882,9 +880,18 @@ impl Core {
         }
     }
 
-    /// `text` as the message it stands for: the instructions of the skill it names, when it is
-    /// `/skill-name arguments`, and itself otherwise. Expanding the result changes nothing.
-    fn expand(&self, text: String) -> Result<String, ExpandError> {
+    /// `submission` as the message it stands for: the instructions of the skill its text names,
+    /// when it is `/skill-name arguments`, and the text itself otherwise. Expanding the result
+    /// changes nothing.
+    fn expand(&self, submission: Submission) -> Result<Incoming, ExpandError> {
+        let Submission { text, selection } = submission;
+        Ok(Incoming {
+            input: Input::user(self.expand_text(text)?),
+            choice: selection.map(Choice::from),
+        })
+    }
+
+    fn expand_text(&self, text: String) -> Result<String, ExpandError> {
         let Some((name, args)) = split_command(&text) else {
             return Ok(text);
         };

@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use velox_protocol::{
     ActiveModel, Answer, CoreRequest, Delivery, Dialog, DialogOutcome, HostInfo, InputSource,
-    LoginNotice, Message, NotifyLevel, PluginEntry, PluginError, StyledLine, ThinkingLevel,
+    LoginNotice, Message, ModelSelection, NotifyLevel, PluginEntry, PluginError, StyledLine,
 };
 
 use crate::plugin::BoxFuture;
@@ -27,10 +27,10 @@ pub trait CoreLink: Send + Sync {
 
 /// A plugin's connection to the Core, for the calls a plugin may make while it handles one.
 ///
-/// The reads answer at once. [`send_message`](Self::send_message), [`abort`](Self::abort) and
-/// [`set_model`](Self::set_model) return as soon as the Core has taken the request and never wait
-/// for the work: the Core applies them at the next safe boundary, so a handler that makes one
-/// cannot deadlock on the work it asked for. What shows something to the user answers at once
+/// The reads answer at once. [`send_message`](Self::send_message) and [`abort`](Self::abort)
+/// return as soon as the Core has taken the request and never wait for the work: the Core applies
+/// them at the next safe boundary, so a handler that makes one cannot deadlock on the work it
+/// asked for. What shows something to the user answers at once
 /// too, except the dialogs ([`select`](Self::select), [`confirm`](Self::confirm),
 /// [`input`](Self::input), [`dialog`](Self::dialog)), which wait for the user.
 #[derive(Clone)]
@@ -123,7 +123,7 @@ impl CoreHandle {
     /// Sends `text` as a user message, which goes through the `input` hook first: as a steer of
     /// the run in progress (or a run of its own, when there is none), or as the input of the run
     /// after this one. A command's message reaches the hook as coming from a command, anyone
-    /// else's as coming from a plugin.
+    /// else's as coming from a plugin. The run goes on with the model it is using.
     ///
     /// # Errors
     ///
@@ -133,10 +133,38 @@ impl CoreHandle {
         text: impl Into<String>,
         delivery: Delivery,
     ) -> Result<(), PluginError> {
+        self.send(text.into(), delivery, None).await
+    }
+
+    /// Like [`send_message`](Self::send_message), and the run goes on with `selection` from the
+    /// moment it takes the message. That is how a plugin changes the model: the change follows
+    /// the message and never lands in the middle of a run's turns. The user's own unsent choice
+    /// is never touched.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the Core cannot be reached. A model the Core does not offer
+    /// fails the run that takes the message.
+    pub async fn send_message_with(
+        &self,
+        text: impl Into<String>,
+        delivery: Delivery,
+        selection: ModelSelection,
+    ) -> Result<(), PluginError> {
+        self.send(text.into(), delivery, Some(selection)).await
+    }
+
+    async fn send(
+        &self,
+        text: String,
+        delivery: Delivery,
+        selection: Option<ModelSelection>,
+    ) -> Result<(), PluginError> {
         self.ask(CoreRequest::SendMessage {
-            text: text.into(),
+            text,
             delivery,
             source: self.source,
+            selection,
         })
         .await
     }
@@ -148,26 +176,6 @@ impl CoreHandle {
     /// Returns [`PluginError`] when the Core cannot be reached.
     pub async fn abort(&self) -> Result<(), PluginError> {
         self.ask(CoreRequest::Abort).await
-    }
-
-    /// Makes `model` of `provider` the active model from the next request on, at `thinking` or,
-    /// with `None`, the level in use.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PluginError`] when the Core does not offer the model or cannot be reached.
-    pub async fn set_model(
-        &self,
-        provider: impl Into<String>,
-        model: impl Into<String>,
-        thinking: Option<ThinkingLevel>,
-    ) -> Result<(), PluginError> {
-        self.ask(CoreRequest::SetModel {
-            provider: provider.into(),
-            model: model.into(),
-            thinking,
-        })
-        .await
     }
 
     /// Writes an entry of `kind` into the session. The model never sees it; it comes back

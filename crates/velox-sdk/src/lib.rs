@@ -73,9 +73,9 @@ pub use velox_protocol::{
     CommandDeclaration, Completion, ContentBlock, CoreRequest, Cost, CostRates, CostTier,
     Credential, Delivery, Dialog, DialogOutcome, DisplayLines, DisplayRequest, EventKind,
     ExecutionMode, Hook, HostInfo, InitializeParams, Input, InputAction, InputSource, LoginNotice,
-    Manifest, Message, Modality, Model, ModelCost, NotifyLevel, Origin, PROTOCOL_VERSION,
-    PluginEntry, PluginError, PluginEvent, PromptSection, ProviderDeclaration, ProviderError,
-    ProviderErrorKind, ProviderEvent, Request, Role, RunStatus, SessionEndReason,
+    Manifest, Message, Modality, Model, ModelCost, ModelSelection, NotifyLevel, Origin,
+    PROTOCOL_VERSION, PluginEntry, PluginError, PluginEvent, PromptSection, ProviderDeclaration,
+    ProviderError, ProviderErrorKind, ProviderEvent, Request, Role, RunStatus, SessionEndReason,
     SessionStartReason, StopReason, StyledLine, StyledSpan, ThinkingLevel, ToolCall,
     ToolCallAction, ToolDeclaration, ToolOutput, ToolResult, Usage,
 };

@@ -5,10 +5,10 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use tempfile::TempDir;
 use velox_engine::{
-    Config, Core, CredentialStore, Environment, Event, Events, Registry, RunOutcome, Session,
-    SessionStore, SubmitError,
+    Config, Core, CredentialStore, Environment, Event, Events, ModelRef, Registry, RunOutcome,
+    Selection, Session, SessionStore, Submission, SubmitError,
 };
-use velox_protocol::{AssistantMessage, Credential, Message, StyledLine};
+use velox_protocol::{AssistantMessage, Credential, Message, StyledLine, ThinkingLevel};
 use velox_sdk::Plugin;
 
 use crate::provider::{FakeProviderHandle, fake_plugin, keyed_fake_plugin};
@@ -325,8 +325,21 @@ impl Harness {
     /// # Errors
     ///
     /// Returns [`SubmitError::Busy`] while a run is in progress.
-    pub fn submit(&self, text: &str) -> Result<Events, SubmitError> {
-        self.core.submit(text)
+    pub fn submit(&self, submission: impl Into<Submission>) -> Result<Events, SubmitError> {
+        self.core.submit(submission)
+    }
+}
+
+/// The fake provider's model `model` at `level`, as a user would stage it for their next message.
+///
+#[must_use]
+pub fn fake_selection(model: &str, level: ThinkingLevel) -> Selection {
+    Selection {
+        model: ModelRef {
+            provider: "fake".to_owned(),
+            model: model.to_owned(),
+        },
+        level,
     }
 }
 

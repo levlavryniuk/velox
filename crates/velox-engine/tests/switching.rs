@@ -2,19 +2,12 @@
 
 #![cfg(test)]
 
-use velox_engine::{ModelRef, SessionError, SwitchError};
+use velox_engine::{SessionError, Submission, SwitchError};
 use velox_protocol::{Message, ThinkingLevel};
-use velox_test_fakes::{Harness, collect};
-
-fn fake(model: &str) -> ModelRef {
-    ModelRef {
-        provider: "fake".to_owned(),
-        model: model.to_owned(),
-    }
-}
+use velox_test_fakes::{Harness, collect, fake_selection};
 
 /// Answers `prompt` with "ok" and returns the messages the request carried.
-async fn exchange(harness: &mut Harness, prompt: &str) -> Vec<Message> {
+async fn exchange(harness: &mut Harness, prompt: impl Into<Submission>) -> Vec<Message> {
     let events = harness.submit(prompt).unwrap();
     let pending = harness.provider.next_request().await.unwrap();
     let sent = pending.request().messages.clone();
@@ -51,29 +44,25 @@ async fn a_new_session_starts_empty_and_the_old_one_stays_listed() {
 #[tokio::test]
 async fn resuming_brings_back_the_conversation_the_model_and_the_level() {
     let mut harness = Harness::new().await;
-    harness
-        .core()
-        .set_model(&fake("fake-2"), Some(ThinkingLevel::High))
-        .await
-        .unwrap();
-    exchange(&mut harness, "first").await;
+    let high = fake_selection("fake-2", ThinkingLevel::High);
+    exchange(
+        &mut harness,
+        Submission::new("first").with_selection(high.clone()),
+    )
+    .await;
     harness.core().new_session().await.unwrap();
-    harness
-        .core()
-        .set_model(&fake("fake-1"), None)
-        .await
-        .unwrap();
-    exchange(&mut harness, "elsewhere").await;
+    let off = fake_selection("fake-1", ThinkingLevel::Off);
+    exchange(
+        &mut harness,
+        Submission::new("elsewhere").with_selection(off),
+    )
+    .await;
     let earlier = harness.core().sessions().await.unwrap().remove(0);
 
     let warnings = harness.core().resume(&earlier.id).await.unwrap();
 
     assert_eq!(warnings, Vec::<String>::new());
-    let selection = harness.core().selection();
-    assert_eq!(
-        (selection.model, selection.level),
-        (fake("fake-2"), ThinkingLevel::High)
-    );
+    assert_eq!(harness.core().selection(), high);
     assert_eq!(harness.core().history().await.len(), 2);
     let sent = exchange(&mut harness, "again").await;
     assert_eq!(sent.first(), Some(&Message::user("first")));

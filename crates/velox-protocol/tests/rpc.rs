@@ -144,9 +144,9 @@ fn an_rpc_error_without_our_data_still_reads_as_an_error_with_its_message() {
 #[test]
 fn only_the_major_version_has_to_match() {
     assert!(is_compatible(PROTOCOL_VERSION));
-    assert!(is_compatible("4.9"));
+    assert!(is_compatible("5.9"));
     assert!(!is_compatible("1.9"));
-    assert!(!is_compatible("3.0"));
+    assert!(!is_compatible("4.0"));
     assert!(!is_compatible("0.1"));
     assert!(!is_compatible("one"));
     assert!(!is_compatible(""));

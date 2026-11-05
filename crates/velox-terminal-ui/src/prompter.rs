@@ -61,32 +61,61 @@ impl Widget for Form {
     }
 }
 
-/// The model picker and, for a model that reasons at several levels, the level picker after it.
-struct ModelChoosing(ModelDialog);
+/// The model picker and, for a model that reasons at several levels, the level picker after it:
+/// what is chosen here is the default a session starts from, so the level is part of it.
+struct ModelChoosing {
+    dialog: ModelDialog,
+    choices: Vec<ModelChoice>,
+    /// The level the level picker starts from, when the model supports it.
+    in_use: ThinkingLevel,
+}
+
+impl ModelChoosing {
+    /// The level picker for `model`, when it reasons at several levels.
+    fn levels_of(&self, model: &ModelRef) -> Option<ModelDialog> {
+        let choice = self
+            .choices
+            .iter()
+            .find(|choice| choice.reference == *model)?;
+        let levels = &choice.model.thinking_levels;
+        (levels.len() > 1).then(|| {
+            let start = self.in_use.clamped_to(levels);
+            ModelDialog::levels(levels, start, Some(model.clone()))
+        })
+    }
+}
 
 impl Widget for ModelChoosing {
     /// The model, and the level the user chose for it when it has several to choose among.
     type Done = (ModelRef, Option<ThinkingLevel>);
 
     fn key(&mut self, key: KeyEvent, _width: usize, _keymap: &Keymap) -> Step<Self::Done> {
-        match self.0.handle(key) {
-            ModelOutcome::Next(next) => {
-                self.0 = next;
-                Step::Open
+        match self.dialog.handle(key) {
+            ModelOutcome::Chose(Action::SetModel { model, level: None }) => {
+                match self.levels_of(&model) {
+                    Some(levels) => {
+                        self.dialog = levels;
+                        Step::Open
+                    }
+                    None => Step::Done((model, None)),
+                }
             }
             ModelOutcome::Chose(Action::SetModel { model, level }) => Step::Done((model, level)),
             ModelOutcome::Closed => Step::Cancelled,
             // The dialog is only ever built for a model, and no other outcome comes of it.
-            ModelOutcome::Open | ModelOutcome::Chose(_) | ModelOutcome::Amend { .. } => Step::Open,
+            ModelOutcome::Open
+            | ModelOutcome::Next(_)
+            | ModelOutcome::Chose(_)
+            | ModelOutcome::Amend { .. } => Step::Open,
         }
     }
 
     fn paste(&mut self, text: &str) {
-        self.0.paste(text);
+        self.dialog.paste(text);
     }
 
     fn view(&self, width: usize, height: usize) -> View {
-        self.0.view(width, height)
+        self.dialog.view(width, height)
     }
 }
 
@@ -170,10 +199,15 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
             level: DEFAULT_LEVEL,
         });
         let offered = choices.clone();
-        let Some(dialog) = ModelDialog::models(choices, &start) else {
+        let Some(dialog) = ModelDialog::models(choices, &start.model) else {
             return Ok(None);
         };
-        let Some((model, level)) = self.drive(ModelChoosing(dialog)).await? else {
+        let choosing = ModelChoosing {
+            dialog,
+            choices: offered.clone(),
+            in_use: start.level,
+        };
+        let Some((model, level)) = self.drive(choosing).await? else {
             return Ok(None);
         };
         let supported = offered

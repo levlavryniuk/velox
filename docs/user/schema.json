@@ -1,7 +1,7 @@
 {
   "$defs": {
     "ActiveModel": {
-      "description": "The model the next request is made with.",
+      "description": "The model a run is making its requests with: its working selection.",
       "properties": {
         "model": {
           "$ref": "#/$defs/Model",
@@ -327,7 +327,7 @@
       "type": "object"
     },
     "CoreRequest": {
-      "description": "Params of `core`: one thing a plugin asks of the Core, tagged by `call`.\n\nThe reads answer at once. `send_message` is queued: the answer only says the Core took it, and\nthe Core delivers it in turn, so a call cannot wait on the work it asked for. `abort` and\n`set_model` take effect at once but only matter at a boundary (the next checkpoint, the next\nrequest), and `append_entry` answers once the entry is written. `ask` is the one call that\nwaits, for the user; the others that show something answer at once.",
+      "description": "Params of `core`: one thing a plugin asks of the Core, tagged by `call`.\n\nThe reads answer at once. `send_message` is queued: the answer only says the Core took it, and\nthe Core delivers it in turn, so a call cannot wait on the work it asked for. `abort` takes\neffect at once but only matters at a boundary (the next checkpoint), and `append_entry`\nanswers once the entry is written. `ask` is the one call that\nwaits, for the user; the others that show something answer at once.",
       "oneOf": [
         {
           "description": "The session's messages, oldest first. Answers `Message[]`.",
@@ -356,7 +356,7 @@
           "type": "object"
         },
         {
-          "description": "The model the next request is made with. Answers [`ActiveModel`].",
+          "description": "The model the run is making its requests with. Answers [`ActiveModel`].",
           "properties": {
             "call": {
               "const": "model",
@@ -392,6 +392,17 @@
               "$ref": "#/$defs/Delivery",
               "description": "When it is taken."
             },
+            "selection": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModelSelection"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The model to continue with once the Core takes this message, which is the only way a\nplugin changes the model: the change follows the message, so it never lands halfway\nthrough a run's turns. Messages taken together as one batch use the latest one's.\nWithout it the message continues with the model in use."
+            },
             "source": {
               "$ref": "#/$defs/InputSource",
               "default": "plugin",
@@ -419,41 +430,6 @@
           },
           "required": [
             "call"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "Makes the model the active one from the next request on. Answers `null`, or an error when\nthe Core does not offer the model.",
-          "properties": {
-            "call": {
-              "const": "set_model",
-              "type": "string"
-            },
-            "model": {
-              "description": "Its id.",
-              "type": "string"
-            },
-            "provider": {
-              "description": "The provider that serves it.",
-              "type": "string"
-            },
-            "thinking": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/ThinkingLevel"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "description": "The level to run it at, or the level in use now. A level the model does not support\nbecomes the nearest one it does."
-            }
-          },
-          "required": [
-            "call",
-            "provider",
-            "model"
           ],
           "type": "object"
         },
@@ -1576,6 +1552,35 @@
       },
       "required": [
         "rates"
+      ],
+      "type": "object"
+    },
+    "ModelSelection": {
+      "description": "The model, and optionally the level, a message asks the run to continue with once it takes\nthat message.",
+      "properties": {
+        "model": {
+          "description": "The model's id.",
+          "type": "string"
+        },
+        "provider": {
+          "description": "The provider that serves the model.",
+          "type": "string"
+        },
+        "thinking": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThinkingLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The level to run it at, or the level in use when the message is taken. A level the model\ndoes not support becomes the nearest one it does."
+        }
+      },
+      "required": [
+        "provider",
+        "model"
       ],
       "type": "object"
     },

@@ -1,11 +1,10 @@
-//! What the user's reserved commands do: ask the Core to change the model, the thinking level or
-//! the session, or to reload, and show the result.
+//! What the user's reserved commands do: ask the Core to change the session, log in or out, or
+//! reload, and show the result. Choosing a model or thinking level is [`staging`](crate::staging).
 
 use std::io::{self, Write};
 use std::path::Path;
 
-use velox_engine::{Config, Core, Events, ModelRef, Preset, Selection};
-use velox_protocol::ThinkingLevel;
+use velox_engine::{Config, Core, Events, Preset};
 
 use crate::app::Action;
 use crate::background::Commands;
@@ -36,6 +35,11 @@ impl<W: Write> Tui<W> {
             }
             Action::Resume(id) => {
                 let resumed = core.resume(&id).await;
+                if resumed.is_ok() {
+                    // The session brings back the selection it last used; a choice made for the
+                    // one that was open would only override it.
+                    self.staged = None;
+                }
                 self.start_over(core, resumed).await?;
             }
             Action::Command { name, args } => self.start_command(commands, name, args),
@@ -45,11 +49,8 @@ impl<W: Write> Tui<W> {
             }
             Action::CancelCommand => commands.cancel(),
             Action::Reload => self.reload(core, options).await,
-            Action::SetModel { model, level } => self.set_model(core, &model, level).await,
-            Action::SetThinking(level) => {
-                core.set_thinking(level);
-                self.show_selection(core, "Thinking");
-            }
+            Action::SetModel { model, level } => self.stage_model(core, model, level).await,
+            Action::SetThinking(level) => self.stage_thinking(core, level),
             Action::Submit(_)
             | Action::Steer(_)
             | Action::Abort
@@ -69,7 +70,7 @@ impl<W: Write> Tui<W> {
         index: usize,
         text: String,
     ) -> io::Result<Option<Events>> {
-        let amended = match core.amend(index, text.clone()).await {
+        let amended = match core.amend(index, self.submission(text.clone())).await {
             Ok(amended) => amended,
             Err(error) => {
                 self.app.amend_failed(index, &text, &error.to_string());
@@ -81,13 +82,6 @@ impl<W: Write> Tui<W> {
         self.app.amended(&amended.kept, &displays, &text);
         self.present()?;
         Ok(Some(amended.events))
-    }
-
-    fn open_models(&mut self, core: &Core) {
-        match Dialog::models(core.models(), &core.selection()) {
-            Some(dialog) => self.app.open(dialog),
-            None => self.app.fail("no provider offers any model"),
-        }
     }
 
     fn open_logins(&mut self, core: &Core, options: &Options) {
@@ -117,24 +111,6 @@ impl<W: Write> Tui<W> {
         }
     }
 
-    fn open_thinking(&mut self, core: &Core) {
-        let Some(model) = core.model() else {
-            self.app
-                .notice("the model is still being listed, its thinking levels are not known yet");
-            return;
-        };
-        if model.thinking_levels.len() > 1 {
-            let current = core.selection().level;
-            self.app
-                .open(Dialog::levels(&model.thinking_levels, current, None));
-        } else {
-            self.app.notice(&format!(
-                "{} has no thinking levels to choose from",
-                model.name
-            ));
-        }
-    }
-
     async fn open_sessions(&mut self, core: &Core) {
         match core.sessions().await {
             Ok(sessions) if sessions.is_empty() => {
@@ -144,33 +120,6 @@ impl<W: Write> Tui<W> {
             Ok(sessions) => self.app.open(Dialog::sessions(&sessions)),
             Err(error) => self.app.fail(&error.to_string()),
         }
-    }
-
-    async fn set_model(&mut self, core: &Core, model: &ModelRef, level: Option<ThinkingLevel>) {
-        match core.set_model(model, level).await {
-            Ok(()) => self.show_selection(core, "Model"),
-            Err(error) => self.app.fail(&error.to_string()),
-        }
-    }
-
-    /// Shows the footer and a line saying what requests are made with now.
-    fn show_selection(&mut self, core: &Core, what: &str) {
-        let Selection { model, level } = core.selection();
-        self.show_footer(core);
-        let reasons = core
-            .model()
-            .is_some_and(|chosen| !chosen.thinking_levels.is_empty());
-        let level = if reasons {
-            format!(" ({})", level.name())
-        } else {
-            String::new()
-        };
-        self.app.notice(&format!("{what}: {model}{level}"));
-    }
-
-    /// Shows the footer for the model in use now.
-    pub(crate) fn show_footer(&mut self, core: &Core) {
-        self.app.select(&core.selection(), core.model().as_ref());
     }
 
     /// The Core changed sessions, or could not: on success the screen is wiped and the new

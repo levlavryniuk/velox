@@ -2,7 +2,7 @@
 
 What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json), also printed offline by `vx docs schema` (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
 
-Status: **draft, protocol version `4.0`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
+Status: **draft, protocol version `5.0`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
 
 ## Transport
 
@@ -32,8 +32,8 @@ Every method below is a request from the Core to the plugin, except `event`, whi
 
 | | |
 |---|---|
-| params | `InitializeParams`: `{ "protocol": "4.0", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "4.0", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
+| params | `InitializeParams`: `{ "protocol": "5.0", "config": { ... } }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "5.0", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start. For an invalid section it carries `config_schema` too, so the setup wizard can ask for what is missing |
 
 Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; a provider that declares any method makes the Core refuse to run it until it has a stored credential. A method is `{ "type": "api_key", "env_vars": ["MY_API_KEY"] }` (a static key; `env_vars` are the variables that may already hold it, which login offers) or `{ "type": "oauth" }` (the plugin runs the whole flow in `login`).
@@ -237,17 +237,16 @@ Tells the plugin that something happened in the session. The manifest's `events`
 | result | depends on the call |
 | error | `PluginError`: the Core refused the call |
 
-What a plugin asks of the Core, from inside any request it is handling and from an event handler. A call never waits for the work it causes, so a handler can make any of them without deadlocking: `send_message` is queued and its answer only says the Core took it, `abort` and `set_model` take effect at once but only matter at a boundary (the next checkpoint, the next request), `notify_agent` queues a notice for the next boundary that takes one, and `append_entry` answers once the entry is written. The one call that waits is `ask`, which waits for the user. The calls:
+What a plugin asks of the Core, from inside any request it is handling and from an event handler. A call never waits for the work it causes, so a handler can make any of them without deadlocking: `send_message` is queued and its answer only says the Core took it, `abort` takes effect at once but only matters at a boundary (the next checkpoint), `notify_agent` queues a notice for the next boundary that takes one, and `append_entry` answers once the entry is written. The one call that waits is `ask`, which waits for the user. The calls:
 
 | `call` | other fields | answers |
 |---|---|---|
 | `messages` | | `Message[]`: the session's messages, oldest first |
 | `entries` | | `PluginEntry[]` (`{ "kind", "data" }`): the entries this plugin appended, oldest first. Another plugin's entries are never visible |
-| `model` | | `ActiveModel`: `{ "provider", "model": Model, "thinking" }`, what the next request is made with |
+| `model` | | `ActiveModel`: `{ "provider", "model": Model, "thinking" }`, what the run is making its requests with: the working selection |
 | `info` | | `HostInfo`: `{ "cwd", "velox_version", "plugins", "session_generation", "data_dir", "session_file" }`. `plugins` lists the loaded plugin ids in config order. `session_generation` is a process-local counter advanced on every session start (new, resume, amend, reload); use it to invalidate temporary state, not as a persisted session id. `data_dir` is a directory only this plugin uses, for state that outlives a session; the Core creates it, and it is `null` when velox keeps no data on disk. `session_file` is the file the session is stored in, which exists once the first entry is written, and `null` when the session is not saved; a plugin that keeps files for a session puts them beside it, so they go away with it |
-| `send_message` | `text`, `delivery`, `source` | `null` |
+| `send_message` | `text`, `delivery`, `source`, `selection` | `null` |
 | `abort` | | `null` |
-| `set_model` | `provider`, `model`, `thinking` | `null`, or an error when the Core does not offer the model |
 | `append_entry` | `kind`, `data` | `null` |
 | `ask` | `dialog`, `timeout` | `DialogOutcome` |
 | `notify_user` | `level`, `text` | `null` |
@@ -256,9 +255,8 @@ What a plugin asks of the Core, from inside any request it is handling and from 
 | `set_status` | `key`, `text` | `null` |
 | `set_widget` | `key`, `lines` | `null` |
 
-- **`send_message`** sends `text` as a user message, which goes through the `input` hook first (with `source` `command` when a command sends it, otherwise `plugin`; `user` counts as `plugin`). `delivery` `steer` hands it to the run in progress, which takes it at its next boundary, and starts a run when there is none. `next_run` queues it until the run in progress has ended and then starts a run from it, at once when there is none; it is the only way a plugin chains runs. Messages are delivered in the order the Core acknowledged them. An amend discards the ones not yet delivered.
+- **`send_message`** sends `text` as a user message, which goes through the `input` hook first (with `source` `command` when a command sends it, otherwise `plugin`; `user` counts as `plugin`). `delivery` `steer` hands it to the run in progress, which takes it at its next boundary, and starts a run when there is none. `next_run` queues it until the run in progress has ended and then starts a run from it, at once when there is none; it is the only way a plugin chains runs. Messages are delivered in the order the Core acknowledged them. An amend discards the ones not yet delivered. The optional `selection` (`{ "provider", "model", "thinking" }`, `thinking` optional) is how a plugin changes the model: the run adopts it as its working selection when it takes this message, never before, so the model cannot change halfway through a run's turns. Without `selection` the message continues with the model in use and never changes it. `thinking` is the level to run at, or the level in use when the message is taken; a level the model does not support becomes the nearest one it does. Steers taken together at one boundary reach the same next turn and the latest message's `selection` governs the whole batch; a message without one leaves an earlier one's standing. A model the Core does not offer fails the run that takes the message, and the working selection stays as it was. The user's own staged choice is never touched or consumed by a plugin's message. There is no call that changes the model at once: `set_model` was removed in protocol 5.0.
 - **`abort`** aborts the run in progress at the next checkpoint: right after the hook or tool in progress returns, or mid-stream if the model is streaming. It does nothing when no run is in progress.
-- **`set_model`** makes the model the active one from the next request on. `thinking` is the level to run it at; when it is missing, the level in use stays, and a level the model does not support becomes the nearest one it does.
 - **`notify_agent`** leaves an **agent notice**: `text` goes to the model, from this plugin, rather than to the user. It is the way to tell the model something without speaking as the user: unlike a `steer` message it never starts a run, never makes the run skip tool calls that have not started, and is not seen by the `input` hook. The Core takes it at the next boundary of the run in progress, together with the steers, before them. When the run is ending (the model answered without calling a tool and nobody steered) the notice waits for the next run, which takes it right after its input message and before its first request. A notice never keeps a run going. Notices not yet taken are dropped on every `session_start` (new, resume, amend and reload). A taken notice is stored in the session as a `Message` with `role: "agent_notice"` (`plugin`, `text`), which plugins see in `messages` and in the `context` hook; amend drops it with the turns after the edited message. Providers send it as a user-role message, `<agent-notice from="plugin-id">text</agent-notice>` unless a provider has something better. The TUI shows one muted line, `· notice from <plugin>`; print mode shows nothing.
 - **`append_entry`** writes an entry into the session file. The model never sees it, and it is discarded, with everything after it, when the user amends an earlier message, so a plugin's state stays consistent with the conversation. Entries of a plugin that is not loaded stay in the file untouched.
 
