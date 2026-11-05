@@ -75,27 +75,27 @@ impl Card {
     }
 
     /// The card as it is shown in the live area and in scrollback: the header and the last lines
-    /// of the body, on a surface of its own with a row of padding above and below. `tick` moves the spinner of a running call.
-    pub(crate) fn preview(&self, tick: usize) -> Vec<Line> {
+    /// of the body, on a surface of its own with a row of padding above and below. `tick` moves the spinner of a running call,
+    /// and `pager_key` is the key that shows the whole body, when there is one.
+    pub(crate) fn preview(&self, tick: usize, pager_key: Option<&str>) -> Vec<Line> {
         let padding = Line::blank();
         std::iter::once(&padding)
-            .chain(&self.shortened(tick))
+            .chain(&self.shortened(tick, pager_key))
             .chain(std::iter::once(&padding))
             .map(framed)
             .collect()
     }
 
-    fn shortened(&self, tick: usize) -> Vec<Line> {
+    fn shortened(&self, tick: usize, pager_key: Option<&str>) -> Vec<Line> {
         let hidden = self.body.len().saturating_sub(PREVIEW_LINES);
         let mut lines = self.header_lines(tick);
         if !self.body.is_empty() {
             lines.push(Line::blank());
         }
         if hidden > 0 {
-            let more = if self.is_finished() {
-                " (Ctrl+O shows all)"
-            } else {
-                ""
+            let more = match pager_key {
+                Some(key) if self.is_finished() => format!(" ({key} shows all)"),
+                _ => String::new(),
             };
             lines.push(indented(&Line::styled(
                 &format!("… {hidden} earlier lines{more}"),
@@ -243,6 +243,9 @@ mod tests {
 
     use super::*;
 
+    /// The key the pager is on in the tests.
+    const PAGER: Option<&str> = Some("Ctrl+O");
+
     fn call(args: serde_json::Value) -> ToolCall {
         ToolCall {
             id: "1".to_owned(),
@@ -264,7 +267,7 @@ mod tests {
     fn long_tool_arguments_are_cut() {
         let card = Card::started(&call(json!({ "command": "x".repeat(500) })), &None);
 
-        let lines = card.shortened(0);
+        let lines = card.shortened(0, PAGER);
 
         let header = lines.first().unwrap();
         assert!(header.text().starts_with("⠋ shell xxx"));
@@ -277,7 +280,7 @@ mod tests {
         let mut card = Card::started(&call(json!({})), &None);
         card.finish(&output_of(1), &None);
 
-        let lines = card.preview(0);
+        let lines = card.preview(0, PAGER);
 
         assert!(lines.iter().all(|line| line.fill));
         let shown: Vec<_> = lines.iter().map(Line::text).collect();
@@ -298,7 +301,7 @@ mod tests {
 
     #[test]
     fn arguments_are_shown_as_a_value_or_as_pairs() {
-        let header = |args| Card::started(&call(args), &None).shortened(0)[0].text();
+        let header = |args| Card::started(&call(args), &None).shortened(0, PAGER)[0].text();
 
         assert_eq!(header(json!({ "command": "ls\n-la" })), "⠋ shell ls↵-la");
         assert_eq!(
@@ -321,7 +324,7 @@ mod tests {
         card.finish(&output_of(1), &Some(vec![StyledLine::plain("built")]));
 
         assert_eq!(
-            text(&card.shortened(0)),
+            text(&card.shortened(0, PAGER)),
             ["✓ $ make", "    -j4", "", "  built"]
         );
     }
@@ -331,7 +334,7 @@ mod tests {
         let mut card = Card::started(&call(json!({})), &None);
         card.finish(&output_of(10), &None);
 
-        let preview = text(&card.shortened(0));
+        let preview = text(&card.shortened(0, PAGER));
 
         assert_eq!(
             preview.get(2).unwrap(),
@@ -343,11 +346,26 @@ mod tests {
     }
 
     #[test]
+    fn the_pager_is_offered_by_the_key_it_is_on_and_not_at_all_when_it_has_none() {
+        let mut card = Card::started(&call(json!({})), &None);
+        card.finish(&output_of(10), &None);
+
+        let rebound = text(&card.shortened(0, Some("Alt+P")));
+        let unbound = text(&card.shortened(0, None));
+
+        assert_eq!(
+            rebound.get(2).unwrap(),
+            "  … 4 earlier lines (Alt+P shows all)"
+        );
+        assert_eq!(unbound.get(2).unwrap(), "  … 4 earlier lines");
+    }
+
+    #[test]
     fn a_running_card_shows_the_tail_without_offering_the_pager() {
         let mut card = Card::started(&call(json!({})), &None);
         card.progress(&output_of(10), &None);
 
-        let preview = text(&card.shortened(0));
+        let preview = text(&card.shortened(0, PAGER));
 
         assert_eq!(preview.get(2).unwrap(), "  … 4 earlier lines");
         assert!(!card.is_finished());
@@ -358,7 +376,7 @@ mod tests {
         let mut card = Card::started(&call(json!({})), &None);
         card.finish(&ToolResult::error("no such file"), &None);
 
-        let lines = card.shortened(0);
+        let lines = card.shortened(0, PAGER);
 
         assert_eq!(text(&lines), ["✗ shell ", "", "  no such file"]);
         assert_eq!(lines[2].spans[1].style.role, Role::Error);

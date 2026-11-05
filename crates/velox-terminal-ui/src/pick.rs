@@ -2,23 +2,24 @@
 
 use std::io::{self, Write};
 
-use crossterm::event::Event as Input;
+use crossterm::event::{Event as Input, KeyEventKind};
 use futures_util::StreamExt;
 use velox_engine::SessionInfo;
 
 use crate::app::Action;
 use crate::dialog::{Dialog, Outcome};
+use crate::keymap::Keymap;
 use crate::screen::{Cursor, Live, Screen, Size};
 use crate::terminal::{self, StdTerminal};
 use crate::tui::Terminal;
 
 /// Shows `sessions` on the terminal and returns the id of the one the user chooses, or `None`
-/// when they give up.
+/// when they give up. The keys are the ones `keymap` has.
 ///
 /// # Errors
 ///
 /// Returns the error when the terminal cannot be set up, read or written.
-pub async fn pick_session(sessions: &[SessionInfo]) -> io::Result<Option<String>> {
+pub async fn pick_session(sessions: &[SessionInfo], keymap: &Keymap) -> io::Result<Option<String>> {
     let raw_mode = terminal::RawMode::enter()?;
     let (width, height) = crossterm::terminal::size()?;
     let picked = pick_session_with(
@@ -26,6 +27,7 @@ pub async fn pick_session(sessions: &[SessionInfo]) -> io::Result<Option<String>
         Size { width, height },
         StdTerminal::new(),
         io::stdout(),
+        keymap,
     )
     .await;
     drop(raw_mode);
@@ -42,6 +44,7 @@ pub async fn pick_session_with<T, W>(
     size: Size,
     mut terminal: T,
     out: W,
+    keymap: &Keymap,
 ) -> io::Result<Option<String>>
 where
     T: Terminal,
@@ -50,12 +53,13 @@ where
     let mut dialog = Dialog::sessions(sessions);
     let mut screen = Screen::new(out, size);
     let picked = loop {
-        draw(&mut screen, &dialog)?;
+        draw(&mut screen, &dialog, keymap)?;
         let Some(input) = terminal.next().await else {
             break None;
         };
         match input? {
-            Input::Key(key) => match dialog.handle(key) {
+            Input::Key(key) if key.kind == KeyEventKind::Release => {}
+            Input::Key(key) => match dialog.handle(key, keymap) {
                 Outcome::Chose(Action::Resume(id)) => break Some(id),
                 Outcome::Closed => break None,
                 Outcome::Open | Outcome::Chose(_) | Outcome::Next(_) | Outcome::Amend { .. } => {}
@@ -68,9 +72,9 @@ where
     Ok(picked)
 }
 
-fn draw<W: Write>(screen: &mut Screen<W>, dialog: &Dialog) -> io::Result<()> {
+fn draw<W: Write>(screen: &mut Screen<W>, dialog: &Dialog, keymap: &Keymap) -> io::Result<()> {
     let size = screen.size();
-    let view = dialog.view(usize::from(size.width), usize::from(size.height));
+    let view = dialog.view(usize::from(size.width), usize::from(size.height), keymap);
     let cursor = Cursor {
         row: view.cursor_row,
         col: view.cursor_col,

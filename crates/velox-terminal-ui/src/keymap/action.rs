@@ -1,5 +1,5 @@
-//! The key actions the main draft has, which Focus each belongs to, the id the user writes for it
-//! in `keybinds.toml`, and the keys it has out of the box.
+//! The key actions there are, which Focus each belongs to, the id the user writes for it in
+//! `keybinds.toml`, and the keys it has out of the box.
 //!
 //! Whether an action acts or declines, and so lets its key fall outward, is for the code that
 //! carries it out; it is a fixed property of the action, not something the user configures.
@@ -17,11 +17,27 @@ pub(crate) enum Focus {
     Input,
     /// Velox as a whole: what is left once nothing nearer wanted the key.
     App,
+    /// A list to choose from, with a filter box.
+    Picker,
+    /// A yes or no question.
+    Confirm,
+    /// Whatever question or choice is on show, which every one of them can be given up on: the
+    /// outermost Focus of each, and the one a prompter that has no question open has left.
+    Dialog,
 }
 
 impl Focus {
-    /// Every Focus, in the order the docs and `/keymap` list them: the order routing walks them.
-    pub(crate) const ALL: [Self; 4] = [Self::Completion, Self::Draft, Self::Input, Self::App];
+    /// Every Focus, in the order the docs and `/keymap` list them: the main draft's in the order
+    /// routing walks them, then the Focuses of questions.
+    pub(crate) const ALL: [Self; 7] = [
+        Self::Completion,
+        Self::Draft,
+        Self::Input,
+        Self::App,
+        Self::Picker,
+        Self::Confirm,
+        Self::Dialog,
+    ];
 
     /// The name of the Focus's table in `keybinds.toml`.
     pub(crate) fn name(self) -> &'static str {
@@ -30,6 +46,9 @@ impl Focus {
             Self::Draft => "draft",
             Self::Input => "input",
             Self::App => "app",
+            Self::Picker => "picker",
+            Self::Confirm => "confirm",
+            Self::Dialog => "dialog",
         }
     }
 }
@@ -47,6 +66,9 @@ pub(crate) enum KeyAction {
     Draft(DraftAction),
     Completion(CompletionAction),
     Input(InputAction),
+    Picker(PickerAction),
+    Confirm(ConfirmAction),
+    Dialog(DialogAction),
 }
 
 impl KeyAction {
@@ -57,6 +79,9 @@ impl KeyAction {
             Self::Draft(_) => DraftAction::FOCUS,
             Self::Completion(_) => CompletionAction::FOCUS,
             Self::Input(_) => InputAction::FOCUS,
+            Self::Picker(_) => PickerAction::FOCUS,
+            Self::Confirm(_) => ConfirmAction::FOCUS,
+            Self::Dialog(_) => DialogAction::FOCUS,
         }
     }
 }
@@ -75,23 +100,30 @@ pub(crate) fn catalog() -> impl Iterator<Item = Entry> {
         .chain(entries::<DraftAction>())
         .chain(entries::<CompletionAction>())
         .chain(entries::<InputAction>())
+        .chain(entries::<PickerAction>())
+        .chain(entries::<ConfirmAction>())
+        .chain(entries::<DialogAction>())
 }
 
 /// An action of a Focus with its id and default keys.
 type Listed<A> = (A, &'static str, &'static [&'static str]);
 
+/// One kind of action, which is found again among the [`KeyAction`]s it went into.
+pub(crate) trait Kind: Sized {
+    /// `action`, when it is of this kind.
+    fn found_in(action: KeyAction) -> Option<Self>;
+}
+
 /// The actions of one Focus.
-trait Actions: Copy + 'static {
+pub(crate) trait Actions: Kind + Copy + Into<KeyAction> + 'static {
     const FOCUS: Focus;
     /// Each action with its id and default keys.
     const CATALOG: &'static [Listed<Self>];
-
-    fn into_key_action(self) -> KeyAction;
 }
 
 fn entries<A: Actions>() -> impl Iterator<Item = Entry> {
     A::CATALOG.iter().map(|&(action, id, defaults)| Entry {
-        action: action.into_key_action(),
+        action: action.into(),
         id,
         defaults,
     })
@@ -115,10 +147,6 @@ impl Actions for AppAction {
         (Self::Interrupt, "interrupt", &["escape"]),
         (Self::PageToolOutput, "page_tool_output", &["ctrl+o"]),
     ];
-
-    fn into_key_action(self) -> KeyAction {
-        KeyAction::App(self)
-    }
 }
 
 /// What the key does to the main draft.
@@ -140,10 +168,6 @@ impl Actions for DraftAction {
         (Self::HistoryPrev, "history_prev", &["up"]),
         (Self::HistoryNext, "history_next", &["down"]),
     ];
-
-    fn into_key_action(self) -> KeyAction {
-        KeyAction::Draft(self)
-    }
 }
 
 /// What the key does to the candidates on show.
@@ -169,10 +193,6 @@ impl Actions for CompletionAction {
         (Self::Dismiss, "dismiss", &["escape"]),
         (Self::AcceptCommandName, "accept_command_name", &["enter"]),
     ];
-
-    fn into_key_action(self) -> KeyAction {
-        KeyAction::Completion(self)
-    }
 }
 
 /// What the key does to the text being edited.
@@ -232,8 +252,102 @@ impl Actions for InputAction {
         (Self::DeleteToLineStart, "delete_to_line_start", &["ctrl+u"]),
         (Self::DeleteToLineEnd, "delete_to_line_end", &["ctrl+k"]),
     ];
+}
 
-    fn into_key_action(self) -> KeyAction {
-        KeyAction::Input(self)
-    }
+/// What the key does to a list being chosen from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum PickerAction {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    /// Takes the entry the cursor is on; declines while no entry matches the filter.
+    Choose,
+    /// Takes the last character off the filter.
+    DeleteBack,
+    ClearFilter,
+}
+
+impl Actions for PickerAction {
+    const FOCUS: Focus = Focus::Picker;
+    const CATALOG: &'static [Listed<Self>] = &[
+        (Self::Up, "up", &["up", "ctrl+p"]),
+        (Self::Down, "down", &["down", "ctrl+n"]),
+        (Self::PageUp, "page_up", &["pageup"]),
+        (Self::PageDown, "page_down", &["pagedown"]),
+        (Self::Choose, "choose", &["enter"]),
+        (Self::DeleteBack, "delete_back", &["backspace"]),
+        (Self::ClearFilter, "clear_filter", &["ctrl+u"]),
+    ];
+}
+
+/// What the key does to a yes or no question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ConfirmAction {
+    /// Answers yes.
+    Yes,
+    /// Answers no.
+    No,
+    /// Moves the cursor to the other answer.
+    Toggle,
+    /// Gives the answer the cursor is on.
+    Choose,
+}
+
+impl Actions for ConfirmAction {
+    const FOCUS: Focus = Focus::Confirm;
+    const CATALOG: &'static [Listed<Self>] = &[
+        (Self::Yes, "yes", &["y", "shift+y"]),
+        (Self::No, "no", &["n", "shift+n"]),
+        (
+            Self::Toggle,
+            "toggle",
+            &["left", "right", "tab", "shift+tab"],
+        ),
+        (Self::Choose, "choose", &["enter"]),
+    ];
+}
+
+/// What the key does to a question or choice on show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum DialogAction {
+    /// Gives it up.
+    Cancel,
+}
+
+impl Actions for DialogAction {
+    const FOCUS: Focus = Focus::Dialog;
+    const CATALOG: &'static [Listed<Self>] = &[(Self::Cancel, "cancel", &["escape", "ctrl+c"])];
+}
+
+/// What each kind of action needs to be told from the others: how it becomes a [`KeyAction`] and
+/// how it is found again in one.
+macro_rules! kinds_of_key_action {
+    ($($action:ident => $variant:ident),* $(,)?) => {$(
+        impl From<$action> for KeyAction {
+            fn from(action: $action) -> Self {
+                Self::$variant(action)
+            }
+        }
+
+        impl Kind for $action {
+            fn found_in(action: KeyAction) -> Option<Self> {
+                if let KeyAction::$variant(own) = action {
+                    Some(own)
+                } else {
+                    None
+                }
+            }
+        }
+    )*};
+}
+
+kinds_of_key_action! {
+    AppAction => App,
+    DraftAction => Draft,
+    CompletionAction => Completion,
+    InputAction => Input,
+    PickerAction => Picker,
+    ConfirmAction => Confirm,
+    DialogAction => Dialog,
 }

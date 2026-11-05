@@ -8,7 +8,7 @@ use velox_engine::{
     UiEvent, name_endpoint,
 };
 use velox_protocol::{Answer, AuthMethod, Dialog, LoginNotice, NotifyLevel};
-use velox_terminal_ui::Prompter;
+use velox_terminal_ui::{Keymap, Prompter};
 
 use super::{Account, Exit, Loaded};
 use crate::ask::{Interface, Stop, on_a_terminal, select};
@@ -27,10 +27,10 @@ enum Target<'a> {
 
 /// `vx login [provider]`: logs in to `provider`, first setting it up if it is one of the
 /// presets that the config does not have. Without a name, the user chooses.
-pub(crate) async fn log_in(cli: &Cli, provider: Option<&str>) -> Result<(), Exit> {
+pub(crate) async fn log_in(cli: &Cli, provider: Option<&str>, keymap: Keymap) -> Result<(), Exit> {
     let loaded = Loaded::open(cli).await?;
     if on_a_terminal() {
-        let mut prompter = Prompter::open().map_err(Stop::from)?;
+        let mut prompter = Prompter::open(keymap).map_err(Stop::from)?;
         connect(loaded, provider, &mut prompter).await
     } else {
         connect(loaded, provider, &mut Unattended).await
@@ -255,12 +255,12 @@ async fn log_in_unattended(
 
 /// `vx logout [provider]`: forgets the stored credential of `provider`. Without a name, the
 /// user chooses among those logged in to.
-pub(crate) async fn log_out(cli: &Cli, provider: Option<&str>) -> Result<(), Exit> {
+pub(crate) async fn log_out(cli: &Cli, provider: Option<&str>, keymap: Keymap) -> Result<(), Exit> {
     let (provider, store) = if let Some(provider) = provider {
         (provider.to_owned(), store_of(cli)?)
     } else {
         let loaded = Loaded::open(cli).await?;
-        (choose_logged_in(&loaded).await?, loaded.store)
+        (choose_logged_in(&loaded, keymap).await?, loaded.store)
     };
     if store.get(&provider).map_err(Exit::usage)?.is_none() {
         return Err(Exit::usage(format!("not logged in to {provider}")));
@@ -277,7 +277,7 @@ fn store_of(cli: &Cli) -> Result<CredentialStore, Exit> {
     credentials::store(&config).map_err(Exit::usage)
 }
 
-async fn choose_logged_in(loaded: &Loaded) -> Result<String, Exit> {
+async fn choose_logged_in(loaded: &Loaded, keymap: Keymap) -> Result<String, Exit> {
     if !on_a_terminal() {
         return Err(Exit::usage(
             "choosing a provider needs a terminal: name it, as in `vx logout anthropic`",
@@ -292,7 +292,7 @@ async fn choose_logged_in(loaded: &Loaded) -> Result<String, Exit> {
     if providers.is_empty() {
         return Err(Exit::usage("you are not logged in to any provider"));
     }
-    let mut prompter = Prompter::open().map_err(Stop::from)?;
+    let mut prompter = Prompter::open(keymap).map_err(Stop::from)?;
     let picked = select(&mut prompter, "Log out of", providers.clone()).await?;
     providers
         .into_iter()

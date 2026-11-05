@@ -288,8 +288,7 @@ impl<W: Write> Tui<W> {
         if started {
             self.app.command_started(name);
         } else {
-            self.app
-                .fail("a command is already running: Esc cancels it");
+            self.app.fail_busy();
         }
     }
 

@@ -9,13 +9,24 @@ use crossterm::event::KeyEvent;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use crate::keymap::{Focus, InputAction, Key, KeyAction, Keymap, Reaction};
+use crate::keymap::{Asked, InputAction, Key, Keymap, Reaction};
 use crate::style::{Line, Span, Style, sanitize};
 
 /// Blank columns left of the text.
 const PAD: usize = 1;
 /// The most rows the editor shows; beyond that it scrolls to keep the cursor in view.
 const MAX_ROWS: usize = 8;
+
+/// What a key did to an editor that is a form on its own.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Keyed {
+    /// The text may have changed, and the form goes on.
+    Edited,
+    /// The text was submitted.
+    Submitted(String),
+    /// The form was given up.
+    Cancelled,
+}
 
 /// The text being typed.
 #[derive(Default)]
@@ -127,31 +138,22 @@ impl Editor {
         None
     }
 
-    /// Applies `key` as the keymap's input Focus has it: an action, or else text typed. Returns
-    /// the text when the key submits it. For a form that is only an editor.
-    pub(crate) fn on_key(
-        &mut self,
-        key: KeyEvent,
-        width: usize,
-        keymap: &Keymap,
-    ) -> Option<String> {
-        let routed = keymap.route(
-            &[Focus::Input],
-            Key::from_event(key),
-            |action| match action {
-                KeyAction::Input(action) => Reaction::Acts(self.apply(action, width)),
-                KeyAction::App(_) | KeyAction::Draft(_) | KeyAction::Completion(_) => {
-                    Reaction::Declines
-                }
-            },
-        );
-        if let Some(submitted) = routed {
-            return submitted;
+    /// Applies `key` as the keymap has it for a form that is only an editor: an input action, the
+    /// dialog's cancel, or else text typed.
+    pub(crate) fn on_key(&mut self, key: KeyEvent, width: usize, keymap: &Keymap) -> Keyed {
+        let routed = keymap.route_question(Key::from_event(key), |action: InputAction| {
+            Reaction::Acts(self.apply(action, width))
+        });
+        match routed {
+            Some(Asked::Acted(Some(text))) => return Keyed::Submitted(text),
+            Some(Asked::Acted(None)) => return Keyed::Edited,
+            Some(Asked::Cancelled) => return Keyed::Cancelled,
+            None => {}
         }
         if let Some(typed) = Key::typed(key) {
             self.type_char(typed);
         }
-        None
+        Keyed::Edited
     }
 
     /// Types `c` at the cursor.
@@ -453,7 +455,14 @@ mod tests {
     }
 
     fn press(editor: &mut Editor, code: KeyCode) -> Option<String> {
-        editor.on_key(key(code), WIDTH, &Keymap::default())
+        submitted(editor.on_key(key(code), WIDTH, &Keymap::default()))
+    }
+
+    fn submitted(keyed: Keyed) -> Option<String> {
+        match keyed {
+            Keyed::Submitted(text) => Some(text),
+            Keyed::Edited | Keyed::Cancelled => None,
+        }
     }
 
     fn rows(editor: &Editor) -> Vec<String> {
@@ -689,7 +698,10 @@ mod tests {
             with(KeyModifiers::CONTROL, KeyCode::Char('e')),
             with(KeyModifiers::CONTROL, KeyCode::Enter),
         ] {
-            assert_eq!(editor.on_key(key, WIDTH, &Keymap::default()), None);
+            assert_eq!(
+                submitted(editor.on_key(key, WIDTH, &Keymap::default())),
+                None
+            );
         }
         assert_eq!(rows(&editor), [" one"]);
         assert_eq!(editor.view(WIDTH).cursor_col, 1);

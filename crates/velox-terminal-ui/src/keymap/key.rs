@@ -36,6 +36,24 @@ const NAMED: [(&str, KeyCode); 14] = [
     ("insert", KeyCode::Insert),
 ];
 
+/// How the named keys read in a hint.
+const LABELS: [(KeyCode, &str); 14] = [
+    (KeyCode::Enter, "Enter"),
+    (KeyCode::Esc, "Esc"),
+    (KeyCode::Tab, "Tab"),
+    (KeyCode::Backspace, "Backspace"),
+    (KeyCode::Delete, "Delete"),
+    (KeyCode::Up, "↑"),
+    (KeyCode::Down, "↓"),
+    (KeyCode::Left, "←"),
+    (KeyCode::Right, "→"),
+    (KeyCode::Home, "Home"),
+    (KeyCode::End, "End"),
+    (KeyCode::PageUp, "PageUp"),
+    (KeyCode::PageDown, "PageDown"),
+    (KeyCode::Insert, "Insert"),
+];
+
 /// The highest function key that can be bound.
 const LAST_FUNCTION_KEY: u8 = 12;
 
@@ -69,6 +87,35 @@ impl Key {
         Self { code, modifiers }
     }
 
+    /// The key as a person reads it, for a hint: `Ctrl+Shift+P`, `Esc`, `↑`.
+    pub(crate) fn label(self) -> String {
+        let mut label = String::new();
+        for (name, modifier) in MODIFIERS {
+            if self.modifiers.contains(modifier) {
+                label.push_str(&capitalised(name));
+                label.push('+');
+            }
+        }
+        label.push_str(&self.key_label());
+        label
+    }
+
+    /// The key without its modifiers, as a person reads it.
+    fn key_label(self) -> String {
+        if let KeyCode::Char(c) = self.code {
+            return match c {
+                ' ' => "Space".to_owned(),
+                c if self.modifiers.is_empty() => c.to_string(),
+                c => c.to_uppercase().collect(),
+            };
+        }
+        if let KeyCode::F(number) = self.code {
+            return format!("F{number}");
+        }
+        let named = LABELS.iter().find(|(code, _)| *code == self.code);
+        named.map_or_else(|| self.code.to_string(), |(_, text)| (*text).to_owned())
+    }
+
     /// The character `event` types, if it is a key that produces text.
     pub(crate) fn typed(event: KeyEvent) -> Option<char> {
         let KeyCode::Char(c) = event.code else {
@@ -86,6 +133,14 @@ impl Key {
 
 fn shift_or_nothing(modifiers: KeyModifiers) -> bool {
     modifiers.difference(KeyModifiers::SHIFT).is_empty()
+}
+
+/// `word` with its first letter in capitals.
+fn capitalised(word: &str) -> String {
+    let mut chars = word.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 /// `c` in lowercase, when that is a single character.
@@ -329,6 +384,47 @@ mod tests {
         assert_eq!(typed(KeyCode::Char('a'), KeyModifiers::ALT), None);
         assert_eq!(typed(KeyCode::Char('a'), KeyModifiers::SUPER), None);
         assert_eq!(typed(KeyCode::Enter, KeyModifiers::NONE), None);
+    }
+
+    #[test]
+    fn a_key_reads_as_a_person_would_say_it_in_a_hint() {
+        let labels: Vec<String> = [
+            "ctrl+c",
+            "escape",
+            "enter",
+            "shift+tab",
+            "ctrl+shift+p",
+            "alt+backspace",
+            "up",
+            "y",
+            "shift+y",
+            "space",
+            "f5",
+            "pagedown",
+            "ctrl+left",
+        ]
+        .iter()
+        .map(|written| key(written).label())
+        .collect();
+
+        assert_eq!(
+            labels,
+            [
+                "Ctrl+C",
+                "Esc",
+                "Enter",
+                "Shift+Tab",
+                "Ctrl+Shift+P",
+                "Alt+Backspace",
+                "↑",
+                "y",
+                "Shift+Y",
+                "Space",
+                "F5",
+                "PageDown",
+                "Ctrl+←"
+            ]
+        );
     }
 
     #[test]

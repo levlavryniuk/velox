@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use tokio::sync::mpsc;
-use velox_terminal_ui::{Options, pick_session_with};
+use velox_terminal_ui::{Keymap, Options, pick_session_with};
 use velox_test_fakes::{
     CALLS_ID, Emulator, FakeProviderHandle, Harness, calls_plugin, collect, commands_plugin,
 };
@@ -716,7 +716,15 @@ async fn the_session_picker_of_r_returns_the_chosen_id_before_any_core_exists() 
     let terminal = Emulator::new(SIZE.height, SIZE.width);
     let shown = RefCell::new(String::new());
 
-    let picking = pick_session_with(&sessions, SIZE, Keys::new(receiver), terminal.clone());
+    let keymap = Keymap::default();
+
+    let picking = pick_session_with(
+        &sessions,
+        SIZE,
+        Keys::new(receiver),
+        terminal.clone(),
+        &keymap,
+    );
     let typing = async {
         tokio::time::sleep(Duration::from_millis(100)).await;
         *shown.borrow_mut() = calm(&terminal.transcript());
@@ -747,10 +755,104 @@ async fn giving_up_on_the_session_picker_chooses_nothing() {
         .send(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)))
         .unwrap();
 
-    let picked =
-        pick_session_with(&sessions, SIZE, Keys::new(receiver), Emulator::new(10, 40)).await;
+    let picked = pick_session_with(
+        &sessions,
+        SIZE,
+        Keys::new(receiver),
+        Emulator::new(10, 40),
+        &Keymap::default(),
+    )
+    .await;
 
     assert_eq!(picked.unwrap(), None);
+}
+
+/// What the session picker of `-r` returns for `keys` pressed, with the keymap `keybinds`
+/// describes, and the hint it showed.
+async fn picking_with(keybinds: &str, keys: Vec<Event>) -> (Option<String>, String) {
+    let mut harness = Harness::new().await;
+    converse_then_start_over(&mut harness).await;
+    let sessions = harness
+        .session_store()
+        .list_sessions(std::path::Path::new("/work/project"))
+        .unwrap();
+    let keymap = Keymap::parse(keybinds, std::path::Path::new("keybinds.toml")).unwrap();
+    let (sender, receiver) = mpsc::unbounded_channel();
+    let terminal = Emulator::new(SIZE.height, SIZE.width);
+    let shown = RefCell::new(String::new());
+
+    let picking = pick_session_with(
+        &sessions,
+        SIZE,
+        Keys::new(receiver),
+        terminal.clone(),
+        &keymap,
+    );
+    let typing = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        *shown.borrow_mut() = calm(&terminal.transcript());
+        for event in keys {
+            sender.send(event).unwrap();
+        }
+    };
+    let (picked, ()) = tokio::join!(picking, typing);
+
+    let picked = picked.unwrap().map(|id| {
+        let position = sessions.iter().position(|session| session.id == id);
+        format!("session {}", position.unwrap())
+    });
+    (picked, shown.into_inner())
+}
+
+fn pressed(code: KeyCode, modifiers: KeyModifiers) -> Event {
+    Event::Key(KeyEvent::new(code, modifiers))
+}
+
+#[tokio::test]
+async fn the_session_picker_of_r_follows_a_rebound_key_and_names_it() {
+    let keys = vec![
+        pressed(KeyCode::Enter, KeyModifiers::NONE),
+        pressed(KeyCode::Char('j'), KeyModifiers::CONTROL),
+    ];
+
+    let (picked, shown) = picking_with("[picker]\nchoose = \"ctrl+j\"\n", keys).await;
+
+    assert_eq!(picked.as_deref(), Some("session 0"));
+    assert!(shown.contains("ctrl+j choose"), "{shown}");
+}
+
+#[tokio::test]
+async fn the_session_picker_of_r_does_not_give_up_on_a_key_that_is_turned_off() {
+    let keys = vec![
+        pressed(KeyCode::Esc, KeyModifiers::NONE),
+        pressed(KeyCode::Enter, KeyModifiers::NONE),
+    ];
+
+    let (picked, shown) = picking_with("[dialog]\ncancel = []\n", keys).await;
+
+    assert_eq!(
+        picked.as_deref(),
+        Some("session 0"),
+        "escape did not give up"
+    );
+    assert!(!shown.contains("cancel"), "{shown}");
+}
+
+#[tokio::test]
+async fn the_session_picker_of_r_ignores_the_release_of_a_key() {
+    let release = KeyEvent::new_with_kind(
+        KeyCode::Esc,
+        KeyModifiers::NONE,
+        crossterm::event::KeyEventKind::Release,
+    );
+    let keys = vec![
+        Event::Key(release),
+        pressed(KeyCode::Enter, KeyModifiers::NONE),
+    ];
+
+    let (picked, _) = picking_with("", keys).await;
+
+    assert_eq!(picked.as_deref(), Some("session 0"));
 }
 
 #[tokio::test]

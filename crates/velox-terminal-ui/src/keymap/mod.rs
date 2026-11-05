@@ -14,7 +14,10 @@ use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 
-pub(crate) use action::{AppAction, CompletionAction, DraftAction, Focus, InputAction, KeyAction};
+pub(crate) use action::{
+    Actions, AppAction, CompletionAction, ConfirmAction, DialogAction, DraftAction, Focus,
+    InputAction, KeyAction, Kind, PickerAction,
+};
 pub(crate) use key::Key;
 pub use keybinds::KeymapError;
 
@@ -38,10 +41,30 @@ pub(crate) const fn main_draft(completing: bool) -> &'static [Focus] {
     }
 }
 
+/// The Focuses a key goes through in a question whose own Focus is `own`, innermost first: that
+/// one, and then the dialog's.
+pub(crate) const fn question(own: Focus) -> [Focus; 2] {
+    [own, Focus::Dialog]
+}
+
+/// The Focus a key goes through where nothing is open to take it, as in a prompter that waits on
+/// something that has no question.
+pub(crate) const WAITING: &[Focus] = &[Focus::Dialog];
+
+/// What a key did in a question.
+pub(crate) enum Asked<T> {
+    /// One of the question's own actions acted.
+    Acted(T),
+    /// The key gives the question up.
+    Cancelled,
+}
+
 /// Every keybinding in effect: the defaults and the user's changes to them.
 #[derive(Debug, Clone)]
 pub struct Keymap {
     bindings: HashMap<(Focus, Key), KeyAction>,
+    /// The keys each action has, in the order they were given.
+    keys: HashMap<KeyAction, Vec<Key>>,
 }
 
 impl Default for Keymap {
@@ -83,6 +106,7 @@ impl Keymap {
     /// defaults, and a key the user claims is taken from the default action that had it.
     fn with(overrides: &Overrides) -> Self {
         let mut bindings = HashMap::new();
+        let mut effective = HashMap::new();
         for entry in action::catalog() {
             let focus = entry.action.focus();
             let keys = match overrides.of(entry.action) {
@@ -94,11 +118,67 @@ impl Keymap {
                     .filter(|key| !overrides.claims(focus, *key))
                     .collect(),
             };
-            for key in keys {
-                bindings.insert((focus, key), entry.action);
+            for key in &keys {
+                bindings.insert((focus, *key), entry.action);
             }
+            effective.insert(entry.action, keys);
         }
-        Self { bindings }
+        Self {
+            bindings,
+            keys: effective,
+        }
+    }
+
+    /// The first key `action` has, as a person reads it (`Ctrl+C`). `None` when it has none, as
+    /// when the user turned it off.
+    pub(crate) fn label(&self, action: impl Into<KeyAction>) -> Option<String> {
+        self.first_key(action.into()).map(Key::label)
+    }
+
+    /// The first keys of two actions that are read together, `↑↓`, `y/n` or `Ctrl+K/Ctrl+J`; just
+    /// the one when only one of them has a key, and `None` when neither has.
+    pub(crate) fn label_pair(
+        &self,
+        first: impl Into<KeyAction>,
+        second: impl Into<KeyAction>,
+    ) -> Option<String> {
+        let labels: Vec<String> = [first.into(), second.into()]
+            .into_iter()
+            .filter_map(|action| self.first_key(action))
+            .map(Key::label)
+            .collect();
+        match labels.as_slice() {
+            [] => None,
+            [first, second] if is_arrow(first) && is_arrow(second) => Some(labels.concat()),
+            _ => Some(labels.join("/")),
+        }
+    }
+
+    fn first_key(&self, action: KeyAction) -> Option<Key> {
+        self.keys.get(&action)?.first().copied()
+    }
+
+    /// Looks `key` up as a question of kind `A` has it, which is its own Focus and then the
+    /// dialog's, and has `own` carry out each action of the question's found until one acts.
+    /// `None` when none did: the key is then free to be typed.
+    pub(crate) fn route_question<A: Actions, T>(
+        &self,
+        key: Key,
+        mut own: impl FnMut(A) -> Reaction<T>,
+    ) -> Option<Asked<T>> {
+        self.route(&question(A::FOCUS), key, |action| {
+            if let Some(action) = A::found_in(action) {
+                match own(action) {
+                    Reaction::Acts(done) => Reaction::Acts(Asked::Acted(done)),
+                    Reaction::Declines => Reaction::Declines,
+                }
+            } else if DialogAction::found_in(action) == Some(DialogAction::Cancel) {
+                Reaction::Acts(Asked::Cancelled)
+            } else {
+                // The chain holds no other Focus.
+                Reaction::Declines
+            }
+        })
     }
 
     /// Looks `key` up in `chain`, innermost Focus first, and has `perform` carry out each action
@@ -117,6 +197,10 @@ impl Keymap {
                 Reaction::Declines => None,
             })
     }
+}
+
+fn is_arrow(label: &str) -> bool {
+    matches!(label, "↑" | "↓" | "←" | "→")
 }
 
 fn default_key(written: &str) -> Key {

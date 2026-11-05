@@ -8,11 +8,11 @@ mod keys;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use tokio::sync::mpsc::{self, UnboundedSender};
 use velox_engine::{AuthError, Cancel, CredentialStore, Registry, Selection, Setup, Ui};
 use velox_protocol::{Answer, AuthMethod, Dialog, ProviderErrorKind, ThinkingLevel};
-use velox_terminal_ui::Prompter;
+use velox_terminal_ui::{Keymap, Prompter};
 use velox_test_fakes::{AUTH_URL, Emulator, Harness, IDP, LOGIN_ID, credential_for, login_plugin};
 
 use keys::{Keys, SIZE, calm};
@@ -25,11 +25,15 @@ struct User {
 }
 
 fn setup_prompter() -> (Prompter<Keys, Emulator>, User) {
+    setup_prompter_with(Keymap::default())
+}
+
+fn setup_prompter_with(keymap: Keymap) -> (Prompter<Keys, Emulator>, User) {
     let (keys, receiver) = mpsc::unbounded_channel();
     let keyboard = Keys::new(receiver);
     let opened = Arc::clone(&keyboard.opened);
     let screen = Emulator::new(SIZE.height, SIZE.width);
-    let prompter = Prompter::with(keyboard, screen.clone(), SIZE);
+    let prompter = Prompter::with(keyboard, screen.clone(), SIZE, keymap);
     (
         prompter,
         User {
@@ -40,9 +44,30 @@ fn setup_prompter() -> (Prompter<Keys, Emulator>, User) {
     )
 }
 
+/// The keymap `keybinds` describes.
+fn keymap(keybinds: &str) -> Keymap {
+    Keymap::parse(keybinds, std::path::Path::new("keybinds.toml")).unwrap()
+}
+
 impl User {
     fn press(&self, code: KeyCode) {
-        let key = KeyEvent::new(code, KeyModifiers::NONE);
+        self.send(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn press_with(&self, code: KeyCode, modifiers: KeyModifiers) {
+        self.send(KeyEvent::new(code, modifiers));
+    }
+
+    /// The key `code` lifted, which a terminal that reports releases sends after the press.
+    fn release(&self, code: KeyCode) {
+        self.send(KeyEvent::new_with_kind(
+            code,
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        ));
+    }
+
+    fn send(&self, key: KeyEvent) {
         self.keys.send(Event::Key(key)).unwrap();
     }
 
@@ -265,5 +290,93 @@ async fn interrupted_waits_for_escape_and_ignores_other_keys() {
     user.press(KeyCode::Enter);
     user.press(KeyCode::Esc);
 
+    prompter.interrupted().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_prompter_follows_a_rebound_key_and_says_so_in_its_hint() {
+    let (mut prompter, user) = setup_prompter_with(keymap("[picker]\nchoose = \"ctrl+j\"\n"));
+    user.press(KeyCode::Down);
+    user.press(KeyCode::Enter);
+    let dialog = provider_dialog();
+    let asking = prompter.ask(&dialog);
+    let looking = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let during = user.picture();
+        user.press_with(KeyCode::Char('j'), KeyModifiers::CONTROL);
+        during
+    };
+
+    let (answer, during) = tokio::join!(asking, looking);
+
+    assert_eq!(answer.unwrap(), Some(Answer::Selected(1)));
+    assert!(during.contains("ctrl+j choose"), "{during}");
+    assert!(!during.contains("enter choose"), "{during}");
+}
+
+#[tokio::test]
+async fn a_prompter_leaves_a_turned_off_key_out_of_its_hint_and_does_not_act_on_it() {
+    let (mut prompter, user) = setup_prompter_with(keymap("[dialog]\ncancel = []\n"));
+    user.press(KeyCode::Esc);
+    user.press_with(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    user.press(KeyCode::Enter);
+    let dialog = provider_dialog();
+    let asking = prompter.ask(&dialog);
+    let looking = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        user.picture()
+    };
+
+    let (answer, during) = tokio::join!(asking, looking);
+
+    assert_eq!(
+        answer.unwrap(),
+        Some(Answer::Selected(0)),
+        "neither gave up"
+    );
+    assert!(!during.contains("cancel"), "{during}");
+}
+
+#[tokio::test]
+async fn a_prompter_answers_a_confirmation_with_the_keys_of_the_confirm_focus() {
+    let (mut prompter, user) = setup_prompter_with(keymap("[confirm]\nyes = \"o\"\nno = \"x\"\n"));
+    user.press(KeyCode::Char('y'));
+    user.press(KeyCode::Char('x'));
+    let dialog = Dialog::Confirm {
+        title: "Log in again?".to_owned(),
+        message: None,
+    };
+
+    let answer = prompter.ask(&dialog).await.unwrap();
+
+    assert_eq!(
+        answer,
+        Some(Answer::Confirmed(false)),
+        "y was not an answer"
+    );
+}
+
+#[tokio::test]
+async fn a_prompter_ignores_the_release_of_a_key() {
+    let (mut prompter, user) = setup_prompter();
+    user.release(KeyCode::Enter);
+    user.press(KeyCode::Down);
+    user.press(KeyCode::Enter);
+
+    let answer = prompter.ask(&provider_dialog()).await.unwrap();
+
+    assert_eq!(answer, Some(Answer::Selected(1)));
+}
+
+#[tokio::test]
+async fn a_wait_with_no_question_gives_up_on_the_dialogs_cancel_key_and_no_other() {
+    let (mut prompter, user) = setup_prompter_with(keymap("[dialog]\ncancel = \"ctrl+q\"\n"));
+    user.press(KeyCode::Esc);
+    user.release(KeyCode::Esc);
+
+    let waiting = tokio::time::timeout(Duration::from_millis(100), prompter.interrupted()).await;
+    assert!(waiting.is_err(), "escape no longer gives up");
+
+    user.press_with(KeyCode::Char('q'), KeyModifiers::CONTROL);
     prompter.interrupted().await.unwrap();
 }

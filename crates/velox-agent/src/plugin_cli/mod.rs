@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use velox_engine::{Config, ConfigFile, HostDirs, Linker, PluginEntry, Registry, Setup, Ui};
+use velox_terminal_ui::Keymap;
 
 use crate::ask::Stop;
 use crate::cli::{Cli, PluginCommand};
@@ -27,8 +28,8 @@ use crate::{config, credentials, print};
 use installs::Installs;
 
 /// `vx plugin ...`.
-pub(crate) async fn run(cli: &Cli, command: &PluginCommand) -> ExitCode {
-    let done = match Context::open(cli) {
+pub(crate) async fn run(cli: &Cli, command: &PluginCommand, keymap: Keymap) -> ExitCode {
+    let done = match Context::open(cli, keymap) {
         Ok(cx) => dispatch(&cx, command).await,
         Err(stop) => Err(stop),
     };
@@ -61,12 +62,14 @@ struct Context {
     linker: Linker,
     /// Where `plugin new` writes a plugin unless told otherwise.
     sources_dir: Option<PathBuf>,
+    /// The keys of the questions a command asks at the terminal.
+    keymap: Keymap,
 }
 
 impl Context {
     /// Plugins are managed in a config that exists: without one, `vx setup` has not run, and
     /// a config holding only this plugin would keep it from running.
-    fn open(cli: &Cli) -> Result<Self, Stop> {
+    fn open(cli: &Cli, keymap: Keymap) -> Result<Self, Stop> {
         let config_path = config::path(cli.config.as_deref()).map_err(Stop::Failed)?;
         let config = Config::load(&config_path).map_err(Stop::failed)?;
         let host = HostDirs::from_process();
@@ -82,6 +85,7 @@ impl Context {
             linker: Linker::in_plugins_dir(&dir),
             installs: Installs::new(dir),
             sources_dir: host.plugin_sources_dir(),
+            keymap,
         })
     }
 

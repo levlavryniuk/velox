@@ -39,7 +39,10 @@ async fn install(cx: &Context, origin: &Origin, bin: Option<&str>) -> Result<(),
     )?;
     let launch = Launch::new(staging.program(&bin));
     let (setup, _ui) = cx.setup()?;
-    let (manifest, section) = meet(&setup, &launch, ask_on_terminal).await?;
+    let (manifest, section) = meet(&setup, &launch, async |schema| {
+        ask_on_terminal(cx, schema).await
+    })
+    .await?;
 
     let id = manifest.id.clone();
     refuse_a_taken_id(cx, &id)?;
@@ -117,7 +120,7 @@ pub(super) async fn meet(
 }
 
 /// The config section the user fills in for `schema` at the terminal.
-pub(super) async fn ask_on_terminal(schema: &Value) -> Result<Value, Stop> {
+pub(super) async fn ask_on_terminal(cx: &Context, schema: &Value) -> Result<Value, Stop> {
     if !on_a_terminal() {
         return Err(Stop::failed(format!(
             "the plugin cannot start without config ({}), and there is no terminal to ask in: \
@@ -125,7 +128,7 @@ pub(super) async fn ask_on_terminal(schema: &Value) -> Result<Value, Stop> {
             required_fields(schema).join(", ")
         )));
     }
-    let mut prompter = Prompter::open()?;
+    let mut prompter = Prompter::open(cx.keymap.clone())?;
     fill(schema, &mut prompter).await
 }
 

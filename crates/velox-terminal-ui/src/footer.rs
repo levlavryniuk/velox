@@ -117,9 +117,12 @@ impl Footer {
 
 impl Footer {
     /// The footer as one line of at most `width` columns, led by the user message being amended,
-    /// numbered from 0 as the Core numbers it.
-    pub(crate) fn amending_line(&self, index: usize, width: usize) -> Line {
-        let tag = format!("amending message {} (esc to leave)", index + 1);
+    /// numbered from 0 as the Core numbers it, and by the key that leaves amending if there is one.
+    pub(crate) fn amending_line(&self, index: usize, width: usize, leave: Option<&str>) -> Line {
+        let leave = leave.map_or_else(String::new, |key| {
+            format!(" ({} to leave)", key.to_lowercase())
+        });
+        let tag = format!("amending message {}{leave}", index + 1);
         let room = width.saturating_sub(tag.width() + SEPARATOR.width());
         let mut spans = vec![
             Span::new(&tag, Style::of(Role::Warning).bold()),
@@ -259,6 +262,20 @@ mod tests {
         let line = footer(&model(true, true)).line(80);
 
         assert_eq!(line.text(), "~/work/velox · p/m (off) · 0/200k · $0.000");
+    }
+
+    #[test]
+    fn amending_names_the_key_that_leaves_it_when_there_is_one() {
+        let footer = footer(&model(true, true));
+
+        let tagged = footer.amending_line(2, 120, Some("Ctrl+G")).text();
+        let untagged = footer.amending_line(2, 120, None).text();
+
+        assert!(
+            tagged.starts_with("amending message 3 (ctrl+g to leave) · "),
+            "{tagged}"
+        );
+        assert!(untagged.starts_with("amending message 3 · "), "{untagged}");
     }
 
     #[test]

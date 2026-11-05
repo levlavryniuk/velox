@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use velox_engine::{Config, ConfigError, ConfigFile, Preset, Setup, Ui};
-use velox_terminal_ui::Prompter;
+use velox_terminal_ui::{Keymap, Prompter};
 
 use crate::ask::{Interface, Stop, on_a_terminal};
 use crate::cli::Cli;
@@ -22,8 +22,8 @@ use crate::print;
 use wizard::Chosen;
 
 /// `vx setup`: runs the wizard, whatever the config says now.
-pub(crate) async fn run(cli: &Cli) -> ExitCode {
-    match configure_on_terminal(cli).await {
+pub(crate) async fn run(cli: &Cli, keymap: Keymap) -> ExitCode {
+    match configure_on_terminal(cli, keymap).await {
         Ok(path) => {
             print::warn(&format!("vx: wrote {}", path.display()));
             ExitCode::SUCCESS
@@ -36,15 +36,23 @@ pub(crate) async fn run(cli: &Cli) -> ExitCode {
 /// when the run can go on, with the config the wizard wrote or the one that was there; `Some`
 /// when the wizard did not finish, with the exit code to stop with. Without a
 /// terminal there is no one to ask, and the run goes on to fail on the missing config with a
-/// message that points to `vx setup`.
-pub(crate) async fn first_run(cli: &Cli) -> Option<ExitCode> {
+/// message that points to `vx setup`. The keys of the wizard's questions come from
+/// `load_keymap`, which is only called when the wizard runs.
+pub(crate) async fn first_run(
+    cli: &Cli,
+    load_keymap: impl FnOnce() -> Result<Keymap, String>,
+) -> Option<ExitCode> {
     let path = config::path(cli.config.as_deref()).ok()?;
     let missing = matches!(path.try_exists(), Ok(false));
     if !missing || !on_a_terminal() {
         return None;
     }
+    let keymap = match load_keymap() {
+        Ok(keymap) => keymap,
+        Err(message) => return Some(print::fail(&message, print::EXIT_USAGE)),
+    };
     print::warn("vx: no config yet, so let's set one up");
-    match configure_on_terminal(cli).await {
+    match configure_on_terminal(cli, keymap).await {
         Ok(path) => {
             print::warn(&format!("vx: wrote {}", path.display()));
             None
@@ -63,7 +71,7 @@ fn stopped(stop: &Stop) -> ExitCode {
     }
 }
 
-async fn configure_on_terminal(cli: &Cli) -> Result<PathBuf, Stop> {
+async fn configure_on_terminal(cli: &Cli, keymap: Keymap) -> Result<PathBuf, Stop> {
     if !on_a_terminal() {
         return Err(Stop::Failed(
             "setup asks questions, so it needs a terminal".to_owned(),
@@ -73,7 +81,7 @@ async fn configure_on_terminal(cli: &Cli) -> Result<PathBuf, Stop> {
     let config = current_config(&path).map_err(Stop::failed)?;
     let store = credentials::store(&config).map_err(Stop::Failed)?;
     let (setup, mut ui) = Setup::new(plugins::registry(&config), store);
-    let mut prompter = Prompter::open()?;
+    let mut prompter = Prompter::open(keymap)?;
     configure(&path, &config, &setup, &mut ui, &mut prompter, &PRESETS).await?;
     Ok(path)
 }

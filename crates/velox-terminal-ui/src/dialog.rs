@@ -10,6 +10,7 @@ use velox_protocol::{AuthMethod, Modality, Model, ThinkingLevel};
 use crate::amend::Candidate;
 use crate::app::Action;
 use crate::footer::tokens;
+use crate::keymap::Keymap;
 use crate::picker::{Entry, Pick, Picker, View};
 use crate::style::{Line, Role, Span, Style};
 
@@ -215,9 +216,9 @@ impl Dialog {
         }
     }
 
-    pub(crate) fn handle(&mut self, key: KeyEvent) -> Outcome {
+    pub(crate) fn handle(&mut self, key: KeyEvent, keymap: &Keymap) -> Outcome {
         match self {
-            Self::Model(picker) => match picker.handle(key) {
+            Self::Model(picker) => match picker.handle(key, keymap) {
                 Pick::Open => Outcome::Open,
                 Pick::Cancelled => Outcome::Closed,
                 Pick::Chosen(choice) => Outcome::Chose(Action::SetModel {
@@ -225,7 +226,7 @@ impl Dialog {
                     level: None,
                 }),
             },
-            Self::Level { model, picker } => match picker.handle(key) {
+            Self::Level { model, picker } => match picker.handle(key, keymap) {
                 Pick::Open => Outcome::Open,
                 Pick::Cancelled => Outcome::Closed,
                 Pick::Chosen(level) => Outcome::Chose(match model.take() {
@@ -236,23 +237,23 @@ impl Dialog {
                     None => Action::SetThinking(level),
                 }),
             },
-            Self::Session(picker) => match picker.handle(key) {
+            Self::Session(picker) => match picker.handle(key, keymap) {
                 Pick::Open => Outcome::Open,
                 Pick::Cancelled => Outcome::Closed,
                 Pick::Chosen(id) => Outcome::Chose(Action::Resume(id)),
             },
-            Self::Amend(picker) => match picker.handle(key) {
+            Self::Amend(picker) => match picker.handle(key, keymap) {
                 Pick::Open => Outcome::Open,
                 Pick::Cancelled => Outcome::Closed,
                 Pick::Chosen((index, text)) => Outcome::Amend { index, text },
             },
-            Self::Provider { purpose, picker } => match picker.handle(key) {
+            Self::Provider { purpose, picker } => match picker.handle(key, keymap) {
                 Pick::Open => Outcome::Open,
                 Pick::Cancelled => Outcome::Closed,
                 Pick::Chosen(Account::Provider(login)) => Self::after_provider(*purpose, login),
                 Pick::Chosen(Account::Preset(preset)) => Outcome::Chose(Action::Enable(preset)),
             },
-            Self::Method { provider, picker } => match picker.handle(key) {
+            Self::Method { provider, picker } => match picker.handle(key, keymap) {
                 Pick::Open => Outcome::Open,
                 Pick::Cancelled => Outcome::Closed,
                 Pick::Chosen(method) => Outcome::Chose(Action::Login {
@@ -295,14 +296,14 @@ impl Dialog {
         }
     }
 
-    pub(crate) fn view(&self, width: usize, height: usize) -> View {
+    pub(crate) fn view(&self, width: usize, height: usize, keymap: &Keymap) -> View {
         match self {
-            Self::Model(picker) => picker.view(width, height),
-            Self::Level { picker, .. } => picker.view(width, height),
-            Self::Session(picker) => picker.view(width, height),
-            Self::Amend(picker) => picker.view(width, height),
-            Self::Provider { picker, .. } => picker.view(width, height),
-            Self::Method { picker, .. } => picker.view(width, height),
+            Self::Model(picker) => picker.view(width, height, keymap),
+            Self::Level { picker, .. } => picker.view(width, height, keymap),
+            Self::Session(picker) => picker.view(width, height, keymap),
+            Self::Amend(picker) => picker.view(width, height, keymap),
+            Self::Provider { picker, .. } => picker.view(width, height, keymap),
+            Self::Method { picker, .. } => picker.view(width, height, keymap),
         }
     }
 }

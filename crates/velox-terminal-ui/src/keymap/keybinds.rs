@@ -188,7 +188,7 @@ impl Reader {
                 return None;
             }
         };
-        if key.types_text() {
+        if key.types_text() && focus != Focus::Confirm {
             let message = format!(
                 "`{written}` types text, so it cannot be bound in [{focus}]: add ctrl or alt"
             );

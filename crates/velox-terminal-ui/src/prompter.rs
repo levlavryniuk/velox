@@ -6,7 +6,7 @@
 use std::future::Future;
 use std::io::{self, Write};
 
-use crossterm::event::{Event as Input, KeyEvent};
+use crossterm::event::{Event as Input, KeyEvent, KeyEventKind};
 use futures_util::StreamExt;
 use velox_engine::{Cancel, DialogRequest, ModelChoice, ModelRef, Selection, Ui, UiEvent};
 use velox_protocol::{Answer, Dialog, LoginNotice, NotifyLevel, ThinkingLevel};
@@ -14,9 +14,9 @@ use velox_protocol::{Answer, Dialog, LoginNotice, NotifyLevel, ThinkingLevel};
 use crate::app::Action;
 use crate::blocks;
 use crate::dialog::{Dialog as ModelDialog, Outcome as ModelOutcome};
-use crate::keymap::Keymap;
+use crate::keymap::{self, DialogAction, Key, KeyAction, Keymap, Reaction};
 use crate::picker::View;
-use crate::plugin_dialog::{Form, Outcome as FormOutcome, is_cancel};
+use crate::plugin_dialog::{Form, Outcome as FormOutcome};
 use crate::screen::{Cursor, Live, Screen, Size};
 use crate::style::{Line, Role, Span, Style};
 use crate::terminal::{RawMode, StdTerminal};
@@ -32,7 +32,7 @@ trait Widget {
 
     fn key(&mut self, key: KeyEvent, width: usize, keymap: &Keymap) -> Step<Self::Done>;
     fn paste(&mut self, text: &str);
-    fn view(&self, width: usize, height: usize) -> View;
+    fn view(&self, width: usize, height: usize, keymap: &Keymap) -> View;
 }
 
 enum Step<T> {
@@ -56,8 +56,8 @@ impl Widget for Form {
         Form::paste(self, text);
     }
 
-    fn view(&self, width: usize, height: usize) -> View {
-        Form::view(self, width, height, "")
+    fn view(&self, width: usize, height: usize, keymap: &Keymap) -> View {
+        Form::view(self, width, height, "", keymap)
     }
 }
 
@@ -93,8 +93,8 @@ impl Widget for ModelChoosing {
     /// The model, and the level the user chose for it when it has several to choose among.
     type Done = (ModelRef, Option<ThinkingLevel>);
 
-    fn key(&mut self, key: KeyEvent, _width: usize, _keymap: &Keymap) -> Step<Self::Done> {
-        match self.dialog.handle(key) {
+    fn key(&mut self, key: KeyEvent, _width: usize, keymap: &Keymap) -> Step<Self::Done> {
+        match self.dialog.handle(key, keymap) {
             ModelOutcome::Chose(Action::SetModel { model, level: None }) => {
                 match self.level_picker(&model) {
                     Some(levels) => {
@@ -118,8 +118,8 @@ impl Widget for ModelChoosing {
         self.dialog.paste(text);
     }
 
-    fn view(&self, width: usize, height: usize) -> View {
-        self.dialog.view(width, height)
+    fn view(&self, width: usize, height: usize, keymap: &Keymap) -> View {
+        self.dialog.view(width, height, keymap)
     }
 }
 
@@ -133,12 +133,13 @@ pub struct Prompter<T, W> {
 }
 
 impl Prompter<StdTerminal, io::Stdout> {
-    /// Takes over the process's terminal until the prompter is dropped.
+    /// Takes over the process's terminal until the prompter is dropped, with the keys `keymap`
+    /// has.
     ///
     /// # Errors
     ///
     /// Returns the error when the terminal cannot be set up.
-    pub fn open() -> io::Result<Self> {
+    pub fn open(keymap: Keymap) -> io::Result<Self> {
         let raw_mode = RawMode::enter()?;
         let (width, height) = crossterm::terminal::size()?;
         let size = Size { width, height };
@@ -146,23 +147,24 @@ impl Prompter<StdTerminal, io::Stdout> {
             StdTerminal::new(),
             io::stdout(),
             size,
+            keymap,
             Some(raw_mode),
         ))
     }
 }
 
 impl<T: Terminal, W: Write> Prompter<T, W> {
-    /// A prompter on any `terminal` and `out`, for a screen of `size`; tests give it a scripted
-    /// keyboard and an emulator.
-    pub fn with(terminal: T, out: W, size: Size) -> Self {
-        Self::build(terminal, out, size, None)
+    /// A prompter on any `terminal` and `out`, for a screen of `size`, with the keys `keymap`
+    /// has; tests give it a scripted keyboard and an emulator.
+    pub fn with(terminal: T, out: W, size: Size, keymap: Keymap) -> Self {
+        Self::build(terminal, out, size, keymap, None)
     }
 
-    fn build(terminal: T, out: W, size: Size, raw_mode: Option<RawMode>) -> Self {
+    fn build(terminal: T, out: W, size: Size, keymap: Keymap, raw_mode: Option<RawMode>) -> Self {
         Self {
             terminal,
             screen: Screen::new(out, size),
-            keymap: Keymap::default(),
+            keymap,
             _raw_mode: raw_mode,
         }
     }
@@ -304,8 +306,8 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
         }
     }
 
-    /// Resolves when the user presses Esc or Ctrl+C, or the keyboard is gone; every other key is
-    /// ignored. For waiting on something that has no dialog to take keys, such as a browser
+    /// Resolves when the user gives up with the key the keymap has for it (Esc or Ctrl+C unless
+    /// they changed it), or the keyboard is gone; every other key is ignored. For waiting on something that has no dialog to take keys, such as a browser
     /// sign-in.
     ///
     /// # Errors
@@ -314,7 +316,7 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
     pub async fn interrupted(&mut self) -> io::Result<()> {
         while let Some(input) = self.terminal.next().await {
             match input? {
-                Input::Key(key) if is_cancel(key) => break,
+                Input::Key(key) if self.is_cancel(key) => break,
                 Input::Resize(width, height) => self.screen.resize(Size { width, height }),
                 Input::Key(_)
                 | Input::Paste(_)
@@ -324,6 +326,22 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
             }
         }
         Ok(())
+    }
+
+    /// Whether `key` gives up on a wait that has no question to answer.
+    fn is_cancel(&self, key: KeyEvent) -> bool {
+        key.kind != KeyEventKind::Release
+            && self
+                .keymap
+                .route(keymap::WAITING, Key::from_event(key), |action| {
+                    if let KeyAction::Dialog(DialogAction::Cancel) = action {
+                        Reaction::Acts(())
+                    } else {
+                        // The chain holds no other Focus.
+                        Reaction::Declines
+                    }
+                })
+                .is_some()
     }
 
     /// Writes `text` above the dialogs, as something done or to know.
@@ -373,6 +391,7 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
                 break None;
             };
             match input? {
+                Input::Key(key) if key.kind == KeyEventKind::Release => {}
                 Input::Key(key) => {
                     let width = usize::from(self.screen.size().width);
                     match widget.key(key, width, &self.keymap) {
@@ -392,7 +411,11 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
 
     fn draw<D: Widget>(&mut self, widget: &D) -> io::Result<()> {
         let size = self.screen.size();
-        let view = widget.view(usize::from(size.width), usize::from(size.height));
+        let view = widget.view(
+            usize::from(size.width),
+            usize::from(size.height),
+            &self.keymap,
+        );
         self.screen.present(
             &[],
             &Live {

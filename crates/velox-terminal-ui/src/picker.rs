@@ -1,9 +1,10 @@
 //! A list to choose from, with a filter box and a detail pane. It takes the editor's place in
 //! the live area while it is open.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 
 use crate::fuzzy;
+use crate::keymap::{Asked, DialogAction, Key, Keymap, PickerAction, Reaction};
 use crate::style::{Line, Role, Span, Style, sanitize};
 
 /// The most list rows shown at once; the list scrolls to keep the selection in view.
@@ -67,34 +68,43 @@ impl<T: Clone> Picker<T> {
         }
     }
 
-    pub(crate) fn handle(&mut self, key: KeyEvent) -> Pick<T> {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        match (key.code, ctrl) {
-            (KeyCode::Esc, _) | (KeyCode::Char('c'), true) => return Pick::Cancelled,
-            (KeyCode::Enter, _) => {
-                if let Some(entry) = self.selected() {
-                    return Pick::Chosen(entry.value.clone());
-                }
+    /// Applies `key` as the keymap's picker Focus has it: an action, or else typed into the
+    /// filter.
+    pub(crate) fn handle(&mut self, key: KeyEvent, keymap: &Keymap) -> Pick<T> {
+        match keymap.route_question(Key::from_event(key), |action| self.perform(action)) {
+            Some(Asked::Acted(pick)) => return pick,
+            Some(Asked::Cancelled) => return Pick::Cancelled,
+            None => {}
+        }
+        if let Some(typed) = Key::typed(key) {
+            self.query.push_str(&sanitize(&typed.to_string()));
+            self.refilter();
+        }
+        Pick::Open
+    }
+
+    /// Carries out `action`, which declines when there is nothing for it to do.
+    fn perform(&mut self, action: PickerAction) -> Reaction<Pick<T>> {
+        match action {
+            PickerAction::Choose => {
+                return self.selected().map_or(Reaction::Declines, |entry| {
+                    Reaction::Acts(Pick::Chosen(entry.value.clone()))
+                });
             }
-            (KeyCode::Up, _) | (KeyCode::Char('p'), true) => self.move_by(-1),
-            (KeyCode::Down, _) | (KeyCode::Char('n'), true) => self.move_by(1),
-            (KeyCode::PageUp, _) => self.move_by(-PAGE.cast_signed()),
-            (KeyCode::PageDown, _) => self.move_by(PAGE.cast_signed()),
-            (KeyCode::Backspace, _) => {
+            PickerAction::Up => self.move_by(-1),
+            PickerAction::Down => self.move_by(1),
+            PickerAction::PageUp => self.move_by(-PAGE.cast_signed()),
+            PickerAction::PageDown => self.move_by(PAGE.cast_signed()),
+            PickerAction::DeleteBack => {
                 self.query.pop();
                 self.refilter();
             }
-            (KeyCode::Char('u'), true) => {
+            PickerAction::ClearFilter => {
                 self.query.clear();
                 self.refilter();
             }
-            (KeyCode::Char(c), false) => {
-                self.query.push_str(&sanitize(&c.to_string()));
-                self.refilter();
-            }
-            _ => {}
         }
-        Pick::Open
+        Reaction::Acts(Pick::Open)
     }
 
     /// Adds pasted text to the filter.
@@ -120,14 +130,20 @@ impl<T: Clone> Picker<T> {
     }
 
     /// The picker as rows for a terminal `width` columns wide and `height` rows tall.
-    pub(crate) fn view(&self, width: usize, height: usize) -> View {
-        self.view_noted(width, height, "")
+    pub(crate) fn view(&self, width: usize, height: usize, keymap: &Keymap) -> View {
+        self.view_noted(width, height, "", keymap)
     }
 
     /// Like [`view`](Self::view), with `note` at the end of the title line.
-    pub(crate) fn view_noted(&self, width: usize, height: usize, note: &str) -> View {
+    pub(crate) fn view_noted(
+        &self,
+        width: usize,
+        height: usize,
+        note: &str,
+        keymap: &Keymap,
+    ) -> View {
         let detail = self.detail();
-        let hint = hint(width);
+        let hint = hint(width, keymap);
         let fixed = 2 + usize::from(!detail.is_empty()) + detail.len() + 1;
         let room = height.saturating_sub(RESERVED_ROWS + fixed);
         let list_rows = room.clamp(1, MAX_LIST_ROWS);
@@ -236,21 +252,41 @@ pub(crate) fn title_line(title: &str, notes: &[&str]) -> Line {
     Line::new(spans)
 }
 
-fn hint(width: usize) -> Line {
-    let text = if width < 44 {
-        "↑↓ move · enter · esc"
+/// The line of keys at the bottom of a picker, as the keymap has them: a key whose action the
+/// user turned off is left out.
+fn hint(width: usize, keymap: &Keymap) -> Line {
+    let moving = keymap
+        .label_pair(PickerAction::Up, PickerAction::Down)
+        .map(|keys| format!("{keys} move"));
+    let choose = keymap.label(PickerAction::Choose);
+    let cancel = keymap.label(DialogAction::Cancel);
+    let parts = if width < 44 {
+        vec![moving, choose, cancel]
     } else {
-        "↑↓ move · type to filter · enter choose · esc cancel"
+        vec![
+            moving,
+            Some("type to filter".to_owned()),
+            choose.map(|key| format!("{key} choose")),
+            cancel.map(|key| format!("{key} cancel")),
+        ]
     };
-    Line::styled(&format!("{GUTTER}{text}"), Style::of(Role::Dim))
+    Line::styled(&format!("{GUTTER}{}", row_of(parts)), Style::of(Role::Dim))
+}
+
+/// The `parts` that are there, lowercase and set apart by dots, as a line of hints reads.
+pub(crate) fn row_of(parts: impl IntoIterator<Item = Option<String>>) -> String {
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    parts.join(" · ").to_lowercase()
 }
 
 #[cfg(test)]
 mod tests {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
     use super::*;
 
     fn press(picker: &mut Picker<u8>, code: KeyCode) -> Pick<u8> {
-        picker.handle(KeyEvent::new(code, KeyModifiers::NONE))
+        picker.handle(KeyEvent::new(code, KeyModifiers::NONE), &Keymap::default())
     }
 
     fn picker() -> Picker<u8> {
@@ -268,7 +304,12 @@ mod tests {
     }
 
     fn shown(picker: &Picker<u8>) -> Vec<String> {
-        picker.view(60, 20).rows.iter().map(Line::text).collect()
+        picker
+            .view(60, 20, &Keymap::default())
+            .rows
+            .iter()
+            .map(Line::text)
+            .collect()
     }
 
     #[test]
@@ -318,7 +359,7 @@ mod tests {
         };
         let picker = Picker::new("Pick", vec![entry("alpha", 1), entry("beta", 2)], 0);
 
-        let rows = picker.view(30, 20).rows;
+        let rows = picker.view(30, 20, &Keymap::default()).rows;
 
         assert_eq!(
             rows[2].width(),
@@ -347,7 +388,12 @@ mod tests {
             .collect();
         let mut picker = Picker::new("Pick", entries, 15);
 
-        let rows: Vec<String> = picker.view(60, 20).rows.iter().map(Line::text).collect();
+        let rows: Vec<String> = picker
+            .view(60, 20, &Keymap::default())
+            .rows
+            .iter()
+            .map(Line::text)
+            .collect();
 
         assert!(
             rows.iter().any(|row| row.contains("▸ entry 15")),

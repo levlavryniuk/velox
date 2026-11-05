@@ -350,6 +350,10 @@ impl App {
             KeyAction::Draft(action) => self.perform_draft(action, press, width),
             KeyAction::Input(action) => Reaction::Acts(self.edit(action, width)),
             KeyAction::App(action) => self.perform_app(action, press),
+            // Questions have Focuses of their own, which the main draft's chain never walks.
+            KeyAction::Picker(_) | KeyAction::Confirm(_) | KeyAction::Dialog(_) => {
+                Reaction::Declines
+            }
         }
     }
 
@@ -506,7 +510,7 @@ impl App {
 
     /// Keys for an open dialog, which gets all of them.
     fn on_dialog_key(&mut self, key: KeyEvent) -> Option<Action> {
-        let outcome = self.dialog.as_mut()?.handle(key);
+        let outcome = self.dialog.as_mut()?.handle(key, &self.keymap);
         match outcome {
             Outcome::Open => {}
             Outcome::Closed => self.dialog = None,
@@ -932,7 +936,8 @@ impl App {
     fn commit_card(&mut self, card: &Card) {
         self.last = Some(Kind::Tool);
         self.commits.push(Line::blank());
-        self.commits.extend(card.preview(0));
+        self.commits
+            .extend(card.preview(0, self.pager_key().as_deref()));
         self.last_output = Some(card.full());
     }
 
@@ -1044,10 +1049,11 @@ impl App {
     /// status when there are none), the editor between its rules, and the footer.
     pub(crate) fn live(&self, width: usize, height: usize) -> Live {
         let mut rows = self.tail(width);
+        let pager_key = self.pager_key();
         for card in &self.cards {
             rows.push(Line::blank());
             rows.extend(
-                card.preview(self.spinner)
+                card.preview(self.spinner, pager_key.as_deref())
                     .iter()
                     .flat_map(|line| wrap(line, width)),
             );
@@ -1080,10 +1086,14 @@ impl App {
     fn input(&self, rows: &mut Vec<Line>, width: usize, height: usize) -> Cursor {
         let room = height.saturating_sub(rows.len());
         let dialog = match (&self.dialog, self.plugin_dialogs.front()) {
-            (Some(dialog), _) => Some(dialog.view(width, room)),
-            (None, Some(front)) => {
-                Some(front.view(width, room, self.plugin_dialogs.len(), Instant::now()))
-            }
+            (Some(dialog), _) => Some(dialog.view(width, room, &self.keymap)),
+            (None, Some(front)) => Some(front.view(
+                width,
+                room,
+                self.plugin_dialogs.len(),
+                Instant::now(),
+                &self.keymap,
+            )),
             (None, None) => None,
         };
         if let Some(view) = dialog {
@@ -1140,14 +1150,14 @@ impl App {
     fn status(&self) -> Line {
         let aborting = self.run.as_ref().is_some_and(|run| run.aborting);
         let (state, hint) = if aborting {
-            (" Aborting…", "")
+            (" Aborting…", String::new())
         } else {
-            (" Working…", " (Esc to abort)")
+            (" Working…", self.interrupt_hint("abort"))
         };
         Line::new(vec![
             Span::new(card::spinner(self.spinner), Style::of(Role::Accent)),
             Span::new(state, Style::of(Role::Muted)),
-            Span::new(hint, Style::of(Role::Dim)),
+            Span::new(&hint, Style::of(Role::Dim)),
         ])
     }
 
@@ -1155,20 +1165,55 @@ impl App {
         Line::new(vec![
             Span::new(card::spinner(self.spinner), Style::of(Role::Accent)),
             Span::new(&format!(" Running /{name}…"), Style::of(Role::Muted)),
-            Span::new(" (Esc to cancel)", Style::of(Role::Dim)),
+            Span::new(&self.interrupt_hint("cancel"), Style::of(Role::Dim)),
         ])
     }
 
+    /// ` (Esc to abort)`: what the key that interrupts does, as the keymap has it; nothing when
+    /// the user turned the key off.
+    fn interrupt_hint(&self, what: &str) -> String {
+        self.keymap
+            .label(AppAction::Interrupt)
+            .map_or_else(String::new, |key| format!(" ({key} to {what})"))
+    }
+
+    /// The key that shows a tool call's whole output, if it has one.
+    fn pager_key(&self) -> Option<String> {
+        self.keymap.label(AppAction::PageToolOutput)
+    }
+
     fn bottom_line(&self, width: usize) -> Line {
-        if self.armed.quit {
-            footer::notice("Press Ctrl+C again to quit", width)
+        let second_press = if self.armed.quit {
+            self.keymap
+                .label(AppAction::ClearOrQuit)
+                .map(|key| format!("Press {key} again to quit"))
         } else if self.armed.amend {
-            footer::notice("Press Esc again to amend an earlier message", width)
+            self.keymap
+                .label(DraftAction::Amend)
+                .map(|key| format!("Press {key} again to amend an earlier message"))
+        } else {
+            None
+        };
+        if let Some(notice) = second_press {
+            footer::notice(&notice, width)
         } else if let Some(index) = self.amending {
-            self.footer.amending_line(index, width)
+            self.footer.amending_line(
+                index,
+                width,
+                self.keymap.label(DraftAction::Amend).as_deref(),
+            )
         } else {
             self.footer.line(width)
         }
+    }
+
+    /// Tells the user that a command is running already, and how to cancel it.
+    pub(crate) fn fail_busy(&mut self) {
+        let how = self
+            .keymap
+            .label(AppAction::Interrupt)
+            .map_or_else(String::new, |key| format!(": {key} cancels it"));
+        self.fail(&format!("a command is already running{how}"));
     }
 }
 

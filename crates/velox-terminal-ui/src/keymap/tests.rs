@@ -186,7 +186,7 @@ amend = { }
     /home/me/.config/velox/keybinds.toml:6:1: unknown action `bogus` in [input]: the actions are submit, newline, left, right, up, down, word_left, word_right, line_start, line_end, delete_back, delete_forward, delete_word_back, delete_to_line_start, delete_to_line_end
     /home/me/.config/velox/keybinds.toml:7:10: expected a key such as "ctrl+e", or a list of keys
     /home/me/.config/velox/keybinds.toml:8:11: `ctrl+nope`: unknown key `nope`: write one character, a name such as `enter` or `pageup`, or f1 to f12
-    /home/me/.config/velox/keybinds.toml:10:2: unknown focus `nowhere`: the focuses are completion, draft, input, app
+    /home/me/.config/velox/keybinds.toml:10:2: unknown focus `nowhere`: the focuses are completion, draft, input, app, picker, confirm, dialog
     /home/me/.config/velox/keybinds.toml:15:21: `alt+a` is already bound to `interrupt` in [app]
     /home/me/.config/velox/keybinds.toml:15:30: `alt+A`: `A` is an uppercase letter: write `shift+a`
     /home/me/.config/velox/keybinds.toml:18:9: expected a key such as "ctrl+e", or a list of keys
@@ -209,6 +209,96 @@ right = ["ctrl+x", "shift+tab", "ctrl+space"]
     /home/me/.config/velox/keybinds.toml:2:34: `!` types text, so it cannot be bound in [input]: add ctrl or alt
     /home/me/.config/velox/keybinds.toml:2:39: `shift+1` types text, so it cannot be bound in [input]: add ctrl or alt
     "#);
+}
+
+#[test]
+fn a_key_that_types_text_can_be_bound_in_a_confirmation_and_nowhere_else() {
+    let keymap = keymap(
+        r#"
+        [confirm]
+        yes = ["o", "shift+j"]
+        "#,
+    );
+    let diagnostics = problems(
+        r#"[picker]
+choose = "x"
+
+[dialog]
+cancel = "q"
+"#,
+    );
+
+    assert_eq!(bound(&keymap, Focus::Confirm, "o"), Some("yes"));
+    assert_eq!(bound(&keymap, Focus::Confirm, "shift+j"), Some("yes"));
+    insta::assert_snapshot!(diagnostics, @"
+    /home/me/.config/velox/keybinds.toml:2:10: `x` types text, so it cannot be bound in [picker]: add ctrl or alt
+    /home/me/.config/velox/keybinds.toml:5:10: `q` types text, so it cannot be bound in [dialog]: add ctrl or alt
+    ");
+}
+
+#[test]
+fn a_confirmation_is_answered_by_either_case_of_y_and_n_by_default() {
+    let keymap = Keymap::default();
+
+    assert_eq!(bound(&keymap, Focus::Confirm, "y"), Some("yes"));
+    assert_eq!(bound(&keymap, Focus::Confirm, "shift+y"), Some("yes"));
+    assert_eq!(bound(&keymap, Focus::Confirm, "n"), Some("no"));
+    assert_eq!(bound(&keymap, Focus::Confirm, "shift+n"), Some("no"));
+}
+
+#[test]
+fn a_hint_names_the_first_key_an_action_has_and_nothing_when_it_has_none() {
+    let keymap = keymap(
+        r#"
+        [dialog]
+        cancel = ["ctrl+q", "escape"]
+
+        [picker]
+        up = []
+        down = "ctrl+j"
+        "#,
+    );
+
+    assert_eq!(
+        keymap.label(DialogAction::Cancel).as_deref(),
+        Some("Ctrl+Q")
+    );
+    assert_eq!(keymap.label(PickerAction::Up), None);
+    assert_eq!(
+        keymap
+            .label_pair(PickerAction::Up, PickerAction::Down)
+            .as_deref(),
+        Some("Ctrl+J")
+    );
+}
+
+#[test]
+fn two_keys_read_together_run_together_only_when_they_are_arrows() {
+    let keymap = keymap(
+        r#"
+        [picker]
+        down = "ctrl+j"
+        "#,
+    );
+
+    assert_eq!(
+        Keymap::default()
+            .label_pair(PickerAction::Up, PickerAction::Down)
+            .as_deref(),
+        Some("↑↓")
+    );
+    assert_eq!(
+        keymap
+            .label_pair(PickerAction::Up, PickerAction::Down)
+            .as_deref(),
+        Some("↑/Ctrl+J")
+    );
+    assert_eq!(
+        Keymap::default()
+            .label_pair(ConfirmAction::Yes, ConfirmAction::No)
+            .as_deref(),
+        Some("y/n")
+    );
 }
 
 #[test]
@@ -238,8 +328,12 @@ fn an_action_given_to_two_focuses_by_one_name_is_two_actions() {
     assert_eq!(bound(&keymap, Focus::Input, "ctrl+p"), None);
 }
 
-/// The holders of a key on the main draft that the defaults designedly share.
-const DECLINE_PAIRS: [(&str, &[(Focus, &str)]); 4] = [
+/// A key that the defaults give to several actions of a chain, and the actions that have it.
+type SharedKey = (&'static str, &'static [(Focus, &'static str)]);
+
+/// The holders of a key on the main draft that the defaults designedly share. No other chain has
+/// any.
+const DECLINE_PAIRS: [SharedKey; 4] = [
     (
         "escape",
         &[
@@ -273,6 +367,17 @@ const DECLINE_PAIRS: [(&str, &[(Focus, &str)]); 4] = [
     ),
 ];
 
+/// Every chain a key is routed through, each with the shared keys it designedly has.
+fn chains() -> [(Vec<Focus>, &'static [SharedKey]); 5] {
+    [
+        (main_draft(true).to_vec(), &DECLINE_PAIRS),
+        (question(Focus::Picker).to_vec(), &[]),
+        (question(Focus::Confirm).to_vec(), &[]),
+        (question(Focus::Input).to_vec(), &[]),
+        (WAITING.to_vec(), &[]),
+    ]
+}
+
 /// The actions of `chain` that have `written` among their defaults, innermost Focus first.
 fn holders(chain: &[Focus], written: &str) -> Vec<Entry> {
     chain
@@ -287,21 +392,22 @@ fn holders(chain: &[Focus], written: &str) -> Vec<Entry> {
 
 #[test]
 fn no_default_key_is_shared_along_a_chain_except_by_the_designed_decline_pairs() {
-    let chain = main_draft(true);
     let mut keys: Vec<&str> = action::catalog()
         .flat_map(|entry| entry.defaults.iter().copied())
         .collect();
     keys.sort_unstable();
     keys.dedup();
 
-    for written in keys {
-        let found: Vec<(Focus, &str)> = holders(chain, written)
-            .iter()
-            .map(|entry| (entry.action.focus(), entry.id))
-            .collect();
-        match DECLINE_PAIRS.iter().find(|(shared, _)| *shared == written) {
-            Some((_, designed)) => assert_eq!(found, *designed, "{written}"),
-            None => assert_eq!(found.len(), 1, "{written} is bound in {found:?}"),
+    for (chain, designed_pairs) in chains() {
+        for written in &keys {
+            let found: Vec<(Focus, &str)> = holders(&chain, written)
+                .iter()
+                .map(|entry| (entry.action.focus(), entry.id))
+                .collect();
+            match designed_pairs.iter().find(|(shared, _)| shared == written) {
+                Some((_, designed)) => assert_eq!(found, *designed, "{written} in {chain:?}"),
+                None => assert!(found.len() <= 1, "{written} is bound in {found:?}"),
+            }
         }
     }
 }
@@ -334,6 +440,12 @@ fn every_default_is_a_key_that_parses_and_is_no_text() {
     }
 }
 
+fn all_chains() -> Vec<Vec<Focus>> {
+    let mut all: Vec<Vec<Focus>> = chains().into_iter().map(|(chain, _)| chain).collect();
+    all.push(main_draft(false).to_vec());
+    all
+}
+
 fn pool() -> Vec<&'static str> {
     let mut pool: Vec<&str> = action::catalog()
         .flat_map(|entry| entry.defaults.iter().copied())
@@ -355,19 +467,18 @@ proptest! {
     #[test]
     fn a_key_falls_outward_through_the_actions_that_decline(
         written in prop::sample::select(pool()),
-        completing in any::<bool>(),
+        chain in prop::sample::select(all_chains()),
         declining in prop::collection::vec(any::<bool>(), action::catalog().count()),
     ) {
-        let chain = main_draft(completing);
         let declines = |action: KeyAction| {
             declining[action::catalog().position(|entry| entry.action == action).unwrap()]
         };
-        let bound: Vec<KeyAction> = holders(chain, written).iter().map(|entry| entry.action).collect();
+        let bound: Vec<KeyAction> = holders(&chain, written).iter().map(|entry| entry.action).collect();
         let first_to_act = bound.iter().position(|action| !declines(*action));
         let expected_offers = &bound[..first_to_act.map_or(bound.len(), |index| index + 1)];
 
         let mut offered = Vec::new();
-        let taken = Keymap::default().route(chain, key(written), |action| {
+        let taken = Keymap::default().route(&chain, key(written), |action| {
             offered.push(action);
             if declines(action) { Reaction::Declines } else { Reaction::Acts(()) }
         });

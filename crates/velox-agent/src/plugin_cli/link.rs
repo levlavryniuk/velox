@@ -52,7 +52,10 @@ pub(super) async fn command(cx: &Context, command: &[String]) -> Result<(), Stop
 /// Meets the plugin that `launch` starts, and enables it as `source`.
 pub(super) async fn link(cx: &Context, launch: &Launch, source: &PluginSource) -> Result<(), Stop> {
     let (setup, _ui) = cx.setup()?;
-    let (manifest, section) = meet(&setup, launch, ask_on_terminal).await?;
+    let (manifest, section) = meet(&setup, launch, async |schema| {
+        ask_on_terminal(cx, schema).await
+    })
+    .await?;
     refuse_a_taken_id(cx, &manifest.id)?;
     enable(cx, &manifest.id, source, section.as_ref())?;
     print::out(&added(&manifest));
