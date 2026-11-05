@@ -11,7 +11,8 @@ use crossterm::event::Event as Input;
 use futures_util::{Stream, StreamExt};
 use tokio::time::{MissedTickBehavior, interval};
 use velox_engine::{
-    AuthError, Core, Event, Events, Preset, Selection, SteerError, ToolDisplay, UiEvent,
+    AuthError, Core, Event, Events, Preset, RunError, RunOutcome, Selection, SteerError,
+    ToolDisplay, UiEvent,
 };
 use velox_protocol::{AuthMethod, LoginNotice, Message, ProviderErrorKind};
 
@@ -127,6 +128,12 @@ impl<W: Write> Tui<W> {
         // A run waits for the model to be listed before it takes the user's message, so the
         // footer can have the model's details by then.
         let model_may_be_known = matches!(event, Event::MessageEnd(Message::User { .. }));
+        // A run that could not adopt the selection it was given fails on it; sending it again
+        // with the next message would only fail the same way.
+        if matches!(event, Event::RunEnd(RunOutcome::Failed(RunError::Model(_)))) {
+            self.staged = None;
+            self.show_footer(core);
+        }
         self.app.on_event(event);
         if model_may_be_known {
             self.show_footer(core);

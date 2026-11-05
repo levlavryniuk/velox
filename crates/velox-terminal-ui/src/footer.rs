@@ -71,20 +71,7 @@ impl Footer {
     /// for `None`. A level the model does not support shows as the nearest one it does, with what
     /// was asked for beside it; a model its provider has not listed yet shows by name alone.
     pub(crate) fn stage(&mut self, staged: Option<&Selection>, model: Option<&Model>) {
-        self.staged = staged.map(|staged| {
-            let reasons = model.filter(|model| !model.thinking_levels.is_empty());
-            match reasons {
-                Some(model) => {
-                    let effective = staged.level.clamped_to(&model.thinking_levels);
-                    format!(
-                        "next: {} ({})",
-                        staged.model,
-                        level_with_request(effective, staged.level)
-                    )
-                }
-                None => format!("next: {}", staged.model),
-            }
-        });
+        self.staged = staged.map(|staged| format!("next: {}", describe(staged, model)));
     }
 
     /// Shows `statuses` after the rest, where they are cut first when there is no room.
@@ -143,12 +130,32 @@ impl Footer {
     }
 }
 
-/// `effective`, with `requested` beside it when the model could not run at that level.
-pub(crate) fn level_with_request(effective: ThinkingLevel, requested: ThinkingLevel) -> String {
-    if effective == requested {
-        effective.name().to_owned()
+/// The level `selection` runs at: what was asked for, as far as the model can, or as asked when
+/// its provider has not listed it yet.
+pub(crate) fn effective_level(selection: &Selection, model: Option<&Model>) -> ThinkingLevel {
+    match model {
+        Some(model) => selection.level.clamped_to(&model.thinking_levels),
+        None => selection.level,
+    }
+}
+
+/// `selection` as the screen says it: the model and, when it reasons, the level it runs at, with
+/// what was asked for beside it if the model could not run at that. A model its provider has not
+/// listed yet shows by name alone.
+pub(crate) fn describe(selection: &Selection, model: Option<&Model>) -> String {
+    if model.is_none_or(|model| model.thinking_levels.is_empty()) {
+        return selection.model.to_string();
+    }
+    let effective = effective_level(selection, model);
+    if effective == selection.level {
+        format!("{} ({})", selection.model, effective.name())
     } else {
-        format!("{}, {} requested", effective.name(), requested.name())
+        format!(
+            "{} ({}, {} requested)",
+            selection.model,
+            effective.name(),
+            selection.level.name()
+        )
     }
 }
 

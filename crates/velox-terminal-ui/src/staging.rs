@@ -11,7 +11,7 @@ use velox_engine::{Core, ModelRef, Selection, Submission};
 use velox_protocol::{Model, ThinkingLevel};
 
 use crate::dialog::Dialog;
-use crate::footer::level_with_request;
+use crate::footer::{describe, effective_level};
 use crate::tui::Tui;
 
 impl<W: Write> Tui<W> {
@@ -121,27 +121,5 @@ impl<W: Write> Tui<W> {
         if effective_level(staged, model.as_ref()) == working.level {
             self.staged = None;
         }
-    }
-}
-
-/// The level `selection` runs at: what was asked for, as far as the model can, or as asked when
-/// its provider has not listed it yet.
-fn effective_level(selection: &Selection, model: Option<&Model>) -> ThinkingLevel {
-    match model {
-        Some(model) => selection.level.clamped_to(&model.thinking_levels),
-        None => selection.level,
-    }
-}
-
-/// `selection` as the notice after choosing it says it: the level, when the model reasons, with
-/// what was asked for beside it if the model could not run at it.
-fn describe(selection: &Selection, model: Option<&Model>) -> String {
-    match model.filter(|model| !model.thinking_levels.is_empty()) {
-        Some(_) => format!(
-            "{} ({})",
-            selection.model,
-            level_with_request(effective_level(selection, model), selection.level)
-        ),
-        None => selection.model.to_string(),
     }
 }

@@ -62,6 +62,38 @@ async fn a_model_chosen_while_the_agent_streams_is_staged_and_the_response_stays
 }
 
 #[tokio::test]
+async fn a_choice_made_after_submitting_waits_while_the_message_takes_the_one_it_carried() {
+    let mut harness = Harness::new().await;
+    let mut steps = command("go");
+    steps.extend(stage_the_second_model());
+    steps.extend(command("and then this"));
+    steps.extend(command("/model"));
+    steps.extend([key(KeyCode::Up), enter(), Wait(100), Shot("restaged")]);
+    steps.extend([Wait(2500), Shot("taken")]);
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, options(), steps, streams_for_a_while).await;
+
+    let models: Vec<_> = harness
+        .provider
+        .recorded()
+        .await
+        .into_iter()
+        .map(|request| request.model)
+        .collect();
+    assert_eq!(
+        models,
+        ["fake-1", "fake-2"],
+        "the steer took what it carried"
+    );
+    let taken = pictures.of("taken");
+    assert!(
+        taken.contains("fake/fake-2 (off) · next: fake/fake-1"),
+        "the later choice is still staged beside the one now in use: {taken}"
+    );
+}
+
+#[tokio::test]
 async fn choosing_a_model_while_the_agent_works_does_not_submit_steer_or_interrupt() {
     let mut harness = Harness::new().await;
     let mut steps = command("go");
@@ -108,7 +140,7 @@ async fn a_choice_made_for_the_next_message_survives_a_new_session() {
 }
 
 #[tokio::test]
-async fn a_model_the_core_cannot_run_is_refused_when_chosen() {
+async fn thinking_has_nothing_to_stage_for_a_model_that_does_not_reason() {
     let mut harness = Harness::new().await;
     let mut steps = command("/thinking");
     steps.extend([Type("x"), Shot("typed")]);

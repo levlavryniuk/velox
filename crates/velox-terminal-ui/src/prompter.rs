@@ -72,17 +72,21 @@ struct ModelChoosing {
 
 impl ModelChoosing {
     /// The level picker for `model`, when it reasons at several levels.
-    fn levels_of(&self, model: &ModelRef) -> Option<ModelDialog> {
-        let choice = self
-            .choices
-            .iter()
-            .find(|choice| choice.reference == *model)?;
-        let levels = &choice.model.thinking_levels;
+    fn level_picker(&self, model: &ModelRef) -> Option<ModelDialog> {
+        let levels = levels_of(&self.choices, model);
         (levels.len() > 1).then(|| {
             let start = self.in_use.clamped_to(levels);
             ModelDialog::levels(levels, start, Some(model.clone()))
         })
     }
+}
+
+/// The thinking levels `model` supports among `choices`; none for one that is not there.
+fn levels_of<'a>(choices: &'a [ModelChoice], model: &ModelRef) -> &'a [ThinkingLevel] {
+    choices
+        .iter()
+        .find(|choice| choice.reference == *model)
+        .map_or(&[][..], |choice| choice.model.thinking_levels.as_slice())
 }
 
 impl Widget for ModelChoosing {
@@ -92,7 +96,7 @@ impl Widget for ModelChoosing {
     fn key(&mut self, key: KeyEvent, _width: usize, _keymap: &Keymap) -> Step<Self::Done> {
         match self.dialog.handle(key) {
             ModelOutcome::Chose(Action::SetModel { model, level: None }) => {
-                match self.levels_of(&model) {
+                match self.level_picker(&model) {
                     Some(levels) => {
                         self.dialog = levels;
                         Step::Open
@@ -210,10 +214,7 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
         let Some((model, level)) = self.drive(choosing).await? else {
             return Ok(None);
         };
-        let supported = offered
-            .iter()
-            .find(|choice| choice.reference == model)
-            .map_or(&[][..], |choice| choice.model.thinking_levels.as_slice());
+        let supported = levels_of(&offered, &model);
         let level = level.unwrap_or(start.level).clamped_to(supported);
         self.say(&[blocks::notice(&format!(
             "Model: {model} ({})",

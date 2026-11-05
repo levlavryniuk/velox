@@ -202,6 +202,7 @@ async fn answer(
             source,
             selection,
         } => {
+            // A plugin may say a command sent the message, and nothing else about who did.
             let source = if source == InputSource::Command {
                 InputSource::Command
             } else {

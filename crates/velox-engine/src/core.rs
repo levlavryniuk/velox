@@ -289,11 +289,8 @@ impl Inner {
 
     /// Steers the run in progress with `input`, once the `input` hooks have seen it. The run
     /// continues with `choice`, if there is one, from the turn that takes the steer.
-    pub(crate) async fn steer(
-        &self,
-        input: Input,
-        choice: Option<Choice>,
-    ) -> Result<(), SteerError> {
+    pub(crate) async fn steer(&self, incoming: Incoming) -> Result<(), SteerError> {
+        let Incoming { input, choice } = incoming;
         let run = self.control.current().ok_or(SteerError::NotRunning)?;
         // A run an amend is still setting up has nowhere to report to yet; it is not running.
         let emit = run.emitter().ok_or(SteerError::NotRunning)?;
@@ -330,10 +327,7 @@ impl Inner {
             if let Some(handle) = self.control.begin() {
                 return self.run_unasked(incoming, handle);
             }
-            match self
-                .steer(incoming.input.clone(), incoming.choice.clone())
-                .await
-            {
+            match self.steer(incoming.clone()).await {
                 Ok(()) | Err(SteerError::Skill(_)) => return,
                 // The run is over or about to be: look again once it has ended.
                 Err(SteerError::NotRunning) => ended.await,
@@ -867,8 +861,7 @@ impl Core {
     /// ordinary input for [`submit`](Self::submit). Returns [`SteerError::Skill`] when a skill's
     /// file cannot be read.
     pub async fn steer(&self, submission: impl Into<Submission>) -> Result<(), SteerError> {
-        let Incoming { input, choice } = self.expand(submission.into())?;
-        self.inner.steer(input, choice).await
+        self.inner.steer(self.expand(submission.into())?).await
     }
 
     /// Aborts the run in progress: its request is cancelled at once, running tools are told to
