@@ -77,18 +77,21 @@ pub(crate) fn catalog() -> impl Iterator<Item = Entry> {
         .chain(entries::<InputAction>())
 }
 
+/// An action of a Focus with its id and default keys.
+type Listed<A> = (A, &'static str, &'static [&'static str]);
+
 /// The actions of one Focus.
 trait Actions: Copy + 'static {
     const FOCUS: Focus;
     /// Each action with its id and default keys.
-    const CATALOG: &'static [(Self, &'static str, &'static [&'static str])];
+    const CATALOG: &'static [Listed<Self>];
 
-    fn in_catalog(self) -> KeyAction;
+    fn into_key_action(self) -> KeyAction;
 }
 
 fn entries<A: Actions>() -> impl Iterator<Item = Entry> {
     A::CATALOG.iter().map(|&(action, id, defaults)| Entry {
-        action: action.in_catalog(),
+        action: action.into_key_action(),
         id,
         defaults,
     })
@@ -107,13 +110,13 @@ pub(crate) enum AppAction {
 
 impl Actions for AppAction {
     const FOCUS: Focus = Focus::App;
-    const CATALOG: &'static [(Self, &'static str, &'static [&'static str])] = &[
+    const CATALOG: &'static [Listed<Self>] = &[
         (Self::ClearOrQuit, "clear_or_quit", &["ctrl+c"]),
         (Self::Interrupt, "interrupt", &["escape"]),
         (Self::PageToolOutput, "page_tool_output", &["ctrl+o"]),
     ];
 
-    fn in_catalog(self) -> KeyAction {
+    fn into_key_action(self) -> KeyAction {
         KeyAction::App(self)
     }
 }
@@ -132,13 +135,13 @@ pub(crate) enum DraftAction {
 
 impl Actions for DraftAction {
     const FOCUS: Focus = Focus::Draft;
-    const CATALOG: &'static [(Self, &'static str, &'static [&'static str])] = &[
+    const CATALOG: &'static [Listed<Self>] = &[
         (Self::Amend, "amend", &["escape"]),
         (Self::HistoryPrev, "history_prev", &["up"]),
         (Self::HistoryNext, "history_next", &["down"]),
     ];
 
-    fn in_catalog(self) -> KeyAction {
+    fn into_key_action(self) -> KeyAction {
         KeyAction::Draft(self)
     }
 }
@@ -159,7 +162,7 @@ pub(crate) enum CompletionAction {
 
 impl Actions for CompletionAction {
     const FOCUS: Focus = Focus::Completion;
-    const CATALOG: &'static [(Self, &'static str, &'static [&'static str])] = &[
+    const CATALOG: &'static [Listed<Self>] = &[
         (Self::Up, "up", &["up"]),
         (Self::Down, "down", &["down"]),
         (Self::Accept, "accept", &["tab"]),
@@ -167,7 +170,7 @@ impl Actions for CompletionAction {
         (Self::AcceptCommandName, "accept_command_name", &["enter"]),
     ];
 
-    fn in_catalog(self) -> KeyAction {
+    fn into_key_action(self) -> KeyAction {
         KeyAction::Completion(self)
     }
 }
@@ -196,7 +199,7 @@ pub(crate) enum InputAction {
 
 impl Actions for InputAction {
     const FOCUS: Focus = Focus::Input;
-    const CATALOG: &'static [(Self, &'static str, &'static [&'static str])] = &[
+    const CATALOG: &'static [Listed<Self>] = &[
         (Self::Submit, "submit", &["enter"]),
         (
             Self::Newline,
@@ -230,7 +233,7 @@ impl Actions for InputAction {
         (Self::DeleteToLineEnd, "delete_to_line_end", &["ctrl+k"]),
     ];
 
-    fn in_catalog(self) -> KeyAction {
+    fn into_key_action(self) -> KeyAction {
         KeyAction::Input(self)
     }
 }

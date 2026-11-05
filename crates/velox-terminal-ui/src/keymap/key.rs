@@ -74,7 +74,7 @@ impl Key {
         let KeyCode::Char(c) = event.code else {
             return None;
         };
-        shift_or_nothing(event.modifiers).then_some(c)
+        Self::from_event(event).types_text().then_some(c)
     }
 
     /// Whether the key produces text, which the keymap leaves to typing outside the one Focus

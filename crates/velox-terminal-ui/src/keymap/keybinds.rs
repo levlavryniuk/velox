@@ -147,7 +147,7 @@ impl Reader {
 
     fn read_actions(&mut self, focus: Focus, table: &dyn TableLike) {
         for (id, item) in table.iter() {
-            let at = table.get_key_value(id).and_then(|(key, _)| key.span());
+            let at = key_span(table, id);
             let Some(entry) = action::catalog().find(|e| e.action.focus() == focus && e.id == id)
             else {
                 self.problem(at, unknown_action(focus, id));
@@ -213,7 +213,7 @@ impl Reader {
     }
 }
 
-fn key_span(table: &Table, name: &str) -> Option<Range<usize>> {
+fn key_span(table: &dyn TableLike, name: &str) -> Option<Range<usize>> {
     table.get_key_value(name).and_then(|(key, _)| key.span())
 }
 
