@@ -1,0 +1,378 @@
+//! The keymap from text in to keymap or diagnostics out, and routing over the built-in table.
+
+use std::path::Path;
+
+use proptest::prelude::*;
+
+use super::action::{self, Entry};
+use super::*;
+
+const FILE: &str = "/home/me/.config/velox/keybinds.toml";
+
+fn load(source: &str) -> Result<Keymap, KeymapError> {
+    Keymap::parse(source, Path::new(FILE))
+}
+
+fn keymap(source: &str) -> Keymap {
+    load(source).unwrap()
+}
+
+fn key(written: &str) -> Key {
+    written.parse().unwrap()
+}
+
+/// What `key` does in `focus`, as the action's id.
+fn bound(keymap: &Keymap, focus: Focus, written: &str) -> Option<&'static str> {
+    let action = *keymap.bindings.get(&(focus, key(written)))?;
+    action::catalog()
+        .find(|entry| entry.action == action)
+        .map(|entry| entry.id)
+}
+
+fn problems(source: &str) -> String {
+    load(source).unwrap_err().to_string()
+}
+
+#[test]
+fn with_no_file_the_defaults_apply() {
+    let missing = Path::new("/nonexistent/velox/keybinds.toml");
+
+    let keymap = Keymap::load(missing).unwrap();
+
+    assert_eq!(bound(&keymap, Focus::Input, "ctrl+a"), Some("line_start"));
+    assert_eq!(bound(&keymap, Focus::App, "ctrl+c"), Some("clear_or_quit"));
+}
+
+#[test]
+fn an_empty_file_is_the_defaults() {
+    let keymap = keymap("");
+
+    assert_eq!(bound(&keymap, Focus::Input, "end"), Some("line_end"));
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_an_error_and_not_the_defaults() {
+    let directory = tempfile::tempdir().unwrap();
+
+    let error = Keymap::load(directory.path()).unwrap_err();
+
+    assert!(matches!(error, KeymapError::Read { .. }), "{error}");
+}
+
+#[test]
+fn what_a_user_writes_for_an_action_replaces_its_defaults() {
+    let keymap = keymap(
+        r#"
+        [input]
+        line_end = "ctrl+e"
+        "#,
+    );
+
+    assert_eq!(bound(&keymap, Focus::Input, "ctrl+e"), Some("line_end"));
+    assert_eq!(bound(&keymap, Focus::Input, "end"), None);
+}
+
+#[test]
+fn an_action_takes_a_list_of_keys() {
+    let keymap = keymap(
+        r#"
+        [input]
+        word_left = ["alt+left", "ctrl+b"]
+        "#,
+    );
+
+    assert_eq!(bound(&keymap, Focus::Input, "alt+left"), Some("word_left"));
+    assert_eq!(bound(&keymap, Focus::Input, "ctrl+b"), Some("word_left"));
+    assert_eq!(bound(&keymap, Focus::Input, "alt+b"), None);
+}
+
+#[test]
+fn an_empty_list_disables_an_action() {
+    let keymap = keymap(
+        r"
+        [app]
+        page_tool_output = []
+        ",
+    );
+
+    assert_eq!(bound(&keymap, Focus::App, "ctrl+o"), None);
+    assert_eq!(bound(&keymap, Focus::App, "ctrl+c"), Some("clear_or_quit"));
+}
+
+#[test]
+fn an_action_that_is_not_mentioned_keeps_its_defaults() {
+    let keymap = keymap(
+        r#"
+        [input]
+        left = "ctrl+b"
+        "#,
+    );
+
+    assert_eq!(bound(&keymap, Focus::Input, "right"), Some("right"));
+    assert_eq!(bound(&keymap, Focus::Input, "left"), None);
+}
+
+#[test]
+fn a_key_the_user_claims_is_taken_from_the_default_action_that_keeps_its_other_keys() {
+    let keymap = keymap(
+        r#"
+        [input]
+        left = "ctrl+a"
+        "#,
+    );
+
+    assert_eq!(bound(&keymap, Focus::Input, "ctrl+a"), Some("left"));
+    assert_eq!(bound(&keymap, Focus::Input, "home"), Some("line_start"));
+}
+
+#[test]
+fn a_key_is_claimed_per_focus() {
+    let keymap = keymap(
+        r#"
+        [app]
+        page_tool_output = "up"
+        "#,
+    );
+
+    assert_eq!(bound(&keymap, Focus::App, "up"), Some("page_tool_output"));
+    assert_eq!(bound(&keymap, Focus::Input, "up"), Some("up"));
+    assert_eq!(bound(&keymap, Focus::Draft, "up"), Some("history_prev"));
+}
+
+#[test]
+fn keys_are_written_in_any_case_and_order_of_modifiers() {
+    let keymap = keymap(
+        r#"
+        [input]
+        delete_word_back = "Alt+Ctrl+Backspace"
+        "#,
+    );
+
+    assert_eq!(
+        bound(&keymap, Focus::Input, "ctrl+alt+backspace"),
+        Some("delete_word_back")
+    );
+}
+
+#[test]
+fn every_kind_of_mistake_is_reported_with_its_line_and_column() {
+    let diagnostics = problems(
+        r#"[input]
+line_end = "ctrl+e"
+word_left = "ctrl+E"
+word_right = "x"
+left = ["ctrl+e", "ctrl+f", 3]
+bogus = "ctrl+b"
+submit = 5
+newline = "ctrl+nope"
+
+[nowhere]
+up = "ctrl+p"
+
+[app]
+interrupt = "alt+a"
+page_tool_output = ["alt+a", "alt+A"]
+
+[draft]
+amend = { }
+"#,
+    );
+
+    insta::assert_snapshot!(diagnostics, @r#"
+    /home/me/.config/velox/keybinds.toml:3:13: `ctrl+E`: `E` is an uppercase letter: write `shift+e`
+    /home/me/.config/velox/keybinds.toml:4:14: `x` types text, so it cannot be bound in [input]: add ctrl or alt
+    /home/me/.config/velox/keybinds.toml:5:9: `ctrl+e` is already bound to `line_end` in [input]
+    /home/me/.config/velox/keybinds.toml:5:29: expected a key such as "ctrl+e"
+    /home/me/.config/velox/keybinds.toml:6:1: unknown action `bogus` in [input]: the actions are submit, newline, left, right, up, down, word_left, word_right, line_start, line_end, delete_back, delete_forward, delete_word_back, delete_to_line_start, delete_to_line_end
+    /home/me/.config/velox/keybinds.toml:7:10: expected a key such as "ctrl+e", or a list of keys
+    /home/me/.config/velox/keybinds.toml:8:11: `ctrl+nope`: unknown key `nope`: write one character, a name such as `enter` or `pageup`, or f1 to f12
+    /home/me/.config/velox/keybinds.toml:10:2: unknown focus `nowhere`: the focuses are completion, draft, input, app
+    /home/me/.config/velox/keybinds.toml:15:21: `alt+a` is already bound to `interrupt` in [app]
+    /home/me/.config/velox/keybinds.toml:15:30: `alt+A`: `A` is an uppercase letter: write `shift+a`
+    /home/me/.config/velox/keybinds.toml:18:9: expected a key such as "ctrl+e", or a list of keys
+    "#);
+}
+
+#[test]
+fn a_key_that_types_text_cannot_be_bound_on_the_main_draft() {
+    let diagnostics = problems(
+        r#"[input]
+left = ["x", "shift+x", "space", "!", "shift+1"]
+right = ["ctrl+x", "shift+tab", "ctrl+space"]
+"#,
+    );
+
+    insta::assert_snapshot!(diagnostics, @r#"
+    /home/me/.config/velox/keybinds.toml:2:9: `x` types text, so it cannot be bound in [input]: add ctrl or alt
+    /home/me/.config/velox/keybinds.toml:2:14: `shift+x` types text, so it cannot be bound in [input]: add ctrl or alt
+    /home/me/.config/velox/keybinds.toml:2:25: `space` types text, so it cannot be bound in [input]: add ctrl or alt
+    /home/me/.config/velox/keybinds.toml:2:34: `!` types text, so it cannot be bound in [input]: add ctrl or alt
+    /home/me/.config/velox/keybinds.toml:2:39: `shift+1` types text, so it cannot be bound in [input]: add ctrl or alt
+    "#);
+}
+
+#[test]
+fn malformed_toml_is_reported_where_it_breaks() {
+    let diagnostics = problems("[input\nleft = \"ctrl+b\"\n");
+
+    assert!(
+        diagnostics.starts_with("/home/me/.config/velox/keybinds.toml:1:"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn an_action_given_to_two_focuses_by_one_name_is_two_actions() {
+    let keymap = keymap(
+        r#"
+        [completion]
+        up = "ctrl+p"
+
+        [input]
+        up = "ctrl+k"
+        "#,
+    );
+
+    assert_eq!(bound(&keymap, Focus::Completion, "ctrl+p"), Some("up"));
+    assert_eq!(bound(&keymap, Focus::Input, "ctrl+k"), Some("up"));
+    assert_eq!(bound(&keymap, Focus::Input, "ctrl+p"), None);
+}
+
+/// The holders of a key on the main draft that the defaults designedly share.
+const DECLINE_PAIRS: [(&str, &[(Focus, &str)]); 4] = [
+    (
+        "escape",
+        &[
+            (Focus::Completion, "dismiss"),
+            (Focus::Draft, "amend"),
+            (Focus::App, "interrupt"),
+        ],
+    ),
+    (
+        "up",
+        &[
+            (Focus::Completion, "up"),
+            (Focus::Draft, "history_prev"),
+            (Focus::Input, "up"),
+        ],
+    ),
+    (
+        "down",
+        &[
+            (Focus::Completion, "down"),
+            (Focus::Draft, "history_next"),
+            (Focus::Input, "down"),
+        ],
+    ),
+    (
+        "enter",
+        &[
+            (Focus::Completion, "accept_command_name"),
+            (Focus::Input, "submit"),
+        ],
+    ),
+];
+
+/// The actions of `chain` that have `written` among their defaults, innermost Focus first.
+fn holders(chain: &[Focus], written: &str) -> Vec<Entry> {
+    chain
+        .iter()
+        .flat_map(|focus| {
+            action::catalog()
+                .filter(move |entry| entry.action.focus() == *focus)
+                .filter(|entry| entry.defaults.contains(&written))
+        })
+        .collect()
+}
+
+#[test]
+fn no_default_key_is_shared_along_a_chain_except_by_the_designed_decline_pairs() {
+    let chain = main_draft(true);
+    let mut keys: Vec<&str> = action::catalog()
+        .flat_map(|entry| entry.defaults.iter().copied())
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
+
+    for written in keys {
+        let found: Vec<(Focus, &str)> = holders(chain, written)
+            .iter()
+            .map(|entry| (entry.action.focus(), entry.id))
+            .collect();
+        match DECLINE_PAIRS.iter().find(|(shared, _)| *shared == written) {
+            Some((_, designed)) => assert_eq!(found, *designed, "{written}"),
+            None => assert_eq!(found.len(), 1, "{written} is bound in {found:?}"),
+        }
+    }
+}
+
+#[test]
+fn no_default_key_is_given_to_two_actions_of_one_focus() {
+    for focus in Focus::ALL {
+        let mut seen = Vec::new();
+        for entry in action::catalog().filter(|entry| entry.action.focus() == focus) {
+            for written in entry.defaults {
+                assert!(!seen.contains(written), "{written} twice in [{focus}]");
+                seen.push(written);
+            }
+        }
+    }
+}
+
+#[test]
+fn every_default_is_a_key_that_parses_and_is_no_text() {
+    for Entry { id, defaults, .. } in action::catalog() {
+        for written in defaults {
+            let parsed: Result<Key, _> = written.parse();
+            assert!(parsed.is_ok(), "{id}: {written}");
+            assert_eq!(
+                parsed.unwrap().to_string(),
+                *written,
+                "{id} is written canonically"
+            );
+        }
+    }
+}
+
+fn pool() -> Vec<&'static str> {
+    let mut pool: Vec<&str> = action::catalog()
+        .flat_map(|entry| entry.defaults.iter().copied())
+        .collect();
+    pool.extend([
+        "ctrl+x",
+        "alt+x",
+        "ctrl+enter",
+        "f5",
+        "super+c",
+        "ctrl+shift+p",
+    ]);
+    pool
+}
+
+proptest! {
+    /// Whatever declines: a key is offered to the actions bound to it, innermost Focus first,
+    /// up to the first that acts, and goes untaken when none does.
+    #[test]
+    fn a_key_falls_outward_through_the_actions_that_decline(
+        written in prop::sample::select(pool()),
+        completing in any::<bool>(),
+        declining in prop::collection::vec(any::<bool>(), action::catalog().count()),
+    ) {
+        let chain = main_draft(completing);
+        let declines = |action: KeyAction| {
+            declining[action::catalog().position(|entry| entry.action == action).unwrap()]
+        };
+        let bound: Vec<KeyAction> = holders(chain, written).iter().map(|entry| entry.action).collect();
+        let first_to_act = bound.iter().position(|action| !declines(*action));
+        let expected_offers = &bound[..first_to_act.map_or(bound.len(), |index| index + 1)];
+
+        let mut offered = Vec::new();
+        let taken = Keymap::default().route(chain, key(written), |action| {
+            offered.push(action);
+            if declines(action) { Reaction::Declines } else { Reaction::Acts(()) }
+        });
+
+        prop_assert_eq!(offered, expected_offers);
+        prop_assert_eq!(taken.is_some(), first_to_act.is_some());
+    }
+}

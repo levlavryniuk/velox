@@ -19,6 +19,7 @@ mod footer;
 mod fuzzy;
 mod highlight;
 mod image;
+mod keymap;
 mod markdown;
 mod paths;
 mod pick;
@@ -32,6 +33,7 @@ mod terminal;
 mod tui;
 mod wrap;
 
+pub use keymap::{Keymap, KeymapError};
 pub use pick::{pick_session, pick_session_with};
 pub use prompter::Prompter;
 pub use screen::Size;

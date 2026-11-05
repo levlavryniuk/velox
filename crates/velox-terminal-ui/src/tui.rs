@@ -18,6 +18,7 @@ use crate::background::{Commands, Completing, Finished};
 use crate::dialog::{Dialog, Outcome};
 use crate::enable::{EnableError, Enabled};
 use crate::footer::Footer;
+use crate::keymap::Keymap;
 use crate::paths::Roots;
 use crate::screen::{Screen, Size};
 use crate::style::Line;
@@ -42,6 +43,10 @@ pub struct Options {
     pub config_path: Option<PathBuf>,
     /// The providers `/login` offers to set up when the config does not have them yet.
     pub presets: Vec<Preset>,
+    /// The keybindings in effect.
+    pub keymap: Keymap,
+    /// The file `/reload` reads the keymap from again; `None` when there is none.
+    pub keybinds_path: Option<PathBuf>,
 }
 
 /// What the TUI needs of the terminal besides drawing on it: what the user does, and a way to
@@ -73,15 +78,17 @@ impl<W: Write> Tui<W> {
             &core.selection(),
             core.model().as_ref(),
         );
-        let app = App::new(
+        let mut app = App::new(
+            options.keymap.clone(),
             Roots::new(&options.cwd, options.home.as_deref()),
             footer,
-            &options.history,
-            &options.displays,
-            core.warnings(),
             core.commands(),
             core.plugins(),
         );
+        app.restart(&options.history, &options.displays);
+        for warning in core.warnings() {
+            app.warn(warning);
+        }
         let mut tui = Self {
             app,
             screen: Screen::new(out, size),

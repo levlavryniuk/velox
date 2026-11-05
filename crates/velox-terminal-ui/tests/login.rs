@@ -11,7 +11,7 @@ use velox_protocol::Credential;
 use velox_terminal_ui::Options;
 use velox_test_fakes::{AUTH_URL, Harness, IDP, IDP_MODEL, LOGIN_ID, credential_for, login_plugin};
 
-use common::{Key, Shot, Type, Wait, command, enter, options, play, quit, silent};
+use common::{Shot, Type, Wait, command, enter, key, options, play, quit, silent};
 
 async fn harness() -> Harness {
     Harness::with_plugins(vec![(LOGIN_ID, login_plugin())]).await
@@ -49,7 +49,7 @@ async fn an_oauth_login_shows_the_page_opens_it_and_asks_for_the_code() {
 async fn an_api_key_is_typed_as_dots_and_stored() {
     let mut harness = harness().await;
     let mut steps = command("/login");
-    steps.extend([enter(), Wait(100), Key(KeyCode::Down), enter(), Wait(300)]);
+    steps.extend([enter(), Wait(100), key(KeyCode::Down), enter(), Wait(300)]);
     steps.extend([
         Type("sk-secret"),
         Shot("typing"),
@@ -84,7 +84,7 @@ async fn escape_in_a_prompt_gives_up_the_login() {
         Wait(100),
         enter(),
         Wait(300),
-        Key(KeyCode::Esc),
+        key(KeyCode::Esc),
         Wait(300),
         Shot("gave_up"),
     ]);
@@ -107,7 +107,7 @@ async fn logout_offers_the_providers_with_a_credential_and_forgets_the_one_chose
     steps.extend([
         enter(),
         Wait(100),
-        Key(KeyCode::Down),
+        key(KeyCode::Down),
         enter(),
         Wait(300),
         Type("sk-1"),
@@ -169,7 +169,7 @@ async fn a_preset_is_set_up_in_the_config_then_logged_in_to_and_its_models_liste
         enter(),
         Wait(400),
         Shot("methods"),
-        Key(KeyCode::Down),
+        key(KeyCode::Down),
         enter(),
         Wait(300),
         Type("sk-1"),
@@ -179,7 +179,7 @@ async fn a_preset_is_set_up_in_the_config_then_logged_in_to_and_its_models_liste
     ]);
     steps.extend(command("/model"));
     steps.extend([Shot("models")]);
-    steps.extend([Key(KeyCode::Esc)]);
+    steps.extend([key(KeyCode::Esc)]);
     steps.extend(quit());
 
     let (_, pictures) = play(&mut harness, options, steps, silent).await;
@@ -230,7 +230,7 @@ async fn a_provider_the_config_has_is_listed_once_and_not_as_a_preset() {
         ..options()
     };
     let mut steps = command("/login");
-    steps.extend([Shot("providers"), Key(KeyCode::Esc)]);
+    steps.extend([Shot("providers"), key(KeyCode::Esc)]);
     steps.extend(quit());
 
     let (_, pictures) = play(&mut harness, options, steps, silent).await;
@@ -343,8 +343,8 @@ async fn naming_a_provider_the_config_has_already_is_refused_and_says_so() {
     // The same name again.
     steps.extend(command("/login"));
     steps.extend([
-        Key(KeyCode::Down),
-        Key(KeyCode::Down),
+        key(KeyCode::Down),
+        key(KeyCode::Down),
         enter(),
         Wait(200),
         Type("mine"),

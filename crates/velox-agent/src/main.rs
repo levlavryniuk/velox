@@ -7,6 +7,7 @@ mod credentials;
 mod docs;
 mod interactive;
 mod interrupt;
+mod keybinds;
 mod plugin_cli;
 mod plugins;
 mod print;
@@ -54,12 +55,20 @@ async fn front_end(cli: cli::Cli) -> ExitCode {
         Some(cli::Command::Plugin(command)) => return plugin_cli::run(&cli, command).await,
         None => {}
     }
+    if cli.print {
+        return match setup::first_run(&cli).await {
+            Some(code) => code,
+            None => print::run(cli).await,
+        };
+    }
+    // Read before anything is painted, the setup wizard included: a file that is wrong stops
+    // velox here, rather than leaving the user on defaults they did not choose.
+    let keybinds = match keybinds::Keybinds::load() {
+        Ok(keybinds) => keybinds,
+        Err(message) => return print::fail(&message, print::EXIT_USAGE),
+    };
     if let Some(code) = setup::first_run(&cli).await {
         return code;
     }
-    if cli.print {
-        print::run(cli).await
-    } else {
-        interactive::run(cli).await
-    }
+    interactive::run(cli, keybinds).await
 }

@@ -12,7 +12,7 @@ use velox_protocol::ThinkingLevel;
 use crate::retry::RetryPolicy;
 
 /// velox's global directory, relative to the home directory.
-pub(crate) const GLOBAL_DIR: &str = ".config/velox";
+pub const GLOBAL_DIR: &str = ".config/velox";
 
 /// The parsed config file.
 #[derive(Debug, Clone, PartialEq)]
@@ -570,7 +570,9 @@ impl HostDirs {
     }
 }
 
-pub(crate) fn line_and_column(source: &str, offset: usize) -> (usize, usize) {
+/// The 1-based line and column of the byte `offset` in `source`, for errors that name them.
+#[must_use]
+pub fn line_and_column(source: &str, offset: usize) -> (usize, usize) {
     let before = source.get(..offset).unwrap_or(source);
     let line = before.matches('\n').count() + 1;
     let column = before

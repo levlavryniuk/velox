@@ -5,9 +5,10 @@
 //! the state is the *live area*, rebuilt on demand by [`App::live`].
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::Instant;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyEvent, KeyEventKind};
 use velox_engine::{
     Builtin, CommandInfo, CommandKind, Event, ModelRef, Preset, RunOutcome, Selection, ToolDisplay,
     UiEvent, split_command, split_skill_message,
@@ -23,6 +24,9 @@ use crate::completion::{Completions, Wanted};
 use crate::dialog::{Dialog, Outcome};
 use crate::editor::Editor;
 use crate::footer::{self, Footer};
+use crate::keymap::{
+    self, AppAction, CompletionAction, DraftAction, InputAction, Key, KeyAction, Keymap, Reaction,
+};
 use crate::markdown::{MarkdownStream, render_all};
 use crate::paths::Roots;
 use crate::plugin_dialog::{Outcome as PluginOutcome, PluginDialog};
@@ -132,8 +136,10 @@ pub(crate) struct App {
     /// Steers sent to the run that it has not taken yet, oldest first.
     queued: Vec<String>,
     spinner: usize,
-    /// Ctrl+C was pressed and a second one now quits.
-    quit_armed: bool,
+    /// The keybindings in effect.
+    keymap: Arc<Keymap>,
+    /// The key actions that need a second press and have had their first.
+    armed: Armed,
     /// The commands the user can type, for completion and for telling a command from a prompt.
     commands: Vec<CommandInfo>,
     /// A choice put to the user, which has the editor's place until it is answered.
@@ -154,24 +160,38 @@ pub(crate) struct App {
     commanding: Option<String>,
     /// The user message the editor is editing, by its number, while the user amends.
     amending: Option<usize>,
-    /// Esc was pressed on an idle, empty editor and a second one opens the amend picker.
-    escape_armed: bool,
+}
+
+/// The key actions that act on their second consecutive fresh press, and have had the first.
+#[derive(Debug, Clone, Copy, Default)]
+struct Armed {
+    /// Clear-or-quit has cleared, and the next one quits.
+    quit: bool,
+    /// Amend was pressed on an idle, empty draft, and the next one opens the Amend picker.
+    amend: bool,
+}
+
+/// A key being handled, and what was armed before it.
+#[derive(Debug, Clone, Copy)]
+struct Press {
+    /// Whether the key is a fresh press and not an auto-repeat. A repeat acts like a press, but
+    /// neither counts towards a second press nor takes the first away.
+    fresh: bool,
+    armed: Armed,
 }
 
 impl App {
-    /// A TUI that starts by showing the `history` of a resumed session, its tool calls rendered
-    /// as `displays` say, and the Core's `warnings`. `plugins` are the loaded plugins in config
-    /// order, which is the order their statuses and widgets are shown in.
+    /// A TUI that shows nothing yet; [`App::restart`] shows a resumed session. `plugins` are the
+    /// loaded plugins in config order, which is the order their statuses and widgets are shown in.
     pub(crate) fn new(
+        keymap: Keymap,
         roots: Roots,
         footer: Footer,
-        history: &[Message],
-        displays: &HashMap<String, ToolDisplay>,
-        warnings: &[String],
         commands: Vec<CommandInfo>,
         plugins: Vec<String>,
     ) -> Self {
-        let mut app = Self {
+        Self {
+            keymap: Arc::new(keymap),
             roots,
             footer,
             editor: Editor::default(),
@@ -184,7 +204,7 @@ impl App {
             run: None,
             queued: Vec::new(),
             spinner: 0,
-            quit_armed: false,
+            armed: Armed::default(),
             commands,
             dialog: None,
             plugin_dialogs: VecDeque::new(),
@@ -194,13 +214,7 @@ impl App {
             dismissed: None,
             commanding: None,
             amending: None,
-            escape_armed: false,
-        };
-        app.restart(history, displays);
-        for warning in warnings {
-            app.commit(Kind::Notice, vec![blocks::warning(warning)]);
         }
-        app
     }
 
     /// Forgets the conversation on show and shows `history` in its place: a new session has none,
@@ -217,7 +231,7 @@ impl App {
         self.queued.clear();
         self.dialog = None;
         self.amending = None;
-        self.escape_armed = false;
+        self.armed.amend = false;
         self.editor = Editor::with_history(history.iter().filter_map(|message| match message {
             Message::User { text } => Some(text.clone()),
             Message::Assistant(_) | Message::AgentNotice { .. } | Message::ToolResult { .. } => {
@@ -290,8 +304,12 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return None;
         }
-        let was_armed = std::mem::take(&mut self.quit_armed);
-        let escape_was_armed = std::mem::take(&mut self.escape_armed);
+        let fresh = key.kind == KeyEventKind::Press;
+        let armed = if fresh {
+            std::mem::take(&mut self.armed)
+        } else {
+            self.armed
+        };
         if self.dialog.is_some() {
             return self.on_dialog_key(key);
         }
@@ -299,39 +317,138 @@ impl App {
             self.on_plugin_dialog_key(key, width);
             return None;
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
-            if key.code == KeyCode::Char('c') {
-                return self.on_ctrl_c(was_armed);
+        self.on_draft_key(key, Press { fresh, armed }, width)
+    }
+
+    /// A key for the main draft: looked up through the Focuses that have it, innermost first,
+    /// and typed when none of them takes it.
+    fn on_draft_key(&mut self, key: KeyEvent, press: Press, width: usize) -> Option<Action> {
+        let keymap = Arc::clone(&self.keymap);
+        let chain = keymap::main_draft(self.completion.is_some());
+        let routed = keymap.route(chain, Key::from_event(key), |action| {
+            self.perform(action, press, width)
+        });
+        if let Some(action) = routed {
+            return action;
+        }
+        if let Some(typed) = Key::typed(key) {
+            self.editor.type_char(typed);
+            self.refresh_completion();
+        }
+        None
+    }
+
+    /// Carries out `action`, which declines when there is nothing for it to do.
+    fn perform(
+        &mut self,
+        action: KeyAction,
+        press: Press,
+        width: usize,
+    ) -> Reaction<Option<Action>> {
+        match action {
+            KeyAction::Completion(action) => self.perform_completion(action),
+            KeyAction::Draft(action) => self.perform_draft(action, press, width),
+            KeyAction::Input(action) => Reaction::Acts(self.edit(action, width)),
+            KeyAction::App(action) => self.perform_app(action, press),
+        }
+    }
+
+    fn perform_completion(&mut self, action: CompletionAction) -> Reaction<Option<Action>> {
+        match action {
+            CompletionAction::Up => self.move_completion(-1),
+            CompletionAction::Down => self.move_completion(1),
+            CompletionAction::Accept => self.take_completion(),
+            CompletionAction::Dismiss => {
+                self.completion = None;
+                self.dismissed = Some(self.editor.text().to_owned());
             }
-            if key.code == KeyCode::Char('o') {
-                return self.last_output.clone().map(Action::Page);
+            CompletionAction::AcceptCommandName if self.name_is_partial() => {
+                self.take_completion();
             }
+            CompletionAction::AcceptCommandName => return Reaction::Declines,
         }
-        if key.code == KeyCode::Esc {
-            return self.on_escape(escape_was_armed);
+        Reaction::Acts(None)
+    }
+
+    fn move_completion(&mut self, step: isize) {
+        if let Some(completion) = &mut self.completion {
+            completion.move_by(step);
         }
-        if self.on_completion_key(key) {
-            return None;
+    }
+
+    fn perform_draft(
+        &mut self,
+        action: DraftAction,
+        press: Press,
+        width: usize,
+    ) -> Reaction<Option<Action>> {
+        let acted = match action {
+            DraftAction::Amend => return self.amend_key(press),
+            DraftAction::HistoryPrev => self.editor.recall_older_from_top(width),
+            DraftAction::HistoryNext => self.editor.recall_newer_from_bottom(width),
+        };
+        if !acted {
+            return Reaction::Declines;
         }
-        let submitted = self.editor.handle(key, width);
         self.refresh_completion();
-        let text = submitted?;
+        Reaction::Acts(None)
+    }
+
+    /// While amending, leaves amending. With nothing going on and an empty editor, a second key
+    /// right after the first opens the amend picker. Anything else is not for it.
+    fn amend_key(&mut self, press: Press) -> Reaction<Option<Action>> {
+        if self.amending.is_some() {
+            self.leave_amending();
+            return Reaction::Acts(None);
+        }
+        let idle = self.run.is_none() && self.commanding.is_none();
+        if !idle || !self.editor.text().is_empty() {
+            return Reaction::Declines;
+        }
+        if press.fresh && press.armed.amend {
+            return Reaction::Acts(Some(Action::OpenAmend));
+        }
+        self.armed.amend |= press.fresh;
+        Reaction::Acts(None)
+    }
+
+    fn perform_app(&mut self, action: AppAction, press: Press) -> Reaction<Option<Action>> {
+        match action {
+            AppAction::ClearOrQuit => Reaction::Acts(self.clear_or_quit(press)),
+            AppAction::Interrupt => self.interrupt(),
+            AppAction::PageToolOutput => match self.last_output.clone() {
+                Some(output) => Reaction::Acts(Some(Action::Page(output))),
+                None => Reaction::Declines,
+            },
+        }
+    }
+
+    /// Applies an editing action to the editor, which may submit what was typed.
+    fn edit(&mut self, action: InputAction, width: usize) -> Option<Action> {
+        let submitted = self.editor.apply(action, width);
+        self.refresh_completion();
+        submitted.map(|text| self.submitted(text))
+    }
+
+    /// What `text`, which the user submitted, asks for: to amend, to run a command, to steer the
+    /// run, or to start one.
+    fn submitted(&mut self, text: String) -> Action {
         // Whatever it looks like, text submitted while amending is the edited message, not a
         // command.
         if let Some(index) = self.amending.take() {
-            return Some(Action::Amend { index, text });
+            return Action::Amend { index, text };
         }
         if let Some(action) = self.command(&text) {
-            return Some(action);
+            return action;
         }
         if self.is_running() {
             self.queued.push(text.clone());
-            return Some(Action::Steer(text));
+            return Action::Steer(text);
         }
         let shown = self.as_typed(&text);
         self.commit(Kind::User, blocks::user(&shown));
         self.start_run();
-        Some(Action::Submit(text))
+        Action::Submit(text)
     }
 
     /// A run begins whose input is on screen already.
@@ -411,7 +528,7 @@ impl App {
         let Some(front) = self.plugin_dialogs.front_mut() else {
             return;
         };
-        let outcome = front.handle(key, width);
+        let outcome = front.handle(key, width, &self.keymap);
         match outcome {
             PluginOutcome::Open => {}
             PluginOutcome::Answered(answer) => {
@@ -449,43 +566,28 @@ impl App {
         }
     }
 
-    /// Escape dismisses the candidates, else leaves amending, else cancels the command that is
-    /// running, else aborts the run (asking twice does not abort it twice). With nothing going
-    /// on, a second Escape right after the first, on an empty editor, opens the amend picker.
-    fn on_escape(&mut self, was_armed: bool) -> Option<Action> {
-        if self.completion.take().is_some() {
-            self.dismissed = Some(self.editor.text().to_owned());
-            return None;
-        }
-        if self.amending.is_some() {
-            self.leave_amending();
-            return None;
-        }
-        if self.run.is_none() && self.commanding.is_some() {
-            return Some(Action::CancelCommand);
-        }
+    /// Aborts the run (asking twice does not abort it twice), else cancels the command that is
+    /// running. Declines when nothing is going on.
+    fn interrupt(&mut self) -> Reaction<Option<Action>> {
         if let Some(run) = &mut self.run {
-            return (!std::mem::replace(&mut run.aborting, true)).then_some(Action::Abort);
+            let first = !std::mem::replace(&mut run.aborting, true);
+            return Reaction::Acts(first.then_some(Action::Abort));
         }
-        if !self.editor.text().is_empty() {
-            return None;
+        if self.commanding.is_some() {
+            return Reaction::Acts(Some(Action::CancelCommand));
         }
-        if was_armed {
-            return Some(Action::OpenAmend);
-        }
-        self.escape_armed = true;
-        None
+        Reaction::Declines
     }
 
-    /// The first Ctrl+C clears the editor, which also leaves amending; a second one right after
+    /// The first press clears the editor, which also leaves amending; a second one right after
     /// quits.
-    fn on_ctrl_c(&mut self, was_armed: bool) -> Option<Action> {
-        if was_armed {
+    fn clear_or_quit(&mut self, press: Press) -> Option<Action> {
+        if press.fresh && press.armed.quit {
             return Some(Action::Quit);
         }
         self.editor.clear();
         self.leave_amending();
-        self.quit_armed = true;
+        self.armed.quit |= press.fresh;
         None
     }
 
@@ -542,7 +644,7 @@ impl App {
     }
 
     pub(crate) fn on_paste(&mut self, text: &str) {
-        self.quit_armed = false;
+        self.armed.quit = false;
         if let Some(dialog) = &mut self.dialog {
             dialog.paste(text);
             return;
@@ -553,23 +655,6 @@ impl App {
         }
         self.editor.paste(text);
         self.refresh_completion();
-    }
-
-    /// Keys that move through the candidates or take one, while there are some. Whether `key`
-    /// was one of them.
-    fn on_completion_key(&mut self, key: KeyEvent) -> bool {
-        let Some(completion) = &mut self.completion else {
-            return false;
-        };
-        match (key.code, Editor::submits(key)) {
-            (KeyCode::Up, _) => completion.move_by(-1),
-            (KeyCode::Down, _) => completion.move_by(1),
-            (KeyCode::Tab, _) => self.take_completion(),
-            // Enter takes a name that is only partly typed; one that is whole is a command to run.
-            (KeyCode::Enter, true) if self.name_is_partial() => self.take_completion(),
-            _ => return false,
-        }
-        true
     }
 
     /// Whether the editor holds the start of a command name that is not yet a command.
@@ -685,7 +770,12 @@ impl App {
 
     /// Tells the user something failed.
     pub(crate) fn fail(&mut self, text: &str) {
-        self.commit(Kind::Notice, vec![blocks::failure(text)]);
+        self.commit(Kind::Notice, text.lines().map(blocks::failure).collect());
+    }
+
+    /// The keybindings in effect are these now.
+    pub(crate) fn set_keymap(&mut self, keymap: Keymap) {
+        self.keymap = Arc::new(keymap);
     }
 
     /// The commands the user can type are these now.
@@ -1059,9 +1149,9 @@ impl App {
     }
 
     fn bottom_line(&self, width: usize) -> Line {
-        if self.quit_armed {
+        if self.armed.quit {
             footer::notice("Press Ctrl+C again to quit", width)
-        } else if self.escape_armed {
+        } else if self.armed.amend {
             footer::notice("Press Esc again to amend an earlier message", width)
         } else if let Some(index) = self.amending {
             self.footer.amending_line(index, width)
@@ -1116,11 +1206,9 @@ mod tests {
             command("echo", CommandKind::Plugin),
         ];
         App::new(
+            Keymap::default(),
             Roots::new(Path::new("/w"), None),
             footer,
-            &[],
-            &HashMap::new(),
-            &[],
             commands,
             Vec::new(),
         )

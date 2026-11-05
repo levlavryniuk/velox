@@ -14,6 +14,7 @@ use velox_protocol::{Answer, Dialog, LoginNotice, NotifyLevel, ThinkingLevel};
 use crate::app::Action;
 use crate::blocks;
 use crate::dialog::{Dialog as ModelDialog, Outcome as ModelOutcome};
+use crate::keymap::Keymap;
 use crate::picker::View;
 use crate::plugin_dialog::{Form, Outcome as FormOutcome, is_cancel};
 use crate::screen::{Cursor, Live, Screen, Size};
@@ -29,7 +30,7 @@ trait Widget {
     /// What the user gives when they are done.
     type Done;
 
-    fn key(&mut self, key: KeyEvent, width: usize) -> Step<Self::Done>;
+    fn key(&mut self, key: KeyEvent, width: usize, keymap: &Keymap) -> Step<Self::Done>;
     fn paste(&mut self, text: &str);
     fn view(&self, width: usize, height: usize) -> View;
 }
@@ -43,8 +44,8 @@ enum Step<T> {
 impl Widget for Form {
     type Done = Answer;
 
-    fn key(&mut self, key: KeyEvent, width: usize) -> Step<Answer> {
-        match self.handle(key, width) {
+    fn key(&mut self, key: KeyEvent, width: usize, keymap: &Keymap) -> Step<Answer> {
+        match self.handle(key, width, keymap) {
             FormOutcome::Open => Step::Open,
             FormOutcome::Answered(answer) => Step::Done(answer),
             FormOutcome::Cancelled => Step::Cancelled,
@@ -67,7 +68,7 @@ impl Widget for ModelChoosing {
     /// The model, and the level the user chose for it when it has several to choose among.
     type Done = (ModelRef, Option<ThinkingLevel>);
 
-    fn key(&mut self, key: KeyEvent, _width: usize) -> Step<Self::Done> {
+    fn key(&mut self, key: KeyEvent, _width: usize, _keymap: &Keymap) -> Step<Self::Done> {
         match self.0.handle(key) {
             ModelOutcome::Next(next) => {
                 self.0 = next;
@@ -93,6 +94,7 @@ impl Widget for ModelChoosing {
 pub struct Prompter<T, W> {
     terminal: T,
     screen: Screen<W>,
+    keymap: Keymap,
     /// Keeps the terminal in the mode the dialogs need, when this prompter put it there.
     _raw_mode: Option<RawMode>,
 }
@@ -127,6 +129,7 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
         Self {
             terminal,
             screen: Screen::new(out, size),
+            keymap: Keymap::default(),
             _raw_mode: raw_mode,
         }
     }
@@ -337,7 +340,7 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
             match input? {
                 Input::Key(key) => {
                     let width = usize::from(self.screen.size().width);
-                    match widget.key(key, width) {
+                    match widget.key(key, width, &self.keymap) {
                         Step::Open => {}
                         Step::Done(done) => break Some(done),
                         Step::Cancelled => break None,

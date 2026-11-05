@@ -9,6 +9,7 @@ use velox_engine::DialogRequest;
 use velox_protocol::{Answer, Dialog};
 
 use crate::editor::Editor;
+use crate::keymap::Keymap;
 use crate::picker::{Entry, GUTTER, Pick, Picker, View, title_line};
 use crate::style::{Line, Role, Span, Style};
 use crate::wrap::wrap;
@@ -78,7 +79,7 @@ impl Form {
         }
     }
 
-    pub(crate) fn handle(&mut self, key: KeyEvent, width: usize) -> Outcome {
+    pub(crate) fn handle(&mut self, key: KeyEvent, width: usize, keymap: &Keymap) -> Outcome {
         match self {
             Self::Select(picker) => match picker.handle(key) {
                 Pick::Open => Outcome::Open,
@@ -90,7 +91,7 @@ impl Form {
                 if is_cancel(key) {
                     return Outcome::Cancelled;
                 }
-                match editor.handle(key, width) {
+                match editor.on_key(key, width, keymap) {
                     Some(text) => Outcome::Answered(Answer::Entered(text)),
                     None => Outcome::Open,
                 }
@@ -176,8 +177,8 @@ impl PluginDialog {
         self.request.time_out();
     }
 
-    pub(crate) fn handle(&mut self, key: KeyEvent, width: usize) -> Outcome {
-        self.form.handle(key, width)
+    pub(crate) fn handle(&mut self, key: KeyEvent, width: usize, keymap: &Keymap) -> Outcome {
+        self.form.handle(key, width, keymap)
     }
 
     pub(crate) fn paste(&mut self, text: &str) {

@@ -15,7 +15,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use futures_util::stream::Stream;
 use serde_json::json;
 use tokio::sync::mpsc;
-use velox_terminal_ui::{Options, Size, Terminal, run_with};
+use velox_terminal_ui::{Keymap, Options, Size, Terminal, run_with};
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, PendingRequest};
 
 /// The size of the test terminal.
@@ -95,6 +95,8 @@ fn options() -> Options {
         displays: HashMap::new(),
         config_path: None,
         presets: Vec::new(),
+        keymap: Keymap::default(),
+        keybinds_path: None,
     }
 }
 

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use velox_terminal_ui::Options;
 use velox_test_fakes::{FakeProviderHandle, Harness, UI_ID, tool_results, ui_plugin};
 
-use common::{Key, Shot, Type, Wait, command, enter, options, play, quit, silent};
+use common::{Shot, Type, Wait, command, enter, key, options, play, quit, silent};
 
 /// Options with a short working directory, so the footer has room for what plugins add to it.
 fn roomy_footer() -> Options {
@@ -112,7 +112,7 @@ async fn a_confirm_starts_on_no_and_answers_to_a_key() {
         Shot("asking"),
         enter(),
         Wait(250),
-        Key(KeyCode::Char('y')),
+        key(KeyCode::Char('y')),
         Wait(250),
     ]);
     steps.extend(quit());
@@ -167,7 +167,7 @@ async fn escape_cancels_the_dialog_and_leaves_the_run_going() {
     let mut harness = harness().await;
     let answers = RefCell::new(Vec::new());
     let mut steps = start_run();
-    steps.extend([Wait(250), Key(KeyCode::Esc), Wait(300), Shot("after")]);
+    steps.extend([Wait(250), key(KeyCode::Esc), Wait(300), Shot("after")]);
     steps.extend(quit());
 
     let (_, pictures) = play(&mut harness, options(), steps, async |provider| {
@@ -220,7 +220,7 @@ async fn dialogs_from_parallel_calls_queue_and_show_one_at_a_time() {
         enter(),
         Wait(250),
         Shot("second of two"),
-        Key(KeyCode::Char('y')),
+        key(KeyCode::Char('y')),
         Wait(250),
     ]);
     steps.extend(quit());

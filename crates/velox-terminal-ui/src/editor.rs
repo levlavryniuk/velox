@@ -5,10 +5,11 @@
 
 use std::ops::Range;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use crate::keymap::{Focus, InputAction, Key, KeyAction, Keymap, Reaction};
 use crate::style::{Line, Span, Style, sanitize};
 
 /// Blank columns left of the text.
@@ -104,63 +105,79 @@ impl Editor {
         }
     }
 
-    /// Whether `key` submits the text: Enter, unless it asks for a new line.
-    pub(crate) fn submits(key: KeyEvent) -> bool {
-        key.code == KeyCode::Enter
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT)
-    }
-
-    /// Applies `key`; returns the text when the key submits it.
-    pub(crate) fn handle(&mut self, key: KeyEvent, width: usize) -> Option<String> {
-        if Self::submits(key) {
-            return self.submit();
-        }
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let alt = key.modifiers.contains(KeyModifiers::ALT);
-        match key.code {
-            KeyCode::Enter => self.insert("\n"),
-            KeyCode::Char('j') if ctrl => self.insert("\n"),
-            KeyCode::Char(c) if !ctrl && !alt => self.insert(&sanitize(&c.to_string())),
-            KeyCode::Backspace => self.delete(self.previous_boundary(), self.cursor),
-            KeyCode::Delete => self.delete(self.cursor, self.next_boundary()),
-            KeyCode::Char('w') if ctrl => self.delete(self.word_kill_start(), self.cursor),
-            KeyCode::Char('u') if ctrl => self.delete(self.line_start(), self.cursor),
-            KeyCode::Char('k') if ctrl => self.delete(self.cursor, self.line_end()),
-            KeyCode::Left if ctrl || alt => self.move_to(self.word_start()),
-            KeyCode::Right if ctrl || alt => self.move_to(self.word_end()),
-            KeyCode::Char('b') if alt => self.move_to(self.word_start()),
-            KeyCode::Char('f') if alt => self.move_to(self.word_end()),
-            KeyCode::Left => self.move_to(self.previous_boundary()),
-            KeyCode::Right => self.move_to(self.next_boundary()),
-            KeyCode::Home => self.move_to(self.line_start()),
-            KeyCode::End => self.move_to(self.line_end()),
-            KeyCode::Char('a') if ctrl => self.move_to(self.line_start()),
-            KeyCode::Char('e') if ctrl => self.move_to(self.line_end()),
-            KeyCode::Up => self.up(text_width(width)),
-            KeyCode::Down => self.down(text_width(width)),
-            KeyCode::PageUp
-            | KeyCode::PageDown
-            | KeyCode::Tab
-            | KeyCode::BackTab
-            | KeyCode::Insert
-            | KeyCode::F(_)
-            | KeyCode::Null
-            | KeyCode::Esc
-            | KeyCode::CapsLock
-            | KeyCode::ScrollLock
-            | KeyCode::NumLock
-            | KeyCode::PrintScreen
-            | KeyCode::Pause
-            | KeyCode::Menu
-            | KeyCode::KeypadBegin
-            | KeyCode::Media(_)
-            | KeyCode::Modifier(_)
-            // A Char whose guard did not match, such as Ctrl+X.
-            | KeyCode::Char(_) => {}
+    /// Applies `action`; returns the text when the action submits it.
+    pub(crate) fn apply(&mut self, action: InputAction, width: usize) -> Option<String> {
+        match action {
+            InputAction::Submit => return self.submit(),
+            InputAction::Newline => self.insert("\n"),
+            InputAction::Left => self.move_to(self.previous_boundary()),
+            InputAction::Right => self.move_to(self.next_boundary()),
+            InputAction::Up => self.up(text_width(width)),
+            InputAction::Down => self.down(text_width(width)),
+            InputAction::WordLeft => self.move_to(self.word_start()),
+            InputAction::WordRight => self.move_to(self.word_end()),
+            InputAction::LineStart => self.move_to(self.line_start()),
+            InputAction::LineEnd => self.move_to(self.line_end()),
+            InputAction::DeleteBack => self.delete(self.previous_boundary(), self.cursor),
+            InputAction::DeleteForward => self.delete(self.cursor, self.next_boundary()),
+            InputAction::DeleteWordBack => self.delete(self.word_kill_start(), self.cursor),
+            InputAction::DeleteToLineStart => self.delete(self.line_start(), self.cursor),
+            InputAction::DeleteToLineEnd => self.delete(self.cursor, self.line_end()),
         }
         None
+    }
+
+    /// Applies `key` as the keymap's input Focus has it: an action, or else text typed. Returns
+    /// the text when the key submits it. For a form that is only an editor.
+    pub(crate) fn on_key(
+        &mut self,
+        key: KeyEvent,
+        width: usize,
+        keymap: &Keymap,
+    ) -> Option<String> {
+        let routed = keymap.route(
+            &[Focus::Input],
+            Key::from_event(key),
+            |action| match action {
+                KeyAction::Input(action) => Reaction::Acts(self.apply(action, width)),
+                KeyAction::App(_) | KeyAction::Draft(_) | KeyAction::Completion(_) => {
+                    Reaction::Declines
+                }
+            },
+        );
+        if let Some(submitted) = routed {
+            return submitted;
+        }
+        if let Some(typed) = Key::typed(key) {
+            self.type_char(typed);
+        }
+        None
+    }
+
+    /// Types `c` at the cursor.
+    pub(crate) fn type_char(&mut self, c: char) {
+        self.insert(&sanitize(&c.to_string()));
+    }
+
+    /// Recalls an older message from the history, when the cursor is on the top row of what is
+    /// being typed. Whether it did.
+    pub(crate) fn recall_older_from_top(&mut self, width: usize) -> bool {
+        let on_top = self.cursor_row(width).0 == 0;
+        if on_top {
+            self.recall_older();
+        }
+        on_top
+    }
+
+    /// Recalls a newer message from the history, when the cursor is on the bottom row of what
+    /// is being typed. Whether it did.
+    pub(crate) fn recall_newer_from_bottom(&mut self, width: usize) -> bool {
+        let (row, rows) = self.cursor_row(width);
+        let on_bottom = row + 1 == rows;
+        if on_bottom {
+            self.recall_newer();
+        }
+        on_bottom
     }
 
     /// The editor's rows for a terminal `width` columns wide.
@@ -265,7 +282,7 @@ impl Editor {
             .map_or(self.text.len(), |newline| self.cursor + newline)
     }
 
-    /// Where ctrl+w kills back to: the start of the word before the cursor, taking the
+    /// Where deleting a word back goes to: the start of the word before the cursor, taking the
     /// whitespace in front of it with it.
     fn word_kill_start(&self) -> usize {
         let start = self.word_start();
@@ -304,12 +321,17 @@ impl Editor {
         (row, col)
     }
 
+    /// The row the cursor is on, and how many rows the text takes, for a terminal `width` wide.
+    fn cursor_row(&self, width: usize) -> (usize, usize) {
+        let rows = layout(&self.text, text_width(width));
+        (self.position(&rows).0, rows.len())
+    }
+
     fn up(&mut self, width: usize) {
         let rows = layout(&self.text, width);
         let (row, col) = self.position(&rows);
-        match row.checked_sub(1) {
-            Some(above) => self.move_vertically(&rows, above, col),
-            None => self.recall_older(),
+        if let Some(above) = row.checked_sub(1) {
+            self.move_vertically(&rows, above, col);
         }
     }
 
@@ -318,8 +340,6 @@ impl Editor {
         let (row, col) = self.position(&rows);
         if row + 1 < rows.len() {
             self.move_vertically(&rows, row + 1, col);
-        } else {
-            self.recall_newer();
         }
     }
 
@@ -404,6 +424,8 @@ fn layout(text: &str, width: usize) -> Vec<Range<usize>> {
 
 #[cfg(test)]
 mod tests {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
     use super::*;
 
     const WIDTH: usize = 12;
@@ -419,15 +441,19 @@ mod tests {
     fn type_text(editor: &mut Editor, text: &str) {
         for c in text.chars() {
             if c == '\n' {
-                editor.handle(with(KeyModifiers::SHIFT, KeyCode::Enter), WIDTH);
+                editor.on_key(
+                    with(KeyModifiers::SHIFT, KeyCode::Enter),
+                    WIDTH,
+                    &Keymap::default(),
+                );
             } else {
-                editor.handle(key(KeyCode::Char(c)), WIDTH);
+                editor.on_key(key(KeyCode::Char(c)), WIDTH, &Keymap::default());
             }
         }
     }
 
     fn press(editor: &mut Editor, code: KeyCode) -> Option<String> {
-        editor.handle(key(code), WIDTH)
+        editor.on_key(key(code), WIDTH, &Keymap::default())
     }
 
     fn rows(editor: &Editor) -> Vec<String> {
@@ -494,11 +520,23 @@ mod tests {
     fn shift_alt_and_ctrl_j_start_a_new_line() {
         let mut editor = Editor::default();
         type_text(&mut editor, "a");
-        editor.handle(with(KeyModifiers::SHIFT, KeyCode::Enter), WIDTH);
+        editor.on_key(
+            with(KeyModifiers::SHIFT, KeyCode::Enter),
+            WIDTH,
+            &Keymap::default(),
+        );
         type_text(&mut editor, "b");
-        editor.handle(with(KeyModifiers::ALT, KeyCode::Enter), WIDTH);
+        editor.on_key(
+            with(KeyModifiers::ALT, KeyCode::Enter),
+            WIDTH,
+            &Keymap::default(),
+        );
         type_text(&mut editor, "c");
-        editor.handle(with(KeyModifiers::CONTROL, KeyCode::Char('j')), WIDTH);
+        editor.on_key(
+            with(KeyModifiers::CONTROL, KeyCode::Char('j')),
+            WIDTH,
+            &Keymap::default(),
+        );
 
         assert_eq!(rows(&editor), [" a", " b", " c", " "]);
     }
@@ -543,10 +581,18 @@ mod tests {
     fn ctrl_w_deletes_a_word_and_ctrl_u_a_line() {
         let mut editor = Editor::default();
         type_text(&mut editor, "one two three");
-        editor.handle(with(KeyModifiers::CONTROL, KeyCode::Char('w')), WIDTH);
+        editor.on_key(
+            with(KeyModifiers::CONTROL, KeyCode::Char('w')),
+            WIDTH,
+            &Keymap::default(),
+        );
         assert_eq!(rows(&editor), [" one two"]);
 
-        editor.handle(with(KeyModifiers::CONTROL, KeyCode::Char('u')), WIDTH);
+        editor.on_key(
+            with(KeyModifiers::CONTROL, KeyCode::Char('u')),
+            WIDTH,
+            &Keymap::default(),
+        );
         assert_eq!(rows(&editor), [" "]);
     }
 
@@ -557,11 +603,19 @@ mod tests {
         press(&mut editor, KeyCode::Home);
         assert_eq!(editor.view(WIDTH).cursor_col, 1);
 
-        editor.handle(with(KeyModifiers::CONTROL, KeyCode::Right), WIDTH);
+        editor.on_key(
+            with(KeyModifiers::CONTROL, KeyCode::Right),
+            WIDTH,
+            &Keymap::default(),
+        );
         assert_eq!(editor.view(WIDTH).cursor_col, 4);
 
         press(&mut editor, KeyCode::End);
-        editor.handle(with(KeyModifiers::ALT, KeyCode::Left), WIDTH);
+        editor.on_key(
+            with(KeyModifiers::ALT, KeyCode::Left),
+            WIDTH,
+            &Keymap::default(),
+        );
         assert_eq!(editor.view(WIDTH).cursor_col, 5);
     }
 
@@ -569,7 +623,7 @@ mod tests {
     fn up_and_down_keep_their_column_across_a_short_row() {
         let mut editor = Editor::default();
         type_text(&mut editor, "abcdef\n\nabcdef");
-        editor.handle(with(KeyModifiers::CONTROL, KeyCode::Char('e')), WIDTH);
+        press(&mut editor, KeyCode::End);
         press(&mut editor, KeyCode::Up);
         assert_eq!(editor.view(WIDTH).cursor_col, 1);
 
@@ -578,21 +632,67 @@ mod tests {
     }
 
     #[test]
-    fn up_and_down_walk_the_history_and_restore_the_draft() {
+    fn recalling_walks_the_history_and_restores_the_draft() {
         let mut editor = Editor::with_history(["first".to_owned(), "second".to_owned()]);
         type_text(&mut editor, "draft");
 
-        press(&mut editor, KeyCode::Up);
+        assert!(editor.recall_older_from_top(WIDTH));
         assert_eq!(rows(&editor), [" second"]);
-        press(&mut editor, KeyCode::Up);
+        assert!(editor.recall_older_from_top(WIDTH));
         assert_eq!(rows(&editor), [" first"]);
-        press(&mut editor, KeyCode::Up);
+        assert!(editor.recall_older_from_top(WIDTH));
         assert_eq!(rows(&editor), [" first"]);
 
-        press(&mut editor, KeyCode::Down);
+        assert!(editor.recall_newer_from_bottom(WIDTH));
         assert_eq!(rows(&editor), [" second"]);
-        press(&mut editor, KeyCode::Down);
+        assert!(editor.recall_newer_from_bottom(WIDTH));
         assert_eq!(rows(&editor), [" draft"]);
+    }
+
+    #[test]
+    fn recalling_is_only_from_the_top_row_up_and_the_bottom_row_down() {
+        let mut editor = Editor::with_history(["old".to_owned()]);
+        type_text(&mut editor, "one\ntwo");
+
+        assert!(!editor.recall_older_from_top(WIDTH));
+        assert_eq!(rows(&editor), [" one", " two"]);
+        press(&mut editor, KeyCode::Up);
+        assert!(!editor.recall_newer_from_bottom(WIDTH));
+        assert!(editor.recall_older_from_top(WIDTH));
+        assert_eq!(rows(&editor), [" old"]);
+    }
+
+    #[test]
+    fn up_and_down_only_move_the_cursor_once_recalling_is_not_theirs() {
+        let mut editor = Editor::with_history(["old".to_owned()]);
+        type_text(&mut editor, "draft");
+
+        press(&mut editor, KeyCode::Up);
+        press(&mut editor, KeyCode::Down);
+
+        assert_eq!(rows(&editor), [" draft"]);
+    }
+
+    #[test]
+    fn alt_backspace_deletes_a_word_and_ctrl_e_and_ctrl_enter_do_nothing() {
+        let mut editor = Editor::default();
+        type_text(&mut editor, "one two");
+        editor.on_key(
+            with(KeyModifiers::ALT, KeyCode::Backspace),
+            WIDTH,
+            &Keymap::default(),
+        );
+        assert_eq!(rows(&editor), [" one"]);
+
+        press(&mut editor, KeyCode::Home);
+        for key in [
+            with(KeyModifiers::CONTROL, KeyCode::Char('e')),
+            with(KeyModifiers::CONTROL, KeyCode::Enter),
+        ] {
+            assert_eq!(editor.on_key(key, WIDTH, &Keymap::default()), None);
+        }
+        assert_eq!(rows(&editor), [" one"]);
+        assert_eq!(editor.view(WIDTH).cursor_col, 1);
     }
 
     #[test]
@@ -603,8 +703,8 @@ mod tests {
             press(&mut editor, KeyCode::Enter);
         }
 
-        press(&mut editor, KeyCode::Up);
-        press(&mut editor, KeyCode::Up);
+        editor.recall_older_from_top(WIDTH);
+        editor.recall_older_from_top(WIDTH);
 
         assert_eq!(rows(&editor), [" again"]);
     }
@@ -648,8 +748,16 @@ mod tests {
     fn control_keys_without_a_binding_type_nothing() {
         let mut editor = Editor::default();
 
-        editor.handle(with(KeyModifiers::CONTROL, KeyCode::Char('x')), WIDTH);
-        editor.handle(with(KeyModifiers::ALT, KeyCode::Char('x')), WIDTH);
+        editor.on_key(
+            with(KeyModifiers::CONTROL, KeyCode::Char('x')),
+            WIDTH,
+            &Keymap::default(),
+        );
+        editor.on_key(
+            with(KeyModifiers::ALT, KeyCode::Char('x')),
+            WIDTH,
+            &Keymap::default(),
+        );
 
         assert_eq!(rows(&editor), [" "]);
     }

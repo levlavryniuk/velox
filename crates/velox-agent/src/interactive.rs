@@ -5,12 +5,13 @@ use std::process::ExitCode;
 use velox_terminal_ui::Options;
 
 use crate::cli::{Cli, SessionChoice};
+use crate::keybinds::Keybinds;
 use crate::plugins;
 use crate::print;
 use crate::session;
 
 /// Runs the interactive Front-end until the user quits.
-pub(crate) async fn run(cli: Cli) -> ExitCode {
+pub(crate) async fn run(cli: Cli, keybinds: Keybinds) -> ExitCode {
     let choice = match resolve(&cli.session.choice(), &cli).await {
         Ok(Some(choice)) => choice,
         Ok(None) => return ExitCode::SUCCESS,
@@ -28,6 +29,8 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         displays,
         config_path: Some(started.config_path),
         presets: plugins::PRESETS.to_vec(),
+        keymap: keybinds.keymap,
+        keybinds_path: keybinds.path,
     };
     match velox_terminal_ui::run(&started.core, options).await {
         Ok(()) => ExitCode::SUCCESS,

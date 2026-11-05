@@ -16,7 +16,7 @@ use velox_test_fakes::{
 };
 
 use common::{
-    Key, Keys, SIZE, Shot, Step, Type, Wait, calm, command, enter, options, play, quit, silent,
+    Keys, SIZE, Shot, Step, Type, Wait, calm, command, enter, key, options, play, quit, silent,
 };
 
 /// Answers each of the next requests with "ok".
@@ -37,7 +37,7 @@ async fn a_slash_lists_the_commands_and_typing_narrows_them_until_tab_takes_one(
     steps.extend([
         Type("re"),
         Shot("narrowed"),
-        Key(KeyCode::Tab),
+        key(KeyCode::Tab),
         Shot("taken"),
     ]);
     steps.extend(quit());
@@ -57,7 +57,7 @@ async fn a_slash_lists_the_commands_and_typing_narrows_them_until_tab_takes_one(
 #[tokio::test]
 async fn escape_closes_the_candidates_without_aborting_anything() {
     let mut harness = Harness::new().await;
-    let mut steps = vec![Type("/mo"), Key(KeyCode::Esc), Shot("closed")];
+    let mut steps = vec![Type("/mo"), key(KeyCode::Esc), Shot("closed")];
     steps.extend(quit());
 
     let (_, pictures) = play(&mut harness, options(), steps, silent).await;
@@ -96,8 +96,8 @@ async fn a_plugin_completes_arguments_once_typing_pauses() {
         Shot("typed on"),
         Wait(400),
         Shot("offered again"),
-        Key(KeyCode::Down),
-        Key(KeyCode::Tab),
+        key(KeyCode::Down),
+        key(KeyCode::Tab),
         Shot("taken"),
     ];
     steps.extend(quit());
@@ -155,7 +155,7 @@ async fn escape_cancels_a_command_that_is_running() {
     let mut steps = command("/hang");
     steps.extend([
         Shot("running"),
-        Key(KeyCode::Esc),
+        key(KeyCode::Esc),
         Wait(200),
         Shot("cancelled"),
     ]);
@@ -179,7 +179,7 @@ async fn a_command_runs_while_the_agent_is_working() {
     let mut steps = vec![Type("go"), enter(), Wait(100)];
     steps.extend(command("/echo mid-run"));
     steps.push(Shot("working"));
-    steps.extend([Key(KeyCode::Esc), Wait(300)]);
+    steps.extend([key(KeyCode::Esc), Wait(300)]);
     steps.extend(quit());
     let script = async |provider: &mut FakeProviderHandle| {
         let request = provider.next_request().await.unwrap();
@@ -207,12 +207,12 @@ async fn model_opens_a_picker_with_details_then_asks_for_the_level() {
     let mut steps = command("/model");
     steps.extend([
         Shot("models"),
-        Key(KeyCode::Down),
+        key(KeyCode::Down),
         Shot("second"),
         enter(),
         Shot("levels"),
-        Key(KeyCode::Down),
-        Key(KeyCode::Down),
+        key(KeyCode::Down),
+        key(KeyCode::Down),
         enter(),
         Shot("switched"),
     ]);
@@ -245,7 +245,7 @@ async fn the_level_picker_starts_from_the_level_in_use() {
         .await
         .unwrap();
     let mut steps = command("/model");
-    steps.extend([enter(), Shot("levels"), Key(KeyCode::Esc)]);
+    steps.extend([enter(), Shot("levels"), key(KeyCode::Esc)]);
     steps.extend(quit());
 
     let (_, pictures) = play(&mut harness, options(), steps, silent).await;
@@ -264,7 +264,7 @@ async fn typing_filters_the_models_and_escape_leaves_the_model_as_it_was() {
     steps.extend([
         Type("2"),
         Shot("filtered"),
-        Key(KeyCode::Esc),
+        key(KeyCode::Esc),
         Shot("closed"),
     ]);
     steps.extend(quit());
@@ -291,9 +291,9 @@ async fn thinking_is_a_select_for_a_model_that_reasons_and_a_notice_for_one_that
     let mut steps = command("/thinking");
     steps.push(Shot("plain model"));
     steps.extend(command("/model"));
-    steps.extend([Key(KeyCode::Down), enter(), enter(), Wait(100)]);
+    steps.extend([key(KeyCode::Down), enter(), enter(), Wait(100)]);
     steps.extend(command("/thinking"));
-    steps.extend([Key(KeyCode::Down), Shot("select"), enter(), Shot("chosen")]);
+    steps.extend([key(KeyCode::Down), Shot("select"), enter(), Shot("chosen")]);
     steps.extend(quit());
 
     let (_, pictures) = play(&mut harness, options(), steps, silent).await;
@@ -543,12 +543,12 @@ async fn escape_twice_on_an_empty_editor_opens_the_amend_picker() {
     let mut harness = Harness::new().await;
     let mut steps = command("first question");
     steps.extend([
-        Key(KeyCode::Esc),
+        key(KeyCode::Esc),
         Shot("armed"),
-        Key(KeyCode::Esc),
+        key(KeyCode::Esc),
         Shot("picker"),
     ]);
-    steps.extend([Key(KeyCode::Esc)]);
+    steps.extend([key(KeyCode::Esc)]);
     steps.extend(quit());
 
     let (_, pictures) = play(&mut harness, options(), steps, answer_numbered).await;
@@ -570,9 +570,9 @@ async fn one_escape_or_escapes_with_text_in_the_editor_open_nothing() {
     let mut harness = Harness::new().await;
     let mut steps = command("first question");
     steps.extend([
-        Key(KeyCode::Esc),
+        key(KeyCode::Esc),
         Type("draft"),
-        Key(KeyCode::Esc),
+        key(KeyCode::Esc),
         Shot("typed"),
     ]);
     steps.extend(quit());
@@ -591,7 +591,7 @@ async fn one_escape_or_escapes_with_text_in_the_editor_open_nothing() {
 async fn escape_leaves_amending_with_nothing_changed() {
     let mut harness = Harness::new().await;
     let mut steps = two_questions_then_amend();
-    steps.extend([enter(), Shot("amending"), Key(KeyCode::Esc), Shot("left")]);
+    steps.extend([enter(), Shot("amending"), key(KeyCode::Esc), Shot("left")]);
     steps.extend(quit());
 
     let (_, pictures) = play(&mut harness, options(), steps, answer_numbered).await;
@@ -787,7 +787,7 @@ async fn typing_the_exact_name_of_a_directory_offers_it_first_and_tab_takes_it()
         Type("look at @Wallpapers"),
         Wait(400),
         Shot("offered"),
-        Key(KeyCode::Tab),
+        key(KeyCode::Tab),
         Shot("taken"),
         Wait(400),
         Shot("inside"),

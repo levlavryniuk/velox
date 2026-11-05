@@ -38,8 +38,8 @@ mod ui;
 pub use auth::ProviderLogin;
 pub use commands::{Builtin, CommandError, CommandInfo, CommandKind, split_command};
 pub use config::{
-    CargoSource, Config, ConfigError, HostDirs, ModelRef, PluginEntry, PluginSource, Selection,
-    resolve_config_path,
+    CargoSource, Config, ConfigError, GLOBAL_DIR, HostDirs, ModelRef, PluginEntry, PluginSource,
+    Selection, line_and_column, resolve_config_path,
 };
 pub use config_file::ConfigFile;
 pub use core::{Amended, Core, ModelChoice};

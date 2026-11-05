@@ -10,6 +10,7 @@ use velox_protocol::ThinkingLevel;
 use crate::app::Action;
 use crate::background::Commands;
 use crate::dialog::Dialog;
+use crate::keymap::Keymap;
 use crate::tui::{Options, Tui};
 
 impl<W: Write> Tui<W> {
@@ -43,7 +44,7 @@ impl<W: Write> Tui<W> {
                 self.start_enable(commands, options.config_path.clone(), preset);
             }
             Action::CancelCommand => commands.cancel(),
-            Action::Reload => self.reload(core, options.config_path.as_deref()).await,
+            Action::Reload => self.reload(core, options).await,
             Action::SetModel { model, level } => self.set_model(core, &model, level).await,
             Action::SetThinking(level) => {
                 core.set_thinking(level);
@@ -197,7 +198,30 @@ impl<W: Write> Tui<W> {
         self.present()
     }
 
-    async fn reload(&mut self, core: &Core, config_path: Option<&Path>) {
+    /// Reads the keymap and the config again. Each is its own file with its own outcome: one that
+    /// does not load never stops the other from being reloaded.
+    async fn reload(&mut self, core: &Core, options: &Options) {
+        self.reload_keymap(options.keybinds_path.as_deref());
+        self.reload_core(core, options.config_path.as_deref()).await;
+    }
+
+    /// Swaps in the keymap `path` describes, or keeps the one in use and says why.
+    fn reload_keymap(&mut self, path: Option<&Path>) {
+        let Some(path) = path else {
+            return;
+        };
+        match Keymap::load(path) {
+            Ok(keymap) => {
+                self.app.set_keymap(keymap);
+                self.app.notice("Reloaded the keymap");
+            }
+            Err(error) => self.app.fail(&format!(
+                "not reloaded, the last good keymap is kept:\n{error}"
+            )),
+        }
+    }
+
+    async fn reload_core(&mut self, core: &Core, config_path: Option<&Path>) {
         let Some(path) = config_path else {
             self.app.fail("there is no config file to reload");
             return;

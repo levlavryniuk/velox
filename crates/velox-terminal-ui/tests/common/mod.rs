@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use tokio::sync::mpsc;
-use velox_terminal_ui::{Options, run_with};
+use velox_terminal_ui::{Keymap, Options, run_with};
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness};
 
 mod keys;
@@ -18,8 +18,8 @@ pub(crate) use keys::{Keys, SIZE, calm};
 
 /// One thing a scenario does.
 pub(crate) enum Step {
-    Key(KeyCode),
-    Ctrl(char),
+    /// The keyboard or terminal reports `Event`.
+    Input(Event),
     /// Pastes `text`, which is how a test types.
     Type(&'static str),
     Wait(u64),
@@ -27,10 +27,23 @@ pub(crate) enum Step {
     Shot(&'static str),
 }
 
-pub(crate) use Step::{Ctrl, Key, Shot, Type, Wait};
+pub(crate) use Step::{Shot, Type, Wait};
+
+/// The key `code`, pressed.
+pub(crate) fn key(code: KeyCode) -> Step {
+    Step::Input(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
+}
+
+/// The key `c` pressed with Ctrl held.
+pub(crate) fn ctrl(c: char) -> Step {
+    Step::Input(Event::Key(KeyEvent::new(
+        KeyCode::Char(c),
+        KeyModifiers::CONTROL,
+    )))
+}
 
 pub(crate) fn enter() -> Step {
-    Key(KeyCode::Enter)
+    key(KeyCode::Enter)
 }
 
 /// Types a command and submits it.
@@ -39,7 +52,7 @@ pub(crate) fn command(text: &'static str) -> Vec<Step> {
 }
 
 pub(crate) fn quit() -> Vec<Step> {
-    vec![Ctrl('c'), Ctrl('c')]
+    vec![ctrl('c'), ctrl('c')]
 }
 
 /// What a scenario saw.
@@ -62,6 +75,8 @@ pub(crate) fn options() -> Options {
         displays: HashMap::new(),
         config_path: None,
         presets: Vec::new(),
+        keymap: Keymap::default(),
+        keybinds_path: None,
     }
 }
 
@@ -82,15 +97,8 @@ pub(crate) async fn play(
     let typing = async {
         for step in steps {
             match step {
-                Key(pressed) => {
-                    sender
-                        .send(Event::Key(KeyEvent::new(pressed, KeyModifiers::NONE)))
-                        .unwrap();
-                    tokio::time::sleep(Duration::from_millis(60)).await;
-                }
-                Ctrl(c) => {
-                    let key = KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
-                    sender.send(Event::Key(key)).unwrap();
+                Step::Input(event) => {
+                    sender.send(event).unwrap();
                     tokio::time::sleep(Duration::from_millis(60)).await;
                 }
                 Type(text) => {
