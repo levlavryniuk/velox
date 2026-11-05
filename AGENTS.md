@@ -6,12 +6,9 @@ velox is in active development and has no users to keep compatible with yet. Bre
 
 ## Working agreement
 
-- **Never commit or push code to `main`.** Work on a branch and open a PR to `main`. Only Levi merges.
+- **Never commit or push code to `main`.** Work on a branch and merge to `main`. Only when Lev reviewed your changes.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages (e.g. `feat(core): add session store`, `fix: handle empty input`, `docs: update CONTEXT.md`).
-- Every PR body must include:
-  - **Why, not just what**: the design reasoning, alternatives rejected, and trade-offs.
-  - **A review guide**: where to start reading, what's risky, and what to question.
-- **Exception:** changes with no code (docs, `CONTEXT.md`, ADRs, research write-ups) skip the PR and go straight to `main`, still as Conventional Commits.
+- **Exception:** changes with no code (docs, `CONTEXT.md`, ADRs, research write-ups) skip the review and go straight to `main`, still as Conventional Commits.
 
 ## Code quality
 
