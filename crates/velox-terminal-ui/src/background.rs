@@ -7,7 +7,7 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use tokio::time::{Instant, sleep_until};
-use velox_engine::{AuthError, Cancel, CommandError, Core, Preset};
+use velox_engine::{AuthError, Cancel, CommandError, Core, Event, Events, Preset, Ui, UiEvent};
 use velox_protocol::{AuthMethod, Completion};
 
 use crate::completion::Wanted;
@@ -209,5 +209,87 @@ impl<'a> Commands<'a> {
         let finished = running.result.as_mut().await;
         self.running = None;
         finished
+    }
+}
+
+/// What happened that the TUI hears of apart from the keyboard and the clock.
+pub(crate) enum Happened {
+    /// The run in progress did something.
+    Run(Event),
+    /// A plugin showed or asked something.
+    Ui(UiEvent),
+    /// The completions of `wanted` were found.
+    Completed {
+        wanted: Wanted,
+        answers: Vec<Completion>,
+    },
+    /// A plugin command, login or setup ended, after `said` what it had left to say.
+    Finished {
+        finished: Finished,
+        said: Vec<UiEvent>,
+    },
+}
+
+/// Everything the TUI waits on besides the keyboard and the clock: the run, what plugins show
+/// and ask, completions and the command or login in progress. One place to wait on them all, so
+/// that whoever has the terminal for long, the editor of the user's choice among them, can keep
+/// them going meanwhile.
+pub(crate) struct Background<'a> {
+    core: &'a Core,
+    run: Option<Events>,
+    ui: Ui,
+    pub(crate) completing: Completing<'a>,
+    pub(crate) commands: Commands<'a>,
+}
+
+impl<'a> Background<'a> {
+    pub(crate) fn new(core: &'a Core) -> Self {
+        Self {
+            core,
+            run: None,
+            ui: core.take_ui().unwrap_or_default(),
+            completing: Completing::new(core),
+            commands: Commands::new(core),
+        }
+    }
+
+    /// Follows the events of `run`, which has started.
+    pub(crate) fn follow(&mut self, run: Events) {
+        self.run = Some(run);
+    }
+
+    /// What happens next. Waits for ever when nothing is going on.
+    pub(crate) async fn next(&mut self) -> Happened {
+        loop {
+            tokio::select! {
+                next = next_event(&mut self.run) => match next {
+                    Some(event) => return Happened::Run(event),
+                    None => self.run = None,
+                },
+                event = self.ui.next() => return Happened::Ui(event),
+                // A run a plugin started; only one run exists, so it comes after the one shown
+                // now.
+                started = self.core.next_started_run(), if self.run.is_none() => {
+                    self.run = Some(started);
+                }
+                (wanted, answers) = self.completing.next() => {
+                    return Happened::Completed { wanted, answers };
+                }
+                finished = self.commands.finished() => {
+                    // What the command or login said before it ended is shown before how it
+                    // ended.
+                    let said = std::iter::from_fn(|| self.ui.try_next()).collect();
+                    return Happened::Finished { finished, said };
+                }
+            }
+        }
+    }
+}
+
+/// The next event of the run in progress; never, when there is none.
+async fn next_event(run: &mut Option<Events>) -> Option<Event> {
+    match run {
+        Some(events) => events.recv().await,
+        None => std::future::pending().await,
     }
 }

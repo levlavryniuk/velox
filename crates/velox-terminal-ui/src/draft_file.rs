@@ -19,6 +19,10 @@ use crate::external_editor::EditorCommand;
 /// What the file is called, which an editor may pick its syntax by.
 const FILE_NAME: &str = "draft.md";
 
+/// What the draft was before the editor was run, kept beside the editor's file when the terminal
+/// could not be given back.
+const ORIGINAL_FILE_NAME: &str = "original.md";
+
 /// Only the user may read or change the file.
 const PRIVATE: u32 = 0o600;
 
@@ -97,16 +101,34 @@ impl DraftFile {
         }
         match &mut settled.failure {
             Some(failure) if self.holds_edits() => {
-                write!(failure, " Your edits are kept in {}.", self.retain()).ok();
+                write!(failure, " Your edits are kept in {}.", self.keep()).ok();
             }
             Some(_) | None => settled.warning = self.remove(),
         }
         settled
     }
 
-    /// Keeps the file for the user to get at, and says where it is. For when the terminal could
-    /// not be given back, so that nothing is read.
+    /// Keeps the draft as it was and whatever the editor left of it for the user to get at, and
+    /// says where they are, or that the draft could not be kept. For when the terminal could not
+    /// be given back, so that nothing is read and nothing is lost.
     pub(crate) fn retain(self) -> String {
+        let original = write_private(&self.dir.path().join(ORIGINAL_FILE_NAME), &self.exported);
+        let dir = self.dir.keep();
+        let left = dir.join(FILE_NAME).display().to_string();
+        match original {
+            Ok(()) => format!(
+                "The draft as it was is kept in {}, and what the editor left of it in {left}.",
+                dir.join(ORIGINAL_FILE_NAME).display()
+            ),
+            Err(error) => format!(
+                "The draft as it was could not be kept ({error}); what the editor left of it is \
+                 in {left}."
+            ),
+        }
+    }
+
+    /// Keeps the file, and says where it is.
+    fn keep(self) -> String {
         self.dir.keep().join(FILE_NAME).display().to_string()
     }
 
@@ -313,6 +335,50 @@ mod tests {
         assert!(kept.failure.unwrap().contains("Your edits are kept in"));
         assert!(!dropped.failure.unwrap().contains("kept in"));
         assert!(!untouched_dir.exists());
+    }
+
+    #[test]
+    fn the_draft_as_it_was_and_what_the_editor_left_are_both_kept_for_the_user() {
+        let file = DraftFile::create("original").unwrap();
+        fs::write(file.path(), "edited").unwrap();
+        let dir = file.path().parent().unwrap().to_owned();
+
+        let kept = file.retain();
+
+        assert!(kept.contains(&dir.join("original.md").display().to_string()));
+        assert_eq!(
+            fs::read_to_string(dir.join("original.md")).unwrap(),
+            "original"
+        );
+        assert_eq!(fs::read_to_string(dir.join("draft.md")).unwrap(), "edited");
+        assert_eq!(
+            fs::metadata(dir.join("original.md"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            PRIVATE
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_draft_that_cannot_be_kept_is_said_so_and_the_editors_file_is_still_kept() {
+        let file = DraftFile::create("original").unwrap();
+        let dir = file.path().parent().unwrap().to_owned();
+        // Nothing can be created in a directory without write permission.
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+
+        let kept = file.retain();
+
+        fs::set_permissions(&dir, fs::Permissions::from_mode(PRIVATE_DIR)).unwrap();
+        assert!(kept.contains("could not be kept"), "{kept}");
+        assert!(
+            kept.contains(&dir.join("draft.md").display().to_string()),
+            "{kept}"
+        );
+        assert!(!dir.join("original.md").exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

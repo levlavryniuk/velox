@@ -14,6 +14,7 @@ mod card;
 mod completion;
 mod dialog;
 mod draft_file;
+mod editing;
 mod editor;
 mod enable;
 mod external_editor;

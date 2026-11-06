@@ -175,6 +175,9 @@ pub(crate) struct App {
     commanding: Option<String>,
     /// The user message the editor is editing, by its number, while the user amends.
     amending: Option<usize>,
+    /// While the draft is in the user's own editor: the steers that came back meanwhile, oldest
+    /// first. The editor's text is not ours to change until the edit is over.
+    external_edit: Option<Vec<String>>,
 }
 
 /// The key actions that act on their second consecutive fresh press, and have had the first.
@@ -229,6 +232,7 @@ impl App {
             dismissed: None,
             commanding: None,
             amending: None,
+            external_edit: None,
         }
     }
 
@@ -453,11 +457,28 @@ impl App {
         }
     }
 
+    /// The draft is in the user's own editor, which has the terminal. The run and the plugins go
+    /// on meanwhile, but nothing they bring is for the editor's text or for the user's eyes
+    /// until [`App::end_external_edit`]: steers that come back are held, and questions wait to
+    /// be put.
+    pub(crate) fn begin_external_edit(&mut self) {
+        self.external_edit = Some(Vec::new());
+    }
+
     /// The user's own editor handed back `text` as the draft. It is only a draft: nothing is
     /// submitted, and amending, if the user was, goes on.
     pub(crate) fn edited_externally(&mut self, text: &str) {
         self.editor.replace(text);
         self.refresh_completion();
+    }
+
+    /// The user's own editor is done, and the draft is as it is to be. The steers that came back
+    /// meanwhile are put before it, as they would have been, and the questions that came are put
+    /// to the user now.
+    pub(crate) fn end_external_edit(&mut self) {
+        let held = self.external_edit.take().unwrap_or_default();
+        self.return_steers(held);
+        self.sync_plugin_dialogs();
     }
 
     /// Applies an editing action to the editor, which may submit what was typed.
@@ -587,8 +608,9 @@ impl App {
     /// the one on show has its clock running, and it ends in a timeout when that runs out.
     fn sync_plugin_dialogs(&mut self) {
         self.plugin_dialogs.retain(|dialog| !dialog.is_abandoned());
-        // A question is on show only while no choice of the TUI's own has the editor's place.
-        if self.dialog.is_some() {
+        // A question is on show only while no choice of the TUI's own has the editor's place, and
+        // not while the terminal is not ours.
+        if self.dialog.is_some() || self.external_edit.is_some() {
             return;
         }
         let now = Instant::now();
@@ -899,11 +921,7 @@ impl App {
                         self.commit(Kind::Notice, vec![blocks::failure(&error.to_string())]);
                     }
                 }
-                // While the user amends, the editor holds a message and is not theirs to
-                // prepend to; the steers wait until they are done.
-                if self.amending.is_none() {
-                    self.restore_queued();
-                }
+                self.restore_queued();
             }
         }
     }
@@ -950,14 +968,28 @@ impl App {
         self.fail(reason);
     }
 
-    /// Puts the steers the run never took back into the editor, before what is already there:
-    /// they were typed, and are not lost to an abort or a failure.
+    /// Gives back the steers the run never took: they were typed, and are not lost to an abort
+    /// or a failure.
     fn restore_queued(&mut self) {
-        if self.queued.is_empty() {
+        let steers = std::mem::take(&mut self.queued);
+        self.return_steers(steers);
+    }
+
+    /// Steers that never reached the run come back, into the editor before what is already there.
+    /// Not while the user's own editor has the draft, which holds them until it is done, nor
+    /// while the user amends: the editor holds a message then, which is not theirs to prepend to,
+    /// so they wait until the user is done.
+    fn return_steers(&mut self, steers: Vec<String>) {
+        if steers.is_empty() {
             return;
         }
-        let restored = std::mem::take(&mut self.queued).join("\n\n");
-        self.editor.prepend(&restored);
+        if let Some(held) = &mut self.external_edit {
+            held.extend(steers);
+        } else if self.amending.is_some() {
+            self.queued.splice(0..0, steers);
+        } else {
+            self.editor.prepend(&steers.join("\n\n"));
+        }
     }
 
     fn card(&mut self, id: &str) -> Option<&mut Card> {

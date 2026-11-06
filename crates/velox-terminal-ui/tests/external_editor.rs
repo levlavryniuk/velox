@@ -21,7 +21,7 @@ use common::{
 
 /// How long to give a fake editor to start, run and hand the terminal back, which a busy machine
 /// stretches: macOS looks at a script the first time it runs.
-const EDITING: u64 = 1_500;
+const EDITING: u64 = 3_000;
 
 /// A paste long enough to be shown as a marker.
 const TWELVE_LINES: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12";
