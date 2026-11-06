@@ -88,8 +88,8 @@ async fn a_choice_made_after_submitting_waits_while_the_message_takes_the_one_it
     );
     let taken = pictures.of("taken");
     assert!(
-        taken.contains("fake/fake-2 (off) · next: fake/fake-1"),
-        "the later choice is still staged beside the one now in use: {taken}"
+        taken.contains("/work/project · fake/fake-1 (off) ·"),
+        "the footer keeps the later choice while the run uses the submitted one: {taken}"
     );
 }
 
@@ -107,7 +107,9 @@ async fn choosing_a_model_while_the_agent_works_does_not_submit_steer_or_interru
     assert_eq!(requests.len(), 1, "no second request: nothing was steered");
     assert_eq!(requests[0].model, "fake-1");
     assert!(
-        pictures.of("done").contains("next: fake/fake-2"),
+        pictures
+            .of("done")
+            .contains("/work/project · fake/fake-2 (off) ·"),
         "still staged for the message that has not been sent: {}",
         pictures.of("done")
     );
@@ -126,7 +128,9 @@ async fn a_choice_made_for_the_next_message_survives_a_new_session() {
     let (_, pictures) = play(&mut harness, options(), steps, streams_for_a_while).await;
 
     assert!(
-        pictures.of("fresh").contains("next: fake/fake-2"),
+        pictures
+            .of("fresh")
+            .contains("/work/project · fake/fake-2 (off) ·"),
         "{}",
         pictures.of("fresh")
     );

@@ -13,8 +13,7 @@ const SEPARATOR: &str = " · ";
 const ELLIPSIS: &str = "…";
 
 /// What the footer says. `cwd · model (level) · context used/window · session cost`, then what
-/// plugins say. While the user has staged another selection for their next message it follows the
-/// model: `cwd · model (level) · next: other (level) · ...`.
+/// plugins say. A staged selection replaces the working model in the display.
 pub(crate) struct Footer {
     cwd: String,
     model: String,
@@ -67,11 +66,10 @@ impl Footer {
         self.priced = model.is_some_and(|model| model.cost.is_some());
     }
 
-    /// Shows what the user has staged for their next message beside the model in use, or nothing
-    /// for `None`. A level the model does not support shows as the nearest one it does, with what
-    /// was asked for beside it; a model its provider has not listed yet shows by name alone.
+    /// Shows the user's choice in place of the working model until it is adopted.
+    /// A model its provider has not listed yet shows by name alone.
     pub(crate) fn stage(&mut self, staged: Option<&Selection>, model: Option<&Model>) {
-        self.staged = staged.map(|staged| format!("next: {}", describe(staged, model)));
+        self.staged = staged.map(|staged| describe(staged, model));
     }
 
     /// Shows `statuses` after the rest, where they are cut first when there is no room.
@@ -104,8 +102,7 @@ impl Footer {
             tokens(self.context_used),
             tokens(u64::from(self.context_window))
         );
-        let mut segments = vec![self.cwd.clone(), model];
-        segments.extend(self.staged.clone());
+        let mut segments = vec![self.cwd.clone(), self.staged.clone().unwrap_or(model)];
         segments.push(context);
         if self.priced || self.cost > 0.0 {
             segments.push(format!("${:.3}", self.cost));
@@ -288,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn what_is_staged_for_the_next_message_shows_beside_the_model_in_use() {
+    fn the_chosen_model_replaces_the_working_model() {
         let mut footer = footer(&model(true, true));
 
         footer.stage(
@@ -298,7 +295,7 @@ mod tests {
 
         assert_eq!(
             footer.line(80).text(),
-            "~/work/velox · p/m (off) · next: p/m (low) · 0/200k · $0.000"
+            "~/work/velox · p/m (low) · 0/200k · $0.000"
         );
         footer.stage(None, None);
         assert_eq!(
@@ -318,7 +315,7 @@ mod tests {
 
         assert_eq!(
             footer.line(80).text(),
-            "~/work/velox · p/m (off) · next: p/m (low, high requested) · 0/200k"
+            "~/work/velox · p/m (low, high requested) · 0/200k"
         );
     }
 
@@ -328,10 +325,7 @@ mod tests {
 
         footer.stage(Some(&selection(ThinkingLevel::High)), None);
 
-        assert_eq!(
-            footer.line(80).text(),
-            "~/work/velox · p/m (off) · next: p/m · 0/200k"
-        );
+        assert_eq!(footer.line(80).text(), "~/work/velox · p/m · 0/200k");
     }
 
     #[test]
