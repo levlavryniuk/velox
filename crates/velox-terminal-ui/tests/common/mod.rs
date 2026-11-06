@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use tokio::sync::mpsc;
-use velox_terminal_ui::{Keymap, Options, run_with};
+use velox_terminal_ui::{EditorEnv, Keymap, Options, run_with};
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness};
 
 mod keys;
@@ -77,6 +77,7 @@ pub(crate) fn options() -> Options {
         presets: Vec::new(),
         keymap: Keymap::default(),
         keybinds_path: None,
+        editor: EditorEnv::default(),
     }
 }
 

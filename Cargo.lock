@@ -3149,6 +3149,7 @@ dependencies = [
  "proptest",
  "pulldown-cmark",
  "serde_json",
+ "shlex",
  "syntect",
  "tempfile",
  "tokio",

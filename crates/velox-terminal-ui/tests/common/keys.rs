@@ -34,6 +34,14 @@ impl Terminal for Keys {
         std::future::ready(Ok(()))
     }
 
+    fn hand_off(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn take_back(&mut self) -> io::Result<Size> {
+        Ok(SIZE)
+    }
+
     fn open(&mut self, url: &str) -> io::Result<()> {
         self.opened.lock().unwrap().push(url.to_owned());
         Ok(())

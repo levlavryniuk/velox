@@ -55,6 +55,7 @@ impl<W: Write> Tui<W> {
             | Action::Steer(_)
             | Action::Abort
             | Action::Page(_)
+            | Action::EditDraft(_)
             | Action::Quit
             | Action::Amend { .. } => {}
         }

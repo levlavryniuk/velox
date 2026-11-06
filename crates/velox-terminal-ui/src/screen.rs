@@ -95,6 +95,15 @@ impl<W: Write> Screen<W> {
         self.stale = true;
     }
 
+    /// The terminal was given to another program, which drew on it and may have resized it as it
+    /// pleased, and is back with the size it has now. Nothing on it can be trusted, the cursor's
+    /// place included, so the next [`present`](Self::present) wipes the screen and scrollback and
+    /// replays the conversation.
+    pub(crate) fn replay(&mut self, size: Size) {
+        self.size = size;
+        self.stale = true;
+    }
+
     /// Writes `commit` into scrollback, then brings the live area up to date with `live`.
     pub(crate) fn present(&mut self, commit: &[Line], live: &Live) -> io::Result<()> {
         let width = usize::from(self.size.width);

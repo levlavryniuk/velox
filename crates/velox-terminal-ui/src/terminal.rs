@@ -15,6 +15,7 @@ use futures_util::{Stream, StreamExt};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
+use crate::screen::Size;
 use crate::tui::Terminal;
 
 /// The pager when `$PAGER` is not set.
@@ -49,7 +50,8 @@ impl RawMode {
 
 impl Drop for RawMode {
     fn drop(&mut self) {
-        leave();
+        // Nothing can be done about a terminal that fails while it is being given back.
+        leave().ok();
     }
 }
 
@@ -70,19 +72,25 @@ fn enter() -> io::Result<()> {
     )
 }
 
-fn leave() {
+/// Gives the terminal back to the shell's mode. Every step is tried, whatever the ones before
+/// it did; the first failure is the one returned.
+fn leave() -> io::Result<()> {
     let mut out = io::stdout();
-    // Nothing can be done about a terminal that fails while it is being given back. A terminal
-    // without the Kitty keyboard protocol ignores the pop.
-    execute!(out, PopKeyboardEnhancementFlags).ok();
-    out.write_all(NO_MODIFY_OTHER_KEYS).ok();
-    execute!(out, DisableBracketedPaste, cursor::Show).ok();
-    disable_raw_mode().ok();
+    // A terminal without the Kitty keyboard protocol ignores the pop.
+    [
+        execute!(out, PopKeyboardEnhancementFlags),
+        out.write_all(NO_MODIFY_OTHER_KEYS),
+        execute!(out, DisableBracketedPaste, cursor::Show),
+        disable_raw_mode(),
+    ]
+    .into_iter()
+    .collect()
 }
 
 /// The process's terminal: keys from stdin, and a pager run through the shell.
 pub struct StdTerminal {
-    /// `None` while a pager has the terminal: a reader of stdin would take keys meant for it.
+    /// `None` while another program has the terminal: a reader of stdin would take keys meant
+    /// for it.
     events: Option<EventStream>,
     pager: String,
 }
@@ -114,12 +122,22 @@ impl Stream for StdTerminal {
 
 impl Terminal for StdTerminal {
     async fn page(&mut self, text: &str) -> io::Result<()> {
-        self.events = None;
-        leave();
+        self.hand_off()?;
         let shown = run_pager(&self.pager, text).await;
-        let entered = enter();
+        let back = self.take_back();
+        shown.and(back.map(drop))
+    }
+
+    fn hand_off(&mut self) -> io::Result<()> {
+        self.events = None;
+        leave()
+    }
+
+    fn take_back(&mut self) -> io::Result<Size> {
+        enter()?;
         self.events = Some(EventStream::new());
-        shown.and(entered)
+        let (width, height) = crossterm::terminal::size()?;
+        Ok(Size { width, height })
     }
 
     fn open(&mut self, url: &str) -> io::Result<()> {

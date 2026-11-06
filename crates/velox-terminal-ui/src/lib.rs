@@ -13,8 +13,10 @@ mod blocks;
 mod card;
 mod completion;
 mod dialog;
+mod draft_file;
 mod editor;
 mod enable;
+mod external_editor;
 mod footer;
 mod fuzzy;
 mod highlight;
@@ -34,6 +36,7 @@ mod terminal;
 mod tui;
 mod wrap;
 
+pub use external_editor::EditorEnv;
 pub use keymap::{Keymap, KeymapError};
 pub use pick::{pick_session, pick_session_with};
 pub use prompter::Prompter;

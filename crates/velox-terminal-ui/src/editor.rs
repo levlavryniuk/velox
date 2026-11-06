@@ -14,6 +14,8 @@ use crate::style::{Line, Span, Style, sanitize};
 
 /// Blank columns left of the text.
 const PAD: usize = 1;
+/// The columns a tab takes, wherever it falls.
+const TAB_COLUMNS: usize = 4;
 /// The most rows the editor shows; beyond that it scrolls to keep the cursor in view.
 const MAX_ROWS: usize = 8;
 
@@ -196,7 +198,7 @@ impl Editor {
                 let text = self.text.get(row.clone()).unwrap_or_default();
                 Line::new(vec![
                     Span::new(&pad, Style::PLAIN),
-                    Span::new(text, Style::PLAIN),
+                    Span::new(&text.replace('\t', &" ".repeat(TAB_COLUMNS)), Style::PLAIN),
                 ])
             })
             .collect();
@@ -219,7 +221,8 @@ impl Editor {
         Some(text)
     }
 
-    fn expanded_text(&self) -> String {
+    /// What is being typed, with every large paste in full where its marker stands.
+    pub(crate) fn expanded_text(&self) -> String {
         self.pastes
             .iter()
             .enumerate()
@@ -319,7 +322,7 @@ impl Editor {
         let col = self
             .text
             .get(start..self.cursor)
-            .map_or(0, UnicodeWidthStr::width);
+            .map_or(0, |before| before.graphemes(true).map(columns).sum());
         (row, col)
     }
 
@@ -353,10 +356,10 @@ impl Editor {
         let mut used = 0;
         let mut offset = range.start;
         for grapheme in text.graphemes(true) {
-            if used + grapheme.width() > goal {
+            if used + columns(grapheme) > goal {
                 break;
             }
-            used += grapheme.width();
+            used += columns(grapheme);
             offset += grapheme.len();
         }
         self.cursor = offset;
@@ -395,6 +398,15 @@ impl Editor {
     }
 }
 
+/// The columns `grapheme` takes on screen.
+fn columns(grapheme: &str) -> usize {
+    if grapheme == "\t" {
+        TAB_COLUMNS
+    } else {
+        grapheme.width()
+    }
+}
+
 /// The columns the text may use: the padding on the left, and a column on the right for the
 /// cursor to sit in when a row is full.
 fn text_width(width: usize) -> usize {
@@ -410,13 +422,13 @@ fn layout(text: &str, width: usize) -> Vec<Range<usize>> {
         let mut start = offset;
         let mut used = 0;
         for (index, grapheme) in line.grapheme_indices(true) {
-            let columns = grapheme.width();
-            if used > 0 && used + columns > width {
+            let taken = columns(grapheme);
+            if used > 0 && used + taken > width {
                 rows.push(start..offset + index);
                 start = offset + index;
                 used = 0;
             }
-            used += columns;
+            used += taken;
         }
         rows.push(start..offset + line.len());
         offset += line.len() + 1;
@@ -772,5 +784,17 @@ mod tests {
         );
 
         assert_eq!(rows(&editor), [" "]);
+    }
+
+    #[test]
+    fn a_tab_in_replaced_text_is_kept_and_takes_columns_without_corrupting_the_view() {
+        let mut editor = Editor::default();
+
+        editor.replace("a\tb");
+        let view = editor.view(WIDTH);
+
+        assert_eq!(editor.text(), "a\tb");
+        assert_eq!(rows(&editor), [" a    b"]);
+        assert_eq!(view.cursor_col, PAD + 1 + TAB_COLUMNS + 1);
     }
 }

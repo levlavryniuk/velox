@@ -15,7 +15,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use futures_util::stream::Stream;
 use serde_json::json;
 use tokio::sync::mpsc;
-use velox_terminal_ui::{Keymap, Options, Size, Terminal, run_with};
+use velox_terminal_ui::{EditorEnv, Keymap, Options, Size, Terminal, run_with};
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, PendingRequest};
 
 /// The size of the test terminal.
@@ -34,6 +34,14 @@ impl Terminal for Keys {
     fn page(&mut self, text: &str) -> impl Future<Output = io::Result<()>> {
         self.paged.lock().unwrap().push(text.to_owned());
         std::future::ready(Ok(()))
+    }
+
+    fn hand_off(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn take_back(&mut self) -> io::Result<Size> {
+        Ok(SIZE)
     }
 
     fn open(&mut self, _url: &str) -> io::Result<()> {
@@ -97,6 +105,7 @@ fn options() -> Options {
         presets: Vec::new(),
         keymap: Keymap::default(),
         keybinds_path: None,
+        editor: EditorEnv::default(),
     }
 }
 

@@ -152,6 +152,9 @@ impl Actions for AppAction {
 /// What the key does to the main draft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum DraftAction {
+    /// Opens the draft in the user's own editor; the text it comes back with is the draft,
+    /// unsent.
+    ExternalEditor,
     /// While amending, leaves Amend; idle with an empty draft, twice in a row, opens the Amend
     /// picker; otherwise declines.
     Amend,
@@ -164,6 +167,7 @@ pub(crate) enum DraftAction {
 impl Actions for DraftAction {
     const FOCUS: Focus = Focus::Draft;
     const CATALOG: &'static [Listed<Self>] = &[
+        (Self::ExternalEditor, "external_editor", &["ctrl+e"]),
         (Self::Amend, "amend", &["escape"]),
         (Self::HistoryPrev, "history_prev", &["up"]),
         (Self::HistoryNext, "history_next", &["down"]),

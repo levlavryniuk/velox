@@ -46,6 +46,8 @@ pub(crate) enum Action {
     Abort,
     /// Show these lines in the pager.
     Page(Vec<Line>),
+    /// Edit this draft, which is the whole of what the editor holds, in the user's own editor.
+    EditDraft(String),
     /// Leave velox.
     Quit,
     /// Run this plugin command with these arguments.
@@ -387,6 +389,9 @@ impl App {
         width: usize,
     ) -> Reaction<Option<Action>> {
         let acted = match action {
+            DraftAction::ExternalEditor => {
+                return Reaction::Acts(Some(Action::EditDraft(self.editor.expanded_text())));
+            }
             DraftAction::Amend => return self.amend_key(press),
             DraftAction::HistoryPrev => self.editor.recall_older_from_top(width),
             DraftAction::HistoryNext => self.editor.recall_newer_from_bottom(width),
@@ -425,6 +430,13 @@ impl App {
                 None => Reaction::Declines,
             },
         }
+    }
+
+    /// The user's own editor handed back `text` as the draft. It is only a draft: nothing is
+    /// submitted, and amending, if the user was, goes on.
+    pub(crate) fn edited_externally(&mut self, text: &str) {
+        self.editor.replace(text);
+        self.refresh_completion();
     }
 
     /// Applies an editing action to the editor, which may submit what was typed.

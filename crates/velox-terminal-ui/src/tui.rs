@@ -19,7 +19,9 @@ use velox_protocol::{AuthMethod, LoginNotice, Message, ProviderErrorKind};
 use crate::app::{Action, App};
 use crate::background::{Commands, Completing, Finished};
 use crate::dialog::{Dialog, Outcome};
+use crate::draft_file::DraftFile;
 use crate::enable::{EnableError, Enabled};
+use crate::external_editor::EditorEnv;
 use crate::footer::Footer;
 use crate::keymap::Keymap;
 use crate::paths::Roots;
@@ -50,14 +52,34 @@ pub struct Options {
     pub keymap: Keymap,
     /// The file `/reload` reads the keymap from again; `None` when there is none.
     pub keybinds_path: Option<PathBuf>,
+    /// The editor the environment names, which the draft is edited in on request.
+    pub editor: EditorEnv,
 }
 
 /// What the TUI needs of the terminal besides drawing on it: what the user does, and a way to
-/// hand the terminal to a pager.
+/// hand the terminal to a pager or the user's editor.
 pub trait Terminal: Stream<Item = io::Result<Input>> + Unpin {
     /// Shows `text` in a pager, which has the terminal until it exits. `text` carries ANSI
     /// styling and has no line wrapping of its own.
     fn page(&mut self, text: &str) -> impl Future<Output = io::Result<()>>;
+
+    /// Gives the terminal to another program, which reads the keys and draws on it until it is
+    /// [taken back](Self::take_back): no key is read here meanwhile, and the terminal is left in
+    /// the shell's mode.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the terminal could not be left; the program is not to be started then.
+    fn hand_off(&mut self) -> io::Result<()>;
+
+    /// Takes the terminal back from the program it was handed to, and returns the size it has
+    /// now, which that program may have changed.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the terminal could not be put back in the mode the TUI needs; it is not to be
+    /// drawn on or read then.
+    fn take_back(&mut self) -> io::Result<Size>;
 
     /// Opens `url` in the user's browser, without waiting for it.
     ///
@@ -241,6 +263,58 @@ impl<W: Write> Tui<W> {
         self.present()
     }
 
+    /// Edits `draft` in the user's editor, which has the terminal until it exits, and brings the
+    /// screen back after. What the editor hands back is the draft, unsent; whatever goes wrong,
+    /// the draft stays as it was and the user is told why.
+    async fn edit_draft(
+        &mut self,
+        terminal: &mut impl Terminal,
+        options: &Options,
+        draft: &str,
+    ) -> io::Result<()> {
+        let editor = match options.editor.command() {
+            Ok(editor) => editor,
+            Err(error) => {
+                self.app.fail(&error.to_string());
+                return self.present();
+            }
+        };
+        let file = match DraftFile::create(draft) {
+            Ok(file) => file,
+            Err(message) => {
+                self.app.fail(&message);
+                return self.present();
+            }
+        };
+        self.screen.erase_live()?;
+        let exit = match terminal.hand_off() {
+            Ok(()) => editor.run(file.path(), &options.cwd).await,
+            Err(error) => Err(error),
+        };
+        let size = match terminal.take_back() {
+            Ok(size) => size,
+            Err(error) => {
+                let kept = file.retain();
+                return Err(io::Error::other(format!(
+                    "could not take the terminal back from the editor: {error}; \
+                     the draft is kept in {kept}"
+                )));
+            }
+        };
+        self.screen.replay(size);
+        let settled = file.settle(&editor, exit);
+        if let Some(text) = settled.replacement {
+            self.app.edited_externally(&text);
+        }
+        if let Some(failure) = settled.failure {
+            self.app.fail(&failure);
+        }
+        if let Some(warning) = settled.warning {
+            self.app.warn(&warning);
+        }
+        self.present()
+    }
+
     /// Writes what is new into scrollback and brings the live area up to date.
     pub(crate) fn present(&mut self) -> io::Result<()> {
         let commits = self.app.take_commits();
@@ -356,6 +430,9 @@ where
                     match tui.input(next) {
                         Some(Action::Quit) => break,
                         Some(Action::Page(lines)) => tui.page(&mut terminal, &lines).await?,
+                        Some(Action::EditDraft(draft)) => {
+                            tui.edit_draft(&mut terminal, &options, &draft).await?;
+                        }
                         Some(Action::Submit(text)) => match core.submit(tui.submission(text)) {
                             Ok(started) => events = Some(started),
                             Err(error) => tui.submit_failed(&error.to_string()),

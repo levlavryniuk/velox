@@ -128,7 +128,7 @@ async fn alt_backspace_deletes_a_word() {
 
 #[tokio::test]
 async fn a_rebound_default_works_on_its_new_key_and_not_on_the_old_one() {
-    let mut steps = vec![Type("abc"), key(KeyCode::Home), ctrl('e'), typed('X')];
+    let mut steps = vec![Type("abc"), key(KeyCode::Home), ctrl('t'), typed('X')];
     steps.extend([
         key(KeyCode::Home),
         key(KeyCode::End),
@@ -137,7 +137,7 @@ async fn a_rebound_default_works_on_its_new_key_and_not_on_the_old_one() {
     ]);
     steps.extend(quit());
 
-    let pictures = playing(keyed("[input]\nline_end = \"ctrl+e\"\n"), steps).await;
+    let pictures = playing(keyed("[input]\nline_end = \"ctrl+t\"\n"), steps).await;
 
     assert!(
         pictures.of("typed").contains(" YabcX"),
@@ -375,16 +375,16 @@ fn with_files(dir: &tempfile::TempDir, started_with: &str) -> Options {
 }
 
 const GOOD_CONFIG: &str = "model = \"fake/fake-1\"\n[[plugin]]\nid = \"fake\"\n";
-const CTRL_E_KEYS: &str = "[input]\nline_end = \"ctrl+e\"\n";
+const CTRL_T_KEYS: &str = "[input]\nline_end = \"ctrl+t\"\n";
 
-/// Reloads, then types at the start of a line and moves to its end with Ctrl+E and End.
+/// Reloads, then types at the start of a line and moves to its end with Ctrl+T and End.
 fn reload_and_try_the_keys() -> Vec<Step> {
     let mut steps = command("/reload");
     steps.extend([
         Shot("reloaded"),
         Type("abc"),
         key(KeyCode::Home),
-        ctrl('e'),
+        ctrl('t'),
         typed('X'),
     ]);
     steps.extend([
@@ -401,7 +401,7 @@ fn reload_and_try_the_keys() -> Vec<Step> {
 async fn a_reload_swaps_in_a_good_keymap_even_when_the_config_is_broken() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("config.toml"), "model = [").unwrap();
-    std::fs::write(dir.path().join("keybinds.toml"), CTRL_E_KEYS).unwrap();
+    std::fs::write(dir.path().join("keybinds.toml"), CTRL_T_KEYS).unwrap();
 
     let pictures = playing(with_files(&dir, ""), reload_and_try_the_keys()).await;
 
@@ -429,7 +429,7 @@ async fn a_reload_keeps_the_last_good_keymap_when_the_file_is_broken_and_still_r
     )
     .unwrap();
 
-    let pictures = playing(with_files(&dir, CTRL_E_KEYS), reload_and_try_the_keys()).await;
+    let pictures = playing(with_files(&dir, CTRL_T_KEYS), reload_and_try_the_keys()).await;
 
     let reloaded = pictures.of("reloaded");
     assert!(
@@ -456,7 +456,7 @@ async fn a_reload_without_a_keybinds_file_goes_back_to_the_defaults() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("config.toml"), GOOD_CONFIG).unwrap();
 
-    let pictures = playing(with_files(&dir, CTRL_E_KEYS), reload_and_try_the_keys()).await;
+    let pictures = playing(with_files(&dir, CTRL_T_KEYS), reload_and_try_the_keys()).await;
 
     assert!(pictures.of("reloaded").contains("Reloaded the keymap"));
     assert!(

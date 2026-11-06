@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use velox_terminal_ui::{Keymap, Options};
+use velox_terminal_ui::{EditorEnv, Keymap, Options};
 
 use crate::cli::{Cli, SessionChoice};
 use crate::keybinds::Keybinds;
@@ -31,6 +31,7 @@ pub(crate) async fn run(cli: Cli, keybinds: Keybinds) -> ExitCode {
         presets: plugins::PRESETS.to_vec(),
         keymap: keybinds.keymap,
         keybinds_path: keybinds.path,
+        editor: EditorEnv::from_process(),
     };
     match velox_terminal_ui::run(&started.core, options).await {
         Ok(()) => ExitCode::SUCCESS,
