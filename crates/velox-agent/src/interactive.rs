@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use velox_terminal_ui::{EditorEnv, Keymap, Options};
 
+use crate::ask;
 use crate::cli::{Cli, SessionChoice};
 use crate::keybinds::Keybinds;
 use crate::plugins;
@@ -21,6 +22,14 @@ pub(crate) async fn run(cli: Cli, keybinds: Keybinds) -> ExitCode {
         Ok(started) => started,
         Err((message, code)) => return print::fail(&message, code),
     };
+    // Raw mode can be entered when only stdin is a terminal, and the TUI then has nothing to
+    // draw on: stdout has to be one too.
+    if !ask::on_a_terminal() {
+        return print::fail(
+            "interactive mode needs a terminal: use --print (-p) to run a prompt without one",
+            print::EXIT_FAILURE,
+        );
+    }
     let displays = started.core.tool_displays(&started.history).await;
     let options = Options {
         cwd: started.environment.cwd.clone(),
