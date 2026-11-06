@@ -2,8 +2,7 @@
 //!
 //! A choice is staged here, in the Front-end, and goes to the Core with the message the user
 //! submits next: a run adopts it when it takes that message. Choosing never submits, steers,
-//! interrupts or restarts a run, so what the footer says the run is using stays true while a
-//! choice waits beside it.
+//! interrupts or restarts a run. The footer shows the user's choice, not the run's selection.
 //!
 //! The user's favourite models are what cycling goes through, and a favourite remembers the
 //! thinking level the user last asked of it, which choosing it brings back.
@@ -15,7 +14,7 @@ use velox_protocol::{Model, ThinkingLevel};
 
 use crate::app::Direction;
 use crate::dialog::Dialog;
-use crate::footer::{describe, effective_level};
+use crate::footer::effective_level;
 use crate::keymap::ModelPickerAction;
 use crate::tui::Tui;
 
@@ -203,15 +202,11 @@ impl<W: Write> Tui<W> {
     }
 
     fn stage(&mut self, core: &Core, staged: Selection) {
-        let model = Self::described(core, &staged.model);
-        let said = describe(&staged, model.as_ref());
         self.staged = Some(staged);
         self.show_footer(core);
-        self.app.notice(&format!("Next message: {said}"));
     }
 
-    /// Shows the footer for the working selection, with what is staged beside it while the two
-    /// differ.
+    /// Shows the user's selection, keeping message-bound adoption out of the presentation.
     pub(crate) fn show_footer(&mut self, core: &Core) {
         let working = core.selection();
         self.app.select(&working, core.model().as_ref());

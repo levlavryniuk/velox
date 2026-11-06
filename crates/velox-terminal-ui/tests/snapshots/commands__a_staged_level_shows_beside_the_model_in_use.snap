@@ -2,10 +2,7 @@
 source: crates/velox-terminal-ui/tests/commands.rs
 expression: "pictures.of(\"staged with a level\")"
 ---
-
-Next message: fake/fake-2 (off)
-Next message: fake/fake-2 (high)
 ────────────────────────────────────────────────────────
 
 ────────────────────────────────────────────────────────
-/work/project · fake/fake-1 (off) · next: fake/fake-2 (…
+/work/project · fake/fake-2 (high) · 0/100k · $0.000

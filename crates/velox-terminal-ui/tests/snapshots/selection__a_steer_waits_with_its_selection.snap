@@ -4,12 +4,10 @@ expression: "pictures.of(\"queued\")"
 ---
 
 > go
-
-Next message: fake/fake-2 (off)
 ● working on it
 * Working… (Esc to abort)
 ↳ and then this
 ────────────────────────────────────────────────────────
 
 ────────────────────────────────────────────────────────
-/work/project · fake/fake-1 (off) · next: fake/fake-2 (…
+/work/project · fake/fake-2 (off) · 0/100k · $0.000

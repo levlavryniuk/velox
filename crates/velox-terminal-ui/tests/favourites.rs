@@ -100,12 +100,11 @@ fn footer(picture: &str) -> &str {
         .unwrap_or_default()
 }
 
-/// What the last notice about the next message's selection says it runs on.
+/// The selection displayed in the footer; choosing never writes a transcript notice.
 fn staged(picture: &str) -> Option<&str> {
-    picture
-        .lines()
-        .rev()
-        .find_map(|row| row.strip_prefix("Next message: "))
+    assert!(!picture.contains("Next message:"), "{picture}");
+    assert!(!footer(picture).contains("next:"), "{picture}");
+    footer(picture).split(" · ").nth(1)
 }
 
 /// The picture with its line breaks and runs of spaces made one space, for a message that wraps.
@@ -263,11 +262,13 @@ async fn next_and_previous_cycle_through_the_favourites_and_wrap_round_at_both_e
 
     let (_, pictures) = play(&mut harness, options(), steps, silent).await;
 
-    assert!(footer(pictures.of("next")).contains("next: fake/fake-2"));
-    // Back on the model in use, which is not a choice to wait beside it.
-    assert!(!footer(pictures.of("next wraps")).contains("next:"));
-    assert!(footer(pictures.of("previous wraps")).contains("next: fake/fake-2"));
-    assert!(!footer(pictures.of("previous")).contains("next:"));
+    assert_eq!(staged(pictures.of("next")), Some("fake/fake-2 (off)"));
+    assert_eq!(staged(pictures.of("next wraps")), Some("fake/fake-1 (off)"));
+    assert_eq!(
+        staged(pictures.of("previous wraps")),
+        Some("fake/fake-2 (off)")
+    );
+    assert_eq!(staged(pictures.of("previous")), Some("fake/fake-1 (off)"));
 }
 
 #[tokio::test]
@@ -279,8 +280,8 @@ async fn cycling_goes_from_the_choice_that_is_staged_and_not_the_model_in_use() 
 
     let (_, pictures) = play(&mut harness, options(), steps, silent).await;
 
-    assert!(footer(pictures.of("first")).contains("next: fake/fake-2"));
-    assert!(!footer(pictures.of("second")).contains("next:"));
+    assert_eq!(staged(pictures.of("first")), Some("fake/fake-2 (off)"));
+    assert_eq!(staged(pictures.of("second")), Some("fake/fake-1 (off)"));
 }
 
 #[tokio::test]
@@ -309,14 +310,14 @@ async fn one_favourite_is_chosen_if_it_is_not_in_use_and_otherwise_cycling_does_
 
     let (_, pictures) = play(&mut harness, options(), steps, silent).await;
 
-    assert!(footer(pictures.of("chosen")).contains("next: fake/fake-2"));
+    assert_eq!(staged(pictures.of("chosen")), Some("fake/fake-2 (off)"));
     assert_eq!(footer(pictures.of("again")), footer(pictures.of("chosen")));
     assert_eq!(
         footer(pictures.of("backwards")),
         footer(pictures.of("chosen"))
     );
     let said = |name| pictures.of(name).matches("Next message:").count();
-    assert_eq!(said("backwards"), 1, "nothing was said a second time");
+    assert_eq!(said("backwards"), 0, "cycling is silent");
 }
 
 #[tokio::test]
@@ -333,10 +334,10 @@ async fn a_favourite_no_provider_offers_is_skipped() {
 
     let (_, pictures) = play(&mut harness, options(), steps, silent).await;
 
-    assert!(footer(pictures.of("past it")).contains("next: fake/fake-2"));
+    assert_eq!(staged(pictures.of("past it")), Some("fake/fake-2 (off)"));
     assert!(!pictures.of("past it").contains("gone/for-now"));
     // fake-2, then fake-1 again, then fake-2: the missing one was never stopped at.
-    assert!(footer(pictures.of("round")).contains("next: fake/fake-2"));
+    assert_eq!(staged(pictures.of("round")), Some("fake/fake-2 (off)"));
     assert_eq!(
         favourites(&harness)[1],
         "gone/for-now",
@@ -381,10 +382,10 @@ async fn choosing_a_favourite_brings_back_the_level_asked_of_it_and_shows_what_i
     let (_, pictures) = play(&mut harness, options(), steps, silent).await;
 
     assert_eq!(staged(pictures.of("cycled")), Some("fake/fake-2 (high)"));
-    // fake-1 only runs at off, so xhigh is clamped for it and still shown as asked for.
+    // fake-1 only runs at off, which is what the footer displays.
     assert_eq!(
         staged(pictures.of("cycled to the model in use")),
-        Some("fake/fake-1 (off, xhigh requested)")
+        Some("fake/fake-1 (off)")
     );
     assert_eq!(staged(pictures.of("picked")), Some("fake/fake-2 (high)"));
     assert_eq!(
@@ -428,10 +429,10 @@ async fn a_model_that_is_not_a_favourite_keeps_the_level_that_is_staged() {
     let (_, pictures) = play(&mut harness, options(), steps, silent).await;
 
     assert_eq!(staged(pictures.of("high")), Some("fake/fake-2 (high)"));
-    // The level asked for stays asked for, though fake-1 can only run at off.
+    // fake-1 can only run at off; choosing it matches the working selection.
     assert_eq!(
         staged(pictures.of("other model")),
-        Some("fake/fake-1 (off, high requested)")
+        Some("fake/fake-1 (off)")
     );
     assert!(
         favourites(&harness).is_empty(),
@@ -550,6 +551,6 @@ async fn the_keys_follow_the_keymap() {
     let idle = pictures.of("the old keys do nothing");
     assert!(!footer(idle).contains("next:"), "{idle}");
     assert!(!idle.contains("Model  2 of 2"), "{idle}");
-    assert!(footer(pictures.of("rebound")).contains("next: fake/fake-2"));
+    assert_eq!(staged(pictures.of("rebound")), Some("fake/fake-2 (off)"));
     assert!(pictures.of("thinking").contains("Thinking level"));
 }
