@@ -203,7 +203,8 @@ impl Harness {
         let core = Core::start(config, registry, environment, session, credentials)
             .await
             .expect("start core")
-            .with_session_store(Self::store_in(&dir));
+            .with_session_store(Self::store_in(&dir))
+            .with_config_path(path);
         core.await_model().await.expect("list the models");
         Self {
             dir,
@@ -213,6 +214,12 @@ impl Harness {
             tool_log,
             core,
         }
+    }
+
+    /// The config file the Core was started from, which is where it saves favourites.
+    #[must_use]
+    pub fn config_path(&self) -> std::path::PathBuf {
+        self.dir.path().join("config.toml")
     }
 
     /// The credential stored for the fake provider.

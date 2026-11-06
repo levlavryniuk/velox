@@ -16,7 +16,7 @@ use std::path::Path;
 
 pub(crate) use action::{
     Actions, AppAction, CompletionAction, ConfirmAction, DialogAction, DraftAction, Focus,
-    InputAction, KeyAction, Kind, PickerAction,
+    InputAction, KeyAction, Kind, ModelPickerAction, PickerAction,
 };
 pub(crate) use key::Key;
 pub use keybinds::KeymapError;
@@ -45,6 +45,12 @@ pub(crate) const fn main_draft(completing: bool) -> &'static [Focus] {
 /// one, and then the dialog's.
 pub(crate) const fn question(own: Focus) -> [Focus; 2] {
     [own, Focus::Dialog]
+}
+
+/// The Focuses a key goes through in a list that has actions of its own, as the model picker
+/// does, innermost first: that one, the list's, and then the dialog's.
+pub(crate) const fn specialised_picker(own: Focus) -> [Focus; 3] {
+    [own, Focus::Picker, Focus::Dialog]
 }
 
 /// The Focus a key goes through where nothing is open to take it, as in a prompter that waits on

@@ -51,6 +51,23 @@ max_delay = "30s"
 timeout = "15s"
 ```
 
+## Favourite models
+
+A favourite is a model you marked for cycling. In the model picker (`/model`, or Ctrl+L), Ctrl+F marks the model under the cursor or takes the mark off; the picker lists favourites first, then the other models. Ctrl+P and Ctrl+Shift+P stage the next and the previous favourite for your next message, wrapping round at either end, and Shift+Tab steps through the thinking levels of the model you are on. Velox saves a favourite in the config file as soon as you mark it, in the order you marked them; unmarking and marking again puts it last. There is no way to reorder them but editing the file.
+
+```toml
+[[favourite]]
+model = "anthropic/claude-sonnet-4"
+thinking = "high"   # optional
+
+[[favourite]]
+model = "ollama/llama3.2"
+```
+
+`model` is `provider_id/model_id`, once per favourite. `thinking` is the level you last asked of that model, which choosing it brings back (clamped to what the model supports, without forgetting what you asked); a favourite with none uses the top-level `thinking`, else `off`. A model that is not a favourite has no remembered level: choosing it keeps the level you have staged. Both keys are checked as strictly as the rest of the file, but a favourite that no provider offers right now is not an error: cycling skips it and the picker lists it as unavailable, so it is there again when its provider is.
+
+Only velox's own saves touch the file, and each is made to the file as it is then: comments, formatting and your other settings stay, and what another velox or your editor changed meanwhile is kept. A file that does not load is never written over; the save fails and says why. Changes you make by hand are read by `/reload`.
+
 ## Plugin entries
 
 Entries load in file order, which also orders hooks and system-prompt sections. `id` must match the plugin's handshake id. No `source` means a compiled-in first-party plugin: `files`, `shell`, `peers`, `anthropic`, `openai` or `openai-compat`. The `peers` Extra is opt-in: add `[[plugin]]` with `id = "peers"` (no config required), or enable it in `vx setup`. It needs `files` to publish file fingerprints.

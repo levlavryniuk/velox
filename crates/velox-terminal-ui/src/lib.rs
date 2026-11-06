@@ -23,6 +23,7 @@ mod highlight;
 mod image;
 mod keymap;
 mod markdown;
+mod model_picker;
 mod paths;
 mod pick;
 mod picker;

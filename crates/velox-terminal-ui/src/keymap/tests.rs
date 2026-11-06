@@ -44,6 +44,69 @@ fn with_no_file_the_defaults_apply() {
 }
 
 #[test]
+fn the_model_keys_have_their_defaults() {
+    let keymap = Keymap::default();
+
+    for (focus, written, id) in [
+        (Focus::App, "ctrl+l", "open_models"),
+        (Focus::App, "ctrl+p", "cycle_model_next"),
+        (Focus::App, "ctrl+shift+p", "cycle_model_prev"),
+        (Focus::App, "shift+tab", "cycle_thinking"),
+        (Focus::ModelPicker, "ctrl+f", "toggle_favourite"),
+    ] {
+        assert_eq!(bound(&keymap, focus, written), Some(id), "{written}");
+    }
+    assert!(
+        action::catalog().any(|entry| entry.id == "open_thinking" && entry.defaults.is_empty()),
+        "the thinking picker has no default key: `/thinking` covers it"
+    );
+}
+
+#[test]
+fn the_favourite_toggle_can_be_rebound_and_turned_off() {
+    let rebound = keymap(
+        r#"
+        [model_picker]
+        toggle_favourite = "alt+f"
+        "#,
+    );
+    assert_eq!(
+        bound(&rebound, Focus::ModelPicker, "alt+f"),
+        Some("toggle_favourite")
+    );
+    assert_eq!(bound(&rebound, Focus::ModelPicker, "ctrl+f"), None);
+    assert_eq!(
+        rebound.label(ModelPickerAction::ToggleFavourite).as_deref(),
+        Some("Alt+F")
+    );
+
+    let off = keymap("[model_picker]\ntoggle_favourite = []\n");
+    assert_eq!(off.label(ModelPickerAction::ToggleFavourite), None);
+}
+
+#[test]
+fn a_key_for_the_model_picker_is_a_key_for_that_list_only() {
+    let keymap = keymap(
+        r#"
+        [picker]
+        up = ["up", "ctrl+f"]
+        "#,
+    );
+
+    let routed = |chain: &[Focus]| keymap.route(chain, key("ctrl+f"), Reaction::Acts);
+    assert_eq!(
+        routed(&specialised_picker(Focus::ModelPicker)),
+        Some(KeyAction::ModelPicker(ModelPickerAction::ToggleFavourite)),
+        "the model picker's own action comes first"
+    );
+    assert_eq!(
+        routed(&question(Focus::Picker)),
+        Some(KeyAction::Picker(PickerAction::Up)),
+        "any other list has no favourites"
+    );
+}
+
+#[test]
 fn an_empty_file_is_the_defaults() {
     let keymap = keymap("");
 
@@ -186,7 +249,7 @@ amend = { }
     /home/me/.config/velox/keybinds.toml:6:1: unknown action `bogus` in [input]: the actions are submit, newline, left, right, up, down, word_left, word_right, line_start, line_end, delete_back, delete_forward, delete_word_back, delete_to_line_start, delete_to_line_end
     /home/me/.config/velox/keybinds.toml:7:10: expected a key such as "ctrl+e", or a list of keys
     /home/me/.config/velox/keybinds.toml:8:11: `ctrl+nope`: unknown key `nope`: write one character, a name such as `enter` or `pageup`, or f1 to f12
-    /home/me/.config/velox/keybinds.toml:10:2: unknown focus `nowhere`: the focuses are completion, draft, input, app, picker, confirm, dialog
+    /home/me/.config/velox/keybinds.toml:10:2: unknown focus `nowhere`: the focuses are completion, draft, input, app, model_picker, picker, confirm, dialog
     /home/me/.config/velox/keybinds.toml:15:21: `alt+a` is already bound to `interrupt` in [app]
     /home/me/.config/velox/keybinds.toml:15:30: `alt+A`: `A` is an uppercase letter: write `shift+a`
     /home/me/.config/velox/keybinds.toml:18:9: expected a key such as "ctrl+e", or a list of keys
@@ -368,10 +431,11 @@ const DECLINE_PAIRS: [SharedKey; 4] = [
 ];
 
 /// Every chain a key is routed through, each with the shared keys it designedly has.
-fn chains() -> [(Vec<Focus>, &'static [SharedKey]); 5] {
+fn chains() -> [(Vec<Focus>, &'static [SharedKey]); 6] {
     [
         (main_draft(true).to_vec(), &DECLINE_PAIRS),
         (question(Focus::Picker).to_vec(), &[]),
+        (specialised_picker(Focus::ModelPicker).to_vec(), &[]),
         (question(Focus::Confirm).to_vec(), &[]),
         (question(Focus::Input).to_vec(), &[]),
         (WAITING.to_vec(), &[]),

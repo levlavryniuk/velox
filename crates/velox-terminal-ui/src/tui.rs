@@ -215,7 +215,7 @@ impl<W: Write> Tui<W> {
                 self.app.open(dialog);
                 None
             }
-            Outcome::Open | Outcome::Closed | Outcome::Amend { .. } => None,
+            Outcome::Open | Outcome::Closed | Outcome::Meanwhile(_) | Outcome::Amend { .. } => None,
         }
     }
 

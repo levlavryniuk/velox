@@ -4,7 +4,9 @@
 use crossterm::event::KeyEvent;
 
 use crate::fuzzy;
-use crate::keymap::{Asked, DialogAction, Key, Keymap, PickerAction, Reaction};
+use crate::keymap::{
+    self, Actions, Asked, DialogAction, Key, KeyAction, Keymap, Kind, PickerAction, Reaction,
+};
 use crate::style::{Line, Role, Span, Style, sanitize};
 
 /// The most list rows shown at once; the list scrolls to keep the selection in view.
@@ -45,9 +47,25 @@ pub(crate) struct View {
     pub(crate) cursor_col: usize,
 }
 
+/// How the entries of a picker fall into groups, which are told apart by a heading each and are
+/// always listed in the order they are given here, whatever the filter ranks first.
+struct Groups<T> {
+    names: &'static [&'static str],
+    /// The group of an entry, as an index into `names`.
+    of: fn(&T) -> usize,
+}
+
+/// A key worth a mention in the hint line of a picker that others do not have.
+struct ExtraHint {
+    action: KeyAction,
+    what: &'static str,
+}
+
 pub(crate) struct Picker<T> {
     title: String,
     entries: Vec<Entry<T>>,
+    groups: Option<Groups<T>>,
+    extra_hint: Option<ExtraHint>,
     query: String,
     /// The entries that match the query, best first, as indices into `entries`.
     visible: Vec<usize>,
@@ -62,20 +80,70 @@ impl<T: Clone> Picker<T> {
         Self {
             title: title.to_owned(),
             entries,
+            groups: None,
+            extra_hint: None,
             query: String::new(),
             visible,
             cursor: selected,
         }
     }
 
+    /// Lists the entries in groups, `names` being their headings in order and `of` telling which
+    /// each entry is in. The entries are expected to come in that order already.
+    pub(crate) fn grouped(mut self, names: &'static [&'static str], of: fn(&T) -> usize) -> Self {
+        self.groups = Some(Groups { names, of });
+        self
+    }
+
+    /// Adds `what` to the hint line, with the first key `action` has, for as long as it has one.
+    pub(crate) fn hinting(mut self, action: impl Into<KeyAction>, what: &'static str) -> Self {
+        self.extra_hint = Some(ExtraHint {
+            action: action.into(),
+            what,
+        });
+        self
+    }
+
     /// Applies `key` as the keymap's picker Focus has it: an action, or else typed into the
     /// filter.
     pub(crate) fn handle(&mut self, key: KeyEvent, keymap: &Keymap) -> Pick<T> {
         match keymap.route_question(Key::from_event(key), |action| self.perform(action)) {
-            Some(Asked::Acted(pick)) => return pick,
-            Some(Asked::Cancelled) => return Pick::Cancelled,
-            None => {}
+            Some(Asked::Acted(pick)) => pick,
+            Some(Asked::Cancelled) => Pick::Cancelled,
+            None => self.type_into_filter(key),
         }
+    }
+
+    /// Like [`handle`](Self::handle) for a picker whose own actions are of kind `A`, which come
+    /// before the picker's: `own` carries each out, and declines when there is nothing for it to
+    /// do.
+    pub(crate) fn handle_with<A: Actions>(
+        &mut self,
+        key: KeyEvent,
+        keymap: &Keymap,
+        mut own: impl FnMut(&mut Self, A) -> Reaction<Pick<T>>,
+    ) -> Pick<T> {
+        let routed = keymap.route(
+            &keymap::specialised_picker(A::FOCUS),
+            Key::from_event(key),
+            |action| {
+                if let Some(action) = A::found_in(action) {
+                    own(self, action)
+                } else if let Some(action) = PickerAction::found_in(action) {
+                    self.perform(action)
+                } else if DialogAction::found_in(action).is_some() {
+                    Reaction::Acts(Pick::Cancelled)
+                } else {
+                    // The chain holds no other Focus.
+                    Reaction::Declines
+                }
+            },
+        );
+        routed.unwrap_or_else(|| self.type_into_filter(key))
+    }
+
+    /// Types `key`, when it is a character, into the filter.
+    fn type_into_filter(&mut self, key: KeyEvent) -> Pick<T> {
         if let Some(typed) = Key::typed(key) {
             self.query.push_str(&sanitize(&typed.to_string()));
             self.refilter();
@@ -114,6 +182,27 @@ impl<T: Clone> Picker<T> {
         self.refilter();
     }
 
+    /// The value of the entry the cursor is on; `None` while no entry matches the filter.
+    pub(crate) fn focused(&self) -> Option<&T> {
+        self.selected().map(|entry| &entry.value)
+    }
+
+    /// Puts `entries` in the picker's place and lists them as the filter, which stays as it is,
+    /// says. The cursor goes to the first of them that `focus` picks, or the top if none.
+    pub(crate) fn replace_entries(&mut self, entries: Vec<Entry<T>>, focus: impl Fn(&T) -> bool) {
+        self.entries = entries;
+        self.refilter();
+        self.cursor = self
+            .visible
+            .iter()
+            .position(|index| {
+                self.entries
+                    .get(*index)
+                    .is_some_and(|entry| focus(&entry.value))
+            })
+            .unwrap_or_default();
+    }
+
     fn selected(&self) -> Option<&Entry<T>> {
         self.entries.get(*self.visible.get(self.cursor)?)
     }
@@ -126,7 +215,55 @@ impl<T: Clone> Picker<T> {
     /// Narrows the list to what matches the query, keeping the selection on the best match.
     fn refilter(&mut self) {
         self.visible = fuzzy::rank(&self.entries, &self.query, |entry| &entry.label);
+        if let Some(groups) = &self.groups {
+            // Stable, so that each group is still best match first.
+            self.visible.sort_by_key(|index| {
+                self.entries
+                    .get(*index)
+                    .map(|entry| (groups.of)(&entry.value))
+            });
+        }
         self.cursor = 0;
+    }
+
+    /// Whether the groups have headings: they do once an entry is in any group but the last,
+    /// which is where entries are until they are told apart. Whether they do does not depend on
+    /// the filter, so that headings do not come and go as the user types.
+    fn has_headings(&self) -> bool {
+        let Some(groups) = &self.groups else {
+            return false;
+        };
+        let last = groups.names.len().saturating_sub(1);
+        self.entries
+            .iter()
+            .any(|entry| (groups.of)(&entry.value) != last)
+    }
+
+    /// The group of the entry at `position` among those that match the filter.
+    fn group_at(&self, position: usize) -> Option<usize> {
+        let groups = self.groups.as_ref()?;
+        let entry = self.entries.get(*self.visible.get(position)?)?;
+        Some((groups.of)(&entry.value))
+    }
+
+    /// The heading to show above the entry at `position`, when it starts a group or the part of
+    /// the list that is in view, which starts at `start`.
+    fn heading_above(&self, position: usize, start: usize) -> Option<Line> {
+        let groups = self.groups.as_ref().filter(|_| self.has_headings())?;
+        let group = self.group_at(position)?;
+        let starts_group = position == start
+            || position
+                .checked_sub(1)
+                .is_none_or(|before| self.group_at(before) != Some(group));
+        starts_group.then(|| {
+            Line::styled(
+                &format!(
+                    "{GUTTER}  {}",
+                    groups.names.get(group).copied().unwrap_or_default()
+                ),
+                Style::of(Role::Muted),
+            )
+        })
     }
 
     /// The picker as rows for a terminal `width` columns wide and `height` rows tall.
@@ -143,14 +280,20 @@ impl<T: Clone> Picker<T> {
         keymap: &Keymap,
     ) -> View {
         let detail = self.detail();
-        let hint = hint(width, keymap);
-        let fixed = 2 + usize::from(!detail.is_empty()) + detail.len() + 1;
+        let hint = self.hint(width, keymap);
+        let headings = self
+            .groups
+            .as_ref()
+            .filter(|_| self.has_headings())
+            .map_or(0, |groups| groups.names.len());
+        let fixed = 2 + usize::from(!detail.is_empty()) + detail.len() + 1 + headings;
         let room = height.saturating_sub(RESERVED_ROWS + fixed);
         let list_rows = room.clamp(1, MAX_LIST_ROWS);
 
         let mut rows = vec![self.title_line(note), self.query_line()];
         let (start, end) = self.window(list_rows);
         for position in start..end {
+            rows.extend(self.heading_above(position, start));
             rows.extend(self.row(position, width));
         }
         if self.visible.is_empty() {
@@ -172,6 +315,42 @@ impl<T: Clone> Picker<T> {
             cursor_row: 1,
             cursor_col: GUTTER.len() + 2 + self.query.chars().count(),
         }
+    }
+
+    /// The line of keys at the bottom of a picker, as the keymap has them: a key whose action the
+    /// user turned off is left out.
+    fn hint(&self, width: usize, keymap: &Keymap) -> Line {
+        let moving = keymap
+            .label_pair(PickerAction::Up, PickerAction::Down)
+            .map(|keys| format!("{keys} move"));
+        let choose = keymap.label(PickerAction::Choose);
+        let cancel = keymap.label(DialogAction::Cancel);
+        let row = if width < 44 {
+            row_of([moving, choose, cancel])
+        } else {
+            let extra = self
+                .extra_hint
+                .as_ref()
+                .and_then(|hint| Some(format!("{} {}", keymap.label(hint.action)?, hint.what)));
+            let choose = choose.map(|key| format!("{key} choose"));
+            let cancel = cancel.map(|key| format!("{key} cancel"));
+            let filtering = Some("type to filter".to_owned());
+            let full = row_of([
+                moving.clone(),
+                filtering,
+                choose.clone(),
+                extra.clone(),
+                cancel.clone(),
+            ]);
+            // What this picker adds is worth more than the reminder that typing filters.
+            let fits = GUTTER.len() + full.chars().count() <= width;
+            if fits || extra.is_none() {
+                full
+            } else {
+                row_of([moving, choose, extra, cancel])
+            }
+        };
+        Line::styled(&format!("{GUTTER}{row}"), Style::of(Role::Dim))
     }
 
     fn title_line(&self, note: &str) -> Line {
@@ -250,27 +429,6 @@ pub(crate) fn title_line(title: &str, notes: &[&str]) -> Line {
         ));
     }
     Line::new(spans)
-}
-
-/// The line of keys at the bottom of a picker, as the keymap has them: a key whose action the
-/// user turned off is left out.
-fn hint(width: usize, keymap: &Keymap) -> Line {
-    let moving = keymap
-        .label_pair(PickerAction::Up, PickerAction::Down)
-        .map(|keys| format!("{keys} move"));
-    let choose = keymap.label(PickerAction::Choose);
-    let cancel = keymap.label(DialogAction::Cancel);
-    let parts = if width < 44 {
-        vec![moving, choose, cancel]
-    } else {
-        vec![
-            moving,
-            Some("type to filter".to_owned()),
-            choose.map(|key| format!("{key} choose")),
-            cancel.map(|key| format!("{key} cancel")),
-        ]
-    };
-    Line::styled(&format!("{GUTTER}{}", row_of(parts)), Style::of(Role::Dim))
 }
 
 /// The `parts` that are there, lowercase and set apart by dots, as a line of hints reads.

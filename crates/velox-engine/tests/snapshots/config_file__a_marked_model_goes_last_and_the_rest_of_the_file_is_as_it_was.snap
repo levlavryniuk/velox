@@ -1,0 +1,19 @@
+---
+source: crates/velox-engine/tests/config_file.rs
+expression: edited
+---
+# my velox
+model = "openai/gpt-5"
+
+[[favourite]]
+model = "openai/gpt-5"   # the daily one
+thinking = "low"
+
+[[plugin]]
+id = "shell"
+
+[[favourite]]
+model = "anthropic/claude-sonnet"
+
+[[favourite]]
+model = "ollama/llama3.2"
