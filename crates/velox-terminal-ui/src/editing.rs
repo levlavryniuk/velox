@@ -44,14 +44,12 @@ impl<W: Write> Tui<W> {
         };
         self.screen.erase_live()?;
         self.app.begin_external_edit();
-        let mut deferred = Vec::new();
-        let exit = match terminal.hand_off() {
+        let (exit, deferred) = match terminal.hand_off() {
             Ok(()) => {
                 let editing = editor.run(file.path(), &options.cwd);
-                self.keep_up(core, terminal, background, editing, &mut deferred)
-                    .await
+                self.keep_up(core, terminal, background, editing).await
             }
-            Err(error) => Err(error),
+            Err(error) => (Err(error), Vec::new()),
         };
         let size = match terminal.take_back() {
             Ok(size) => size,
@@ -77,20 +75,20 @@ impl<W: Write> Tui<W> {
     }
 
     /// Takes in what the run, the plugins and the commands do until `editing` is over, and
-    /// returns what it came to. Nothing is drawn, and what that asks the user for or of the
-    /// terminal waits in `deferred`: the terminal is not ours.
+    /// returns what it came to, with what that asks for meanwhile. Nothing is drawn, and what is
+    /// asked of the user or the terminal waits: the terminal is not ours.
     async fn keep_up<T>(
         &mut self,
         core: &Core,
         terminal: &mut impl Terminal,
         background: &mut Background<'_>,
         editing: impl Future<Output = T>,
-        deferred: &mut Vec<Action>,
-    ) -> T {
+    ) -> (T, Vec<Action>) {
         let mut editing = std::pin::pin!(editing);
+        let mut deferred = Vec::new();
         loop {
             tokio::select! {
-                done = &mut editing => return done,
+                done = &mut editing => return (done, deferred),
                 happened = background.next() => {
                     deferred.extend(self.happened(core, terminal, happened));
                 }
