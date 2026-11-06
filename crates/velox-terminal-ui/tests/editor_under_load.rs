@@ -41,9 +41,13 @@ fn press(code: KeyCode) -> Do {
     Do::Send(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
 
-fn ctrl(c: char) -> Do {
+fn ctrl_c() -> Event {
+    Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))
+}
+
+fn ctrl_e() -> Do {
     Do::Send(Event::Key(KeyEvent::new(
-        KeyCode::Char(c),
+        KeyCode::Char('e'),
         KeyModifiers::CONTROL,
     )))
 }
@@ -172,10 +176,8 @@ async fn session(
         shop.exists("done").await;
         tokio::time::sleep(SETTLE).await;
         *after.borrow_mut() = calm(&terminal.transcript());
-        for quit in [ctrl('c'), ctrl('c')] {
-            if let Do::Send(event) = quit {
-                sender.send(event).unwrap();
-            }
+        for _ in 0..2 {
+            sender.send(ctrl_c()).unwrap();
         }
     };
     let playing = script(provider, &scene);
@@ -214,7 +216,7 @@ fn steer_then_edit() -> Vec<Do> {
         press(KeyCode::Enter),
         Do::Pause(100),
         Do::Paste("draft"),
-        ctrl('e'),
+        ctrl_e(),
     ]
 }
 
@@ -238,7 +240,7 @@ async fn the_run_goes_on_while_the_editor_has_the_terminal_and_is_shown_when_it_
         press(KeyCode::Enter),
         Do::Pause(100),
         Do::Paste("draft"),
-        ctrl('e'),
+        ctrl_e(),
     ];
 
     let told = session(
@@ -353,7 +355,7 @@ async fn a_question_that_came_while_the_editor_was_open_is_put_after_it_with_its
         press(KeyCode::Enter),
         Do::Pause(100),
         Do::Paste("draft"),
-        ctrl('e'),
+        ctrl_e(),
     ];
     // The question waits for an answer, so the scenario ends only once it has one.
     typed.extend([Do::Pause(2_000), press(KeyCode::Char('y'))]);
