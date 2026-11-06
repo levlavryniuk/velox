@@ -66,6 +66,46 @@ publish-sdk:
     git tag "$tag"
     git push origin "$tag"
 
+# Release the binary from main: confirm the bump, update all workspace versions, confirm the
+# release, run checks, commit the version, push main, and publish versioned/latest tags.
+release how:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fail() { echo "release: $1" >&2; exit 1; }
+    [ "$(git branch --show-current)" = main ] || fail "run it from main"
+    if [ -n "$(git status --porcelain)" ]; then
+        git status --short >&2
+        fail "the working tree is not clean"
+    fi
+    git fetch --quiet origin main
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "main is not at origin/main: git pull"
+
+    version=$(scripts/bump-version {{ how }})
+    tag="velox-agent-v$version"
+    if git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null; then
+        fail "$tag already exists"
+    fi
+    echo "Will bump every crate to $version and release $tag from main."
+    read -r -p "Proceed with version bump? [y/N] " answer
+    [ "$answer" = y ] || fail "release cancelled before bump"
+
+    cargo update --workspace --quiet
+    git add Cargo.toml Cargo.lock crates/*/Cargo.toml plugins/*/Cargo.toml crates/velox-sdk/README.md
+    echo "Version changes prepared for $version:"
+    git diff --cached --stat
+    read -r -p "Run checks, commit, push main, and publish $tag and latest? [y/N] " answer
+    [ "$answer" = y ] || fail "release cancelled; version changes remain staged"
+
+    just ci
+    cargo build --release -p velox-agent --bin vx
+    git commit -m "chore: release velox-agent $version"
+    git tag "$tag"
+    git tag --force latest
+    git push origin main
+    git push origin "$tag"
+    git push --force origin latest
+    echo "Released $tag and updated latest."
+
 # Tag the binary source for `cargo install --git`, and move the `latest` tag to it so the install
 # line in the docs never needs a version. Unlike `publish-sdk`, this only publishes git tags: the
 # binary's runtime crates stay private until their public API is ready.
