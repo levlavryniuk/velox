@@ -183,13 +183,17 @@ impl<T: Clone> Picker<T> {
     }
 
     /// The value of the entry the cursor is on; `None` while no entry matches the filter.
-    pub(crate) fn focused(&self) -> Option<&T> {
+    pub(crate) fn under_cursor(&self) -> Option<&T> {
         self.selected().map(|entry| &entry.value)
     }
 
     /// Puts `entries` in the picker's place and lists them as the filter, which stays as it is,
-    /// says. The cursor goes to the first of them that `focus` picks, or the top if none.
-    pub(crate) fn replace_entries(&mut self, entries: Vec<Entry<T>>, focus: impl Fn(&T) -> bool) {
+    /// says. The cursor goes to the first of them that `cursor_on` picks, or the top if none.
+    pub(crate) fn replace_entries(
+        &mut self,
+        entries: Vec<Entry<T>>,
+        cursor_on: impl Fn(&T) -> bool,
+    ) {
         self.entries = entries;
         self.refilter();
         self.cursor = self
@@ -198,7 +202,7 @@ impl<T: Clone> Picker<T> {
             .position(|index| {
                 self.entries
                     .get(*index)
-                    .is_some_and(|entry| focus(&entry.value))
+                    .is_some_and(|entry| cursor_on(&entry.value))
             })
             .unwrap_or_default();
     }

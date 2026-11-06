@@ -72,17 +72,17 @@ pub struct Core {
     store: Option<SessionStore>,
     /// The config file favourites are saved in; without one, they cannot be.
     config_path: Option<PathBuf>,
-    remembered: StdMutex<Remembered>,
+    preferences: StdMutex<Preferences>,
 }
 
 /// What the config file keeps for the Front-end to choose a selection with.
-struct Remembered {
+struct Preferences {
     favourites: Vec<Favourite>,
     /// The thinking level of a model that has no level of its own saved.
     default_thinking: ThinkingLevel,
 }
 
-impl Remembered {
+impl Preferences {
     fn of(config: &Config) -> Self {
         Self {
             favourites: config.favourites.clone(),
@@ -425,7 +425,7 @@ impl Core {
             .map(|used| used.level)
             .or(config.thinking)
             .unwrap_or_default();
-        let remembered = Remembered::of(&config);
+        let preferences = Preferences::of(&config);
         let credentials = Arc::new(Credentials::new(credential_store));
         let (calls, requests) = Calls::channel();
         let (ui_events, ui) = unbounded_channel();
@@ -479,7 +479,7 @@ impl Core {
             warnings,
             store: None,
             config_path: None,
-            remembered: StdMutex::new(remembered),
+            preferences: StdMutex::new(preferences),
         })
     }
 
@@ -582,14 +582,24 @@ impl Core {
     /// them in. The catalog need not offer them all right now.
     #[must_use]
     pub fn favourites(&self) -> Vec<Favourite> {
-        self.remembered().favourites.clone()
+        self.preferences().favourites.clone()
     }
 
     /// The thinking level a model has when it has none of its own saved: the one the config asks
     /// for, else off.
     #[must_use]
     pub fn default_thinking(&self) -> ThinkingLevel {
-        self.remembered().default_thinking
+        self.preferences().default_thinking
+    }
+
+    /// The favourite `model`, when it is one.
+    #[must_use]
+    pub fn favourite(&self, model: &ModelRef) -> Option<Favourite> {
+        self.preferences()
+            .favourites
+            .iter()
+            .find(|favourite| favourite.model == *model)
+            .cloned()
     }
 
     /// Marks `model` as a favourite, after the ones marked already, and saves it in the config
@@ -600,9 +610,8 @@ impl Core {
     /// Returns [`FavouriteError`] when there is no config file, or it does not load or cannot be
     /// written; the favourites are then as they were.
     pub async fn mark_favourite(&self, model: &ModelRef) -> Result<(), FavouriteError> {
-        let model = model.clone();
-        self.edit_favourites(move |file| {
-            file.add_favourite(&model);
+        self.edit_favourites(model, |file, model| {
+            file.add_favourite(model);
         })
         .await
     }
@@ -614,16 +623,15 @@ impl Core {
     ///
     /// Returns [`FavouriteError`] as [`mark_favourite`](Self::mark_favourite) does.
     pub async fn unmark_favourite(&self, model: &ModelRef) -> Result<(), FavouriteError> {
-        let model = model.clone();
-        self.edit_favourites(move |file| {
-            file.remove_favourite(&model);
+        self.edit_favourites(model, |file, model| {
+            file.remove_favourite(model);
         })
         .await
     }
 
-    /// Saves `level`, as asked for and not as the model clamps it, to be restored when the user
-    /// chooses the favourite `model` again. A model that is not a favourite has nowhere to keep
-    /// it and nothing happens.
+    /// Saves `level`, as asked for and not as the model clamps it, to be asked for again when the
+    /// user chooses the favourite `model` again. A model that is not a favourite has nowhere to
+    /// keep it and nothing happens.
     ///
     /// # Errors
     ///
@@ -633,31 +641,33 @@ impl Core {
         model: &ModelRef,
         level: ThinkingLevel,
     ) -> Result<(), FavouriteError> {
-        let model = model.clone();
-        self.edit_favourites(move |file| {
-            file.set_favourite_thinking(&model, level);
+        self.edit_favourites(model, move |file, model| {
+            file.set_favourite_thinking(model, level);
         })
         .await
     }
 
-    /// Makes `edit` to the config file and takes the favourites it holds afterwards as the
-    /// favourites, which include what another session saved in the meantime.
+    /// Makes `change` to `model`'s entry in the config file and takes the favourites the file
+    /// holds afterwards as the favourites, which include what another session saved in the
+    /// meantime.
     async fn edit_favourites(
         &self,
-        edit: impl FnOnce(&mut ConfigFile) + Send + 'static,
+        model: &ModelRef,
+        change: impl FnOnce(&mut ConfigFile, &ModelRef) + Send + 'static,
     ) -> Result<(), FavouriteError> {
         let path = self
             .config_path
             .clone()
             .ok_or(FavouriteError::NoConfigFile)?;
-        let saved = favourites::edit(path, edit).await?;
-        self.remembered().favourites = saved;
+        let model = model.clone();
+        let saved = favourites::edit(path, move |file| change(file, &model)).await?;
+        self.preferences().favourites = saved;
         Ok(())
     }
 
-    fn remembered(&self) -> MutexGuard<'_, Remembered> {
+    fn preferences(&self) -> MutexGuard<'_, Preferences> {
         // Each field stays valid even if a holder panics while changing it.
-        self.remembered
+        self.preferences
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
@@ -864,7 +874,7 @@ impl Core {
     /// a plugin fails its handshake or the active model is no longer offered.
     pub async fn reload(&self, config: Config) -> Result<Vec<String>, ReloadError> {
         let (_run, _busy) = self.inner.begin().ok_or(ReloadError::Busy)?;
-        let remembered = Remembered::of(&config);
+        let preferences = Preferences::of(&config);
         let (loaded, warnings) = Loaded::load(
             config,
             &self.inner.registry,
@@ -875,7 +885,7 @@ impl Core {
         )
         .await?;
         let previous = self.swap_in(loaded).await?;
-        *self.remembered() = remembered;
+        *self.preferences() = preferences;
         previous.events.publish(&PluginEvent::SessionEnd {
             reason: SessionEndReason::Reload,
         });

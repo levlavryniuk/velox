@@ -12,7 +12,7 @@ use crate::config::{Config, ConfigError, Favourite};
 use crate::config_file::ConfigFile;
 use crate::error::FavouriteError;
 
-/// Makes `edit` to the config file at `path` and returns the favourites the file holds after it.
+/// Makes `change` to the config file at `path` and returns the favourites the file holds after it.
 /// It waits for another session's change to the file to be done, which is why it is made off the
 /// async threads.
 ///
@@ -22,10 +22,10 @@ use crate::error::FavouriteError;
 /// written.
 pub(crate) async fn edit(
     path: PathBuf,
-    edit: impl FnOnce(&mut ConfigFile) + Send + 'static,
+    change: impl FnOnce(&mut ConfigFile) + Send + 'static,
 ) -> Result<Vec<Favourite>, FavouriteError> {
     let unwritten = path.clone();
-    tokio::task::spawn_blocking(move || edit_locked(&path, edit))
+    tokio::task::spawn_blocking(move || edit_locked(&path, change))
         .await
         .unwrap_or_else(|error| {
             Err(ConfigError::Read {
@@ -38,7 +38,7 @@ pub(crate) async fn edit(
 
 fn edit_locked(
     path: &Path,
-    edit: impl FnOnce(&mut ConfigFile),
+    change: impl FnOnce(&mut ConfigFile),
 ) -> Result<Vec<Favourite>, FavouriteError> {
     let _locked = lock(path).map_err(|source| ConfigError::Read {
         path: path.to_owned(),
@@ -49,7 +49,7 @@ fn edit_locked(
         Err(error) => return Err(error.into()),
     }
     let mut file = ConfigFile::open(path)?;
-    edit(&mut file);
+    change(&mut file);
     file.save()?;
     Ok(Config::parse(&file.to_toml(), path)?.favourites)
 }

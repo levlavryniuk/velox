@@ -93,9 +93,9 @@ async fn a_picker_whose_cancel_is_turned_off_stays_open_on_escape_and_says_nothi
     let hint = pictures
         .of("open")
         .lines()
-        .find(|row| row.contains("type to filter"))
+        .find(|row| row.contains("↑↓ move"))
         .unwrap();
-    assert_eq!(hint, " ↑↓ move · type to filter · enter choose");
+    assert_eq!(hint, " ↑↓ move · enter choose · ctrl+f favourite");
     assert!(pictures.of("after both").contains("Model"));
     assert!(!pictures.of("chosen").contains("Model"), "enter chose");
 }

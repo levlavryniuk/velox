@@ -16,7 +16,8 @@ use velox_protocol::ThinkingLevel;
 
 use crate::config::{CargoSource, ConfigError, ModelRef, PluginSource, line_and_column};
 
-/// The key of the favourite entries, which is also what they are called in the file.
+/// The keys of the lists of tables that are kept apart from the document.
+const PLUGIN: &str = "plugin";
 const FAVOURITE: &str = "favourite";
 
 /// A config file open for editing.
@@ -60,7 +61,7 @@ impl ConfigFile {
                 message: error.message().to_owned(),
             }
         })?;
-        let plugins = take_tables(&mut document, "plugin", path)?;
+        let plugins = take_tables(&mut document, PLUGIN, path)?;
         let favourites = take_tables(&mut document, FAVOURITE, path)?;
         Ok(Self {
             path: path.to_owned(),
@@ -178,7 +179,7 @@ impl ConfigFile {
     #[must_use]
     pub fn to_toml(&self) -> String {
         let mut document = self.document.clone();
-        for (key, tables) in [("plugin", &self.plugins), (FAVOURITE, &self.favourites)] {
+        for (key, tables) in [(PLUGIN, &self.plugins), (FAVOURITE, &self.favourites)] {
             if !tables.is_empty() {
                 document.insert(key, Item::ArrayOfTables(tables.clone()));
             }

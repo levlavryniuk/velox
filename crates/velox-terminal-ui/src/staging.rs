@@ -10,7 +10,7 @@
 
 use std::io::Write;
 
-use velox_engine::{Core, Favourite, ModelRef, Selection, Submission};
+use velox_engine::{Core, ModelRef, Selection, Submission};
 use velox_protocol::{Model, ThinkingLevel};
 
 use crate::app::Direction;
@@ -29,7 +29,7 @@ impl<W: Write> Tui<W> {
         }
     }
 
-    /// What the user's next message will run on: what they staged, else the selection in use.
+    /// What the user's next message will run on: what they staged, else the working selection.
     fn next_selection(&self, core: &Core) -> Selection {
         self.staged.clone().unwrap_or_else(|| core.selection())
     }
@@ -42,11 +42,23 @@ impl<W: Write> Tui<W> {
             .map(|choice| choice.model)
     }
 
+    /// The next message's selection and what the provider says about its model, or a notice that
+    /// the levels of the model are not known yet, for as long as the provider has not listed it.
+    fn next_model_with_levels(&mut self, core: &Core) -> Option<(Selection, Model)> {
+        let next = self.next_selection(core);
+        let model = Self::described(core, &next.model);
+        if model.is_none() {
+            self.app
+                .notice("the model is still being listed, its thinking levels are not known yet");
+        }
+        model.map(|model| (next, model))
+    }
+
     /// `/model`: puts the models to the user, favourites first, with the one the next message
     /// asks for under the cursor.
     pub(crate) fn open_models(&mut self, core: &Core) {
         let next = self.next_selection(core);
-        match Dialog::favourable_models(&core.models(), &core.favourites(), &next.model) {
+        match Dialog::models_with_favourites(&core.models(), &core.favourites(), &next.model) {
             Some(dialog) => self.app.open(dialog),
             None => self.app.fail("no provider offers any model"),
         }
@@ -54,10 +66,7 @@ impl<W: Write> Tui<W> {
 
     /// `/thinking`: puts the levels the model of the next message supports to the user.
     pub(crate) fn open_thinking(&mut self, core: &Core) {
-        let next = self.next_selection(core);
-        let Some(model) = Self::described(core, &next.model) else {
-            self.app
-                .notice("the model is still being listed, its thinking levels are not known yet");
+        let Some((next, model)) = self.next_model_with_levels(core) else {
             return;
         };
         if model.thinking_levels.len() > 1 {
@@ -95,7 +104,7 @@ impl<W: Write> Tui<W> {
     /// model keeps the level that is staged. What is asked for is not clamped here: the model it
     /// is for shows what it runs at, and what was asked for stays asked for.
     fn level_of_choosing(&self, core: &Core, model: &ModelRef) -> ThinkingLevel {
-        match favourite(core, model) {
+        match core.favourite(model) {
             Some(favourite) => favourite
                 .thinking
                 .unwrap_or_else(|| core.default_thinking()),
@@ -114,7 +123,7 @@ impl<W: Write> Tui<W> {
                 level,
             },
         );
-        if favourite(core, &model).is_some()
+        if core.favourite(&model).is_some()
             && let Err(error) = core.set_favourite_thinking(&model, level).await
         {
             self.app.fail(&format!(
@@ -156,10 +165,7 @@ impl<W: Write> Tui<W> {
     /// Stages the thinking level after the one the next message asks for among those its model
     /// supports, wrapping round after the last.
     pub(crate) async fn cycle_thinking(&mut self, core: &Core) {
-        let next = self.next_selection(core);
-        let Some(model) = Self::described(core, &next.model) else {
-            self.app
-                .notice("the model is still being listed, its thinking levels are not known yet");
+        let Some((next, model)) = self.next_model_with_levels(core) else {
             return;
         };
         let mut levels = model.thinking_levels.clone();
@@ -185,7 +191,7 @@ impl<W: Write> Tui<W> {
     /// Marks `model` as a favourite, or takes the mark off, and lists the models again in the
     /// groups that now hold. Neither chooses the model nor closes the list.
     pub(crate) async fn toggle_favourite(&mut self, core: &Core, model: &ModelRef) {
-        let saved = if favourite(core, model).is_some() {
+        let saved = if core.favourite(model).is_some() {
             core.unmark_favourite(model).await
         } else {
             core.mark_favourite(model).await
@@ -204,7 +210,7 @@ impl<W: Write> Tui<W> {
         self.app.notice(&format!("Next message: {said}"));
     }
 
-    /// Shows the footer for the selection in use, with what is staged beside it while the two
+    /// Shows the footer for the working selection, with what is staged beside it while the two
     /// differ.
     pub(crate) fn show_footer(&mut self, core: &Core) {
         let working = core.selection();
@@ -229,13 +235,6 @@ impl<W: Write> Tui<W> {
             self.staged = None;
         }
     }
-}
-
-/// `model`'s entry among the favourites, when it is one.
-fn favourite(core: &Core, model: &ModelRef) -> Option<Favourite> {
-    core.favourites()
-        .into_iter()
-        .find(|favourite| favourite.model == *model)
 }
 
 /// The model `direction` of `current` among `models`, wrapping round at the ends. From a model

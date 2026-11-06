@@ -65,7 +65,8 @@ pub struct Favourite {
     /// does not lose the user's favourites.
     pub model: ModelRef,
     /// The thinking level the user last asked of this model, as they asked it: choosing the model
-    /// again restores it, clamped to what the model supports then. `None` until they have asked.
+    /// asks for it again, and the model runs at the nearest level it supports then. `None` until
+    /// they have asked.
     #[serde(default)]
     pub thinking: Option<ThinkingLevel>,
 }

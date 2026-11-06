@@ -48,23 +48,24 @@ pub(crate) struct ModelPicker {
 }
 
 impl ModelPicker {
-    /// The models to choose from, with `current` under the cursor. `favourites` are listed
-    /// first, in their order, whether or not `models` has them; with `markable`, the user can
-    /// mark and unmark them here.
+    /// The models to choose from, with `current` under the cursor. With `favourites`, those are
+    /// listed first, in their order, whether or not `models` has them, and the user can mark and
+    /// unmark favourites here; without, there are none to speak of, as when a model is chosen
+    /// before there is a session.
     pub(crate) fn new(
         models: &[ModelChoice],
-        favourites: &[Favourite],
+        favourites: Option<&[Favourite]>,
         current: &ModelRef,
-        markable: bool,
     ) -> Self {
-        let entries = entries(models, favourites);
+        let entries = entries(models, favourites.unwrap_or_default());
         let selected = entries
             .iter()
             .position(|entry| entry.value.model == *current)
             .unwrap_or_default();
-        let picker = Picker::new("Model", entries, selected).grouped(&GROUPS, |option| {
-            if option.favourite { FAVOURITES } else { OTHERS }
+        let picker = Picker::new("Model", entries, selected).grouped(&GROUPS, |listed| {
+            if listed.favourite { FAVOURITES } else { OTHERS }
         });
+        let markable = favourites.is_some();
         let picker = if markable {
             picker.hinting(ModelPickerAction::ToggleFavourite, "favourite")
         } else {
@@ -76,7 +77,10 @@ impl ModelPicker {
     /// Lists the models again as `favourites` have them, with the filter and the model under the
     /// cursor as they were.
     pub(crate) fn regroup(&mut self, models: &[ModelChoice], favourites: &[Favourite]) {
-        let focused = self.picker.focused().map(|option| option.model.clone());
+        let focused = self
+            .picker
+            .under_cursor()
+            .map(|option| option.model.clone());
         self.picker
             .replace_entries(entries(models, favourites), |option| {
                 Some(&option.model) == focused.as_ref()
@@ -92,7 +96,7 @@ impl ModelPicker {
                 keymap,
                 |picker, action: ModelPickerAction| match action {
                     ModelPickerAction::ToggleFavourite => {
-                        toggle(picker.focused().filter(|_| markable), &mut toggled)
+                        toggle(picker.under_cursor().filter(|_| markable), &mut toggled)
                     }
                 },
             );
@@ -138,29 +142,31 @@ fn entries(models: &[ModelChoice], favourites: &[Favourite]) -> Vec<Entry<Listed
         .chain(others.map(|model| (model, false)));
     listed
         .map(|(model, favourite)| {
-            let offered = models.iter().find(|choice| choice.reference == *model);
-            entry(model, favourite, offered, models)
+            let offered = models
+                .iter()
+                .find(|choice| choice.reference == *model)
+                .ok_or_else(|| unavailable_because(model, models));
+            entry(model, favourite, offered)
         })
         .collect()
 }
 
+/// `model` as a line of the list: with what the provider says about it, or else why that is
+/// missing.
 fn entry(
     model: &ModelRef,
     favourite: bool,
-    offered: Option<&ModelChoice>,
-    models: &[ModelChoice],
+    offered: Result<&ModelChoice, String>,
 ) -> Entry<Listed> {
-    let (note, detail) = if let Some(choice) = offered {
-        (
+    let (note, detail) = match offered {
+        Ok(choice) => (
             tokens(u64::from(choice.model.context_window)),
             model_detail(&choice.model),
-        )
-    } else {
-        let reason = unavailable_because(model, models);
-        (
+        ),
+        Err(reason) => (
             "unavailable".to_owned(),
             vec![Line::styled(&reason, Style::of(Role::Muted))],
-        )
+        ),
     };
     Entry {
         label: model.to_string(),

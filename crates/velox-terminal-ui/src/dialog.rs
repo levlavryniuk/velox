@@ -71,20 +71,21 @@ pub(crate) enum Dialog {
 }
 
 impl Dialog {
-    /// The models to choose from, with `current` under the cursor. `None` when there are none.
+    /// The models to choose from, with `current` under the cursor, as when a default is chosen
+    /// before there is a session to have favourites. `None` when there are none.
     pub(crate) fn models(choices: &[ModelChoice], current: &ModelRef) -> Option<Self> {
-        (!choices.is_empty()).then(|| Self::Model(ModelPicker::new(choices, &[], current, false)))
+        (!choices.is_empty()).then(|| Self::Model(ModelPicker::new(choices, None, current)))
     }
 
     /// The models to choose from, the user's `favourites` first and with the means to mark and
     /// unmark them, and `current` under the cursor. `None` when there is nothing to choose.
-    pub(crate) fn favourable_models(
+    pub(crate) fn models_with_favourites(
         choices: &[ModelChoice],
         favourites: &[Favourite],
         current: &ModelRef,
     ) -> Option<Self> {
         (!choices.is_empty() || !favourites.is_empty())
-            .then(|| Self::Model(ModelPicker::new(choices, favourites, current, true)))
+            .then(|| Self::Model(ModelPicker::new(choices, Some(favourites), current)))
     }
 
     /// Lists the models again as `favourites` have them, when the models are what is open.
