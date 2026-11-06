@@ -1,6 +1,7 @@
 //! The keyboard and the screen of a virtual terminal, which every Front-end test needs.
 
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crossterm::event::Event;
@@ -18,6 +19,8 @@ pub(crate) struct Keys {
     pub(crate) receiver: mpsc::UnboundedReceiver<Event>,
     /// The pages the TUI opened in the browser.
     pub(crate) opened: Arc<Mutex<Vec<String>>>,
+    /// Whether the terminal cannot be taken back from a program it was handed to.
+    pub(crate) restore_fails: Arc<AtomicBool>,
 }
 
 impl Keys {
@@ -25,6 +28,7 @@ impl Keys {
         Self {
             receiver,
             opened: Arc::default(),
+            restore_fails: Arc::default(),
         }
     }
 }
@@ -39,6 +43,9 @@ impl Terminal for Keys {
     }
 
     fn take_back(&mut self) -> io::Result<Size> {
+        if self.restore_fails.load(Ordering::SeqCst) {
+            return Err(io::Error::other("the terminal would not come back"));
+        }
         Ok(SIZE)
     }
 

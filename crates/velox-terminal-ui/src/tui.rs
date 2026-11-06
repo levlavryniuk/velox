@@ -11,15 +11,14 @@ use crossterm::event::Event as Input;
 use futures_util::{Stream, StreamExt};
 use tokio::time::{MissedTickBehavior, interval};
 use velox_engine::{
-    AuthError, Core, Event, Events, Preset, RunError, RunOutcome, Selection, SteerError,
-    ToolDisplay, UiEvent,
+    AuthError, Core, Event, Preset, RunError, RunOutcome, Selection, SteerError, ToolDisplay,
+    UiEvent,
 };
 use velox_protocol::{AuthMethod, LoginNotice, Message, ProviderErrorKind};
 
 use crate::app::{Action, App};
-use crate::background::{Commands, Completing, Finished};
+use crate::background::{Background, Commands, Finished, Happened};
 use crate::dialog::{Dialog, Outcome};
-use crate::draft_file::DraftFile;
 use crate::enable::{EnableError, Enabled};
 use crate::external_editor::EditorEnv;
 use crate::footer::Footer;
@@ -162,6 +161,28 @@ impl<W: Write> Tui<W> {
         }
     }
 
+    /// Takes in what `happened` in the background, and returns what that asks for next, if
+    /// anything.
+    pub(crate) fn happened(
+        &mut self,
+        core: &Core,
+        terminal: &mut impl Terminal,
+        happened: Happened,
+    ) -> Option<Action> {
+        match happened {
+            Happened::Run(event) => self.event(core, event),
+            Happened::Ui(event) => self.on_ui(terminal, event),
+            Happened::Completed { wanted, answers } => self.app.completed(&wanted, answers),
+            Happened::Finished { finished, said } => {
+                for event in said {
+                    self.on_ui(terminal, event);
+                }
+                return self.finished(core, finished);
+            }
+        }
+        None
+    }
+
     fn tick(&mut self) {
         self.app.tick();
     }
@@ -263,58 +284,6 @@ impl<W: Write> Tui<W> {
         self.present()
     }
 
-    /// Edits `draft` in the user's editor, which has the terminal until it exits, and brings the
-    /// screen back after. What the editor hands back is the draft, unsent; whatever goes wrong,
-    /// the draft stays as it was and the user is told why.
-    async fn edit_draft(
-        &mut self,
-        terminal: &mut impl Terminal,
-        options: &Options,
-        draft: &str,
-    ) -> io::Result<()> {
-        let editor = match options.editor.command() {
-            Ok(editor) => editor,
-            Err(error) => {
-                self.app.fail(&error.to_string());
-                return self.present();
-            }
-        };
-        let file = match DraftFile::create(draft) {
-            Ok(file) => file,
-            Err(message) => {
-                self.app.fail(&message);
-                return self.present();
-            }
-        };
-        self.screen.erase_live()?;
-        let exit = match terminal.hand_off() {
-            Ok(()) => editor.run(file.path(), &options.cwd).await,
-            Err(error) => Err(error),
-        };
-        let size = match terminal.take_back() {
-            Ok(size) => size,
-            Err(error) => {
-                let kept = file.retain();
-                return Err(io::Error::other(format!(
-                    "could not take the terminal back from the editor: {error}; \
-                     the draft is kept in {kept}"
-                )));
-            }
-        };
-        self.screen.replay(size);
-        let settled = file.settle(&editor, exit);
-        if let Some(text) = settled.replacement {
-            self.app.edited_externally(&text);
-        }
-        if let Some(failure) = settled.failure {
-            self.app.fail(&failure);
-        }
-        if let Some(warning) = settled.warning {
-            self.app.warn(&warning);
-        }
-        self.present()
-    }
-
     /// Writes what is new into scrollback and brings the live area up to date.
     pub(crate) fn present(&mut self) -> io::Result<()> {
         let commits = self.app.take_commits();
@@ -410,10 +379,7 @@ where
     W: Write,
 {
     let mut tui = Tui::start(out, size, core, &options)?;
-    let mut events: Option<Events> = None;
-    let mut ui = core.take_ui().unwrap_or_default();
-    let mut completing = Completing::new(core);
-    let mut commands = Commands::new(core);
+    let mut background = Background::new(core);
     let mut spinner = interval(SPINNER_INTERVAL);
     spinner.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut resize_due: Option<Instant> = None;
@@ -431,10 +397,11 @@ where
                         Some(Action::Quit) => break,
                         Some(Action::Page(lines)) => tui.page(&mut terminal, &lines).await?,
                         Some(Action::EditDraft(draft)) => {
-                            tui.edit_draft(&mut terminal, &options, &draft).await?;
+                            tui.edit_draft(core, &mut terminal, &options, &mut background, &draft)
+                                .await?;
                         }
                         Some(Action::Submit(text)) => match core.submit(tui.submission(text)) {
-                            Ok(started) => events = Some(started),
+                            Ok(started) => background.follow(started),
                             Err(error) => tui.submit_failed(&error.to_string()),
                         },
                         // A steer that finds the run over stays queued, and returns to the
@@ -449,48 +416,23 @@ where
                         Some(Action::Abort) => core.abort(),
                         Some(Action::Amend { index, text }) => {
                             if let Some(started) = tui.amend(core, index, text).await? {
-                                events = Some(started);
+                                background.follow(started);
                             }
                         }
-                        Some(action) => tui.carry_out(core, &options, &mut commands, action).await?,
+                        Some(action) => {
+                            tui.carry_out(core, &options, &mut background.commands, action).await?;
+                        }
                         None => {}
                     }
-                    completing.want(tui.app.wanted_completion());
+                    background.completing.want(tui.app.wanted_completion());
                     if resize_due.is_none() {
                         tui.present()?;
                     }
                 }
             }
-            next = next_event(&mut events) => match next {
-                Some(event) => {
-                    tui.event(core, event);
-                    if redraw {
-                        tui.present()?;
-                    }
-                }
-                None => events = None,
-            },
-            event = ui.next() => {
-                tui.on_ui(&mut terminal, event);
-                if redraw {
-                    tui.present()?;
-                }
-            }
-            // A run a plugin started; only one run exists, so it comes after the one shown now.
-            started = core.next_started_run(), if events.is_none() => events = Some(started),
-            (wanted, answers) = completing.next() => {
-                tui.app.completed(&wanted, answers);
-                if redraw {
-                    tui.present()?;
-                }
-            }
-            finished = commands.finished() => {
-                // What the command or login said before it ended is shown before how it ended.
-                while let Some(event) = ui.try_next() {
-                    tui.on_ui(&mut terminal, event);
-                }
-                if let Some(next) = tui.finished(core, finished) {
-                    tui.carry_out(core, &options, &mut commands, next).await?;
+            happened = background.next() => {
+                if let Some(next) = tui.happened(core, &mut terminal, happened) {
+                    tui.carry_out(core, &options, &mut background.commands, next).await?;
                 }
                 if redraw {
                     tui.present()?;
@@ -518,14 +460,6 @@ const RESIZE_DEBOUNCE: Duration = Duration::from_millis(150);
 async fn sleep_until(due: Option<Instant>) {
     match due {
         Some(at) => tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await,
-        None => std::future::pending().await,
-    }
-}
-
-/// The next event of the run in progress; never, when there is none.
-async fn next_event(events: &mut Option<Events>) -> Option<Event> {
-    match events {
-        Some(events) => events.recv().await,
         None => std::future::pending().await,
     }
 }
