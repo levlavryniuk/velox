@@ -110,7 +110,7 @@ layering:
     forbid velox-protocol futures-util
 
 save: build
-    sudo cp ./target/release/velox /usr/bin/
+    sudo cp ./target/release/vx /usr/bin/
 
 build:
     cargo b --release

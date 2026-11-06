@@ -42,3 +42,7 @@ Issues live in GitHub Issues (`levlavryniuk/velox`). See `docs/agents/issue-trac
 ### Domain docs
 
 Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+
+### VSC
+This repository is Sapling-managed
