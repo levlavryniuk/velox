@@ -6,7 +6,7 @@ velox is in active development and has no users to keep compatible with yet. Bre
 
 ## Working agreement
 
-- **Never commit or push code to `main`.** Work on a branch and merge to `main`. Only when Lev reviewed your changes.
+- **Never commit or push code to `main`.** Work on a branch and open a review PR. Use stacked PR if feature is complex..
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages (e.g. `feat(core): add session store`, `fix: handle empty input`, `docs: update CONTEXT.md`).
 - **Exception:** changes with no code (docs, `CONTEXT.md`, ADRs, research write-ups) skip the review and go straight to `main`, still as Conventional Commits.
 
@@ -44,5 +44,4 @@ Issues live in GitHub Issues (`levlavryniuk/velox`). See `docs/agents/issue-trac
 Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
 
-### VSC
-This repository is Sapling-managed
+### review
