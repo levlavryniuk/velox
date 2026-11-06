@@ -16,6 +16,10 @@ use velox_protocol::ThinkingLevel;
 
 use crate::config::{CargoSource, ConfigError, ModelRef, PluginSource, line_and_column};
 
+/// The keys of the lists of tables that are kept apart from the document.
+const PLUGIN: &str = "plugin";
+const FAVOURITE: &str = "favourite";
+
 /// A config file open for editing.
 #[derive(Debug)]
 pub struct ConfigFile {
@@ -24,6 +28,8 @@ pub struct ConfigFile {
     /// The `[[plugin]]` entries, taken out of the document so that they can be looked up by id.
     /// Each table remembers where in the file it was, so putting them back does not move them.
     plugins: ArrayOfTables,
+    /// The `[[favourite]]` entries, kept apart the same way, in the order they were marked.
+    favourites: ArrayOfTables,
 }
 
 impl ConfigFile {
@@ -32,8 +38,8 @@ impl ConfigFile {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError`] when the file cannot be read, is not TOML, or has a `plugin` that
-    /// is not a list of tables.
+    /// Returns [`ConfigError`] when the file cannot be read, is not TOML, or has a `plugin` or
+    /// `favourite` that is not a list of tables.
     pub fn open(path: &Path) -> Result<Self, ConfigError> {
         let source = match std::fs::read_to_string(path) {
             Ok(source) => source,
@@ -55,20 +61,13 @@ impl ConfigFile {
                 message: error.message().to_owned(),
             }
         })?;
-        let plugins = match document.remove("plugin").map(Item::into_array_of_tables) {
-            None => ArrayOfTables::new(),
-            Some(Ok(plugins)) => plugins,
-            Some(Err(_)) => {
-                return Err(ConfigError::Invalid {
-                    path: path.to_owned(),
-                    message: "`plugin` must be a list of tables".to_owned(),
-                });
-            }
-        };
+        let plugins = take_tables(&mut document, PLUGIN, path)?;
+        let favourites = take_tables(&mut document, FAVOURITE, path)?;
         Ok(Self {
             path: path.to_owned(),
             document,
             plugins,
+            favourites,
         })
     }
 
@@ -142,12 +141,48 @@ impl ConfigFile {
         set(&mut self.document, "thinking", level.name());
     }
 
+    /// Marks `model` as a favourite, after the ones already marked. Returns whether it was not
+    /// one already: a favourite that exists keeps its place and its thinking level.
+    pub fn add_favourite(&mut self, model: &ModelRef) -> bool {
+        if self.favourite_entry(model).is_some() {
+            return false;
+        }
+        let mut entry = Table::new();
+        entry.insert("model", value(model.to_string()));
+        self.favourites.push(entry);
+        true
+    }
+
+    /// Takes `model` off the favourites, with the thinking level saved for it. Returns whether it
+    /// was one.
+    pub fn remove_favourite(&mut self, model: &ModelRef) -> bool {
+        let before = self.favourites.len();
+        self.favourites.retain(|entry| !is_favourite(entry, model));
+        self.favourites.len() != before
+    }
+
+    /// Saves `level` as the thinking level the favourite `model` is asked for. Returns whether
+    /// `model` is a favourite: one that is not has nowhere to keep it.
+    pub fn set_favourite_thinking(&mut self, model: &ModelRef, level: ThinkingLevel) -> bool {
+        self.favourite_entry(model)
+            .map(|entry| set(entry, "thinking", level.name()))
+            .is_some()
+    }
+
+    fn favourite_entry(&mut self, model: &ModelRef) -> Option<&mut Table> {
+        self.favourites
+            .iter_mut()
+            .find(|entry| is_favourite(entry, model))
+    }
+
     /// What the file would hold if it were saved now.
     #[must_use]
     pub fn to_toml(&self) -> String {
         let mut document = self.document.clone();
-        if !self.plugins.is_empty() {
-            document.insert("plugin", Item::ArrayOfTables(self.plugins.clone()));
+        for (key, tables) in [(PLUGIN, &self.plugins), (FAVOURITE, &self.favourites)] {
+            if !tables.is_empty() {
+                document.insert(key, Item::ArrayOfTables(tables.clone()));
+            }
         }
         document.to_string()
     }
@@ -195,6 +230,26 @@ impl ConfigFile {
 
 fn is_entry_of(entry: &Table, id: &str) -> bool {
     entry.get("id").and_then(Item::as_str) == Some(id)
+}
+
+fn is_favourite(entry: &Table, model: &ModelRef) -> bool {
+    entry.get("model").and_then(Item::as_str) == Some(model.to_string().as_str())
+}
+
+/// Takes the list of tables `key` out of `document`, which is empty when the file has none.
+fn take_tables(
+    document: &mut DocumentMut,
+    key: &str,
+    path: &Path,
+) -> Result<ArrayOfTables, ConfigError> {
+    match document.remove(key).map(Item::into_array_of_tables) {
+        None => Ok(ArrayOfTables::new()),
+        Some(Ok(tables)) => Ok(tables),
+        Some(Err(_)) => Err(ConfigError::Invalid {
+            path: path.to_owned(),
+            message: format!("`{key}` must be a list of tables"),
+        }),
+    }
 }
 
 /// `source` as the inline table it is written as in the file.

@@ -4,14 +4,19 @@
 //! submits next: a run adopts it when it takes that message. Choosing never submits, steers,
 //! interrupts or restarts a run, so what the footer says the run is using stays true while a
 //! choice waits beside it.
+//!
+//! The user's favourite models are what cycling goes through, and a favourite remembers the
+//! thinking level the user last asked of it, which choosing it brings back.
 
 use std::io::Write;
 
 use velox_engine::{Core, ModelRef, Selection, Submission};
 use velox_protocol::{Model, ThinkingLevel};
 
+use crate::app::Direction;
 use crate::dialog::Dialog;
 use crate::footer::{describe, effective_level};
+use crate::keymap::ModelPickerAction;
 use crate::tui::Tui;
 
 impl<W: Write> Tui<W> {
@@ -24,7 +29,7 @@ impl<W: Write> Tui<W> {
         }
     }
 
-    /// What the user's next message will run on: what they staged, else the selection in use.
+    /// What the user's next message will run on: what they staged, else the working selection.
     fn next_selection(&self, core: &Core) -> Selection {
         self.staged.clone().unwrap_or_else(|| core.selection())
     }
@@ -37,11 +42,23 @@ impl<W: Write> Tui<W> {
             .map(|choice| choice.model)
     }
 
-    /// `/model`: puts the models to the user, with the one the next message asks for under the
-    /// cursor.
+    /// The next message's selection and what the provider says about its model, or a notice that
+    /// the levels of the model are not known yet, for as long as the provider has not listed it.
+    fn next_model_with_levels(&mut self, core: &Core) -> Option<(Selection, Model)> {
+        let next = self.next_selection(core);
+        let model = Self::described(core, &next.model);
+        if model.is_none() {
+            self.app
+                .notice("the model is still being listed, its thinking levels are not known yet");
+        }
+        model.map(|model| (next, model))
+    }
+
+    /// `/model`: puts the models to the user, favourites first, with the one the next message
+    /// asks for under the cursor.
     pub(crate) fn open_models(&mut self, core: &Core) {
         let next = self.next_selection(core);
-        match Dialog::models(core.models(), &next.model) {
+        match Dialog::models_with_favourites(&core.models(), &core.favourites(), &next.model) {
             Some(dialog) => self.app.open(dialog),
             None => self.app.fail("no provider offers any model"),
         }
@@ -49,10 +66,7 @@ impl<W: Write> Tui<W> {
 
     /// `/thinking`: puts the levels the model of the next message supports to the user.
     pub(crate) fn open_thinking(&mut self, core: &Core) {
-        let next = self.next_selection(core);
-        let Some(model) = Self::described(core, &next.model) else {
-            self.app
-                .notice("the model is still being listed, its thinking levels are not known yet");
+        let Some((next, model)) = self.next_model_with_levels(core) else {
             return;
         };
         if model.thinking_levels.len() > 1 {
@@ -67,8 +81,10 @@ impl<W: Write> Tui<W> {
         }
     }
 
-    /// Stages `model` for the next message, at `level` or the level that message would have run
-    /// at. A model the Core could not run is refused and nothing changes.
+    /// Stages `model` for the next message, at `level` or else at the level it is asked for
+    /// when it is chosen: the one saved for it, when it is a favourite, and for any other model
+    /// the one the next message would have run at. A model the Core could not run is refused and
+    /// nothing changes.
     pub(crate) async fn stage_model(
         &mut self,
         core: &Core,
@@ -79,14 +95,111 @@ impl<W: Write> Tui<W> {
             self.app.fail(&error.to_string());
             return;
         }
-        let level = level.unwrap_or_else(|| self.next_selection(core).level);
+        let level = level.unwrap_or_else(|| self.level_of_choosing(core, &model));
         self.stage(core, Selection { model, level });
     }
 
-    /// Stages `level` for the model the next message asks for.
-    pub(crate) fn stage_thinking(&mut self, core: &Core, level: ThinkingLevel) {
+    /// The level `model` is asked for when it is chosen without one: a favourite goes back to the
+    /// level saved for it, or to the one the config asks for when it has none, and any other
+    /// model keeps the level that is staged. What is asked for is not clamped here: the model it
+    /// is for shows what it runs at, and what was asked for stays asked for.
+    fn level_of_choosing(&self, core: &Core, model: &ModelRef) -> ThinkingLevel {
+        match core.favourite(model) {
+            Some(favourite) => favourite
+                .thinking
+                .unwrap_or_else(|| core.default_thinking()),
+            None => self.next_selection(core).level,
+        }
+    }
+
+    /// Stages `level` for the model the next message asks for, and saves it for the model to be
+    /// asked at again if it is a favourite.
+    pub(crate) async fn stage_thinking(&mut self, core: &Core, level: ThinkingLevel) {
         let model = self.next_selection(core).model;
-        self.stage(core, Selection { model, level });
+        self.stage(
+            core,
+            Selection {
+                model: model.clone(),
+                level,
+            },
+        );
+        if core.favourite(&model).is_some()
+            && let Err(error) = core.set_favourite_thinking(&model, level).await
+        {
+            self.app.fail(&format!(
+                "thinking changed, favourite preference not saved: {error}"
+            ));
+        }
+    }
+
+    /// Stages the favourite after (or before) the one the next message asks for, wrapping round
+    /// at either end. A favourite the catalog does not offer is skipped; one that is offered but
+    /// cannot be chosen, for want of a credential, is an error, and nothing is skipped past it.
+    pub(crate) async fn cycle_model(&mut self, core: &Core, direction: Direction) {
+        let current = self.next_selection(core).model;
+        let offered = core.models();
+        let eligible: Vec<ModelRef> = core
+            .favourites()
+            .into_iter()
+            .map(|favourite| favourite.model)
+            .filter(|model| offered.iter().any(|choice| choice.reference == *model))
+            .collect();
+        let Some(target) = cycled(&eligible, &current, direction) else {
+            self.notice_no_favourites();
+            return;
+        };
+        if *target != current {
+            self.stage_model(core, target.clone(), None).await;
+        }
+    }
+
+    fn notice_no_favourites(&mut self) {
+        let how = match self.app.key_label(ModelPickerAction::ToggleFavourite) {
+            Some(key) => format!("mark some with {key} in the model picker"),
+            None => "mark some in the model picker".to_owned(),
+        };
+        self.app
+            .notice(&format!("no favourite model to cycle to: {how}"));
+    }
+
+    /// Stages the thinking level after the one the next message asks for among those its model
+    /// supports, wrapping round after the last.
+    pub(crate) async fn cycle_thinking(&mut self, core: &Core) {
+        let Some((next, model)) = self.next_model_with_levels(core) else {
+            return;
+        };
+        let mut levels = model.thinking_levels.clone();
+        levels.sort_unstable();
+        levels.dedup();
+        if levels.len() < 2 {
+            self.app.notice(&format!(
+                "{} has no thinking levels to cycle through",
+                model.name
+            ));
+            return;
+        }
+        let current = next.level.clamped_to(&levels);
+        let after = levels
+            .iter()
+            .position(|level| *level == current)
+            .map_or(0, |at| at + 1);
+        if let Some(level) = levels.get(after % levels.len()) {
+            self.stage_thinking(core, *level).await;
+        }
+    }
+
+    /// Marks `model` as a favourite, or takes the mark off, and lists the models again in the
+    /// groups that now hold. Neither chooses the model nor closes the list.
+    pub(crate) async fn toggle_favourite(&mut self, core: &Core, model: &ModelRef) {
+        let saved = if core.favourite(model).is_some() {
+            core.unmark_favourite(model).await
+        } else {
+            core.mark_favourite(model).await
+        };
+        match saved {
+            Ok(()) => self.app.regroup_models(&core.models(), &core.favourites()),
+            Err(error) => self.app.fail(&error.to_string()),
+        }
     }
 
     fn stage(&mut self, core: &Core, staged: Selection) {
@@ -97,7 +210,7 @@ impl<W: Write> Tui<W> {
         self.app.notice(&format!("Next message: {said}"));
     }
 
-    /// Shows the footer for the selection in use, with what is staged beside it while the two
+    /// Shows the footer for the working selection, with what is staged beside it while the two
     /// differ.
     pub(crate) fn show_footer(&mut self, core: &Core) {
         let working = core.selection();
@@ -121,5 +234,75 @@ impl<W: Write> Tui<W> {
         if effective_level(staged, model.as_ref()) == working.level {
             self.staged = None;
         }
+    }
+}
+
+/// The model `direction` of `current` among `models`, wrapping round at the ends. From a model
+/// that is not among them, next is the first and previous the last. `None` when there are none.
+fn cycled<'a>(
+    models: &'a [ModelRef],
+    current: &ModelRef,
+    direction: Direction,
+) -> Option<&'a ModelRef> {
+    let last = models.len().checked_sub(1)?;
+    let target = match (models.iter().position(|model| model == current), direction) {
+        (Some(at), Direction::Next) => (at + 1) % models.len(),
+        (Some(at), Direction::Previous) => at.checked_sub(1).unwrap_or(last),
+        (None, Direction::Next) => 0,
+        (None, Direction::Previous) => last,
+    };
+    models.get(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn models(names: &[&str]) -> Vec<ModelRef> {
+        names.iter().map(|name| name.parse().unwrap()).collect()
+    }
+
+    fn cycle(list: &[&str], current: &str, direction: Direction) -> Option<String> {
+        cycled(&models(list), &current.parse().unwrap(), direction).map(ToString::to_string)
+    }
+
+    #[test]
+    fn cycling_wraps_round_at_both_ends() {
+        let list = ["a/1", "a/2", "a/3"];
+
+        assert_eq!(cycle(&list, "a/1", Direction::Next).as_deref(), Some("a/2"));
+        assert_eq!(cycle(&list, "a/3", Direction::Next).as_deref(), Some("a/1"));
+        assert_eq!(
+            cycle(&list, "a/2", Direction::Previous).as_deref(),
+            Some("a/1")
+        );
+        assert_eq!(
+            cycle(&list, "a/1", Direction::Previous).as_deref(),
+            Some("a/3")
+        );
+    }
+
+    #[test]
+    fn from_a_model_that_is_not_in_the_list_next_is_the_first_and_previous_the_last() {
+        let list = ["a/1", "a/2", "a/3"];
+
+        assert_eq!(cycle(&list, "b/x", Direction::Next).as_deref(), Some("a/1"));
+        assert_eq!(
+            cycle(&list, "b/x", Direction::Previous).as_deref(),
+            Some("a/3")
+        );
+    }
+
+    #[test]
+    fn a_list_of_one_cycles_to_itself_and_an_empty_one_to_nothing() {
+        assert_eq!(
+            cycle(&["a/1"], "a/1", Direction::Next).as_deref(),
+            Some("a/1")
+        );
+        assert_eq!(
+            cycle(&["a/1"], "b/x", Direction::Previous).as_deref(),
+            Some("a/1")
+        );
+        assert_eq!(cycle(&[], "a/1", Direction::Next), None);
     }
 }

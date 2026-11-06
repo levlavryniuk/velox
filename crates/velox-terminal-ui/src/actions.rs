@@ -50,7 +50,10 @@ impl<W: Write> Tui<W> {
             Action::CancelCommand => commands.cancel(),
             Action::Reload => self.reload(core, options).await,
             Action::SetModel { model, level } => self.stage_model(core, model, level).await,
-            Action::SetThinking(level) => self.stage_thinking(core, level),
+            Action::SetThinking(level) => self.stage_thinking(core, level).await,
+            Action::CycleModel(direction) => self.cycle_model(core, direction).await,
+            Action::CycleThinking => self.cycle_thinking(core).await,
+            Action::ToggleFavourite(model) => self.toggle_favourite(core, &model).await,
             Action::Submit(_)
             | Action::Steer(_)
             | Action::Abort

@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use crossterm::event::{KeyEvent, KeyEventKind};
 use velox_engine::{
-    Builtin, CommandInfo, CommandKind, Event, ModelRef, Preset, RunOutcome, Selection, ToolDisplay,
-    UiEvent, split_command, split_skill_message,
+    Builtin, CommandInfo, CommandKind, Event, Favourite, ModelChoice, ModelRef, Preset, RunOutcome,
+    Selection, ToolDisplay, UiEvent, split_command, split_skill_message,
 };
 use velox_protocol::{
     AuthMethod, Completion, Message, Model, NotifyLevel, ThinkingLevel, ToolCall, ToolResult,
@@ -84,12 +84,25 @@ pub(crate) enum Action {
     },
     /// Stage this thinking level for the next message.
     SetThinking(ThinkingLevel),
+    /// Stage the next or the previous favourite model for the next message.
+    CycleModel(Direction),
+    /// Stage the next thinking level the model of the next message supports.
+    CycleThinking,
+    /// Mark this model as a favourite, or take the mark off, with the models still open.
+    ToggleFavourite(ModelRef),
     /// Open the saved session with this id.
     Resume(String),
     /// `/amend`: put the user messages to the user.
     OpenAmend,
     /// Replace the user message with this number by this text and run again from it.
     Amend { index: usize, text: String },
+}
+
+/// Which way cycling goes through a list that wraps round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Direction {
+    Next,
+    Previous,
 }
 
 /// The kinds of block in scrollback; blocks of different kinds are set apart by a blank line.
@@ -353,9 +366,10 @@ impl App {
             KeyAction::Input(action) => Reaction::Acts(self.edit(action, width)),
             KeyAction::App(action) => self.perform_app(action, press),
             // Questions have Focuses of their own, which the main draft's chain never walks.
-            KeyAction::Picker(_) | KeyAction::Confirm(_) | KeyAction::Dialog(_) => {
-                Reaction::Declines
-            }
+            KeyAction::ModelPicker(_)
+            | KeyAction::Picker(_)
+            | KeyAction::Confirm(_)
+            | KeyAction::Dialog(_) => Reaction::Declines,
         }
     }
 
@@ -429,6 +443,13 @@ impl App {
                 Some(output) => Reaction::Acts(Some(Action::Page(output))),
                 None => Reaction::Declines,
             },
+            AppAction::OpenModels => Reaction::Acts(Some(Action::OpenModels)),
+            AppAction::OpenThinking => Reaction::Acts(Some(Action::OpenThinking)),
+            AppAction::CycleModelNext => Reaction::Acts(Some(Action::CycleModel(Direction::Next))),
+            AppAction::CycleModelPrev => {
+                Reaction::Acts(Some(Action::CycleModel(Direction::Previous)))
+            }
+            AppAction::CycleThinking => Reaction::Acts(Some(Action::CycleThinking)),
         }
     }
 
@@ -527,6 +548,7 @@ impl App {
             Outcome::Open => {}
             Outcome::Closed => self.dialog = None,
             Outcome::Next(next) => self.dialog = Some(next),
+            Outcome::Meanwhile(action) => return Some(action),
             Outcome::Chose(action) => {
                 self.dialog = None;
                 return Some(action);
@@ -737,6 +759,19 @@ impl App {
     /// Puts `dialog` in the editor's place.
     pub(crate) fn open(&mut self, dialog: Dialog) {
         self.dialog = Some(dialog);
+    }
+
+    /// Lists the models of the dialog again as `favourites` have them, when that is what is
+    /// open.
+    pub(crate) fn regroup_models(&mut self, choices: &[ModelChoice], favourites: &[Favourite]) {
+        if let Some(dialog) = &mut self.dialog {
+            dialog.regroup_models(choices, favourites);
+        }
+    }
+
+    /// The first key `action` has, as a person reads it; `None` when the user turned it off.
+    pub(crate) fn key_label(&self, action: impl Into<KeyAction>) -> Option<String> {
+        self.keymap.label(action)
     }
 
     /// Takes in what a plugin asks the user or shows them.

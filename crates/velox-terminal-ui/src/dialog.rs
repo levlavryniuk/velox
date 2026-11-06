@@ -4,15 +4,14 @@
 use std::time::SystemTime;
 
 use crossterm::event::KeyEvent;
-use velox_engine::{ModelChoice, ModelRef, Preset, ProviderLogin, SessionInfo};
-use velox_protocol::{AuthMethod, Modality, Model, ThinkingLevel};
+use velox_engine::{Favourite, ModelChoice, ModelRef, Preset, ProviderLogin, SessionInfo};
+use velox_protocol::{AuthMethod, ThinkingLevel};
 
 use crate::amend::Candidate;
 use crate::app::Action;
-use crate::footer::tokens;
 use crate::keymap::Keymap;
+use crate::model_picker::{ModelPick, ModelPicker};
 use crate::picker::{Entry, Pick, Picker, View};
-use crate::style::{Line, Role, Span, Style};
 
 /// What a key did to a dialog.
 pub(crate) enum Outcome {
@@ -26,6 +25,8 @@ pub(crate) enum Outcome {
     Amend { index: usize, text: String },
     /// The user's choice leads to a question of this dialog.
     Next(Dialog),
+    /// The user asked for something that is done while the dialog stays open.
+    Meanwhile(Action),
 }
 
 /// What a provider is picked for.
@@ -47,7 +48,7 @@ pub(crate) enum Account {
 /// A choice being put to the user.
 pub(crate) enum Dialog {
     /// A model to stage for the next message.
-    Model(Picker<ModelChoice>),
+    Model(ModelPicker),
     /// A thinking level, for `model` when picking one for a model, else for the model the next
     /// message asks for.
     Level {
@@ -70,22 +71,28 @@ pub(crate) enum Dialog {
 }
 
 impl Dialog {
-    /// The models to choose from, with `current` under the cursor. `None` when there are none.
-    pub(crate) fn models(choices: Vec<ModelChoice>, current: &ModelRef) -> Option<Self> {
-        let selected = choices
-            .iter()
-            .position(|choice| choice.reference == *current)
-            .unwrap_or_default();
-        let entries: Vec<_> = choices
-            .into_iter()
-            .map(|choice| Entry {
-                label: choice.reference.to_string(),
-                note: tokens(u64::from(choice.model.context_window)),
-                detail: model_detail(&choice.model),
-                value: choice,
-            })
-            .collect();
-        (!entries.is_empty()).then(|| Self::Model(Picker::new("Model", entries, selected)))
+    /// The models to choose from, with `current` under the cursor, as when a default is chosen
+    /// before there is a session to have favourites. `None` when there are none.
+    pub(crate) fn models(choices: &[ModelChoice], current: &ModelRef) -> Option<Self> {
+        (!choices.is_empty()).then(|| Self::Model(ModelPicker::new(choices, None, current)))
+    }
+
+    /// The models to choose from, the user's `favourites` first and with the means to mark and
+    /// unmark them, and `current` under the cursor. `None` when there is nothing to choose.
+    pub(crate) fn models_with_favourites(
+        choices: &[ModelChoice],
+        favourites: &[Favourite],
+        current: &ModelRef,
+    ) -> Option<Self> {
+        (!choices.is_empty() || !favourites.is_empty())
+            .then(|| Self::Model(ModelPicker::new(choices, Some(favourites), current)))
+    }
+
+    /// Lists the models again as `favourites` have them, when the models are what is open.
+    pub(crate) fn regroup_models(&mut self, choices: &[ModelChoice], favourites: &[Favourite]) {
+        if let Self::Model(picker) = self {
+            picker.regroup(choices, favourites);
+        }
     }
 
     /// The thinking levels to pick from, with `current` under the cursor.
@@ -219,12 +226,10 @@ impl Dialog {
     pub(crate) fn handle(&mut self, key: KeyEvent, keymap: &Keymap) -> Outcome {
         match self {
             Self::Model(picker) => match picker.handle(key, keymap) {
-                Pick::Open => Outcome::Open,
-                Pick::Cancelled => Outcome::Closed,
-                Pick::Chosen(choice) => Outcome::Chose(Action::SetModel {
-                    model: choice.reference,
-                    level: None,
-                }),
+                ModelPick::Open => Outcome::Open,
+                ModelPick::Cancelled => Outcome::Closed,
+                ModelPick::Chosen(model) => Outcome::Chose(Action::SetModel { model, level: None }),
+                ModelPick::Toggled(model) => Outcome::Meanwhile(Action::ToggleFavourite(model)),
             },
             Self::Level { model, picker } => match picker.handle(key, keymap) {
                 Pick::Open => Outcome::Open,
@@ -319,46 +324,6 @@ fn provider_note(login: &ProviderLogin) -> String {
     }
 }
 
-/// What the detail pane says about `model`.
-fn model_detail(model: &Model) -> Vec<Line> {
-    let muted = Style::of(Role::Muted);
-    let line = |text: String| Line::styled(&text, muted);
-    let mut lines = vec![Line::new(vec![Span::new(&model.name, Style::PLAIN.bold())])];
-    lines.push(line(format!(
-        "context {} · output up to {}",
-        tokens(u64::from(model.context_window)),
-        tokens(u64::from(model.max_output))
-    )));
-    lines.push(line(match &model.cost {
-        Some(cost) => format!(
-            "${} in · ${} out · ${} cached, per 1M tokens",
-            money(cost.rates.input),
-            money(cost.rates.output),
-            money(cost.rates.cache_read)
-        ),
-        None => "no cost rates".to_owned(),
-    }));
-    let vision = if model.input.contains(&Modality::Image) {
-        "text and images"
-    } else {
-        "text only"
-    };
-    let levels = if model.thinking_levels.is_empty() {
-        "no thinking".to_owned()
-    } else {
-        let names: Vec<_> = model.thinking_levels.iter().map(|l| l.name()).collect();
-        format!("thinking: {}", names.join(", "))
-    };
-    lines.push(line(format!("{vision} · {levels}")));
-    lines
-}
-
-/// A price in dollars without trailing zeros: `3`, `0.5`, `0.125`.
-fn money(dollars: f64) -> String {
-    let text = format!("{dollars:.3}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
-
 /// `#3`, and how many more lines the message has when it has several.
 fn message_note(index: usize, lines: usize) -> String {
     match lines {
@@ -397,13 +362,6 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-
-    #[test]
-    fn a_price_drops_its_trailing_zeros() {
-        assert_eq!(money(3.0), "3");
-        assert_eq!(money(0.5), "0.5");
-        assert_eq!(money(0.125), "0.125");
-    }
 
     #[test]
     fn an_age_is_in_the_largest_whole_unit() {

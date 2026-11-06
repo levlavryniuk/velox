@@ -111,6 +111,7 @@ pub(crate) async fn start_core(cli: Cli, choice: SessionChoice) -> Result<Starte
     let core = Core::start(config, registry, environment.clone(), session, credentials)
         .await
         .map_err(|error| (error.to_string(), start_exit_code(&error)))?;
+    let core = core.with_config_path(config_path.clone());
     let core = match store {
         Some(store) => core.with_session_store(store),
         None => core,

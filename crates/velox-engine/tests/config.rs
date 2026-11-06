@@ -80,7 +80,7 @@ fn unknown_top_level_keys_are_errors_with_file_and_line() {
     let error = load("model = \"a/b\"\n\nbogus = 1\n").unwrap_err();
     assert_eq!(
         message(&error),
-        "config.toml:3:1: unknown field `bogus`, expected one of `model`, `thinking`, `data_dir`, `sessions_dir`, `retry`, `hooks`, `plugin`"
+        "config.toml:3:1: unknown field `bogus`, expected one of `model`, `thinking`, `data_dir`, `sessions_dir`, `retry`, `hooks`, `favourite`, `plugin`"
     );
 }
 
@@ -287,4 +287,74 @@ fn the_cache_dir_is_the_env_var_then_xdg_cache_home_then_the_home_cache() {
         Some(PathBuf::from("/home/u/.cache/velox"))
     );
     assert_eq!(cache(None, None, None), None);
+}
+
+#[test]
+fn favourites_are_read_in_file_order_with_the_level_each_was_asked_for() {
+    let config = load(
+        r#"
+[[favourite]]
+model = "anthropic/claude-sonnet-4"
+thinking = "high"
+
+[[favourite]]
+model = "openrouter/anthropic/claude"
+"#,
+    )
+    .unwrap();
+
+    let favourites: Vec<_> = config
+        .favourites
+        .iter()
+        .map(|favourite| (favourite.model.to_string(), favourite.thinking))
+        .collect();
+    assert_eq!(
+        favourites,
+        [
+            (
+                "anthropic/claude-sonnet-4".to_owned(),
+                Some(velox_protocol::ThinkingLevel::High)
+            ),
+            ("openrouter/anthropic/claude".to_owned(), None),
+        ]
+    );
+    assert!(load("").unwrap().favourites.is_empty());
+}
+
+#[test]
+fn a_favourite_model_that_no_provider_offers_is_still_config() {
+    assert!(load("[[favourite]]\nmodel = \"gone/for-now\"\n").is_ok());
+}
+
+#[test]
+fn a_favourite_is_strict_about_its_model_level_and_keys() {
+    for (source, expected) in [
+        (
+            "[[favourite]]\nmodel = \"no-slash\"\n",
+            "config.toml:2:9: invalid model `no-slash`",
+        ),
+        (
+            "[[favourite]]\nmodel = \"a/b\"\nthinking = \"loud\"\n",
+            "config.toml:3:12:",
+        ),
+        (
+            "[[favourite]]\nmodel = \"a/b\"\nlevel = \"low\"\n",
+            "config.toml:3:1: unknown field `level`",
+        ),
+        ("[[favourite]]\nthinking = \"low\"\n", "config.toml:1:1:"),
+    ] {
+        let error = load(source).unwrap_err();
+        assert!(message(&error).starts_with(expected), "{error}");
+    }
+}
+
+#[test]
+fn a_model_is_a_favourite_once() {
+    let error =
+        load("[[favourite]]\nmodel = \"a/b\"\n\n[[favourite]]\nmodel = \"a/b\"\n").unwrap_err();
+
+    assert_eq!(
+        message(&error),
+        "config.toml: favourite `a/b` is listed twice"
+    );
 }

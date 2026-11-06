@@ -250,3 +250,112 @@ requires_api_key = true
 
     insta::assert_snapshot!(file.to_toml());
 }
+
+const WITH_FAVOURITES: &str = r#"# my velox
+model = "openai/gpt-5"
+
+[[favourite]]
+model = "openai/gpt-5"   # the daily one
+thinking = "low"
+
+[[plugin]]
+id = "shell"
+
+[[favourite]]
+model = "anthropic/claude-sonnet"
+"#;
+
+fn favourites(source: &str) -> Vec<(String, Option<ThinkingLevel>)> {
+    Config::parse(source, std::path::Path::new("config.toml"))
+        .unwrap()
+        .favourites
+        .into_iter()
+        .map(|favourite| (favourite.model.to_string(), favourite.thinking))
+        .collect()
+}
+
+#[test]
+fn a_marked_model_goes_last_and_the_rest_of_the_file_is_as_it_was() {
+    let edited = edit(WITH_FAVOURITES, |file| {
+        assert!(file.add_favourite(&"ollama/llama3.2".parse().unwrap()));
+    });
+
+    insta::assert_snapshot!(edited);
+    assert_eq!(
+        favourites(&edited).last(),
+        Some(&("ollama/llama3.2".to_owned(), None))
+    );
+}
+
+#[test]
+fn marking_a_favourite_again_changes_nothing() {
+    let edited = edit(WITH_FAVOURITES, |file| {
+        assert!(!file.add_favourite(&"openai/gpt-5".parse().unwrap()));
+    });
+
+    assert_eq!(edited, WITH_FAVOURITES);
+}
+
+#[test]
+fn an_unmarked_model_takes_its_level_with_it_and_comes_back_last() {
+    let unmarked = edit(WITH_FAVOURITES, |file| {
+        assert!(file.remove_favourite(&"openai/gpt-5".parse().unwrap()));
+        assert!(!file.remove_favourite(&"openai/gpt-5".parse().unwrap()));
+    });
+    assert_eq!(
+        favourites(&unmarked),
+        [("anthropic/claude-sonnet".to_owned(), None)]
+    );
+    assert!(unmarked.contains("# my velox"));
+
+    let remarked = edit(&unmarked, |file| {
+        file.add_favourite(&"openai/gpt-5".parse().unwrap());
+    });
+    assert_eq!(
+        favourites(&remarked),
+        [
+            ("anthropic/claude-sonnet".to_owned(), None),
+            ("openai/gpt-5".to_owned(), None),
+        ]
+    );
+}
+
+#[test]
+fn a_level_is_saved_in_the_entry_it_is_for() {
+    let edited = edit(WITH_FAVOURITES, |file| {
+        assert!(file.set_favourite_thinking(&"openai/gpt-5".parse().unwrap(), ThinkingLevel::High));
+        assert!(file.set_favourite_thinking(
+            &"anthropic/claude-sonnet".parse().unwrap(),
+            ThinkingLevel::Medium
+        ));
+        assert!(!file.set_favourite_thinking(&"not/marked".parse().unwrap(), ThinkingLevel::Low));
+    });
+
+    insta::assert_snapshot!(edited);
+    assert_eq!(
+        favourites(&edited),
+        [
+            ("openai/gpt-5".to_owned(), Some(ThinkingLevel::High)),
+            (
+                "anthropic/claude-sonnet".to_owned(),
+                Some(ThinkingLevel::Medium)
+            ),
+        ]
+    );
+}
+
+#[test]
+fn favourites_that_are_not_a_list_of_tables_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "favourite = 3\n").unwrap();
+
+    let error = ConfigFile::open(&path).unwrap_err();
+
+    assert!(
+        error
+            .to_string()
+            .ends_with("`favourite` must be a list of tables"),
+        "{error}"
+    );
+}

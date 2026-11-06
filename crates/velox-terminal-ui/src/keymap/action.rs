@@ -17,6 +17,8 @@ pub(crate) enum Focus {
     Input,
     /// Velox as a whole: what is left once nothing nearer wanted the key.
     App,
+    /// The model picker, besides what any list has: marking models as favourites.
+    ModelPicker,
     /// A list to choose from, with a filter box.
     Picker,
     /// A yes or no question.
@@ -29,11 +31,12 @@ pub(crate) enum Focus {
 impl Focus {
     /// Every Focus, in the order the docs and `/keymap` list them: the main draft's in the order
     /// routing walks them, then the Focuses of questions.
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Completion,
         Self::Draft,
         Self::Input,
         Self::App,
+        Self::ModelPicker,
         Self::Picker,
         Self::Confirm,
         Self::Dialog,
@@ -46,6 +49,7 @@ impl Focus {
             Self::Draft => "draft",
             Self::Input => "input",
             Self::App => "app",
+            Self::ModelPicker => "model_picker",
             Self::Picker => "picker",
             Self::Confirm => "confirm",
             Self::Dialog => "dialog",
@@ -66,6 +70,7 @@ pub(crate) enum KeyAction {
     Draft(DraftAction),
     Completion(CompletionAction),
     Input(InputAction),
+    ModelPicker(ModelPickerAction),
     Picker(PickerAction),
     Confirm(ConfirmAction),
     Dialog(DialogAction),
@@ -79,6 +84,7 @@ impl KeyAction {
             Self::Draft(_) => DraftAction::FOCUS,
             Self::Completion(_) => CompletionAction::FOCUS,
             Self::Input(_) => InputAction::FOCUS,
+            Self::ModelPicker(_) => ModelPickerAction::FOCUS,
             Self::Picker(_) => PickerAction::FOCUS,
             Self::Confirm(_) => ConfirmAction::FOCUS,
             Self::Dialog(_) => DialogAction::FOCUS,
@@ -100,6 +106,7 @@ pub(crate) fn catalog() -> impl Iterator<Item = Entry> {
         .chain(entries::<DraftAction>())
         .chain(entries::<CompletionAction>())
         .chain(entries::<InputAction>())
+        .chain(entries::<ModelPickerAction>())
         .chain(entries::<PickerAction>())
         .chain(entries::<ConfirmAction>())
         .chain(entries::<DialogAction>())
@@ -138,6 +145,16 @@ pub(crate) enum AppAction {
     Interrupt,
     /// Opens the last committed tool output in the pager.
     PageToolOutput,
+    /// Opens the model picker.
+    OpenModels,
+    /// Opens the picker of the thinking levels the next message's model supports.
+    OpenThinking,
+    /// Stages the next favourite model, wrapping round after the last.
+    CycleModelNext,
+    /// Stages the previous favourite model, wrapping round before the first.
+    CycleModelPrev,
+    /// Stages the next thinking level the next message's model supports, wrapping round.
+    CycleThinking,
 }
 
 impl Actions for AppAction {
@@ -146,6 +163,11 @@ impl Actions for AppAction {
         (Self::ClearOrQuit, "clear_or_quit", &["ctrl+c"]),
         (Self::Interrupt, "interrupt", &["escape"]),
         (Self::PageToolOutput, "page_tool_output", &["ctrl+o"]),
+        (Self::OpenModels, "open_models", &["ctrl+l"]),
+        (Self::OpenThinking, "open_thinking", &[]),
+        (Self::CycleModelNext, "cycle_model_next", &["ctrl+p"]),
+        (Self::CycleModelPrev, "cycle_model_prev", &["ctrl+shift+p"]),
+        (Self::CycleThinking, "cycle_thinking", &["shift+tab"]),
     ];
 }
 
@@ -258,6 +280,20 @@ impl Actions for InputAction {
     ];
 }
 
+/// What the key does to the list of models, besides what it does to any list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ModelPickerAction {
+    /// Marks the model the cursor is on as a favourite, or takes the mark off; declines while no
+    /// model matches the filter.
+    ToggleFavourite,
+}
+
+impl Actions for ModelPickerAction {
+    const FOCUS: Focus = Focus::ModelPicker;
+    const CATALOG: &'static [Listed<Self>] =
+        &[(Self::ToggleFavourite, "toggle_favourite", &["ctrl+f"])];
+}
+
 /// What the key does to a list being chosen from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum PickerAction {
@@ -351,6 +387,7 @@ kinds_of_key_action! {
     DraftAction => Draft,
     CompletionAction => Completion,
     InputAction => Input,
+    ModelPickerAction => ModelPicker,
     PickerAction => Picker,
     ConfirmAction => Confirm,
     DialogAction => Dialog,

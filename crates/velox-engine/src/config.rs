@@ -30,6 +30,9 @@ pub struct Config {
     pub retry: RetryPolicy,
     /// How long a hook gets to answer unless its plugin's entry says otherwise.
     pub hook_timeout: Duration,
+    /// The favourite models, in the order they were marked, which is the order cycling visits
+    /// them in.
+    pub favourites: Vec<Favourite>,
     /// The plugin entries, in file order. File order is config order.
     pub plugins: Vec<PluginEntry>,
 }
@@ -48,9 +51,24 @@ impl Default for Config {
             sessions_dir: None,
             retry: RetryPolicy::default(),
             hook_timeout: DEFAULT_HOOK_TIMEOUT,
+            favourites: Vec::new(),
             plugins: Vec::new(),
         }
     }
+}
+
+/// One `[[favourite]]` entry: a model the user marked for cycling.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Favourite {
+    /// The model, which the catalog need not offer right now: a provider that is off for a while
+    /// does not lose the user's favourites.
+    pub model: ModelRef,
+    /// The thinking level the user last asked of this model, as they asked it: choosing the model
+    /// asks for it again, and the model runs at the nearest level it supports then. `None` until
+    /// they have asked.
+    #[serde(default)]
+    pub thinking: Option<ThinkingLevel>,
 }
 
 /// One `[[plugin]]` entry.
@@ -331,6 +349,8 @@ struct RawConfig {
     #[serde(default)]
     hooks: RawHooks,
     #[serde(default)]
+    favourite: Vec<Favourite>,
+    #[serde(default)]
     plugin: Vec<RawPlugin>,
 }
 
@@ -452,6 +472,12 @@ impl Config {
                 })
             })
             .collect::<Result<_, ConfigError>>()?;
+        if let Some(twice) = first_duplicate(&raw.favourite) {
+            return Err(ConfigError::Invalid {
+                path: path.to_owned(),
+                message: format!("favourite `{twice}` is listed twice"),
+            });
+        }
         Ok(Self {
             model: raw.model,
             thinking: raw.thinking,
@@ -462,6 +488,7 @@ impl Config {
                 .hooks
                 .timeout
                 .map_or(DEFAULT_HOOK_TIMEOUT, |timeout| timeout.0),
+            favourites: raw.favourite,
             plugins,
         })
     }
@@ -501,6 +528,20 @@ impl Config {
             .or_else(|| self.data_dir.clone())
             .or_else(|| host.default_data_dir())
     }
+}
+
+/// The first model that more than one of `favourites` is for.
+fn first_duplicate(favourites: &[Favourite]) -> Option<&ModelRef> {
+    favourites
+        .iter()
+        .enumerate()
+        .find(|(index, favourite)| {
+            favourites
+                .iter()
+                .take(*index)
+                .any(|earlier| earlier.model == favourite.model)
+        })
+        .map(|(_, favourite)| &favourite.model)
 }
 
 /// The directories the host environment points at, which locate velox's data.

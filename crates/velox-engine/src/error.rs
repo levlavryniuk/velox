@@ -132,6 +132,17 @@ impl From<SelectError> for StartError {
     }
 }
 
+/// Why a favourite could not be saved.
+#[derive(Debug, thiserror::Error)]
+pub enum FavouriteError {
+    /// The Core was not started from a config file, so there is none to save to.
+    #[error("there is no config file to save favourites in")]
+    NoConfigFile,
+    /// The config file does not load, or cannot be written. It is left as it was.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+}
+
 /// Why logging in to a provider or out of it did not work.
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {

@@ -11,5 +11,5 @@ expression: "pictures.of(\"second\")"
    context 100k · output up to 8.2k
    $1 in · $2 out · $0.125 cached, per 1M tokens
    text only · thinking: off, low, high
- ↑↓ move · type to filter · enter choose · esc cancel
+ ↑↓ move · enter choose · ctrl+f favourite · esc cancel
 /work/project · fake/fake-1 (off) · 0/100k · $0.000

@@ -110,6 +110,7 @@ impl Widget for ModelChoosing {
             ModelOutcome::Open
             | ModelOutcome::Next(_)
             | ModelOutcome::Chose(_)
+            | ModelOutcome::Meanwhile(_)
             | ModelOutcome::Amend { .. } => Step::Open,
         }
     }
@@ -204,19 +205,18 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
             model: first.reference.clone(),
             level: DEFAULT_LEVEL,
         });
-        let offered = choices.clone();
-        let Some(dialog) = ModelDialog::models(choices, &start.model) else {
+        let Some(dialog) = ModelDialog::models(&choices, &start.model) else {
             return Ok(None);
         };
         let choosing = ModelChoosing {
             dialog,
-            choices: offered.clone(),
+            choices: choices.clone(),
             in_use: start.level,
         };
         let Some((model, level)) = self.drive(choosing).await? else {
             return Ok(None);
         };
-        let supported = levels_of(&offered, &model);
+        let supported = levels_of(&choices, &model);
         let level = level.unwrap_or(start.level).clamped_to(supported);
         self.say(&[blocks::notice(&format!(
             "Model: {model} ({})",

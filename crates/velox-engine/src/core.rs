@@ -1,6 +1,7 @@
 //! The Core: plugin host, working selection, and the Front-end seam.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -16,15 +17,17 @@ use crate::auth::{self, ProviderLogin};
 use crate::calls::{self, Calls};
 
 use crate::commands::{CommandError, CommandInfo, CommandKind, split_command};
-use crate::config::{Config, ModelRef, Selection};
+use crate::config::{Config, Favourite, ModelRef, Selection};
+use crate::config_file::ConfigFile;
 use crate::control::{Control, RunHandle};
 use crate::credentials::{CredentialError, CredentialStore, Credentials};
 use crate::display::{self, ToolDisplay};
 use crate::error::{
-    AmendError, AuthError, ExpandError, ReloadError, SelectError, StartError, SteerError,
-    SubmitError, SwitchError,
+    AmendError, AuthError, ExpandError, FavouriteError, ReloadError, SelectError, StartError,
+    SteerError, SubmitError, SwitchError,
 };
 use crate::event::{Emitter, Events};
+use crate::favourites;
 use crate::load::{Loaded, Located, Offered, ProviderHandle, Registry};
 use crate::notices::Notices;
 use crate::prompt::Environment;
@@ -67,6 +70,25 @@ pub struct Core {
     warnings: Vec<String>,
     /// Where `/new` and `/resume` find sessions; without one, sessions are not saved.
     store: Option<SessionStore>,
+    /// The config file favourites are saved in; without one, they cannot be.
+    config_path: Option<PathBuf>,
+    preferences: StdMutex<Preferences>,
+}
+
+/// What the config file keeps for the Front-end to choose a selection with.
+struct Preferences {
+    favourites: Vec<Favourite>,
+    /// The thinking level of a model that has no level of its own saved.
+    default_thinking: ThinkingLevel,
+}
+
+impl Preferences {
+    fn of(config: &Config) -> Self {
+        Self {
+            favourites: config.favourites.clone(),
+            default_thinking: config.thinking.unwrap_or_default(),
+        }
+    }
 }
 
 /// State shared with the spawned run.
@@ -403,6 +425,7 @@ impl Core {
             .map(|used| used.level)
             .or(config.thinking)
             .unwrap_or_default();
+        let preferences = Preferences::of(&config);
         let credentials = Arc::new(Credentials::new(credential_store));
         let (calls, requests) = Calls::channel();
         let (ui_events, ui) = unbounded_channel();
@@ -455,6 +478,8 @@ impl Core {
             ui: StdMutex::new(Some(Ui::new(ui))),
             warnings,
             store: None,
+            config_path: None,
+            preferences: StdMutex::new(preferences),
         })
     }
 
@@ -463,6 +488,14 @@ impl Core {
     #[must_use]
     pub fn with_session_store(mut self, store: SessionStore) -> Self {
         self.store = Some(store);
+        self
+    }
+
+    /// Tells the Core which config file it was started from, which is where it saves favourites.
+    /// Without one, a favourite cannot be saved.
+    #[must_use]
+    pub fn with_config_path(mut self, path: PathBuf) -> Self {
+        self.config_path = Some(path);
         self
     }
 
@@ -543,6 +576,100 @@ impl Core {
     /// credential.
     pub async fn check_model(&self, model: &ModelRef) -> Result<(), SelectError> {
         self.inner.check_model(model).await
+    }
+
+    /// The favourite models, in the order they were marked, which is the order cycling visits
+    /// them in. The catalog need not offer them all right now.
+    #[must_use]
+    pub fn favourites(&self) -> Vec<Favourite> {
+        self.preferences().favourites.clone()
+    }
+
+    /// The thinking level a model has when it has none of its own saved: the one the config asks
+    /// for, else off.
+    #[must_use]
+    pub fn default_thinking(&self) -> ThinkingLevel {
+        self.preferences().default_thinking
+    }
+
+    /// The favourite `model`, when it is one.
+    #[must_use]
+    pub fn favourite(&self, model: &ModelRef) -> Option<Favourite> {
+        self.preferences()
+            .favourites
+            .iter()
+            .find(|favourite| favourite.model == *model)
+            .cloned()
+    }
+
+    /// Marks `model` as a favourite, after the ones marked already, and saves it in the config
+    /// file at once. A model that is one already stays where it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FavouriteError`] when there is no config file, or it does not load or cannot be
+    /// written; the favourites are then as they were.
+    pub async fn mark_favourite(&self, model: &ModelRef) -> Result<(), FavouriteError> {
+        self.edit_favourites(model, |file, model| {
+            file.add_favourite(model);
+        })
+        .await
+    }
+
+    /// Takes `model` off the favourites, and forgets the thinking level saved for it, in the
+    /// config file at once.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FavouriteError`] as [`mark_favourite`](Self::mark_favourite) does.
+    pub async fn unmark_favourite(&self, model: &ModelRef) -> Result<(), FavouriteError> {
+        self.edit_favourites(model, |file, model| {
+            file.remove_favourite(model);
+        })
+        .await
+    }
+
+    /// Saves `level`, as asked for and not as the model clamps it, to be asked for again when the
+    /// user chooses the favourite `model` again. A model that is not a favourite has nowhere to
+    /// keep it and nothing happens.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FavouriteError`] as [`mark_favourite`](Self::mark_favourite) does.
+    pub async fn set_favourite_thinking(
+        &self,
+        model: &ModelRef,
+        level: ThinkingLevel,
+    ) -> Result<(), FavouriteError> {
+        self.edit_favourites(model, move |file, model| {
+            file.set_favourite_thinking(model, level);
+        })
+        .await
+    }
+
+    /// Makes `change` to `model`'s entry in the config file and takes the favourites the file
+    /// holds afterwards as the favourites, which include what another session saved in the
+    /// meantime.
+    async fn edit_favourites(
+        &self,
+        model: &ModelRef,
+        change: impl FnOnce(&mut ConfigFile, &ModelRef) + Send + 'static,
+    ) -> Result<(), FavouriteError> {
+        let path = self
+            .config_path
+            .clone()
+            .ok_or(FavouriteError::NoConfigFile)?;
+        let model = model.clone();
+        let saved = favourites::edit(path, move |file| change(file, &model)).await?;
+        self.preferences().favourites = saved;
+        Ok(())
+    }
+
+    fn preferences(&self) -> MutexGuard<'_, Preferences> {
+        // Each field stays valid even if a holder panics while changing it.
+        self.preferences
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Puts `dialog` to the user on the Core's own behalf, through the same [`Ui`] that plugins'
@@ -747,6 +874,7 @@ impl Core {
     /// a plugin fails its handshake or the active model is no longer offered.
     pub async fn reload(&self, config: Config) -> Result<Vec<String>, ReloadError> {
         let (_run, _busy) = self.inner.begin().ok_or(ReloadError::Busy)?;
+        let preferences = Preferences::of(&config);
         let (loaded, warnings) = Loaded::load(
             config,
             &self.inner.registry,
@@ -757,6 +885,7 @@ impl Core {
         )
         .await?;
         let previous = self.swap_in(loaded).await?;
+        *self.preferences() = preferences;
         previous.events.publish(&PluginEvent::SessionEnd {
             reason: SessionEndReason::Reload,
         });
