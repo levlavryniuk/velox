@@ -6,6 +6,8 @@
 
 use std::fmt;
 
+use super::target::TargetId;
+
 /// What currently receives keys. A key is looked up in each Focus of a chain, innermost first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Focus {
@@ -155,6 +157,9 @@ pub(crate) enum AppAction {
     CycleModelPrev,
     /// Stages the next thinking level the next message's model supports, wrapping round.
     CycleThinking,
+    /// What the user bound a key to by naming its target, such as a Command to run. It is in no
+    /// catalog: it has no id and no default keys, and the keymap it came from knows its target.
+    Bound(TargetId),
 }
 
 impl Actions for AppAction {
