@@ -9,7 +9,8 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use toml_edit::{Document, Item, Table, TableLike, Value};
-use velox_engine::line_and_column;
+use velox_engine::{ModelRef, line_and_column};
+use velox_protocol::ThinkingLevel;
 
 use super::action::{self, Focus, KeyAction};
 use super::key::Key;
@@ -243,6 +244,22 @@ impl Reader {
                     args: args.to_owned(),
                 })
             }
+            Parameterized::SelectModel => {
+                let model = self.required(field, "model");
+                let model =
+                    model.and_then(|written| self.parsed::<ModelRef>(field, "model", written));
+                let level = self.optional(field, "level");
+                let level =
+                    level.and_then(|written| self.parsed::<ThinkingLevel>(field, "level", written));
+                Some(Target::Model {
+                    model: model?,
+                    level,
+                })
+            }
+            Parameterized::SetThinking => {
+                let level = self.required(field, "level")?;
+                self.parsed(field, "level", level).map(Target::Thinking)
+            }
         }
     }
 
@@ -277,6 +294,22 @@ impl Reader {
             self.problem(item.span(), format!("`{name}` must be a string"));
         }
         written
+    }
+
+    /// `written`, the value of the field `name`, read as a `T`.
+    fn parsed<T: std::str::FromStr<Err = String>>(
+        &mut self,
+        field: &Fields<'_>,
+        name: &str,
+        written: &str,
+    ) -> Option<T> {
+        match written.parse() {
+            Ok(value) => Some(value),
+            Err(message) => {
+                self.problem(field.span_of(name), message);
+                None
+            }
+        }
     }
 
     /// The keys `item` gives the action `id`, a single key or a list of them. An empty list gives

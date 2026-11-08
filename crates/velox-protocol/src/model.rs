@@ -1,5 +1,7 @@
 //! Models and thinking levels.
 
+use std::str::FromStr;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -57,6 +59,16 @@ pub enum ThinkingLevel {
 }
 
 impl ThinkingLevel {
+    /// Every level, from `Off` up.
+    pub const ALL: [Self; 6] = [
+        Self::Off,
+        Self::Minimal,
+        Self::Low,
+        Self::Medium,
+        Self::High,
+        Self::Xhigh,
+    ];
+
     /// The level's name as the config file and the user's screen write it.
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -84,9 +96,23 @@ impl ThinkingLevel {
     }
 }
 
+impl FromStr for ThinkingLevel {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|level| level.name() == name)
+            .ok_or_else(|| {
+                let names = Self::ALL.map(Self::name).join(", ");
+                format!("unknown thinking level `{name}`: the levels are {names}")
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::ThinkingLevel::{High, Low, Medium, Minimal, Off, Xhigh};
+    use super::ThinkingLevel::{self, High, Low, Medium, Minimal, Off, Xhigh};
 
     #[test]
     fn a_supported_level_is_kept() {
@@ -103,5 +129,16 @@ mod tests {
     #[test]
     fn a_model_that_does_not_reason_runs_at_off() {
         assert_eq!(High.clamped_to(&[]), Off);
+    }
+
+    #[test]
+    fn a_level_is_read_from_its_name() {
+        for level in ThinkingLevel::ALL {
+            assert_eq!(level.name().parse(), Ok(level));
+        }
+        assert_eq!(
+            "extreme".parse::<ThinkingLevel>(),
+            Err("unknown thinking level `extreme`: the levels are off, minimal, low, medium, high, xhigh".to_owned())
+        );
     }
 }

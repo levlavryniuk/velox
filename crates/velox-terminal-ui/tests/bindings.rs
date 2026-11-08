@@ -43,6 +43,19 @@ async fn answer_ok(provider: &mut FakeProviderHandle) {
     }
 }
 
+/// The footer row, which says what is in use and, beside it, what is staged.
+fn footer(picture: &str) -> &str {
+    picture
+        .lines()
+        .rfind(|row| row.contains("/work/project"))
+        .unwrap_or_default()
+}
+
+/// The selection the footer displays for the next message.
+fn staged(picture: &str) -> Option<&str> {
+    footer(picture).split(" · ").nth(1)
+}
+
 /// The picture with its line breaks and runs of spaces made one space, for a message that wraps.
 fn flat(picture: &str) -> String {
     picture.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -201,30 +214,121 @@ async fn a_key_for_a_skill_sends_it_as_a_message_like_typing_it_would() {
 }
 
 #[tokio::test]
+async fn a_key_for_a_model_stages_it_and_a_level_given_with_it_is_clamped_for_what_it_supports() {
+    let keybinds = "[[app.select_model]]\nmodel = \"fake/fake-2\"\nkeys = \"alt+1\"\n\n\
+                    [[app.select_model]]\nmodel = \"fake/fake-2\"\nlevel = \"xhigh\"\nkeys = \"alt+2\"\n\n\
+                    [[app.select_model]]\nmodel = \"fake/fake-1\"\nlevel = \"high\"\nkeys = \"alt+3\"\n";
+    let mut harness = Harness::new().await;
+    let mut steps = vec![alt('1'), Shot("model")];
+    steps.extend([alt('2'), Shot("level")]);
+    steps.extend([alt('3'), Shot("clamped")]);
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, keyed(keybinds), steps, silent).await;
+
+    assert_eq!(staged(pictures.of("model")), Some("fake/fake-2 (off)"));
+    assert_eq!(
+        staged(pictures.of("level")),
+        Some("fake/fake-2 (high, xhigh requested)")
+    );
+    assert_eq!(staged(pictures.of("clamped")), Some("fake/fake-1 (off)"));
+    assert!(
+        harness.provider.recorded().await.is_empty(),
+        "nothing was sent"
+    );
+}
+
+#[tokio::test]
+async fn a_level_given_to_a_favourite_by_a_key_is_remembered_for_it() {
+    let keybinds =
+        "[[app.select_model]]\nmodel = \"fake/fake-2\"\nlevel = \"low\"\nkeys = \"alt+1\"\n";
+    let mut harness = Harness::new().await;
+    harness
+        .core()
+        .mark_favourite(&"fake/fake-2".parse().unwrap())
+        .await
+        .unwrap();
+    let mut steps = vec![alt('1'), Wait(100), Shot("staged")];
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, keyed(keybinds), steps, silent).await;
+
+    assert_eq!(staged(pictures.of("staged")), Some("fake/fake-2 (low)"));
+    let written = std::fs::read_to_string(harness.config_path()).unwrap();
+    assert!(written.contains("thinking = \"low\""), "{written}");
+}
+
+#[tokio::test]
+async fn a_key_for_a_model_that_is_not_on_offer_says_so_and_stages_nothing() {
+    let keybinds = "[[app.select_model]]\nmodel = \"gone/for-now\"\nkeys = \"alt+1\"\n";
+    let mut harness = Harness::new().await;
+    let mut steps = vec![alt('1'), Shot("unavailable")];
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, keyed(keybinds), steps, silent).await;
+
+    let unavailable = pictures.of("unavailable");
+    assert!(
+        flat(unavailable).contains("gone/for-now is not among the models on offer right now"),
+        "{unavailable}"
+    );
+    assert_eq!(staged(unavailable), Some("fake/fake-1 (off)"));
+    assert!(!footer(unavailable).contains("next:"));
+}
+
+#[tokio::test]
+async fn a_key_for_a_thinking_level_stages_it_for_the_model_of_the_next_message() {
+    let keybinds = "[[app.select_model]]\nmodel = \"fake/fake-2\"\nkeys = \"alt+1\"\n\n\
+                    [[app.set_thinking]]\nlevel = \"high\"\nkeys = \"alt+h\"\n\n\
+                    [[app.set_thinking]]\nlevel = \"xhigh\"\nkeys = \"alt+x\"\n";
+    let mut harness = Harness::new().await;
+    let mut steps = vec![alt('1'), alt('h'), Shot("high")];
+    steps.extend([alt('x'), Shot("clamped")]);
+    steps.extend(command("hello"));
+    steps.extend([Wait(300)]);
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, keyed(keybinds), steps, answer_ok).await;
+
+    assert_eq!(staged(pictures.of("high")), Some("fake/fake-2 (high)"));
+    assert_eq!(
+        staged(pictures.of("clamped")),
+        Some("fake/fake-2 (high, xhigh requested)"),
+        "xhigh asked of a model that tops out at high"
+    );
+    let requests = harness.provider.recorded().await;
+    assert_eq!(requests[0].model, "fake-2");
+}
+
+#[tokio::test]
 async fn bound_keys_go_with_the_keymap_a_reload_brings() {
-    let (plugin, log) = commands_plugin("cmds");
-    let mut harness = Harness::with_plugins(vec![("cmds", plugin)]).await;
+    let mut harness = Harness::new().await;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("keybinds.toml");
-    std::fs::write(&path, running("echo", "hi", 'e')).unwrap();
+    std::fs::write(
+        &path,
+        "[[app.select_model]]\nmodel = \"fake/fake-2\"\nkeys = \"alt+1\"\n",
+    )
+    .unwrap();
     let options = Options {
         keymap: Keymap::load(&path).unwrap(),
         keybinds_path: Some(path.clone()),
         ..options()
     };
-    let mut steps = vec![alt('e'), Wait(150)];
+    let mut steps = vec![alt('1'), Shot("bound")];
     steps.extend(command("/reload"));
-    steps.extend([alt('e'), Shot("rebound")]);
+    steps.extend([Shot("reloaded"), alt('1'), Shot("rebound")]);
     steps.extend(quit());
     // The file changes before the keys are played, which is what a reload is for.
-    std::fs::write(&path, running("nope", "", 'e')).unwrap();
+    std::fs::write(
+        &path,
+        "[[app.select_model]]\nmodel = \"fake/fake-1\"\nkeys = \"alt+1\"\n",
+    )
+    .unwrap();
 
     let (_, pictures) = play(&mut harness, options, steps, silent).await;
 
-    assert_eq!(log.entries(), ["cmds echo hi"], "only before the reload");
-    assert!(
-        flat(pictures.of("rebound")).contains("/nope is not available"),
-        "{}",
-        pictures.of("rebound")
-    );
+    assert_eq!(staged(pictures.of("bound")), Some("fake/fake-2 (off)"));
+    assert!(flat(pictures.of("reloaded")).contains("Reloaded the keymap"));
+    assert_eq!(staged(pictures.of("rebound")), Some("fake/fake-1 (off)"));
 }
