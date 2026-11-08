@@ -9,6 +9,7 @@
 mod action;
 mod key;
 mod keybinds;
+mod target;
 
 use std::collections::HashMap;
 use std::io;
@@ -20,6 +21,7 @@ pub(crate) use action::{
 };
 pub(crate) use key::Key;
 pub use keybinds::KeymapError;
+pub(crate) use target::{Target, TargetId};
 
 use keybinds::Overrides;
 
@@ -71,6 +73,8 @@ pub struct Keymap {
     bindings: HashMap<(Focus, Key), KeyAction>,
     /// The keys each action has, in the order they were given.
     keys: HashMap<KeyAction, Vec<Key>>,
+    /// What the keys the user bound by naming a target aim at.
+    targets: Vec<Target>,
 }
 
 impl Default for Keymap {
@@ -109,7 +113,8 @@ impl Keymap {
     }
 
     /// The defaults with `overrides` on top. What the user wrote for an action replaces its
-    /// defaults, and a key the user claims is taken from the default action that had it.
+    /// defaults, and a key the user claims is taken from the default action that had it, by an
+    /// action of the catalog or by a target.
     fn with(overrides: &Overrides) -> Self {
         let mut bindings = HashMap::new();
         let mut effective = HashMap::new();
@@ -129,10 +134,27 @@ impl Keymap {
             }
             effective.insert(entry.action, keys);
         }
+        let targets = overrides
+            .targets()
+            .enumerate()
+            .map(|(at, (target, keys))| {
+                for key in keys {
+                    bindings.insert((Focus::App, *key), AppAction::Bound(TargetId(at)).into());
+                }
+                target.clone()
+            })
+            .collect();
         Self {
             bindings,
             keys: effective,
+            targets,
         }
+    }
+
+    /// What a key the user bound by naming a target aims at. `None` for a target of another
+    /// keymap, which no key of this one is bound to.
+    pub(crate) fn target(&self, id: TargetId) -> Option<&Target> {
+        self.targets.get(id.0)
     }
 
     /// The first key `action` has, as a person reads it (`Ctrl+C`). `None` when it has none, as

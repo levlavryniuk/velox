@@ -217,6 +217,140 @@ fn keys_are_written_in_any_case_and_order_of_modifiers() {
     );
 }
 
+/// What the key `written` in `[app]` aims at, when it is bound to a target.
+fn aimed_at(keymap: &Keymap, written: &str) -> Option<Target> {
+    let action = keymap.bindings.get(&(Focus::App, key(written)))?;
+    let KeyAction::App(AppAction::Bound(id)) = action else {
+        return None;
+    };
+    keymap.target(*id).cloned()
+}
+
+fn command(name: &str, args: &str) -> Target {
+    Target::Command {
+        name: name.to_owned(),
+        args: args.to_owned(),
+    }
+}
+
+#[test]
+fn a_key_is_bound_to_a_command_by_naming_it() {
+    let keymap = keymap(
+        r#"
+[[app.run_command]]
+command = "todo"
+args = "list"
+keys = ["ctrl+t", "alt+t"]
+
+[[app.run_command]]
+command = "reload"
+keys = "alt+r"
+"#,
+    );
+
+    assert_eq!(aimed_at(&keymap, "ctrl+t"), Some(command("todo", "list")));
+    assert_eq!(aimed_at(&keymap, "alt+t"), Some(command("todo", "list")));
+    assert_eq!(aimed_at(&keymap, "alt+r"), Some(command("reload", "")));
+}
+
+#[test]
+fn bindings_may_be_written_as_a_list_of_inline_tables() {
+    let keymap = keymap(
+        "[app]\nrun_command = [{ command = \"a\", keys = \"alt+a\" }, { command = \"b\", keys = [] }]\n",
+    );
+
+    assert_eq!(aimed_at(&keymap, "alt+a"), Some(command("a", "")));
+}
+
+#[test]
+fn a_key_bound_to_a_command_is_taken_from_the_default_action_that_keeps_its_other_keys() {
+    let keymap = keymap("[[app.run_command]]\ncommand = \"todo\"\nkeys = \"ctrl+o\"\n");
+
+    assert_eq!(bound(&keymap, Focus::App, "ctrl+o"), None);
+    assert_eq!(aimed_at(&keymap, "ctrl+o"), Some(command("todo", "")));
+    assert_eq!(
+        bound(&keymap, Focus::App, "ctrl+p"),
+        Some("cycle_model_next")
+    );
+}
+
+#[test]
+fn a_command_bound_to_a_key_the_user_gave_an_action_is_a_duplicate() {
+    let diagnostics = problems(
+        "[app]\ninterrupt = \"alt+a\"\n\n[[app.run_command]]\ncommand = \"todo\"\nkeys = \"alt+a\"\n",
+    );
+
+    insta::assert_snapshot!(diagnostics, @"/home/me/.config/velox/keybinds.toml:6:8: `alt+a` is already bound to `interrupt` in [app]");
+}
+
+#[test]
+fn every_kind_of_mistake_in_a_binding_is_reported_with_its_line_and_column() {
+    let diagnostics = problems(
+        r#"[[app.run_command]]
+command = "/todo"
+keys = "ctrl+t"
+
+[[app.run_command]]
+command = "two words"
+keys = "ctrl+y"
+
+[[app.run_command]]
+args = "x"
+keys = "ctrl+u"
+
+[[app.run_command]]
+command = "todo"
+
+[[app.run_command]]
+command = "todo"
+colour = "red"
+keys = "t"
+
+[[app.run_command]]
+command = 5
+keys = "alt+2"
+"#,
+    );
+
+    insta::assert_snapshot!(diagnostics, @r#"
+    /home/me/.config/velox/keybinds.toml:2:11: `/todo`: write the name of the Command without its slash
+    /home/me/.config/velox/keybinds.toml:6:11: `two words`: a Command name is a single word, `todo`
+    /home/me/.config/velox/keybinds.toml:9:1: missing `command`
+    /home/me/.config/velox/keybinds.toml:13:1: `run_command` needs `keys`
+    /home/me/.config/velox/keybinds.toml:18:1: unknown field `colour` of `run_command`: the fields are command, args, keys
+    /home/me/.config/velox/keybinds.toml:19:8: `t` types text, so it cannot be bound in [app]: add ctrl or alt
+    /home/me/.config/velox/keybinds.toml:22:11: `command` must be a string
+    "#);
+}
+
+#[test]
+fn a_binding_that_is_not_a_table_is_reported() {
+    let diagnostics = problems("[app]\nrun_command = \"alt+4\"\n");
+
+    insta::assert_snapshot!(diagnostics, @"/home/me/.config/velox/keybinds.toml:2:15: `run_command` must be an array of tables: `[[app.run_command]]`");
+}
+
+#[test]
+fn two_commands_bound_to_one_key_are_a_duplicate() {
+    let diagnostics = problems(
+        "[[app.run_command]]\ncommand = \"a\"\nkeys = \"alt+1\"\n\n\
+         [[app.run_command]]\ncommand = \"b\"\nkeys = \"alt+1\"\n",
+    );
+
+    insta::assert_snapshot!(diagnostics, @"/home/me/.config/velox/keybinds.toml:7:8: `alt+1` is already bound to `run_command` in [app]");
+}
+
+#[test]
+fn run_command_belongs_to_app_and_nowhere_else() {
+    let diagnostics = problems("[input]\nrun_command = \"ctrl+t\"\n");
+
+    assert!(
+        diagnostics.contains("unknown action `run_command` in [input]"),
+        "{diagnostics}"
+    );
+    assert!(problems("[app]\nbogus = 1\n").ends_with("page_tool_output, open_models, open_thinking, cycle_model_next, cycle_model_prev, cycle_thinking, run_command"));
+}
+
 #[test]
 fn every_kind_of_mistake_is_reported_with_its_line_and_column() {
     let diagnostics = problems(
