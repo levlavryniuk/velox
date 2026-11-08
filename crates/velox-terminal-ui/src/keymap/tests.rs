@@ -4,6 +4,8 @@ use std::path::Path;
 
 use proptest::prelude::*;
 
+use velox_protocol::ThinkingLevel;
+
 use super::action::{self, Entry};
 use super::*;
 
@@ -215,6 +217,195 @@ fn keys_are_written_in_any_case_and_order_of_modifiers() {
         bound(&keymap, Focus::Input, "ctrl+alt+backspace"),
         Some("delete_word_back")
     );
+}
+
+/// What the key `written` in `[app]` aims at, when it is bound to a target.
+fn aimed_at(keymap: &Keymap, written: &str) -> Option<Target> {
+    let action = keymap.bindings.get(&(Focus::App, key(written)))?;
+    let KeyAction::App(AppAction::Bound(id)) = action else {
+        return None;
+    };
+    keymap.target(*id).cloned()
+}
+
+#[test]
+fn a_key_is_bound_to_a_command_a_model_or_a_thinking_level_by_naming_it() {
+    let keymap = keymap(
+        r#"
+[[app.run_command]]
+command = "todo"
+args = "list"
+keys = ["ctrl+t", "alt+t"]
+
+[[app.run_command]]
+command = "reload"
+keys = "alt+r"
+
+[[app.select_model]]
+model = "anthropic/claude-sonnet-4"
+keys = "alt+1"
+
+[[app.select_model]]
+model = "openai/gpt-5"
+level = "high"
+keys = "alt+2"
+
+[[app.set_thinking]]
+level = "xhigh"
+keys = "alt+h"
+"#,
+    );
+
+    let todo = Target::Command {
+        name: "todo".to_owned(),
+        args: "list".to_owned(),
+    };
+    assert_eq!(aimed_at(&keymap, "ctrl+t"), Some(todo.clone()));
+    assert_eq!(aimed_at(&keymap, "alt+t"), Some(todo));
+    assert_eq!(
+        aimed_at(&keymap, "alt+r"),
+        Some(Target::Command {
+            name: "reload".to_owned(),
+            args: String::new()
+        })
+    );
+    assert_eq!(
+        aimed_at(&keymap, "alt+1"),
+        Some(Target::Model {
+            model: "anthropic/claude-sonnet-4".parse().unwrap(),
+            level: None
+        })
+    );
+    assert_eq!(
+        aimed_at(&keymap, "alt+2"),
+        Some(Target::Model {
+            model: "openai/gpt-5".parse().unwrap(),
+            level: Some(ThinkingLevel::High)
+        })
+    );
+    assert_eq!(
+        aimed_at(&keymap, "alt+h"),
+        Some(Target::Thinking(ThinkingLevel::Xhigh))
+    );
+}
+
+#[test]
+fn bindings_may_be_written_as_a_list_of_inline_tables() {
+    let keymap = keymap(
+        "[app]\nset_thinking = [{ level = \"low\", keys = \"alt+l\" }, { level = \"off\", keys = [] }]\n",
+    );
+
+    assert_eq!(
+        aimed_at(&keymap, "alt+l"),
+        Some(Target::Thinking(ThinkingLevel::Low))
+    );
+}
+
+#[test]
+fn a_key_bound_to_a_target_is_taken_from_the_default_action_that_keeps_its_other_keys() {
+    let keymap = keymap(
+        "[[app.run_command]]\ncommand = \"todo\"\nkeys = \"ctrl+o\"\n\n\
+         [[app.select_model]]\nmodel = \"a/b\"\nkeys = \"ctrl+l\"\n",
+    );
+
+    assert_eq!(bound(&keymap, Focus::App, "ctrl+o"), None);
+    assert!(aimed_at(&keymap, "ctrl+o").is_some());
+    assert!(aimed_at(&keymap, "ctrl+l").is_some());
+    assert_eq!(
+        bound(&keymap, Focus::App, "ctrl+p"),
+        Some("cycle_model_next")
+    );
+}
+
+#[test]
+fn a_target_takes_a_key_from_an_action_the_user_gave_it_in_the_same_file_only_as_an_error() {
+    let diagnostics = problems(
+        "[app]\ninterrupt = \"alt+a\"\n\n[[app.run_command]]\ncommand = \"todo\"\nkeys = \"alt+a\"\n",
+    );
+
+    insta::assert_snapshot!(diagnostics, @"/home/me/.config/velox/keybinds.toml:6:8: `alt+a` is already bound to `interrupt` in [app]");
+}
+
+#[test]
+fn every_kind_of_mistake_in_a_binding_is_reported_with_its_line_and_column() {
+    let diagnostics = problems(
+        r#"[[app.run_command]]
+command = "/todo"
+keys = "ctrl+t"
+
+[[app.run_command]]
+command = "two words"
+keys = "ctrl+y"
+
+[[app.run_command]]
+args = "x"
+keys = "ctrl+u"
+
+[[app.run_command]]
+command = "todo"
+
+[[app.run_command]]
+command = "todo"
+colour = "red"
+keys = "t"
+
+[[app.select_model]]
+model = "no-slash"
+level = "extreme"
+keys = "alt+1"
+
+[[app.select_model]]
+model = 5
+keys = "alt+2"
+
+[[app.set_thinking]]
+keys = "alt+3"
+"#,
+    );
+
+    insta::assert_snapshot!(diagnostics, @r#"
+    /home/me/.config/velox/keybinds.toml:2:11: `/todo`: write the name of the Command without its slash
+    /home/me/.config/velox/keybinds.toml:6:11: `two words`: a Command name is a single word, `todo`
+    /home/me/.config/velox/keybinds.toml:9:1: missing `command`
+    /home/me/.config/velox/keybinds.toml:13:1: `run_command` needs `keys`
+    /home/me/.config/velox/keybinds.toml:18:1: unknown field `colour` of `run_command`: the fields are command, args, keys
+    /home/me/.config/velox/keybinds.toml:19:8: `t` types text, so it cannot be bound in [app]: add ctrl or alt
+    /home/me/.config/velox/keybinds.toml:22:9: invalid model `no-slash`: expected `provider_id/model_id`
+    /home/me/.config/velox/keybinds.toml:23:9: unknown thinking level `extreme`: the levels are off, minimal, low, medium, high, xhigh
+    /home/me/.config/velox/keybinds.toml:27:9: `model` must be a string
+    /home/me/.config/velox/keybinds.toml:30:1: missing `level`
+    "#);
+}
+
+#[test]
+fn a_binding_that_is_not_a_table_is_reported() {
+    let diagnostics = problems("[app]\nselect_model = \"alt+4\"\nset_thinking = [1]\n");
+
+    insta::assert_snapshot!(diagnostics, @r#"
+    /home/me/.config/velox/keybinds.toml:2:16: `select_model` must be an array of tables: `[[app.select_model]]`
+    /home/me/.config/velox/keybinds.toml:3:17: `set_thinking` must be an array of tables: `[[app.set_thinking]]`
+    "#);
+}
+
+#[test]
+fn a_binding_given_to_a_key_twice_is_a_duplicate_across_actions() {
+    let diagnostics = problems(
+        "[[app.run_command]]\ncommand = \"a\"\nkeys = \"alt+1\"\n\n\
+         [[app.set_thinking]]\nlevel = \"low\"\nkeys = \"alt+1\"\n",
+    );
+
+    insta::assert_snapshot!(diagnostics, @"/home/me/.config/velox/keybinds.toml:7:8: `alt+1` is already bound to `run_command` in [app]");
+}
+
+#[test]
+fn the_parameterized_actions_belong_to_app_and_nowhere_else() {
+    let diagnostics = problems("[input]\nrun_command = \"ctrl+t\"\n");
+
+    assert!(
+        diagnostics.contains("unknown action `run_command` in [input]"),
+        "{diagnostics}"
+    );
+    assert!(problems("[app]\nbogus = 1\n").contains("select_model, set_thinking"));
 }
 
 #[test]

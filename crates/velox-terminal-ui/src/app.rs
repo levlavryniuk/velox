@@ -26,6 +26,7 @@ use crate::editor::Editor;
 use crate::footer::{self, Footer};
 use crate::keymap::{
     self, AppAction, CompletionAction, DraftAction, InputAction, Key, KeyAction, Keymap, Reaction,
+    Target, TargetId,
 };
 use crate::markdown::{MarkdownStream, render_all};
 use crate::paths::Roots;
@@ -454,6 +455,37 @@ impl App {
                 Reaction::Acts(Some(Action::CycleModel(Direction::Previous)))
             }
             AppAction::CycleThinking => Reaction::Acts(Some(Action::CycleThinking)),
+            AppAction::Bound(id) => self.perform_bound(id),
+        }
+    }
+
+    /// Carries out the key the user bound to a target. It always acts: a target that cannot be
+    /// reached right now is said so, and the key goes no further.
+    fn perform_bound(&mut self, id: TargetId) -> Reaction<Option<Action>> {
+        let Some(target) = self.keymap.target(id).cloned() else {
+            return Reaction::Declines;
+        };
+        Reaction::Acts(match target {
+            Target::Command { name, args } => self.run_command(&name, &args),
+            Target::Model { model, level } => Some(Action::SetModel { model, level }),
+            Target::Thinking(level) => Some(Action::SetThinking(level)),
+        })
+    }
+
+    /// Runs the Command `name` as if `/name args` had been submitted, except that the editor and
+    /// its history are left as they are, and amending goes on.
+    fn run_command(&mut self, name: &str, args: &str) -> Option<Action> {
+        let Some(info) = self.commands.iter().find(|command| command.name == name) else {
+            self.notice(&format!(
+                "/{name} is not available: no plugin or skill has it right now"
+            ));
+            return None;
+        };
+        let text = format!("/{name} {args}");
+        let text = text.trim_end().to_owned();
+        match info.kind {
+            CommandKind::Skill => Some(self.send(text)),
+            CommandKind::Plugin | CommandKind::Reserved(_) => self.command(&text),
         }
     }
 
@@ -499,6 +531,12 @@ impl App {
         if let Some(action) = self.command(&text) {
             return action;
         }
+        self.send(text)
+    }
+
+    /// Says `text` to the model: as a steer while a run goes on, else as the message that
+    /// starts one.
+    fn send(&mut self, text: String) -> Action {
         if self.is_running() {
             self.queued.push(text.clone());
             return Action::Steer(text);
