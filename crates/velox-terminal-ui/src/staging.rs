@@ -82,20 +82,36 @@ impl<W: Write> Tui<W> {
 
     /// Stages `model` for the next message, at `level` or else at the level it is asked for
     /// when it is chosen: the one saved for it, when it is a favourite, and for any other model
-    /// the one the next message would have run at. A model the Core could not run is refused and
-    /// nothing changes.
+    /// the one the next message would have run at. A level given is saved for the model too, if
+    /// it is a favourite. A model the catalog does not offer right now is said so, and one the
+    /// Core could not run is refused: nothing changes either way.
     pub(crate) async fn stage_model(
         &mut self,
         core: &Core,
         model: ModelRef,
         level: Option<ThinkingLevel>,
     ) {
+        if !core.models().iter().any(|choice| choice.reference == model) {
+            self.app.notice(&format!(
+                "{model} is not among the models on offer right now"
+            ));
+            return;
+        }
         if let Err(error) = core.check_model(&model).await {
             self.app.fail(&error.to_string());
             return;
         }
-        let level = level.unwrap_or_else(|| self.level_of_choosing(core, &model));
-        self.stage(core, Selection { model, level });
+        let chosen = level.unwrap_or_else(|| self.level_of_choosing(core, &model));
+        self.stage(
+            core,
+            Selection {
+                model: model.clone(),
+                level: chosen,
+            },
+        );
+        if let Some(level) = level {
+            self.remember_level(core, &model, level).await;
+        }
     }
 
     /// The level `model` is asked for when it is chosen without one: a favourite goes back to the
@@ -122,8 +138,14 @@ impl<W: Write> Tui<W> {
                 level,
             },
         );
-        if core.favourite(&model).is_some()
-            && let Err(error) = core.set_favourite_thinking(&model, level).await
+        self.remember_level(core, &model, level).await;
+    }
+
+    /// Saves `level` as the one `model` is asked for when it is chosen, if it is a favourite. The
+    /// level is staged whether or not that could be saved, and the user is told when it could not.
+    async fn remember_level(&mut self, core: &Core, model: &ModelRef, level: ThinkingLevel) {
+        if core.favourite(model).is_some()
+            && let Err(error) = core.set_favourite_thinking(model, level).await
         {
             self.app.fail(&format!(
                 "thinking changed, favourite preference not saved: {error}"

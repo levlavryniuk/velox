@@ -467,6 +467,8 @@ impl App {
         };
         Reaction::Acts(match target {
             Target::Command { name, args } => self.run_command(&name, &args),
+            Target::Model { model, level } => Some(Action::SetModel { model, level }),
+            Target::Thinking(level) => Some(Action::SetThinking(level)),
         })
     }
 
