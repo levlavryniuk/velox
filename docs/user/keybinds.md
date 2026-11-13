@@ -1,0 +1,155 @@
+# Keybindings
+
+Every key velox responds to can be rebound, added to or turned off in a personal `keybinds.toml`. Without the file, the defaults below apply. Run `/keymap` to see the keys in effect right now.
+
+## The file
+
+`~/.config/velox/keybinds.toml`, or the file `VELOX_KEYBINDS` names. `--config` and `VELOX_CONFIG` do not move it, and `config.toml` never holds keys, so print mode and other front-ends never read them. A missing file means the defaults, and velox never writes it.
+
+The file is read once, before anything is drawn, by the interactive front-end, the `vx -r` session picker and the setup prompts alike. A file that does not parse stops startup and names the file, line and column of every problem. `/reload` reads it again and swaps the keymap in whole or not at all: a file with a problem keeps the keymap in use and says why, and `/keymap` shows that error until a reload succeeds. The keymap and `config.toml` reload independently, so a problem in one never stops the other.
+
+## Format
+
+One table per Focus (what is receiving keys). Inside it, an action's id maps to one key or a list of keys. This is the whole format:
+
+```toml
+[draft]
+external_editor = "ctrl+e"
+
+[input]
+line_end = "end"                  # drops ctrl+e's old meaning, keeps end
+word_left = ["alt+left", "alt+b"]
+
+[app]
+cycle_thinking = []               # disabled: no key does it
+
+[[app.select_model]]
+model = "anthropic/claude-sonnet-4"
+level = "high"                    # optional
+keys = "alt+1"
+
+[[app.set_thinking]]
+level = "high"
+keys = "alt+h"
+
+[[app.run_command]]
+command = "todo"                  # without the slash
+args = "list"                     # optional
+keys = ["ctrl+t"]
+```
+
+- What you write for an action **replaces** its default keys. `[]` turns the action off. An action you do not mention keeps its defaults.
+- A key you claim **takes** that key from the default action that had it, in the same Focus; that action keeps its other keys. Two claims of yours on one key in one Focus are an error.
+- Many keys may do one action, never many actions one key.
+- Disabling or rebinding an action removes every way to it: there are no hidden fallbacks.
+- Each problem is reported with its place: an unknown Focus, an unknown action, a key that does not parse, an uppercase letter, a key that types text outside `confirm`, a malformed model, a bad thinking level, a duplicate claim.
+
+### Parameterized bindings
+
+`run_command`, `select_model` and `set_thinking` live in `[app]`, have no default keys, and are an array of tables, each with its own `keys`.
+
+- `run_command` runs a reserved Command, a plugin's or a skill, as if you had typed `/command args` and pressed Enter, but leaves your draft and its history alone. A busy Command runner gives its usual notice.
+- `select_model` stages `provider_id/model_id`, at `level` if you give one, for your next message, like choosing it in the model picker. `set_thinking` stages a thinking level.
+
+A model or Command that is not there right now (a plugin is disabled, a provider unlisted) is not a mistake in the file: the key shows a notice and does nothing, and `/keymap` marks the binding unavailable.
+
+## Keys
+
+One stroke, written `modifier+modifier+key`.
+
+- Modifiers are `ctrl`, `alt`, `shift` and `super`, in any order and case. They must match **exactly**: `ctrl+e` does not fire on Ctrl+Alt+E.
+- Keys are letters, digits and symbols as they are (`"!"`), `enter`, `escape`, `tab`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `insert`, `space`, `f1` to `f12`.
+- Letters are lowercase, and shift is spelled out: `shift+e`, never `"E"`. BackTab is `shift+tab`.
+- Keys match literally, with no keyboard-layout translation. Whether `shift+1` or `ctrl+shift+1` ever arrives depends on what your terminal reports.
+- A key that types text (no modifier, or only `shift`) can be bound only in `confirm`: elsewhere it would break typing and filtering. Pasted text never passes through keybindings.
+- Releasing a key does nothing anywhere. A key held down repeats as presses, which count neither towards nor against a second press.
+- Some actions need two presses: `clear_or_quit` quits on the second, and `amend` opens the Amend picker on the second. A press counts when it is a fresh press of any of the action's keys right after the first; any other key in between starts over.
+
+## Routing
+
+A key is looked up in the Focuses of what is on screen, innermost first.
+
+| Surface | Focuses, innermost first |
+|---|---|
+| Main draft | `completion` (only while candidates show), `draft`, `input`, `app` |
+| Plugin form, setup prompt form | `input`, `dialog` |
+| Model picker | `model_picker`, `picker`, `dialog` |
+| Other pickers (`vx -r` too) | `picker`, `dialog` |
+| Yes or no question | `confirm`, `dialog` |
+| Setup waiting, nothing open | `dialog` |
+
+An action that has nothing to do **declines**, and the key goes on to the next Focus out; an action that acts keeps the key. That is how Esc closes candidates, then leaves Amend, then aborts a run, and how Up and Down move through candidates, then history, then rows of text. Declining is built into each action and is not configurable. A dialog is modal: it hides the `app` Focus, so a model key cannot fire behind a question. If no action takes a printable key, it is typed where there is text to type in.
+
+## Default keys
+
+This table is checked against the built-in defaults by a test. Actions marked `—` have no key by default (`/thinking` covers `open_thinking`).
+
+| Focus | Action | Default keys | What it does |
+|---|---|---|---|
+| `completion` | `up` | `up` | Move up the candidates |
+| `completion` | `down` | `down` | Move down the candidates |
+| `completion` | `accept` | `tab` | Take the candidate under the cursor |
+| `completion` | `dismiss` | `escape` | Hide the candidates until the text changes |
+| `completion` | `accept_command_name` | `enter` | Take a command name that is only partly typed |
+| `draft` | `external_editor` | `ctrl+e` | Edit the draft in your own editor |
+| `draft` | `amend` | `escape` | Leave Amend; on an empty idle draft, pressed twice in a row, open the Amend picker |
+| `draft` | `history_prev` | `up` | Recall an older message, from the top row of the draft |
+| `draft` | `history_next` | `down` | Recall a newer message, from the bottom row of the draft |
+| `input` | `submit` | `enter` | Send the draft |
+| `input` | `newline` | `shift+enter`, `alt+enter`, `ctrl+j` | Start a new line |
+| `input` | `left` | `left` | Move left |
+| `input` | `right` | `right` | Move right |
+| `input` | `up` | `up` | Move up a row |
+| `input` | `down` | `down` | Move down a row |
+| `input` | `word_left` | `alt+left`, `ctrl+left`, `alt+b` | Move a word left |
+| `input` | `word_right` | `alt+right`, `ctrl+right`, `alt+f` | Move a word right |
+| `input` | `line_start` | `home`, `ctrl+a` | Move to the start of the line |
+| `input` | `line_end` | `end` | Move to the end of the line |
+| `input` | `delete_back` | `backspace` | Delete the character before the cursor |
+| `input` | `delete_forward` | `delete` | Delete the character after the cursor |
+| `input` | `delete_word_back` | `ctrl+w`, `alt+backspace` | Delete the word before the cursor |
+| `input` | `delete_to_line_start` | `ctrl+u` | Delete to the start of the line |
+| `input` | `delete_to_line_end` | `ctrl+k` | Delete to the end of the line |
+| `app` | `clear_or_quit` | `ctrl+c` | Clear the draft and leave Amend; pressed twice in a row, quit |
+| `app` | `interrupt` | `escape` | Abort the run, else cancel the running command |
+| `app` | `page_tool_output` | `ctrl+o` | Open the last tool output in the pager |
+| `app` | `open_models` | `ctrl+l` | Open the model picker |
+| `app` | `open_thinking` | — | Open the thinking level picker |
+| `app` | `cycle_model_next` | `ctrl+p` | Stage the next favourite model |
+| `app` | `cycle_model_prev` | `ctrl+shift+p` | Stage the previous favourite model |
+| `app` | `cycle_thinking` | `shift+tab` | Stage the next thinking level |
+| `model_picker` | `toggle_favourite` | `ctrl+f` | Mark the model under the cursor as a favourite, or take the mark off |
+| `picker` | `up` | `up`, `ctrl+p` | Move up |
+| `picker` | `down` | `down`, `ctrl+n` | Move down |
+| `picker` | `page_up` | `pageup` | Move a page up |
+| `picker` | `page_down` | `pagedown` | Move a page down |
+| `picker` | `choose` | `enter` | Take the entry under the cursor |
+| `picker` | `delete_back` | `backspace` | Delete the last character of the filter |
+| `picker` | `clear_filter` | `ctrl+u` | Clear the filter |
+| `confirm` | `yes` | `y`, `shift+y` | Answer yes |
+| `confirm` | `no` | `n`, `shift+n` | Answer no |
+| `confirm` | `toggle` | `left`, `right`, `tab`, `shift+tab` | Move to the other answer |
+| `confirm` | `choose` | `enter` | Give the answer under the cursor |
+| `dialog` | `cancel` | `escape`, `ctrl+c` | Give the question up |
+
+Three defaults differ from older versions, on purpose. Ctrl+E is the external editor and no longer moves to the end of the line (End does). Ctrl+Enter no longer submits, because modifiers match exactly. Alt+Backspace deletes a word.
+
+## The external editor
+
+`external_editor` (Ctrl+E) opens your unsent draft in `$VISUAL`, or else `$EDITOR`; nothing is configured in velox. The value is split into words the way a shell would, without running one, so `code --wait` and quoted paths work. The draft is written as `draft.md` in a private directory of the OS temp directory, and the editor must block until it exits. Closing it normally puts the text back in the input without sending it; an editor that fails, a deleted file or text that is not valid UTF-8 leaves your draft as it was and says where a copy is. Ctrl+C belongs to the editor while it runs.
+
+## Terminal limits
+
+Velox reports what it is told; it cannot detect what a terminal or a multiplexer swallows. The defaults work wherever the terminal reports the key. Nothing is validated against this, and unreachable bindings are yours to change.
+
+- **`shift+enter`** needs a terminal that reports it (Kitty protocol or modifyOtherKeys). Elsewhere it arrives as a plain line feed, which is why `ctrl+j` is also a `newline` default.
+- **`ctrl+shift+<letter>`**, such as `cycle_model_prev` (`ctrl+shift+p`), arrives as the plain Ctrl letter without enhanced key reporting, for example in tmux without `extended-keys`. There, Ctrl+P cycles forward.
+- **`super`** reaches velox only with the Kitty keyboard protocol, and often not even then, because the operating system takes it first.
+- **`alt+`** keys need your terminal to send Option as Meta (macOS Terminal and iTerm2 have a setting for it) before they arrive.
+- **Legacy aliases:** without enhanced reporting a terminal sends Tab, Enter, Escape and Backspace as the same bytes as Ctrl+I, Ctrl+M, Ctrl+[ and Ctrl+H, so those pairs cannot be told apart.
+- **Multiplexers** take their prefix key first (Ctrl+B in tmux, Ctrl+A in screen) and may take others; velox never sees them. Defaults avoid prefixes except `line_start`'s Ctrl+A, which also has `home`.
+- Setting `tmux`'s `extended-keys` option on makes it forward the enhanced reports above.
+
+### What is promised
+
+Unix only (macOS and Linux). Defaults work where the terminal reports the key, except that `shift+enter` and `ctrl+shift+p` degrade as above. The external editor works with any editor that waits until you are done and looks after its own terminal. There is no promise for Windows, for graphical editors without a wait flag, for `super` bindings, or for arbitrary key combinations.

@@ -14,14 +14,14 @@ use velox_protocol::ThinkingLevel;
 
 use super::action::{self, Focus, KeyAction};
 use super::key::Key;
-use super::target::{Parameterized, Target};
+use super::target::{Binding, Parameterized, Target};
 
 /// The keys the user gave each action they mention, which replace the action's defaults.
 #[derive(Debug, Default)]
 pub(super) struct Overrides {
     keys: HashMap<KeyAction, Vec<Key>>,
-    /// The targets the user bound keys to, in the order they wrote them.
-    targets: Vec<(Target, Vec<Key>)>,
+    /// The keys the user bound to a target, in the order they wrote them.
+    bindings: Vec<Binding>,
 }
 
 impl Overrides {
@@ -29,11 +29,9 @@ impl Overrides {
         self.keys.get(&action).map(Vec::as_slice)
     }
 
-    /// The targets the user bound keys to, each with its keys. They are all in `[app]`.
-    pub(super) fn targets(&self) -> impl Iterator<Item = (&Target, &[Key])> {
-        self.targets
-            .iter()
-            .map(|(target, keys)| (target, keys.as_slice()))
+    /// The keys the user bound to a target, each with its target. They are all in `[app]`.
+    pub(super) fn bindings(&self) -> &[Binding] {
+        &self.bindings
     }
 
     /// Whether the user gave `key` to an action of `focus`, which takes it from any default.
@@ -42,7 +40,11 @@ impl Overrides {
             .keys
             .iter()
             .any(|(action, keys)| action.focus() == focus && keys.contains(&key));
-        let by_target = focus == Focus::App && self.targets().any(|(_, keys)| keys.contains(&key));
+        let by_target = focus == Focus::App
+            && self
+                .bindings
+                .iter()
+                .any(|binding| binding.keys.contains(&key));
         by_action || by_target
     }
 }
@@ -203,7 +205,7 @@ impl Reader {
         };
         for (at, table) in tables {
             if let Some(binding) = self.read_binding(kind, at, table) {
-                self.overrides.targets.push(binding);
+                self.overrides.bindings.push(binding);
             }
         }
     }
@@ -215,7 +217,7 @@ impl Reader {
         kind: Parameterized,
         at: Option<Range<usize>>,
         table: &dyn TableLike,
-    ) -> Option<(Target, Vec<Key>)> {
+    ) -> Option<Binding> {
         let problems_before = self.problems.len();
         for (name, _) in table.iter() {
             if name != "keys" && !kind.fields().contains(&name) {
@@ -231,7 +233,7 @@ impl Reader {
             Vec::new()
         };
         let target = target?;
-        (self.problems.len() == problems_before).then_some((target, keys))
+        (self.problems.len() == problems_before).then_some(Binding { kind, target, keys })
     }
 
     fn read_target(&mut self, kind: Parameterized, field: &Fields<'_>) -> Option<Target> {

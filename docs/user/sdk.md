@@ -14,7 +14,7 @@ vx docs examples/rust-provider
 
 Each example prints every file needed for its source. The examples live in this repository's workspace and use a relative SDK dependency so the workspace tests check the current SDK. To use one outside the checkout, change `velox-sdk` to the matching published version and remove the `[lints] workspace = true` section. `plugin new` already writes a standalone manifest for you.
 
-Plugin ids must equal their `[[plugin]] id`; names of tools, providers and commands should be unique. The first declaration in config order wins conflicts. Reserved commands (`amend`, `login`, `logout`, `model`, `new`, `quit`, `reload`, `resume`, `thinking`) cannot be replaced.
+Plugin ids must equal their `[[plugin]] id`; names of tools, providers and commands should be unique. The first declaration in config order wins conflicts. Reserved commands (`amend`, `keymap`, `login`, `logout`, `model`, `new`, `quit`, `reload`, `resume`, `thinking`) cannot be replaced.
 
 ## Tools
 

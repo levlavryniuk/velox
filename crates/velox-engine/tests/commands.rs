@@ -28,12 +28,12 @@ async fn the_reserved_commands_come_first_then_the_plugins_in_config_order() {
     assert_eq!(
         names(&harness),
         [
-            "model", "thinking", "new", "resume", "amend", "reload", "login", "logout", "quit",
-            "echo", "fail", "hang", "dawdle", "velox"
+            "model", "thinking", "new", "resume", "amend", "reload", "keymap", "login", "logout",
+            "quit", "echo", "fail", "hang", "dawdle", "velox"
         ]
     );
     assert_eq!(
-        kinds[..9],
+        kinds[..10],
         [
             CommandKind::Reserved(Builtin::Model),
             CommandKind::Reserved(Builtin::Thinking),
@@ -41,16 +41,17 @@ async fn the_reserved_commands_come_first_then_the_plugins_in_config_order() {
             CommandKind::Reserved(Builtin::Resume),
             CommandKind::Reserved(Builtin::Amend),
             CommandKind::Reserved(Builtin::Reload),
+            CommandKind::Reserved(Builtin::Keymap),
             CommandKind::Reserved(Builtin::Login),
             CommandKind::Reserved(Builtin::Logout),
             CommandKind::Reserved(Builtin::Quit),
         ]
     );
-    assert_eq!(kinds[9..13], [CommandKind::Plugin; 4]);
-    assert_eq!(kinds[13], CommandKind::Skill);
-    let echo = &commands[9];
+    assert_eq!(kinds[10..14], [CommandKind::Plugin; 4]);
+    assert_eq!(kinds[14], CommandKind::Skill);
+    let echo = &commands[10];
     assert_eq!(echo.description, "Repeats its arguments");
-    assert!(echo.completes && !commands[10].completes);
+    assert!(echo.completes && !commands[11].completes);
 }
 
 #[tokio::test]
@@ -149,16 +150,21 @@ async fn a_plugin_taking_a_reserved_name_loses_that_command_and_the_user_is_told
 
     assert_eq!(
         harness.core().warnings(),
-        ["plugin `greedy`: command `model` dropped, velox reserves the name"]
+        [
+            "plugin `greedy`: command `model` dropped, velox reserves the name",
+            "plugin `greedy`: command `keymap` dropped, velox reserves the name"
+        ]
     );
-    assert_eq!(
-        names(&harness)
-            .iter()
-            .filter(|name| *name == "model")
-            .count(),
-        1,
-        "only the reserved one"
-    );
+    for reserved in ["model", "keymap"] {
+        assert_eq!(
+            names(&harness)
+                .iter()
+                .filter(|name| *name == reserved)
+                .count(),
+            1,
+            "only the reserved {reserved}"
+        );
+    }
     assert!(
         names(&harness).contains(&"echo".to_owned()),
         "the rest loads"

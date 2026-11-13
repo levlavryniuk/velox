@@ -58,6 +58,7 @@ impl<W: Write> Tui<W> {
             | Action::Steer(_)
             | Action::Abort
             | Action::Page(_)
+            | Action::ShowKeymap
             | Action::EditDraft(_)
             | Action::Quit
             | Action::Amend { .. } => {}
@@ -168,9 +169,12 @@ impl<W: Write> Tui<W> {
                 self.app.set_keymap(keymap);
                 self.app.notice("Reloaded the keymap");
             }
-            Err(error) => self.app.fail(&format!(
-                "not reloaded, the last good keymap is kept:\n{error}"
-            )),
+            Err(error) => {
+                self.app.fail(&format!(
+                    "not reloaded, the last good keymap is kept:\n{error}"
+                ));
+                self.app.keep_keymap(error.to_string());
+            }
         }
     }
 

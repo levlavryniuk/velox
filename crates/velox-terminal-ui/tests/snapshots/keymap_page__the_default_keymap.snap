@@ -1,0 +1,121 @@
+---
+source: crates/velox-terminal-ui/tests/keymap_page.rs
+expression: "pictures.of(\"pager\")"
+---
+Keymap
+
+A key is looked up from the innermost Focus outwards:
+  main draft            completion (while it shows), draft, input, app
+  model picker          model_picker, picker, dialog
+  other pickers         picker, dialog
+  a yes or no question  confirm, dialog
+  a text form           input, dialog
+An action with nothing to do lets the key fall on to the next Focus out.
+
+keybinds.toml  none, so these are the defaults
+
+[completion]  the candidates for a command or its arguments, while they show
+  up                    up
+    Move up the candidates
+  down                  down
+    Move down the candidates
+  accept                tab
+    Take the candidate under the cursor
+  dismiss               escape
+    Hide the candidates until the text changes
+  accept_command_name   enter
+    Take a command name that is only partly typed
+
+[draft]  the main draft as a whole: Amend and its history
+  external_editor       ctrl+e
+    Edit the draft in your own editor
+  amend                 escape
+    Leave Amend; on an empty idle draft, pressed twice in a row, open the Amend picker
+  history_prev          up
+    Recall an older message, from the top row of the draft
+  history_next          down
+    Recall a newer message, from the bottom row of the draft
+
+[input]  editing text, in the draft and in forms
+  submit                enter
+    Send the draft
+  newline               shift+enter, alt+enter, ctrl+j
+    Start a new line
+  left                  left
+    Move left
+  right                 right
+    Move right
+  up                    up
+    Move up a row
+  down                  down
+    Move down a row
+  word_left             alt+left, ctrl+left, alt+b
+    Move a word left
+  word_right            alt+right, ctrl+right, alt+f
+    Move a word right
+  line_start            home, ctrl+a
+    Move to the start of the line
+  line_end              end
+    Move to the end of the line
+  delete_back           backspace
+    Delete the character before the cursor
+  delete_forward        delete
+    Delete the character after the cursor
+  delete_word_back      ctrl+w, alt+backspace
+    Delete the word before the cursor
+  delete_to_line_start  ctrl+u
+    Delete to the start of the line
+  delete_to_line_end    ctrl+k
+    Delete to the end of the line
+
+[app]  velox as a whole, once nothing nearer took the key
+  clear_or_quit         ctrl+c
+    Clear the draft and leave Amend; pressed twice in a row, quit
+  interrupt             escape
+    Abort the run, else cancel the running command
+  page_tool_output      ctrl+o
+    Open the last tool output in the pager
+  open_models           ctrl+l
+    Open the model picker
+  open_thinking         unbound
+    Open the thinking level picker
+  cycle_model_next      ctrl+p
+    Stage the next favourite model
+  cycle_model_prev      ctrl+shift+p
+    Stage the previous favourite model
+  cycle_thinking        shift+tab
+    Stage the next thinking level
+
+[model_picker]  the model picker, besides what any picker has
+  toggle_favourite      ctrl+f
+    Mark the model under the cursor as a favourite, or take the mark off
+
+[picker]  a list to choose from, with a filter
+  up                    up, ctrl+p
+    Move up
+  down                  down, ctrl+n
+    Move down
+  page_up               pageup
+    Move a page up
+  page_down             pagedown
+    Move a page down
+  choose                enter
+    Take the entry under the cursor
+  delete_back           backspace
+    Delete the last character of the filter
+  clear_filter          ctrl+u
+    Clear the filter
+
+[confirm]  a yes or no question
+  yes                   y, shift+y
+    Answer yes
+  no                    n, shift+n
+    Answer no
+  toggle                left, right, tab, shift+tab
+    Move to the other answer
+  choose                enter
+    Give the answer under the cursor
+
+[dialog]  any question or choice on show
+  cancel                escape, ctrl+c
+    Give the question up

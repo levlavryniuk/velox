@@ -21,7 +21,7 @@ pub(crate) use action::{
 };
 pub(crate) use key::Key;
 pub use keybinds::KeymapError;
-pub(crate) use target::{Target, TargetId};
+pub(crate) use target::{Binding, Parameterized, Target, TargetId};
 
 use keybinds::Overrides;
 
@@ -67,14 +67,67 @@ pub(crate) enum Asked<T> {
     Cancelled,
 }
 
+/// How an action's keys compare with the defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// The keys it has out of the box, which may be none.
+    Default,
+    /// Other keys than the defaults, or fewer of them.
+    Custom,
+    /// No key left, where it had some out of the box.
+    Disabled,
+}
+
+/// One action as the user's `/keymap` lists it.
+#[derive(Debug, Clone)]
+pub(crate) struct Listed {
+    pub(crate) id: &'static str,
+    pub(crate) description: &'static str,
+    pub(crate) keys: Vec<Key>,
+    pub(crate) standing: Standing,
+}
+
+/// What one action has out of the box: a row of the default table the docs print.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultBinding {
+    /// The Focus's table in `keybinds.toml`.
+    pub focus: &'static str,
+    /// The action's id.
+    pub action: &'static str,
+    /// The keys it has until the user changes them, as they are written; none for an action that
+    /// has no key out of the box.
+    pub keys: Vec<&'static str>,
+    /// What it does, in one line.
+    pub description: &'static str,
+}
+
+/// The built-in keymap, Focus by Focus in the order routing walks them and then the questions',
+/// and action by action within each.
+#[must_use]
+pub fn default_bindings() -> Vec<DefaultBinding> {
+    Focus::ALL
+        .into_iter()
+        .flat_map(|focus| {
+            action::catalog()
+                .filter(move |entry| entry.action.focus() == focus)
+                .map(move |entry| DefaultBinding {
+                    focus: focus.name(),
+                    action: entry.id,
+                    keys: entry.defaults.to_vec(),
+                    description: entry.description,
+                })
+        })
+        .collect()
+}
+
 /// Every keybinding in effect: the defaults and the user's changes to them.
 #[derive(Debug, Clone)]
 pub struct Keymap {
     bindings: HashMap<(Focus, Key), KeyAction>,
     /// The keys each action has, in the order they were given.
     keys: HashMap<KeyAction, Vec<Key>>,
-    /// What the keys the user bound by naming a target aim at.
-    targets: Vec<Target>,
+    /// The keys the user bound by naming a target, with what each aims at.
+    bound: Vec<Binding>,
 }
 
 impl Default for Keymap {
@@ -134,27 +187,51 @@ impl Keymap {
             }
             effective.insert(entry.action, keys);
         }
-        let targets = overrides
-            .targets()
-            .enumerate()
-            .map(|(at, (target, keys))| {
-                for key in keys {
-                    bindings.insert((Focus::App, *key), AppAction::Bound(TargetId(at)).into());
-                }
-                target.clone()
-            })
-            .collect();
+        for (at, bound) in overrides.bindings().iter().enumerate() {
+            for key in &bound.keys {
+                bindings.insert((Focus::App, *key), AppAction::Bound(TargetId(at)).into());
+            }
+        }
         Self {
             bindings,
             keys: effective,
-            targets,
+            bound: overrides.bindings().to_vec(),
         }
     }
 
     /// What a key the user bound by naming a target aims at. `None` for a target of another
     /// keymap, which no key of this one is bound to.
     pub(crate) fn target(&self, id: TargetId) -> Option<&Target> {
-        self.targets.get(id.0)
+        self.bound.get(id.0).map(|bound| &bound.target)
+    }
+
+    /// The actions of `focus` as they stand, each with the keys it has now, in catalog order.
+    pub(crate) fn listing(&self, focus: Focus) -> Vec<Listed> {
+        action::catalog()
+            .filter(|entry| entry.action.focus() == focus)
+            .map(|entry| {
+                let keys = self.keys.get(&entry.action).cloned().unwrap_or_default();
+                let defaults: Vec<Key> = entry.defaults.iter().map(|d| default_key(d)).collect();
+                let standing = if keys == defaults {
+                    Standing::Default
+                } else if keys.is_empty() {
+                    Standing::Disabled
+                } else {
+                    Standing::Custom
+                };
+                Listed {
+                    id: entry.id,
+                    description: entry.description,
+                    keys,
+                    standing,
+                }
+            })
+            .collect()
+    }
+
+    /// The keys the user bound by naming a target, in the order they wrote them.
+    pub(crate) fn bound(&self) -> &[Binding] {
+        &self.bound
     }
 
     /// The first key `action` has, as a person reads it (`Ctrl+C`). `None` when it has none, as

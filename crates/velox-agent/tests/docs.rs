@@ -36,6 +36,7 @@ fn every_listed_topic_prints_without_config_credentials_or_a_terminal() {
             "protocol",
             "schema",
             "config",
+            "keybinds",
             "skills",
             "providers",
             "skill",
@@ -80,6 +81,7 @@ fn guides_and_schema_are_embedded_verbatim_from_the_user_docs() {
         ("protocol", "protocol.md"),
         ("schema", "schema.json"),
         ("config", "config.md"),
+        ("keybinds", "keybinds.md"),
         ("skills", "skills.md"),
         ("providers", "providers.md"),
         ("skill", "skills/velox/SKILL.md"),
@@ -90,6 +92,50 @@ fn guides_and_schema_are_embedded_verbatim_from_the_user_docs() {
             "{topic}"
         );
     }
+}
+
+/// What the keybinds docs say each action has out of the box: the rows of the default table, in
+/// the order they are written, as `(focus, action, keys, description)`.
+fn documented_defaults(page: &str) -> Vec<(String, String, Vec<String>, String)> {
+    let unticked = |cell: &str| cell.trim().trim_matches('`').to_owned();
+    page.lines()
+        .filter(|line| line.starts_with("| `"))
+        .filter_map(|line| {
+            let cells: Vec<&str> = line.trim_matches('|').split('|').collect();
+            let [focus, action, keys, description] = cells.as_slice() else {
+                return None;
+            };
+            let keys = match keys.trim() {
+                "—" => Vec::new(),
+                keys => keys.split(", ").map(unticked).collect(),
+            };
+            Some((
+                unticked(focus),
+                unticked(action),
+                keys,
+                description.trim().to_owned(),
+            ))
+        })
+        .collect()
+}
+
+#[test]
+fn the_default_table_in_the_keybinds_docs_is_the_built_in_keymap() {
+    let documented = documented_defaults(&docs("keybinds"));
+
+    let built_in: Vec<_> = velox_terminal_ui::default_bindings()
+        .into_iter()
+        .map(|binding| {
+            let keys = binding.keys.iter().map(ToString::to_string).collect();
+            (
+                binding.focus.to_owned(),
+                binding.action.to_owned(),
+                keys,
+                binding.description.to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(documented, built_in);
 }
 
 #[test]

@@ -59,6 +59,22 @@ impl Focus {
     }
 }
 
+impl Focus {
+    /// What the Focus is, in one line, as `/keymap` and the docs say it.
+    pub(crate) fn description(self) -> &'static str {
+        match self {
+            Self::Completion => "the candidates for a command or its arguments, while they show",
+            Self::Draft => "the main draft as a whole: Amend and its history",
+            Self::Input => "editing text, in the draft and in forms",
+            Self::App => "velox as a whole, once nothing nearer took the key",
+            Self::ModelPicker => "the model picker, besides what any picker has",
+            Self::Picker => "a list to choose from, with a filter",
+            Self::Confirm => "a yes or no question",
+            Self::Dialog => "any question or choice on show",
+        }
+    }
+}
+
 impl fmt::Display for Focus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
@@ -100,6 +116,8 @@ pub(crate) struct Entry {
     pub(crate) action: KeyAction,
     pub(crate) id: &'static str,
     pub(crate) defaults: &'static [&'static str],
+    /// What it does, in one line, as `/keymap` and the docs say it.
+    pub(crate) description: &'static str,
 }
 
 /// Every action of every Focus, with its id and default keys.
@@ -114,8 +132,8 @@ pub(crate) fn catalog() -> impl Iterator<Item = Entry> {
         .chain(entries::<DialogAction>())
 }
 
-/// An action of a Focus with its id and default keys.
-type Listed<A> = (A, &'static str, &'static [&'static str]);
+/// An action of a Focus with its id, default keys and one-line description.
+type Listed<A> = (A, &'static str, &'static [&'static str], &'static str);
 
 /// One kind of action, which is found again among the [`KeyAction`]s it went into.
 pub(crate) trait Kind: Sized {
@@ -126,16 +144,19 @@ pub(crate) trait Kind: Sized {
 /// The actions of one Focus.
 pub(crate) trait Actions: Kind + Copy + Into<KeyAction> + 'static {
     const FOCUS: Focus;
-    /// Each action with its id and default keys.
+    /// Each action with its id, default keys and description.
     const CATALOG: &'static [Listed<Self>];
 }
 
 fn entries<A: Actions>() -> impl Iterator<Item = Entry> {
-    A::CATALOG.iter().map(|&(action, id, defaults)| Entry {
-        action: action.into(),
-        id,
-        defaults,
-    })
+    A::CATALOG
+        .iter()
+        .map(|&(action, id, defaults, description)| Entry {
+            action: action.into(),
+            id,
+            defaults,
+            description,
+        })
 }
 
 /// What the key does to velox as a whole.
@@ -165,14 +186,54 @@ pub(crate) enum AppAction {
 impl Actions for AppAction {
     const FOCUS: Focus = Focus::App;
     const CATALOG: &'static [Listed<Self>] = &[
-        (Self::ClearOrQuit, "clear_or_quit", &["ctrl+c"]),
-        (Self::Interrupt, "interrupt", &["escape"]),
-        (Self::PageToolOutput, "page_tool_output", &["ctrl+o"]),
-        (Self::OpenModels, "open_models", &["ctrl+l"]),
-        (Self::OpenThinking, "open_thinking", &[]),
-        (Self::CycleModelNext, "cycle_model_next", &["ctrl+p"]),
-        (Self::CycleModelPrev, "cycle_model_prev", &["ctrl+shift+p"]),
-        (Self::CycleThinking, "cycle_thinking", &["shift+tab"]),
+        (
+            Self::ClearOrQuit,
+            "clear_or_quit",
+            &["ctrl+c"],
+            "Clear the draft and leave Amend; pressed twice in a row, quit",
+        ),
+        (
+            Self::Interrupt,
+            "interrupt",
+            &["escape"],
+            "Abort the run, else cancel the running command",
+        ),
+        (
+            Self::PageToolOutput,
+            "page_tool_output",
+            &["ctrl+o"],
+            "Open the last tool output in the pager",
+        ),
+        (
+            Self::OpenModels,
+            "open_models",
+            &["ctrl+l"],
+            "Open the model picker",
+        ),
+        (
+            Self::OpenThinking,
+            "open_thinking",
+            &[],
+            "Open the thinking level picker",
+        ),
+        (
+            Self::CycleModelNext,
+            "cycle_model_next",
+            &["ctrl+p"],
+            "Stage the next favourite model",
+        ),
+        (
+            Self::CycleModelPrev,
+            "cycle_model_prev",
+            &["ctrl+shift+p"],
+            "Stage the previous favourite model",
+        ),
+        (
+            Self::CycleThinking,
+            "cycle_thinking",
+            &["shift+tab"],
+            "Stage the next thinking level",
+        ),
     ];
 }
 
@@ -194,10 +255,30 @@ pub(crate) enum DraftAction {
 impl Actions for DraftAction {
     const FOCUS: Focus = Focus::Draft;
     const CATALOG: &'static [Listed<Self>] = &[
-        (Self::ExternalEditor, "external_editor", &["ctrl+e"]),
-        (Self::Amend, "amend", &["escape"]),
-        (Self::HistoryPrev, "history_prev", &["up"]),
-        (Self::HistoryNext, "history_next", &["down"]),
+        (
+            Self::ExternalEditor,
+            "external_editor",
+            &["ctrl+e"],
+            "Edit the draft in your own editor",
+        ),
+        (
+            Self::Amend,
+            "amend",
+            &["escape"],
+            "Leave Amend; on an empty idle draft, pressed twice in a row, open the Amend picker",
+        ),
+        (
+            Self::HistoryPrev,
+            "history_prev",
+            &["up"],
+            "Recall an older message, from the top row of the draft",
+        ),
+        (
+            Self::HistoryNext,
+            "history_next",
+            &["down"],
+            "Recall a newer message, from the bottom row of the draft",
+        ),
     ];
 }
 
@@ -218,11 +299,26 @@ pub(crate) enum CompletionAction {
 impl Actions for CompletionAction {
     const FOCUS: Focus = Focus::Completion;
     const CATALOG: &'static [Listed<Self>] = &[
-        (Self::Up, "up", &["up"]),
-        (Self::Down, "down", &["down"]),
-        (Self::Accept, "accept", &["tab"]),
-        (Self::Dismiss, "dismiss", &["escape"]),
-        (Self::AcceptCommandName, "accept_command_name", &["enter"]),
+        (Self::Up, "up", &["up"], "Move up the candidates"),
+        (Self::Down, "down", &["down"], "Move down the candidates"),
+        (
+            Self::Accept,
+            "accept",
+            &["tab"],
+            "Take the candidate under the cursor",
+        ),
+        (
+            Self::Dismiss,
+            "dismiss",
+            &["escape"],
+            "Hide the candidates until the text changes",
+        ),
+        (
+            Self::AcceptCommandName,
+            "accept_command_name",
+            &["enter"],
+            "Take a command name that is only partly typed",
+        ),
     ];
 }
 
@@ -251,37 +347,71 @@ pub(crate) enum InputAction {
 impl Actions for InputAction {
     const FOCUS: Focus = Focus::Input;
     const CATALOG: &'static [Listed<Self>] = &[
-        (Self::Submit, "submit", &["enter"]),
+        (Self::Submit, "submit", &["enter"], "Send the draft"),
         (
             Self::Newline,
             "newline",
             &["shift+enter", "alt+enter", "ctrl+j"],
+            "Start a new line",
         ),
-        (Self::Left, "left", &["left"]),
-        (Self::Right, "right", &["right"]),
-        (Self::Up, "up", &["up"]),
-        (Self::Down, "down", &["down"]),
+        (Self::Left, "left", &["left"], "Move left"),
+        (Self::Right, "right", &["right"], "Move right"),
+        (Self::Up, "up", &["up"], "Move up a row"),
+        (Self::Down, "down", &["down"], "Move down a row"),
         (
             Self::WordLeft,
             "word_left",
             &["alt+left", "ctrl+left", "alt+b"],
+            "Move a word left",
         ),
         (
             Self::WordRight,
             "word_right",
             &["alt+right", "ctrl+right", "alt+f"],
+            "Move a word right",
         ),
-        (Self::LineStart, "line_start", &["home", "ctrl+a"]),
-        (Self::LineEnd, "line_end", &["end"]),
-        (Self::DeleteBack, "delete_back", &["backspace"]),
-        (Self::DeleteForward, "delete_forward", &["delete"]),
+        (
+            Self::LineStart,
+            "line_start",
+            &["home", "ctrl+a"],
+            "Move to the start of the line",
+        ),
+        (
+            Self::LineEnd,
+            "line_end",
+            &["end"],
+            "Move to the end of the line",
+        ),
+        (
+            Self::DeleteBack,
+            "delete_back",
+            &["backspace"],
+            "Delete the character before the cursor",
+        ),
+        (
+            Self::DeleteForward,
+            "delete_forward",
+            &["delete"],
+            "Delete the character after the cursor",
+        ),
         (
             Self::DeleteWordBack,
             "delete_word_back",
             &["ctrl+w", "alt+backspace"],
+            "Delete the word before the cursor",
         ),
-        (Self::DeleteToLineStart, "delete_to_line_start", &["ctrl+u"]),
-        (Self::DeleteToLineEnd, "delete_to_line_end", &["ctrl+k"]),
+        (
+            Self::DeleteToLineStart,
+            "delete_to_line_start",
+            &["ctrl+u"],
+            "Delete to the start of the line",
+        ),
+        (
+            Self::DeleteToLineEnd,
+            "delete_to_line_end",
+            &["ctrl+k"],
+            "Delete to the end of the line",
+        ),
     ];
 }
 
@@ -295,8 +425,12 @@ pub(crate) enum ModelPickerAction {
 
 impl Actions for ModelPickerAction {
     const FOCUS: Focus = Focus::ModelPicker;
-    const CATALOG: &'static [Listed<Self>] =
-        &[(Self::ToggleFavourite, "toggle_favourite", &["ctrl+f"])];
+    const CATALOG: &'static [Listed<Self>] = &[(
+        Self::ToggleFavourite,
+        "toggle_favourite",
+        &["ctrl+f"],
+        "Mark the model under the cursor as a favourite, or take the mark off",
+    )];
 }
 
 /// What the key does to a list being chosen from.
@@ -316,13 +450,33 @@ pub(crate) enum PickerAction {
 impl Actions for PickerAction {
     const FOCUS: Focus = Focus::Picker;
     const CATALOG: &'static [Listed<Self>] = &[
-        (Self::Up, "up", &["up", "ctrl+p"]),
-        (Self::Down, "down", &["down", "ctrl+n"]),
-        (Self::PageUp, "page_up", &["pageup"]),
-        (Self::PageDown, "page_down", &["pagedown"]),
-        (Self::Choose, "choose", &["enter"]),
-        (Self::DeleteBack, "delete_back", &["backspace"]),
-        (Self::ClearFilter, "clear_filter", &["ctrl+u"]),
+        (Self::Up, "up", &["up", "ctrl+p"], "Move up"),
+        (Self::Down, "down", &["down", "ctrl+n"], "Move down"),
+        (Self::PageUp, "page_up", &["pageup"], "Move a page up"),
+        (
+            Self::PageDown,
+            "page_down",
+            &["pagedown"],
+            "Move a page down",
+        ),
+        (
+            Self::Choose,
+            "choose",
+            &["enter"],
+            "Take the entry under the cursor",
+        ),
+        (
+            Self::DeleteBack,
+            "delete_back",
+            &["backspace"],
+            "Delete the last character of the filter",
+        ),
+        (
+            Self::ClearFilter,
+            "clear_filter",
+            &["ctrl+u"],
+            "Clear the filter",
+        ),
     ];
 }
 
@@ -342,14 +496,20 @@ pub(crate) enum ConfirmAction {
 impl Actions for ConfirmAction {
     const FOCUS: Focus = Focus::Confirm;
     const CATALOG: &'static [Listed<Self>] = &[
-        (Self::Yes, "yes", &["y", "shift+y"]),
-        (Self::No, "no", &["n", "shift+n"]),
+        (Self::Yes, "yes", &["y", "shift+y"], "Answer yes"),
+        (Self::No, "no", &["n", "shift+n"], "Answer no"),
         (
             Self::Toggle,
             "toggle",
             &["left", "right", "tab", "shift+tab"],
+            "Move to the other answer",
         ),
-        (Self::Choose, "choose", &["enter"]),
+        (
+            Self::Choose,
+            "choose",
+            &["enter"],
+            "Give the answer under the cursor",
+        ),
     ];
 }
 
@@ -362,7 +522,12 @@ pub(crate) enum DialogAction {
 
 impl Actions for DialogAction {
     const FOCUS: Focus = Focus::Dialog;
-    const CATALOG: &'static [Listed<Self>] = &[(Self::Cancel, "cancel", &["escape", "ctrl+c"])];
+    const CATALOG: &'static [Listed<Self>] = &[(
+        Self::Cancel,
+        "cancel",
+        &["escape", "ctrl+c"],
+        "Give the question up",
+    )];
 }
 
 /// What each kind of action needs to be told from the others: how it becomes a [`KeyAction`] and

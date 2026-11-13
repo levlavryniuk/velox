@@ -274,6 +274,12 @@ impl<W: Write> Tui<W> {
         }
     }
 
+    /// What `/keymap` shows, from the keymap as it is now.
+    fn keymap_page(&self, core: &Core, options: &Options) -> Vec<Line> {
+        self.app
+            .keymap_page(options.keybinds_path.as_deref(), &core.models())
+    }
+
     /// Shows `lines` in the pager, with the live area out of the way, and brings it back after.
     async fn page(&mut self, terminal: &mut impl Terminal, lines: &[Line]) -> io::Result<()> {
         self.screen.erase_live()?;
@@ -396,6 +402,10 @@ where
                     match tui.input(next) {
                         Some(Action::Quit) => break,
                         Some(Action::Page(lines)) => tui.page(&mut terminal, &lines).await?,
+                        Some(Action::ShowKeymap) => {
+                            let page = tui.keymap_page(core, &options);
+                            tui.page(&mut terminal, &page).await?;
+                        }
                         Some(Action::EditDraft(draft)) => {
                             tui.edit_draft(core, &mut terminal, &options, &mut background, &draft)
                                 .await?;

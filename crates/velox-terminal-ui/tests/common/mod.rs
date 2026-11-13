@@ -95,6 +95,7 @@ pub(crate) async fn play(
     let (sender, receiver) = mpsc::unbounded_channel();
     let keyboard = Keys::new(receiver);
     let opened = Arc::clone(&keyboard.opened);
+    let shown_in_pager = Arc::clone(&keyboard.paged);
     let typing = async {
         for step in steps {
             match step {
@@ -142,6 +143,9 @@ pub(crate) async fn play(
     let browser = opened.lock().unwrap().join("\n");
     let mut shots = pictures.into_inner();
     shots.push(("browser", browser));
+    // What the pager was shown, the pages one after the other, is the one after it.
+    let in_pager = shown_in_pager.lock().unwrap().join("\n--- next page ---\n");
+    shots.push(("pager", in_pager));
     (terminal, Pictures(shots))
 }
 

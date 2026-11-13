@@ -23,6 +23,7 @@ mod fuzzy;
 mod highlight;
 mod image;
 mod keymap;
+mod keymap_page;
 mod markdown;
 mod model_picker;
 mod paths;
@@ -39,7 +40,7 @@ mod tui;
 mod wrap;
 
 pub use external_editor::EditorEnv;
-pub use keymap::{Keymap, KeymapError};
+pub use keymap::{DefaultBinding, Keymap, KeymapError, default_bindings};
 pub use pick::{pick_session, pick_session_with};
 pub use prompter::Prompter;
 pub use screen::Size;

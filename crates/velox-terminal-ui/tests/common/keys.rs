@@ -19,6 +19,8 @@ pub(crate) struct Keys {
     pub(crate) receiver: mpsc::UnboundedReceiver<Event>,
     /// The pages the TUI opened in the browser.
     pub(crate) opened: Arc<Mutex<Vec<String>>>,
+    /// What the TUI showed in the pager, one entry each time it opened.
+    pub(crate) paged: Arc<Mutex<Vec<String>>>,
     /// Whether the terminal cannot be taken back from a program it was handed to.
     pub(crate) restore_fails: Arc<AtomicBool>,
 }
@@ -28,13 +30,15 @@ impl Keys {
         Self {
             receiver,
             opened: Arc::default(),
+            paged: Arc::default(),
             restore_fails: Arc::default(),
         }
     }
 }
 
 impl Terminal for Keys {
-    fn page(&mut self, _text: &str) -> impl Future<Output = io::Result<()>> {
+    fn page(&mut self, text: &str) -> impl Future<Output = io::Result<()>> {
+        self.paged.lock().unwrap().push(without_styling(text));
         std::future::ready(Ok(()))
     }
 
@@ -67,6 +71,25 @@ impl Stream for Keys {
             .poll_recv(cx)
             .map(|next| next.map(Ok))
     }
+}
+
+/// `text` without the escape sequences that style it.
+fn without_styling(text: &str) -> String {
+    let mut plain = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            // A sequence of the form ESC [ parameters, ended by a letter.
+            for skipped in chars.by_ref() {
+                if skipped.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            plain.push(c);
+        }
+    }
+    plain
 }
 
 /// `text` with the spinner's frames, which depend on timing, all written as `*`.

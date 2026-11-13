@@ -34,6 +34,7 @@ vx docs examples/rust-tool
 
 - [User guide](docs/user/README.md): print mode, interactive commands and sessions
 - [Config reference](docs/user/config.md): locations, plugins and OpenAI-compatible endpoints
+- [Keybindings](docs/user/keybinds.md): rebinding keys, the defaults and terminal limits
 - [Providers and credentials](docs/user/providers.md): Anthropic, OpenAI and compatible services
 - [Skills and context files](docs/user/skills.md)
 - [Rust plugin SDK guide](docs/user/sdk.md)

@@ -62,7 +62,8 @@ Type `/` for completion of reserved commands, plugin commands and skills. A rese
 | `/login`, `/logout` | Store or forget a provider credential. `/login` also lists the providers the config does not have yet, and enabling one writes it to the config and reloads. Login stays a human act. |
 | `/new`, `/resume` | Start a new session or select an earlier one of this directory. |
 | `/amend` | Edit an earlier user message, discard everything after it, and run again. Also Esc twice on an empty editor. |
-| `/reload` | Reload config, plugins, skills and context files. A failure keeps the old working state. |
+| `/reload` | Reload config, plugins, skills and context files, and `keybinds.toml`. A failure keeps the old working state; the keymap and the config reload independently. |
+| `/keymap` | Show the keys in effect, Focus by Focus, in the pager. See `vx docs keybinds`. |
 | `/quit` | Exit. |
 
 A model or thinking level you choose is **staged** for your next message: the footer shows it as `next: <model> (<level>)` beside the one in use until a run takes the message it was sent with, so a response never changes model halfway through. Messages you steer a run with carry the staged selection, are taken together at the next boundary, and the latest one's selection is used for them all. Choosing alone never submits, steers or interrupts, and a level the model cannot run shows as the nearest it can, with what you asked for beside it. `/new` keeps what is staged and `/resume` drops it.
