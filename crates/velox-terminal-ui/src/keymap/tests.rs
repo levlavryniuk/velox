@@ -36,6 +36,58 @@ fn problems(source: &str) -> String {
 }
 
 #[test]
+fn every_default_is_written_the_way_the_keymap_writes_a_key() {
+    for binding in default_bindings() {
+        for written in binding.keys {
+            assert_eq!(key(written).to_string(), written, "{}", binding.action);
+        }
+    }
+}
+
+/// How the actions of `focus` stand in `keymap`, by id.
+fn standing(keymap: &Keymap, focus: Focus) -> Vec<(&'static str, Standing)> {
+    keymap
+        .listing(focus)
+        .into_iter()
+        .map(|listed| (listed.id, listed.standing))
+        .collect()
+}
+
+#[test]
+fn an_action_the_user_did_not_touch_stands_at_its_defaults_even_with_none() {
+    let keymap = Keymap::default();
+
+    assert!(
+        standing(&keymap, Focus::App)
+            .iter()
+            .all(|(_, standing)| *standing == Standing::Default)
+    );
+    let thinking = keymap
+        .listing(Focus::App)
+        .into_iter()
+        .find(|listed| listed.id == "open_thinking")
+        .unwrap();
+    assert!(thinking.keys.is_empty() && thinking.standing == Standing::Default);
+}
+
+#[test]
+fn an_action_given_other_keys_is_custom_and_one_given_none_is_disabled() {
+    let keymap = keymap("[input]\nline_end = [\"end\", \"ctrl+t\"]\ndelete_back = []\n");
+
+    let input = standing(&keymap, Focus::Input);
+    assert!(input.contains(&("line_end", Standing::Custom)));
+    assert!(input.contains(&("delete_back", Standing::Disabled)));
+    assert!(input.contains(&("submit", Standing::Default)));
+}
+
+#[test]
+fn an_action_that_lost_a_key_to_the_user_is_custom() {
+    let keymap = keymap("[input]\nline_end = \"ctrl+j\"\n");
+
+    assert!(standing(&keymap, Focus::Input).contains(&("newline", Standing::Custom)));
+}
+
+#[test]
 fn with_no_file_the_defaults_apply() {
     let missing = Path::new("/nonexistent/velox/keybinds.toml");
 

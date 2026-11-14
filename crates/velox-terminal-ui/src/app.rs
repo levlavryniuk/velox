@@ -5,6 +5,7 @@
 //! the state is the *live area*, rebuilt on demand by [`App::live`].
 
 use std::collections::{HashMap, VecDeque};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -28,6 +29,7 @@ use crate::keymap::{
     self, AppAction, CompletionAction, DraftAction, InputAction, Key, KeyAction, Keymap, Reaction,
     Target, TargetId,
 };
+use crate::keymap_page::Page;
 use crate::markdown::{MarkdownStream, render_all};
 use crate::paths::Roots;
 use crate::plugin_dialog::{Outcome as PluginOutcome, PluginDialog};
@@ -47,6 +49,8 @@ pub(crate) enum Action {
     Abort,
     /// Show these lines in the pager.
     Page(Vec<Line>),
+    /// `/keymap`: show the keys in effect in the pager.
+    ShowKeymap,
     /// Edit this draft, which is the whole of what the editor holds, in the user's own editor.
     EditDraft(String),
     /// Leave velox.
@@ -154,6 +158,8 @@ pub(crate) struct App {
     spinner: usize,
     /// The keybindings in effect.
     keymap: Arc<Keymap>,
+    /// Why the keymap in use is not the one the file describes, when a reload of it failed.
+    keymap_failure: Option<String>,
     /// The key actions that need a second press and have had their first.
     armed: Armed,
     /// The commands the user can type, for completion and for telling a command from a prompt.
@@ -211,6 +217,7 @@ impl App {
     ) -> Self {
         Self {
             keymap: Arc::new(keymap),
+            keymap_failure: None,
             roots,
             footer,
             editor: Editor::default(),
@@ -595,6 +602,7 @@ impl App {
                 Builtin::Amend => Action::OpenAmend,
                 Builtin::New => Action::NewSession,
                 Builtin::Reload => Action::Reload,
+                Builtin::Keymap => Action::ShowKeymap,
                 Builtin::Quit => Action::Quit,
             }),
         }
@@ -887,6 +895,25 @@ impl App {
     /// The keybindings in effect are these now.
     pub(crate) fn set_keymap(&mut self, keymap: Keymap) {
         self.keymap = Arc::new(keymap);
+        self.keymap_failure = None;
+    }
+
+    /// The keybindings could not be read again, for `failure`, so the ones in use stay.
+    pub(crate) fn keep_keymap(&mut self, failure: String) {
+        self.keymap_failure = Some(failure);
+    }
+
+    /// What `/keymap` shows: the keybindings in effect, with the file they come from and what is
+    /// out of reach of them right now.
+    pub(crate) fn keymap_page(&self, path: Option<&Path>, models: &[ModelChoice]) -> Vec<Line> {
+        Page {
+            keymap: &self.keymap,
+            path,
+            failure: self.keymap_failure.as_deref(),
+            models,
+            commands: &self.commands,
+        }
+        .lines()
     }
 
     /// The commands the user can type are these now.

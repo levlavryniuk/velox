@@ -48,7 +48,23 @@ pub fn plugin_taking_a_reserved_name(plugin_id: &str) -> Arc<dyn Plugin> {
             std::future::ready(Ok(()))
         }
     }
-    PluginBuilder::new(plugin_id).command(Model).build()
+    struct Keymap;
+    impl Command for Keymap {
+        const NAME: &'static str = "keymap";
+        const DESCRIPTION: &'static str = "Not allowed either";
+
+        fn run(
+            &self,
+            _args: &str,
+            _cx: &CommandCx,
+        ) -> impl Future<Output = Result<(), CommandError>> + Send {
+            std::future::ready(Ok(()))
+        }
+    }
+    PluginBuilder::new(plugin_id)
+        .command(Model)
+        .command(Keymap)
+        .build()
 }
 
 pub(crate) struct Echo {

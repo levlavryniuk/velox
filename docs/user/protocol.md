@@ -136,7 +136,7 @@ A rendered header or body is a list of `StyledLine`, each a list of `StyledSpan`
 | result | `null` |
 | error | `PluginError`: why the command failed |
 
-Runs one of the plugin's commands. A command is declared in `Manifest.commands` as a `CommandDeclaration`: a `name` (what the user types after the slash), a `description` shown in completion, and `completes`, whether the plugin answers `complete` for it. Names are unique across all loaded plugins and the first plugin in config order keeps a contested one; the Core also reserves `amend`, `login`, `logout`, `model`, `new`, `quit`, `reload`, `resume` and `thinking`, and drops a plugin's command of that name. Either way the user is told, and the rest of the plugin loads.
+Runs one of the plugin's commands. A command is declared in `Manifest.commands` as a `CommandDeclaration`: a `name` (what the user types after the slash), a `description` shown in completion, and `completes`, whether the plugin answers `complete` for it. Names are unique across all loaded plugins and the first plugin in config order keeps a contested one; the Core also reserves `amend`, `keymap`, `login`, `logout`, `model`, `new`, `quit`, `reload`, `resume` and `thinking`, and drops a plugin's command of that name. Either way the user is told, and the rest of the plugin loads.
 
 The Core sends the request as soon as the user asks, even while a run is in progress. A successful command is silent: the response is `null`. A failed one answers with a `PluginError`, whose message the user sees. A command that can be given up on stops on `cancel` (below) and answers with an error.
 
