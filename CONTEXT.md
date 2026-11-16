@@ -168,6 +168,20 @@ _Avoid_: context, mode, scope
 All keybindings in effect: velox's defaults with the user's personal overrides applied.
 _Avoid_: key config, bindings
 
+### Appearance
+
+**Role**:
+What a run of styled text means (text, accent, muted, dim, success, warning, error), which plugins and the front-end both use; never a colour itself.
+_Avoid_: colour, style, highlight
+
+**Theme**:
+The colours the TUI draws in, one for each role and for a few named parts of the TUI that otherwise take a role's colour: a bundled theme with the user's personal overrides applied.
+_Avoid_: colour scheme, palette, skin
+
+**Bundled theme**:
+A theme shipped inside velox, such as Catppuccin Mocha, that the user picks in the setup wizard or with `/theme`.
+_Avoid_: preset, built-in theme, default theme
+
 ### Modes
 
 **Print mode**:
