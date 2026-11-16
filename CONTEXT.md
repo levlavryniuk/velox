@@ -178,9 +178,17 @@ _Avoid_: colour, style, highlight
 The colours the TUI draws in, one for each role and for a few named parts of the TUI that otherwise take a role's colour: a bundled theme with the user's personal overrides applied.
 _Avoid_: colour scheme, palette, skin
 
+**Theme part**:
+A named piece of the TUI that a theme colours on its own, such as the prompt marker, a border or the card surface. A foreground part takes a role's colour until the theme sets it; the background and the card surface take a colour of their own.
+_Avoid_: element, component, token
+
 **Bundled theme**:
 A theme shipped inside velox, such as Catppuccin Mocha, that the user picks in the setup wizard or with `/theme`.
 _Avoid_: preset, built-in theme, default theme
+
+**Theme family**:
+The bundled themes that share one look, such as Catppuccin's Mocha and Latte: a dark theme and, where the original has one, a light one. Naming a family leaves the choice between them to the terminal's background.
+_Avoid_: theme group, variant set
 
 ### Modes
 
