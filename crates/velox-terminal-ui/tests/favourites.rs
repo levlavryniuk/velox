@@ -188,7 +188,7 @@ async fn ctrl_f_with_no_model_matching_the_filter_has_nothing_to_mark() {
     let (_, pictures) = play(&mut harness, options(), steps, silent).await;
 
     assert!(pictures.of("nothing").contains("no match"));
-    assert!(favourites(&harness).is_empty());
+    assert_eq!(favourites(&harness), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -207,7 +207,7 @@ async fn a_favourite_that_cannot_be_saved_is_reported_and_the_model_stays_where_
         !refused.contains("Favourites"),
         "membership is unchanged: {refused}"
     );
-    assert!(favourites(&harness).is_empty());
+    assert_eq!(favourites(&harness), Vec::<String>::new());
 }
 
 /// `/model`, and a picture of the picker.
@@ -492,7 +492,7 @@ async fn unmarking_forgets_the_level_but_not_the_choice_in_use() {
     let (_, pictures) = play(&mut harness, options(), steps, silent).await;
 
     assert_eq!(staged(pictures.of("unmarked")), Some("fake/fake-2 (high)"));
-    assert!(favourites(&harness).is_empty());
+    assert_eq!(favourites(&harness), Vec::<String>::new());
 }
 
 #[tokio::test]

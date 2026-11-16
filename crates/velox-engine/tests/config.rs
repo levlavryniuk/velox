@@ -318,7 +318,7 @@ model = "openrouter/anthropic/claude"
             ("openrouter/anthropic/claude".to_owned(), None),
         ]
     );
-    assert!(load("").unwrap().favourites.is_empty());
+    assert_eq!(load("").unwrap().favourites, []);
 }
 
 #[test]

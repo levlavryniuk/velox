@@ -158,7 +158,7 @@ async fn a_key_for_a_command_nothing_has_says_so_and_does_nothing() {
         "{unavailable}"
     );
     assert!(unavailable.lines().any(|row| row == " draft"));
-    assert!(harness.provider.recorded().await.is_empty());
+    assert_eq!(harness.provider.recorded().await, []);
 }
 
 #[tokio::test]

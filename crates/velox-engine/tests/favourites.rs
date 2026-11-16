@@ -43,7 +43,7 @@ fn edit_by_hand(harness: &Harness, change: impl FnOnce(String) -> String) {
 #[tokio::test]
 async fn a_marked_model_is_a_favourite_at_once_and_in_the_file() {
     let harness = Harness::new().await;
-    assert!(harness.core().favourites().is_empty());
+    assert_eq!(harness.core().favourites(), []);
 
     harness
         .core()
@@ -299,5 +299,5 @@ async fn a_core_started_without_a_config_file_has_nowhere_to_save() {
     let result = core.mark_favourite(&model("fake/fake-1")).await;
 
     assert!(matches!(result, Err(FavouriteError::NoConfigFile)));
-    assert!(core.favourites().is_empty());
+    assert_eq!(core.favourites(), []);
 }
