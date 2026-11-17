@@ -242,6 +242,7 @@ mod tests {
     use velox_protocol::{StyledLine, ToolOutput};
 
     use super::*;
+    use crate::theme::Theme;
 
     /// The key the pager is on in the tests.
     const PAGER: Option<&str> = Some("Ctrl+O");
@@ -261,6 +262,22 @@ mod tests {
     fn output_of(lines: usize) -> ToolResult {
         let text: Vec<_> = (1..=lines).map(|n| format!("line {n}")).collect();
         ToolResult::success(ToolOutput::text(text.join("\n")))
+    }
+
+    #[test]
+    fn a_finished_card_means_a_status_a_header_a_body_and_a_surface() {
+        let mut card = Card::started(&call(json!({ "command": "ls" })), &None);
+        card.finish(&output_of(2), &None);
+
+        let lines = card.preview(0, PAGER);
+
+        insta::assert_snapshot!(
+            lines
+                .iter()
+                .map(Line::annotated)
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
     }
 
     #[test]
@@ -292,7 +309,8 @@ mod tests {
         assert_eq!(shown.last().unwrap(), " ", "and a row of padding after it");
         let body = &lines[3];
         assert_eq!(body.spans[0].style, Style::PLAIN.on_surface());
-        assert!(body.to_ansi().contains("100m"), "{}", body.to_ansi());
+        let filled = body.to_ansi(&Theme::truecolour("surface = \"#010203\""));
+        assert!(filled.contains("48;2;1;2;3m"), "{filled}");
         assert!(
             card.full().iter().all(|line| !line.fill),
             "the pager gets no background"

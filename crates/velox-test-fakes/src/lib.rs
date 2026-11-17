@@ -22,7 +22,7 @@ mod ui;
 
 pub use calls::{AMEND_ENTRY, CALLS_ID, INPUT_ENTRY, amend_report, calls_plugin, run_calls_plugin};
 pub use commands::{commands_plugin, plugin_taking_a_reserved_name};
-pub use emulator::Emulator;
+pub use emulator::{Emulator, Paint};
 pub use harness::{
     Harness, assistant_messages, check_transcript, collect, describe, describe_all, environment,
     fake_selection, no_credentials, plain, start_core, tool_results, until,

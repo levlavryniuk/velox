@@ -12,6 +12,7 @@ use std::io::{self, Write};
 
 use crate::image::{self, Protocol};
 use crate::style::Line;
+use crate::theme::Theme;
 use crate::wrap::wrap;
 
 /// The terminal's size in cells.
@@ -61,10 +62,11 @@ pub(crate) struct Screen<W> {
     /// wrapped at the new width.
     committed: std::collections::VecDeque<Line>,
     image_protocol: Protocol,
+    theme: Theme,
 }
 
 impl<W: Write> Screen<W> {
-    pub(crate) fn new(out: W, size: Size) -> Self {
+    pub(crate) fn new(out: W, size: Size, theme: Theme) -> Self {
         Self {
             out,
             size,
@@ -72,7 +74,13 @@ impl<W: Write> Screen<W> {
             stale: false,
             committed: std::collections::VecDeque::new(),
             image_protocol: Protocol::detect(),
+            theme,
         }
+    }
+
+    /// The theme lines are coloured by.
+    pub(crate) fn theme(&self) -> &Theme {
+        &self.theme
     }
 
     pub(crate) fn size(&self) -> Size {
@@ -202,7 +210,7 @@ impl<W: Write> Screen<W> {
         lines
             .iter()
             .flat_map(|line| match &line.image {
-                Some(image) => image::render(image, line, width, self.image_protocol),
+                Some(image) => image::render(image, line, width, self.image_protocol, &self.theme),
                 None => vec![line.clone()],
             })
             .collect()
@@ -216,7 +224,7 @@ impl<W: Write> Screen<W> {
         self.render(&lines.into_iter().cloned().collect::<Vec<_>>())
             .iter()
             .flat_map(|line| wrap(line, width))
-            .map(|line| line.to_ansi())
+            .map(|line| line.to_ansi(&self.theme))
             .collect()
     }
 
@@ -235,7 +243,7 @@ impl<W: Write> Screen<W> {
             .rows
             .iter()
             .skip(hidden)
-            .map(|line| fit_row(line, width))
+            .map(|line| fit_row(line, width, &self.theme))
             .collect();
         let cursor = live.cursor.and_then(|cursor| {
             let row = cursor.row.checked_sub(hidden)?;
@@ -249,13 +257,13 @@ impl<W: Write> Screen<W> {
 }
 
 /// `line` as terminal text of at most `width` columns, cut if it is wider.
-fn fit_row(line: &Line, width: usize) -> String {
+fn fit_row(line: &Line, width: usize, theme: &Theme) -> String {
     if line.width() <= width {
-        line.to_ansi()
+        line.to_ansi(theme)
     } else {
         wrap(line, width)
             .first()
-            .map(Line::to_ansi)
+            .map(|row| row.to_ansi(theme))
             .unwrap_or_default()
     }
 }
@@ -397,9 +405,14 @@ mod tests {
         }
     }
 
+    /// A theme that leaves plain text to the terminal, so that only styled text is styled.
+    fn plain_text() -> Theme {
+        Theme::truecolour("text = \"default\"")
+    }
+
     fn screen(size: Size) -> (Screen<Emulator>, Emulator) {
         let emulator = Emulator::new(size.height, size.width);
-        (Screen::new(emulator.clone(), size), emulator)
+        (Screen::new(emulator.clone(), size, plain_text()), emulator)
     }
 
     /// A 1×1 PNG.
@@ -413,7 +426,7 @@ mod tests {
 
     #[test]
     fn a_committed_image_is_sent_to_the_terminal_once_as_graphics_over_blank_rows() {
-        let mut screen = Screen::new(Vec::new(), SIZE);
+        let mut screen = Screen::new(Vec::new(), SIZE, plain_text());
         screen.image_protocol = Protocol::Kitty;
         let image = Line::image(velox_protocol::Image { data: PNG.to_vec() });
 
@@ -426,7 +439,7 @@ mod tests {
 
     #[test]
     fn without_graphics_an_image_is_committed_as_its_placeholder() {
-        let mut screen = Screen::new(Vec::new(), SIZE);
+        let mut screen = Screen::new(Vec::new(), SIZE, plain_text());
         screen.image_protocol = Protocol::None;
         let image = Line::image(velox_protocol::Image { data: PNG.to_vec() });
 
@@ -557,7 +570,7 @@ mod tests {
         };
         let terminal = Emulator::scrolling_on_clear(size.height, size.width);
         terminal.feed("$ velox\r\n");
-        let mut screen = Screen::new(terminal.clone(), size);
+        let mut screen = Screen::new(terminal.clone(), size, plain_text());
         let working = live(&["working", "editor", "footer"]);
         screen.present(&[], &working).unwrap();
 
@@ -638,7 +651,7 @@ mod tests {
     /// Plays `steps` on a screen drawing to `terminal`, presenting after each one, and returns
     /// every line committed, the last live area and the last size.
     fn play(steps: Vec<Step>, size: Size, terminal: &Emulator) -> (Vec<String>, Vec<String>, Size) {
-        let mut screen = Screen::new(terminal.clone(), size);
+        let mut screen = Screen::new(terminal.clone(), size, plain_text());
         let mut committed = Vec::new();
         let mut last = Vec::new();
         for step in steps {

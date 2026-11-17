@@ -11,15 +11,20 @@ use crate::dialog::{Dialog, Outcome};
 use crate::keymap::Keymap;
 use crate::screen::{Cursor, Live, Screen, Size};
 use crate::terminal::{self, StdTerminal};
+use crate::theme::Theme;
 use crate::tui::Terminal;
 
 /// Shows `sessions` on the terminal and returns the id of the one the user chooses, or `None`
-/// when they give up. The keys are the ones `keymap` has.
+/// when they give up. The keys are the ones `keymap` has, and the colours are `theme`'s.
 ///
 /// # Errors
 ///
 /// Returns the error when the terminal cannot be set up, read or written.
-pub async fn pick_session(sessions: &[SessionInfo], keymap: &Keymap) -> io::Result<Option<String>> {
+pub async fn pick_session(
+    sessions: &[SessionInfo],
+    keymap: &Keymap,
+    theme: Theme,
+) -> io::Result<Option<String>> {
     let raw_mode = terminal::RawMode::enter()?;
     let (width, height) = crossterm::terminal::size()?;
     let picked = pick_session_with(
@@ -28,6 +33,7 @@ pub async fn pick_session(sessions: &[SessionInfo], keymap: &Keymap) -> io::Resu
         StdTerminal::new(),
         io::stdout(),
         keymap,
+        theme,
     )
     .await;
     drop(raw_mode);
@@ -45,13 +51,14 @@ pub async fn pick_session_with<T, W>(
     mut terminal: T,
     out: W,
     keymap: &Keymap,
+    theme: Theme,
 ) -> io::Result<Option<String>>
 where
     T: Terminal,
     W: Write,
 {
     let mut dialog = Dialog::sessions(sessions);
-    let mut screen = Screen::new(out, size);
+    let mut screen = Screen::new(out, size, theme);
     let picked = loop {
         draw(&mut screen, &dialog, keymap)?;
         let Some(input) = terminal.next().await else {

@@ -58,6 +58,7 @@ const TOPICS: &[Topic] = &[
     page!("schema", "schema.json"),
     page!("config", "config.md"),
     page!("keybinds", "keybinds.md"),
+    page!("theme", "theme.md"),
     page!("skills", "skills.md"),
     page!("providers", "providers.md"),
     page!("skill", "skills/velox/SKILL.md"),

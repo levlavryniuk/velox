@@ -20,6 +20,7 @@ use crate::plugin_dialog::{Form, Outcome as FormOutcome};
 use crate::screen::{Cursor, Live, Screen, Size};
 use crate::style::{Line, Role, Span, Style};
 use crate::terminal::{RawMode, StdTerminal};
+use crate::theme::Theme;
 use crate::tui::Terminal;
 
 /// The thinking level the level picker starts at when nothing says otherwise.
@@ -164,7 +165,7 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
     fn build(terminal: T, out: W, size: Size, keymap: Keymap, raw_mode: Option<RawMode>) -> Self {
         Self {
             terminal,
-            screen: Screen::new(out, size),
+            screen: Screen::new(out, size, Theme::default()),
             keymap,
             _raw_mode: raw_mode,
         }

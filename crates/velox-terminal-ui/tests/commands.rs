@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use tokio::sync::mpsc;
-use velox_terminal_ui::{Keymap, Options, pick_session_with};
+use velox_terminal_ui::{Keymap, Options, Theme, pick_session_with};
 use velox_test_fakes::{
     CALLS_ID, Emulator, FakeProviderHandle, Harness, calls_plugin, collect, commands_plugin,
 };
@@ -721,6 +721,7 @@ async fn the_session_picker_of_r_returns_the_chosen_id_before_any_core_exists() 
         Keys::new(receiver),
         terminal.clone(),
         &keymap,
+        Theme::default(),
     );
     let typing = async {
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -758,6 +759,7 @@ async fn giving_up_on_the_session_picker_chooses_nothing() {
         Keys::new(receiver),
         Emulator::new(10, 40),
         &Keymap::default(),
+        Theme::default(),
     )
     .await;
 
@@ -784,6 +786,7 @@ async fn picking_with(keybinds: &str, keys: Vec<Event>) -> (Option<String>, Stri
         Keys::new(receiver),
         terminal.clone(),
         &keymap,
+        Theme::default(),
     );
     let typing = async {
         tokio::time::sleep(Duration::from_millis(100)).await;

@@ -8,6 +8,27 @@ use std::rc::Rc;
 /// How many rows of scrollback the emulator keeps.
 const SCROLLBACK_ROWS: usize = 10_000;
 
+/// A colour a terminal shows a cell in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paint {
+    /// The terminal's own.
+    Default,
+    /// An entry of the 256-colour palette, which includes the 16 of the terminal's own.
+    Indexed(u8),
+    /// A true colour.
+    Rgb(u8, u8, u8),
+}
+
+impl From<vt100::Color> for Paint {
+    fn from(colour: vt100::Color) -> Self {
+        match colour {
+            vt100::Color::Default => Self::Default,
+            vt100::Color::Idx(index) => Self::Indexed(index),
+            vt100::Color::Rgb(red, green, blue) => Self::Rgb(red, green, blue),
+        }
+    }
+}
+
 /// A terminal emulator a Front-end can draw to as an [`io::Write`].
 ///
 /// Clones share one terminal, so a test hands a clone to the Front-end and reads the result
@@ -139,6 +160,30 @@ impl Emulator {
                     || cell.italic()
                     || cell.underline()
                     || cell.dim()
+            })
+    }
+
+    /// The foreground and the background of the cell at `row`, `col` of the screen; `None` when
+    /// there is no such cell.
+    #[must_use]
+    pub fn colours(&self, row: u16, col: u16) -> Option<(Paint, Paint)> {
+        let state = self.state.borrow();
+        let cell = state.parser.screen().cell(row, col)?;
+        Some((cell.fgcolor().into(), cell.bgcolor().into()))
+    }
+
+    /// The row and column of the first place `text` is on the screen, for asking about the
+    /// colours there.
+    #[must_use]
+    pub fn find(&self, text: &str) -> Option<(u16, u16)> {
+        self.screen_rows()
+            .iter()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let column = line
+                    .find(text)
+                    .map(|byte| line.get(..byte).map_or(0, |before| before.chars().count()))?;
+                Some((u16::try_from(row).ok()?, u16::try_from(column).ok()?))
             })
     }
 

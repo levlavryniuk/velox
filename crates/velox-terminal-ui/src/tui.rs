@@ -27,6 +27,7 @@ use crate::paths::Roots;
 use crate::screen::{Screen, Size};
 use crate::style::Line;
 use crate::terminal::{self, StdTerminal};
+use crate::theme::Theme;
 
 /// How often the spinner moves while a run is in progress.
 const SPINNER_INTERVAL: Duration = Duration::from_millis(100);
@@ -51,6 +52,8 @@ pub struct Options {
     pub keymap: Keymap,
     /// The file `/reload` reads the keymap from again; `None` when there is none.
     pub keybinds_path: Option<PathBuf>,
+    /// The colours the TUI draws in.
+    pub theme: Theme,
     /// The editor the environment names, which the draft is edited in on request.
     pub editor: EditorEnv,
 }
@@ -118,7 +121,7 @@ impl<W: Write> Tui<W> {
         }
         let mut tui = Self {
             app,
-            screen: Screen::new(out, size),
+            screen: Screen::new(out, size, options.theme.clone()),
             staged: None,
         };
         tui.present()?;
@@ -283,7 +286,8 @@ impl<W: Write> Tui<W> {
     /// Shows `lines` in the pager, with the live area out of the way, and brings it back after.
     async fn page(&mut self, terminal: &mut impl Terminal, lines: &[Line]) -> io::Result<()> {
         self.screen.erase_live()?;
-        let text: Vec<String> = lines.iter().map(Line::to_ansi).collect();
+        let theme = self.screen.theme();
+        let text: Vec<String> = lines.iter().map(|line| line.to_ansi(theme)).collect();
         if let Err(error) = terminal.page(&text.join("\n")).await {
             self.app.warn(&format!("could not open the pager: {error}"));
         }
