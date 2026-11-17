@@ -89,7 +89,7 @@ async fn the_conversation_left_by_resuming_can_be_resumed_again() {
 }
 
 #[tokio::test]
-async fn a_session_another_process_has_open_is_marked_and_cannot_be_resumed() {
+async fn a_session_another_process_has_open_is_marked_and_resumes_as_a_copy() {
     let mut harness = Harness::new().await;
     exchange(&mut harness, "first").await;
     harness.core().new_session().await.unwrap();
@@ -97,18 +97,17 @@ async fn a_session_another_process_has_open_is_marked_and_cannot_be_resumed() {
     let _held_elsewhere = harness.session_store().open(&first.id).unwrap();
 
     let listed = harness.core().sessions().await.unwrap();
-    let error = harness.core().resume(&first.id).await.unwrap_err();
+    let warnings = harness.core().resume(&first.id).await.unwrap();
 
     assert!(listed[0].locked);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
-        matches!(error, SwitchError::Session(SessionError::Locked { .. })),
-        "{error}"
+        warnings[0].contains("another velox process"),
+        "{warnings:?}"
     );
-    assert_eq!(
-        harness.core().history().await,
-        [],
-        "still in the new session"
-    );
+    let sent = exchange(&mut harness, "again").await;
+    assert_eq!(sent.first(), Some(&Message::user("first")));
+    assert_eq!(sent.last(), Some(&Message::user("again")));
 }
 
 #[tokio::test]

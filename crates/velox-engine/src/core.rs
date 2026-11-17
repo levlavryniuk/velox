@@ -814,8 +814,8 @@ impl Core {
     /// # Errors
     ///
     /// Returns [`SwitchError`] while a run is in progress, when sessions are not being saved,
-    /// and when the session cannot be opened (it may be open in another velox process); the open
-    /// session is then kept.
+    /// and when the session cannot be opened; the open session is then kept. A session another
+    /// velox process has open is continued in a copy, and the warnings say so.
     pub async fn resume(&self, id: &str) -> Result<Vec<String>, SwitchError> {
         let (_run, _busy) = self.inner.begin().ok_or(SwitchError::Busy)?;
         let store = self.store.as_ref().ok_or(SwitchError::NotSaving)?;

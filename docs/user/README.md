@@ -36,6 +36,8 @@ vx --session <id>                        # continue a specific session
 vx -p --no-session "Say hello"           # do not persist
 ```
 
+A session is open in one velox process at a time. Resuming one that another process has open (`vx -c`, `vx --session`, `vx -r`, `/resume`) starts a **fork** instead: a new session holding a copy of what the other has so far, with a warning that names it. The two then go their own ways and never write to the same file. The picker marks such a session `in use elsewhere`. Amending a fork cannot put back files that `edit` and `write` changed before the fork; the amend warning lists them.
+
 In print mode stdout is the final answer only. Failure leaves stdout empty. Exit codes: 0 success, 1 run or plugin failure, 2 usage/config/missing credential, 130 interrupted. Piped stdin comes before the prompt argument. Slash-prefixed text is literal except for skill invocations; plugin commands run only in the TUI. Dialogs in print mode return `cancelled`.
 
 ## Providers from the command line

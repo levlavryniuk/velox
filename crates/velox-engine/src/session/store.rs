@@ -3,8 +3,8 @@
 //! Files sit at `<root>/<working directory>/<start time>_<id>.jsonl`. Listing scans the files;
 //! there is no index.
 
-use std::fs::{self, TryLockError};
-use std::io::{BufRead, BufReader};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use velox_protocol::Message;
 
 use super::format::{self, Header};
-use super::{Session, SessionError};
+use super::{Session, SessionError, lock};
 
 /// How many characters of the first user message a [`SessionInfo`] previews.
 const PREVIEW_CHARS: usize = 200;
@@ -36,7 +36,7 @@ pub struct SessionInfo {
     pub message_count: usize,
     /// The first line of the first user message, cut to a screen-friendly length.
     pub preview: String,
-    /// Whether a velox process has the session open, so opening it would fail.
+    /// Whether a velox process has the session open, so resuming it continues in a copy.
     pub locked: bool,
 }
 
@@ -57,10 +57,9 @@ impl SessionStore {
     /// A new session for `cwd`. Its file is created when its first entry is written.
     #[must_use]
     pub fn create(&self, cwd: &Path) -> Session {
-        let id = uuid::Uuid::new_v4().to_string();
+        let id = new_id();
         let started = Timestamp::now();
-        let file_name = format!("{}_{id}.jsonl", started.strftime("%Y-%m-%dT%H-%M-%SZ"));
-        let path = self.cwd_dir(cwd).join(file_name);
+        let path = self.cwd_dir(cwd).join(file_name(started, &id));
         Session::unwritten(Header::new(id, started, cwd.to_owned()), path)
     }
 
@@ -74,12 +73,14 @@ impl SessionStore {
         Ok(self.candidates(cwd)?.iter().filter_map(describe).collect())
     }
 
-    /// Opens the session with `id`, whichever working directory it belongs to.
+    /// Opens the session with `id`, whichever working directory it belongs to. A session another
+    /// process has open is continued in a copy: a new session that starts from what the other
+    /// has so far, with a warning that says so. The two never write to the same file.
     ///
     /// # Errors
     ///
-    /// Returns [`SessionError::NotFound`] when there is none, [`SessionError::Locked`] when
-    /// another process has it open, and the other [`SessionError`]s when the file is unusable.
+    /// Returns [`SessionError::NotFound`] when there is none, and the other [`SessionError`]s
+    /// when the file is unusable.
     pub fn open(&self, id: &str) -> Result<Session, SessionError> {
         let suffix = format!("_{id}.jsonl");
         let is_session_with_id = |path: &PathBuf| {
@@ -96,7 +97,7 @@ impl SessionStore {
             .into_iter()
             .find(is_session_with_id)
             .ok_or_else(|| SessionError::NotFound { id: id.to_owned() })?;
-        Session::open(&path)
+        resume(&path)
     }
 
     /// Opens the session in `cwd` that was written most recently, or `None` when there is none.
@@ -107,7 +108,7 @@ impl SessionStore {
     pub fn open_latest(&self, cwd: &Path) -> Result<Option<Session>, SessionError> {
         self.candidates(cwd)?
             .first()
-            .map(|latest| Session::open(&latest.path))
+            .map(|latest| resume(&latest.path))
             .transpose()
     }
 
@@ -133,6 +134,65 @@ impl SessionStore {
         found.sort_by(|a, b| (b.modified, &b.path).cmp(&(a.modified, &a.path)));
         Ok(found)
     }
+}
+
+fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+fn file_name(started: Timestamp, id: &str) -> String {
+    format!("{}_{id}.jsonl", started.strftime("%Y-%m-%dT%H-%M-%SZ"))
+}
+
+/// Opens the session file at `path`, or continues in a copy of it when another process has it
+/// open.
+fn resume(path: &Path) -> Result<Session, SessionError> {
+    match Session::open(path) {
+        Err(SessionError::Locked { .. }) => fork(path),
+        opened => opened,
+    }
+}
+
+/// A new session, next to `source`, that starts from a copy of what `source` holds now. Reading
+/// needs no lock, so this works while another process has `source` open; the copy is a file of
+/// its own, locked from before it has any content.
+fn fork(source: &Path) -> Result<Session, SessionError> {
+    let bytes = fs::read(source).map_err(SessionError::io(source))?;
+    let original = format::parse(source, &bytes)?;
+    let started = Timestamp::now();
+    let id = new_id();
+    let path = source.with_file_name(file_name(started, &id));
+
+    let header = Header::new(id.clone(), started, original.header.cwd.clone());
+    let mut copy = format::encode(&header)?;
+    for located in &original.entries {
+        copy.extend(format::encode(&located.entry)?);
+    }
+    let mut forked = Session::load(write_locked(&path, &copy)?, &path)?;
+    forked.warnings.push(format!(
+        "session {} is open in another velox process, so this continues in a copy of it: session {id}",
+        original.header.id
+    ));
+    Ok(forked)
+}
+
+/// Creates the file at `path` with `bytes` in it and returns it locked. A file that could not be
+/// written is removed.
+fn write_locked(path: &Path, bytes: &[u8]) -> Result<File, SessionError> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create_new(true)
+        .open(path)
+        .map_err(SessionError::io(path))?;
+    lock(&file, path)?;
+    if let Err(error) = file.write_all(bytes) {
+        // The write error is the one worth reporting; a file that cannot be removed either
+        // is left for the user to find.
+        fs::remove_file(path).ok();
+        return Err(SessionError::io(path)(error));
+    }
+    Ok(file)
 }
 
 /// What is directly inside `dir`; nothing when it does not exist.

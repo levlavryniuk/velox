@@ -706,29 +706,41 @@ async fn a_resumed_session_uses_its_model_unless_the_flag_says_otherwise() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_session_another_process_has_open_is_refused_before_any_request() {
+async fn a_session_another_process_has_open_is_continued_in_a_copy() {
     let env = Env::answering().await;
     env.write_config("local/llama3.2");
     let config = config_arg(&env);
     env.velox(&["-p", "first", "--config", &config], "").await;
-    let file = std::fs::File::options()
+    let original = env.session_files().remove(0);
+    let held = std::fs::File::options()
         .append(true)
-        .open(&env.session_files()[0])
+        .open(&original)
         .unwrap();
-    file.lock().unwrap();
+    held.lock().unwrap();
+    let original_bytes = std::fs::read(&original).unwrap();
 
     let output = env
         .velox(&["-p", "-c", "second", "--config", &config], "")
         .await;
 
-    assert_eq!(output.status.code(), Some(2));
-    assert_eq!(stdout(&output), "");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Hello\n");
     assert!(
         stderr(&output).contains("another velox process"),
         "{}",
         stderr(&output)
     );
-    assert_eq!(env.bodies().await.len(), 1);
+    assert_eq!(
+        env.conversation(1).await,
+        ["user: first", "assistant: Hello", "user: second"],
+        "the copy carries the held session's history"
+    );
+    assert_eq!(env.session_files().len(), 2);
+    assert_eq!(
+        std::fs::read(&original).unwrap(),
+        original_bytes,
+        "the held session is left alone"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

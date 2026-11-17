@@ -363,34 +363,31 @@ async fn resume_lists_the_earlier_sessions_and_replaces_the_conversation_with_th
 }
 
 #[tokio::test]
-async fn a_session_open_in_another_process_is_marked_in_the_picker_and_refused() {
+async fn a_session_open_in_another_process_is_marked_in_the_picker_and_resumed_as_a_copy() {
     let mut harness = Harness::new().await;
     converse_then_start_over(&mut harness).await;
     let earlier = harness.core().sessions().await.unwrap().remove(0);
     let _held_elsewhere = harness.session_store().open(&earlier.id).unwrap();
     let mut steps = command("/resume");
-    steps.extend([Shot("sessions"), enter(), Wait(200), Shot("refused")]);
+    steps.extend([Shot("sessions"), enter(), Wait(200), Shot("resumed")]);
     steps.extend(quit());
 
     let (_, pictures) = play(&mut harness, options(), steps, silent).await;
 
     assert!(
-        pictures.of("sessions").contains("in use elsewhere"),
+        pictures
+            .of("sessions")
+            .contains("in use elsewhere, resumes as a copy"),
         "{}",
         pictures.of("sessions")
     );
+    let resumed = pictures.of("resumed");
+    assert!(resumed.contains("first answer"), "{resumed}");
     assert!(
-        pictures.of("refused").contains("error:"),
-        "{}",
-        pictures.of("refused")
-    );
-    assert!(
-        pictures
-            .of("refused")
+        resumed
             .replace('\n', " ")
             .contains("open in another velox process"),
-        "{}",
-        pictures.of("refused")
+        "{resumed}"
     );
 }
 
