@@ -332,7 +332,7 @@ fn message_note(index: usize, lines: usize) -> String {
     }
 }
 
-/// `3 messages · 2h ago`, or that the session is open in another velox.
+/// `3 messages · 2h ago`, or that the session is open in another velox and resumes as a copy.
 fn session_note(info: &SessionInfo, now: SystemTime) -> String {
     let count = match info.message_count {
         1 => "1 message".to_owned(),
@@ -340,7 +340,7 @@ fn session_note(info: &SessionInfo, now: SystemTime) -> String {
     };
     let age = ago(info.modified, now);
     if info.locked {
-        format!("in use elsewhere · {count} · {age}")
+        format!("in use elsewhere, resumes as a copy · {count} · {age}")
     } else {
         format!("{count} · {age}")
     }

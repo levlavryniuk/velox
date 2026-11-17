@@ -117,6 +117,10 @@ _Avoid_: thread, chat, tree
 Editing an earlier user message in a session, discarding every turn after it, reverting the file changes those turns made through `edit` and `write`, and re-running the agent from the edited message.
 _Avoid_: fork, branch, rewind
 
+**Fork**:
+A new session started from a copy of another session's history, made when a session is resumed while another velox process has it open. The two sessions then diverge and never share a file; a session itself still never branches.
+_Avoid_: branch, duplicate
+
 **Run**:
 One activation of the agent, from accepted input until the model stops with nothing pending, or until it is aborted or fails. Only one run exists at a time.
 _Avoid_: session, conversation, task

@@ -1,15 +1,17 @@
 //! Sessions: the conversation, persisted as one JSONL file and resumable.
 //!
 //! The file is created on the first write, appended to as messages complete, and locked for as
-//! long as the [`Session`] is open, so a second process cannot interleave its own entries. The
-//! only thing that removes entries is [`Session::amend`], which cuts the file back.
+//! long as the [`Session`] is open, so a second process cannot interleave its own entries. A
+//! session that is locked when it is resumed is continued in a copy instead (see
+//! [`SessionStore::open`]). The only thing that removes entries is [`Session::amend`], which cuts
+//! the file back.
 
 mod format;
 mod repair;
 mod store;
 
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use velox_protocol::{Message, PluginEntry};
@@ -200,13 +202,19 @@ impl Session {
     /// Opens the session file at `path`, locking it. Repairs the end of a file whose last write
     /// was cut short, and answers tool calls that never got a result.
     fn open(path: &Path) -> Result<Self, SessionError> {
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .read(true)
             .append(true)
             .open(path)
             .map_err(SessionError::io(path))?;
         lock(&file, path)?;
+        Self::load(file, path)
+    }
+
+    /// Reads the session out of `file`, the file at `path`, which the caller has locked.
+    fn load(mut file: File, path: &Path) -> Result<Self, SessionError> {
         let mut bytes = Vec::new();
+        file.rewind().map_err(SessionError::io(path))?;
         file.read_to_end(&mut bytes)
             .map_err(SessionError::io(path))?;
         let loaded = format::parse(path, &bytes)?;

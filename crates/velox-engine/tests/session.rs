@@ -796,19 +796,108 @@ fn a_file_without_a_session_header_is_not_a_session() {
     assert!(matches!(error, SessionError::NotASession { .. }), "{error}");
 }
 
+/// A session with a user message, which stays open (and so locked) while the test holds it.
+fn held_open(dir: &TempDir) -> Session {
+    let mut held = store(dir).create(&cwd());
+    held.append_message(Message::user("hi")).unwrap();
+    held
+}
+
 #[test]
-fn a_second_open_of_the_same_session_is_refused_until_the_first_closes() {
+fn a_session_another_process_has_open_is_continued_in_a_copy_with_a_warning() {
     let dir = TempDir::new().unwrap();
-    let mut session = store(&dir).create(&cwd());
-    session.append_message(Message::user("hi")).unwrap();
-    let id = session.id().unwrap().to_owned();
+    let held = held_open(&dir);
+    let id = held.id().unwrap().to_owned();
 
-    let error = store(&dir).open(&id).err().unwrap();
-    assert!(matches!(error, SessionError::Locked { .. }), "{error}");
-    assert!(error.to_string().contains("another velox process"));
+    let copy = store(&dir).open(&id).unwrap();
 
-    drop(session);
-    assert!(store(&dir).open(&id).is_ok());
+    assert_ne!(copy.id(), Some(id.as_str()));
+    assert_eq!(copy.messages(), held.messages());
+    assert_eq!(copy.warnings().len(), 1, "{:?}", copy.warnings());
+    assert!(copy.warnings()[0].contains("another velox process"));
+    assert!(copy.warnings()[0].contains(&id));
+}
+
+#[test]
+fn the_copy_and_the_original_each_keep_only_their_own_entries() {
+    let dir = TempDir::new().unwrap();
+    let mut held = held_open(&dir);
+    let id = held.id().unwrap().to_owned();
+    let mut copy = store(&dir).open(&id).unwrap();
+    let copy_id = copy.id().unwrap().to_owned();
+
+    held.append_message(Message::user("said in the original"))
+        .unwrap();
+    copy.append_message(Message::user("said in the copy"))
+        .unwrap();
+    drop((held, copy));
+
+    let original = store(&dir).open(&id).unwrap();
+    let copy = store(&dir).open(&copy_id).unwrap();
+    assert_eq!(
+        user_texts(original.messages()),
+        ["hi", "said in the original"]
+    );
+    assert_eq!(user_texts(copy.messages()), ["hi", "said in the copy"]);
+}
+
+#[test]
+fn continuing_the_latest_session_continues_in_a_copy_when_another_process_has_it_open() {
+    let dir = TempDir::new().unwrap();
+    let held = held_open(&dir);
+
+    let copy = store(&dir).open_latest(&cwd()).unwrap().unwrap();
+
+    assert_ne!(copy.id(), held.id());
+    assert_eq!(copy.messages(), held.messages());
+}
+
+#[test]
+fn a_copy_keeps_the_model_and_the_plugin_entries_of_the_original() {
+    let dir = TempDir::new().unwrap();
+    let mut held = held_open(&dir);
+    held.record_model(&at_level("big", ThinkingLevel::High))
+        .unwrap();
+    held.append_plugin_entry("todo", "item", json!({ "text": "ship" }))
+        .unwrap();
+    let id = held.id().unwrap().to_owned();
+
+    let copy = store(&dir).open(&id).unwrap();
+
+    assert_eq!(copy.model(), Some(&at_level("big", ThinkingLevel::High)));
+    assert_eq!(
+        copy.plugin_entries("todo"),
+        [entry("item", json!({ "text": "ship" }))]
+    );
+}
+
+#[test]
+fn a_copy_leaves_out_the_entry_the_other_process_was_still_writing() {
+    let dir = TempDir::new().unwrap();
+    let held = held_open(&dir);
+    let id = held.id().unwrap().to_owned();
+    let path = session_file(&dir);
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend_from_slice(b"{\"type\":\"mess");
+    std::fs::write(&path, &bytes).unwrap();
+
+    let copy = store(&dir).open(&id).unwrap();
+
+    assert_eq!(user_texts(copy.messages()), ["hi"]);
+    assert_eq!(copy.warnings().len(), 1, "only the fork warning");
+}
+
+#[test]
+fn a_session_is_opened_in_place_once_the_other_process_lets_go_of_it() {
+    let dir = TempDir::new().unwrap();
+    let held = held_open(&dir);
+    let id = held.id().unwrap().to_owned();
+    drop(held);
+
+    let reopened = store(&dir).open(&id).unwrap();
+
+    assert_eq!(reopened.id(), Some(id.as_str()));
+    assert_eq!(reopened.warnings(), Vec::<String>::new());
 }
 
 #[test]
