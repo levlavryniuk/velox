@@ -1,0 +1,291 @@
+//! The colours the TUI draws in.
+//!
+//! A [`Theme`] is a bundled theme with the user's overrides from `theme.toml` on top. Nothing
+//! else in the TUI knows a colour: text says what it *means* with a role, and the theme says how
+//! that looks.
+
+mod bundled;
+mod colour;
+mod file;
+mod key;
+
+use std::io;
+use std::path::Path;
+
+use bundled::Bundled;
+use colour::{Colour, Depth, Ground};
+use file::Choice;
+use key::Key;
+use velox_protocol::Role;
+
+pub use file::ThemeError;
+
+/// The colours of the TUI: one for each role, for the terminal's background and the card
+/// surface, and for each named part of the TUI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Theme {
+    depth: Depth,
+    /// A colour for every [`Key`].
+    colours: Vec<(Key, Colour)>,
+}
+
+impl Default for Theme {
+    /// Catppuccin Mocha, with the colour depth the terminal declares.
+    fn default() -> Self {
+        Self::resolve(&Choice::default(), Depth::detect())
+    }
+}
+
+impl Theme {
+    /// Reads the theme file at `path`. A file that is not there is the default theme; one that
+    /// is invalid is an error, with its place.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ThemeError`] when the file cannot be read, is malformed, or names a key, a
+    /// bundled theme or a colour that does not exist; the message carries the file, line and
+    /// column of every problem.
+    pub fn load(path: &Path) -> Result<Self, ThemeError> {
+        match std::fs::read_to_string(path) {
+            Ok(source) => Self::parse_at(&source, path, Depth::detect()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(source) => Err(ThemeError::Read {
+                path: path.to_owned(),
+                source,
+            }),
+        }
+    }
+
+    /// The theme that `source`, the text of a theme file at `path`, describes. `colorterm` is
+    /// what the terminal's `COLORTERM` says: RGB colours are approximated with the 256-colour
+    /// palette unless it is `truecolor` or `24bit`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ThemeError`] as [`Theme::load`] does, for everything but reading.
+    pub fn parse(source: &str, path: &Path, colorterm: Option<&str>) -> Result<Self, ThemeError> {
+        Self::parse_at(source, path, Depth::of(colorterm))
+    }
+
+    fn parse_at(source: &str, path: &Path, depth: Depth) -> Result<Self, ThemeError> {
+        let choice = file::read(source, path)?;
+        Ok(Self::resolve(&choice, depth))
+    }
+
+    /// The bundled theme `choice` extends with its overrides on top.
+    fn resolve(choice: &Choice, depth: Depth) -> Self {
+        let base: &Bundled = choice.extends.unwrap_or(bundled::DEFAULT);
+        let overridden = |key: Key| {
+            choice
+                .overrides
+                .iter()
+                .rev()
+                .find(|(set, _)| *set == key)
+                .map(|(_, colour)| *colour)
+        };
+        let colours = base
+            .base
+            .colours()
+            .map(|(key, colour)| (key, overridden(key).unwrap_or(colour)))
+            .to_vec();
+        Self { depth, colours }
+    }
+
+    /// The SGR parameters that colour the text of `role`, or `None` when it is the terminal's
+    /// own.
+    #[must_use]
+    pub fn foreground(&self, role: Role) -> Option<String> {
+        colour_in(&self.colours, Key::Role(role)).sgr(Ground::Foreground, self.depth)
+    }
+
+    /// The SGR parameters that fill a card, or `None` when cards are not filled.
+    #[must_use]
+    pub fn surface(&self) -> Option<String> {
+        colour_in(&self.colours, Key::Surface).sgr(Ground::Background, self.depth)
+    }
+}
+
+/// The colour `colours` gives `key`; they give one to every key.
+fn colour_in(colours: &[(Key, Colour)], key: Key) -> Colour {
+    colours
+        .iter()
+        .find(|(set, _)| *set == key)
+        .map_or(Colour::Default, |(_, colour)| *colour)
+}
+
+#[cfg(test)]
+mod tests {
+    use velox_protocol::Role;
+
+    use super::*;
+
+    const PATH: &str = "/home/me/theme.toml";
+
+    fn truecolour(source: &str) -> Theme {
+        Theme::parse(source, Path::new(PATH), Some("truecolor")).unwrap()
+    }
+
+    fn problems(source: &str) -> Vec<String> {
+        let error = Theme::parse(source, Path::new(PATH), Some("truecolor")).unwrap_err();
+        error.to_string().lines().map(str::to_owned).collect()
+    }
+
+    fn role(theme: &Theme, role: Role) -> Option<String> {
+        theme.foreground(role)
+    }
+
+    #[test]
+    fn an_empty_file_is_catppuccin_mocha() {
+        let theme = truecolour("");
+
+        assert_eq!(
+            role(&theme, Role::Text).as_deref(),
+            Some("38;2;205;214;244")
+        );
+        assert_eq!(
+            role(&theme, Role::Error).as_deref(),
+            Some("38;2;243;139;168")
+        );
+        assert_eq!(theme.surface().as_deref(), Some("48;2;49;50;68"));
+    }
+
+    #[test]
+    fn extends_names_a_family_or_a_variant() {
+        let plain = truecolour("");
+
+        assert_eq!(truecolour("extends = \"catppuccin\""), plain);
+        assert_eq!(truecolour("extends = \"catppuccin-mocha\""), plain);
+    }
+
+    #[test]
+    fn a_missing_file_is_the_default_theme() {
+        let theme = Theme::load(Path::new("/no/such/dir/theme.toml")).unwrap();
+
+        assert_eq!(theme, Theme::default());
+    }
+
+    #[test]
+    fn an_override_replaces_a_role_and_leaves_the_others() {
+        let theme =
+            truecolour("[colors]\naccent = \"#ff0000\"\nwarning = 208\nerror = \"bright_red\"");
+
+        assert_eq!(role(&theme, Role::Accent).as_deref(), Some("38;2;255;0;0"));
+        assert_eq!(role(&theme, Role::Warning).as_deref(), Some("38;5;208"));
+        assert_eq!(role(&theme, Role::Error).as_deref(), Some("91"));
+        assert_eq!(role(&theme, Role::Text), role(&truecolour(""), Role::Text));
+    }
+
+    #[test]
+    fn default_is_the_terminals_own_foreground_and_no_card_fill() {
+        let theme = truecolour("[colors]\ntext = \"default\"\nsurface = \"default\"");
+
+        assert_eq!(role(&theme, Role::Text), None);
+        assert_eq!(theme.surface(), None);
+    }
+
+    #[test]
+    fn without_truecolour_declared_rgb_is_approximated_by_the_palette() {
+        let theme = Theme::parse("[colors]\ntext = \"#ff0000\"", Path::new(PATH), None).unwrap();
+
+        assert_eq!(role(&theme, Role::Text).as_deref(), Some("38;5;196"));
+        assert_eq!(theme.surface().as_deref(), Some("48;5;237"));
+    }
+
+    #[test]
+    fn oklch_overrides_are_converted() {
+        let theme = truecolour("[colors]\ntext = \"oklch(1 0 0)\"");
+
+        assert_eq!(
+            role(&theme, Role::Text).as_deref(),
+            Some("38;2;255;255;255")
+        );
+    }
+
+    #[test]
+    fn every_problem_is_reported_with_its_file_line_and_column() {
+        let found = problems(
+            "extends = \"nord\"\n\
+             [colors]\n\
+             accent = \"#12\"\n\
+             sparkle = \"red\"\n\
+             text = 300\n\
+             dim = true\n",
+        );
+
+        assert_eq!(found.len(), 5, "{found:#?}");
+        assert!(
+            found[0].starts_with(&format!("{PATH}:1:11: unknown theme `nord`: the bundled themes are catppuccin, catppuccin-mocha")),
+            "{}", found[0]
+        );
+        assert!(
+            found[1].starts_with(&format!("{PATH}:3:10: `accent`: `#12` is not a colour")),
+            "{}",
+            found[1]
+        );
+        assert!(
+            found[2].starts_with(&format!(
+                "{PATH}:4:1: unknown colour `sparkle`: the colours are text, accent"
+            )),
+            "{}",
+            found[2]
+        );
+        assert!(
+            found[3].starts_with(&format!(
+                "{PATH}:5:8: `text`: palette index 300 is out of range"
+            )),
+            "{}",
+            found[3]
+        );
+        assert!(
+            found[4].starts_with(&format!(
+                "{PATH}:6:7: `dim`: a colour is a string or an integer"
+            )),
+            "{}",
+            found[4]
+        );
+    }
+
+    #[test]
+    fn an_unknown_top_level_key_and_misshapen_values_are_errors() {
+        let found = problems("bogus = 1\nextends = 3\ncolors = \"x\"\n");
+
+        assert_eq!(found.len(), 3, "{found:#?}");
+        assert!(
+            found[0].contains("1:1: unknown key `bogus`"),
+            "{}",
+            found[0]
+        );
+        assert!(
+            found[1].contains("2:11: `extends` must be the name of a bundled theme"),
+            "{}",
+            found[1]
+        );
+        assert!(
+            found[2].contains("3:10: `colors` must be a table"),
+            "{}",
+            found[2]
+        );
+    }
+
+    #[test]
+    fn toml_that_does_not_parse_is_an_error_with_its_place() {
+        let found = problems("[colors\naccent = 1");
+
+        assert_eq!(found.len(), 1);
+        assert!(found[0].starts_with(&format!("{PATH}:1:")), "{}", found[0]);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_an_error_that_names_it() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let error = Theme::load(dir.path()).unwrap_err();
+
+        assert!(matches!(error, ThemeError::Read { .. }), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains(&dir.path().display().to_string())
+        );
+    }
+}

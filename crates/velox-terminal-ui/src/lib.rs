@@ -36,6 +36,7 @@ mod shown;
 mod staging;
 mod style;
 mod terminal;
+mod theme;
 mod tui;
 mod wrap;
 
@@ -45,4 +46,5 @@ pub use pick::{pick_session, pick_session_with};
 pub use prompter::Prompter;
 pub use screen::Size;
 pub use terminal::StdTerminal;
+pub use theme::{Theme, ThemeError};
 pub use tui::{Options, Terminal, run, run_with};
