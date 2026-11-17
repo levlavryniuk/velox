@@ -8,6 +8,7 @@ use velox_engine::Selection;
 use velox_protocol::{Model, ThinkingLevel, Usage};
 
 use crate::style::{Line, Role, Span, Style};
+use crate::theme::Part;
 
 const SEPARATOR: &str = " · ";
 const ELLIPSIS: &str = "…";
@@ -123,7 +124,7 @@ impl Footer {
         let room = width.saturating_sub(tag.width() + SEPARATOR.width());
         let mut spans = vec![
             Span::new(&tag, Style::of(Role::Warning).bold()),
-            Span::new(SEPARATOR, Style::of(Role::Muted)),
+            Span::new(SEPARATOR, Style::part(Part::Border)),
         ];
         spans.extend(self.line(room).spans);
         Line::new(spans)

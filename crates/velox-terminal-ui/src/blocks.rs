@@ -3,6 +3,7 @@
 use velox_protocol::LoginNotice;
 
 use crate::style::{Line, Role, Span, Style};
+use crate::theme::Part;
 
 fn indent() -> Vec<Span> {
     vec![Span::new("  ", Style::PLAIN)]
@@ -14,7 +15,7 @@ pub(crate) fn user(text: &str) -> Vec<Line> {
         .enumerate()
         .map(|(index, line)| {
             let marker = if index == 0 {
-                Span::new("> ", Style::of(Role::Accent).bold())
+                Span::new("> ", Style::part(Part::Prompt).bold())
             } else {
                 Span::new("  ", Style::PLAIN)
             };
@@ -116,6 +117,19 @@ pub(crate) fn failure(text: &str) -> Line {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_user_typed_is_marked_with_the_prompt() {
+        let lines = user("first\nsecond");
+
+        insta::assert_snapshot!(
+            lines
+                .iter()
+                .map(Line::annotated)
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
 
     #[test]
     fn an_answer_is_marked_once_and_indented_under_the_marker() {

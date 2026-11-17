@@ -6,6 +6,6 @@ expression: "rendered(\"# Title\\n\\nSome *emphasis*, **strong**, `code` and ~~g
 
 Some ‹italic: emphasis›, ‹bold: strong›, ‹accent: code› and ‹strike: gone›.
 
-‹muted: ───›
+‹border: ───›
 
 See ‹underline: the docs›‹muted:  (https://example.com)›.

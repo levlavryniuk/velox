@@ -4,6 +4,6 @@ expression: "rendered(\"before\\n```rust\\nlet s = \\\"hi\\\"; // note\\n```\\na
 ---
 before
 
-  ‹accent: let› s = ‹success: "hi"›; ‹dim: // note›  ⟵ hang "  "
+  ‹code_keyword: let› s = ‹code_string: "hi"›; ‹code_comment: // note›  ⟵ hang "  "
 
 after

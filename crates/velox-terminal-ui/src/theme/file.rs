@@ -152,7 +152,7 @@ impl Reader {
         };
         for (name, item) in table.iter() {
             let Some(key) = Key::named(name) else {
-                let known: Vec<&str> = Key::ALL.map(Key::name).to_vec();
+                let known: Vec<&str> = Key::all().map(Key::name).collect();
                 self.problem(
                     key_span(table, name),
                     format!(

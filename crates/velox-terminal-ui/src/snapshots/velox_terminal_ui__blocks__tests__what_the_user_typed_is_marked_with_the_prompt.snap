@@ -1,0 +1,6 @@
+---
+source: crates/velox-terminal-ui/src/blocks.rs
+expression: "lines.iter().map(Line::annotated).collect::<Vec<_>>().join(\"\\n\")"
+---
+‹prompt+bold: > ›first  ⟵ hang "  "
+  second  ⟵ hang "  "

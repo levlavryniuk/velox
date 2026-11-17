@@ -1,7 +1,7 @@
 //! A colour a theme names, how it is written in `theme.toml`, and the SGR parameters that show it.
 
 /// A colour, in whichever of the terminal's colour models the theme named it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Colour {
     /// The terminal's own foreground or background; for the card surface, no fill at all.
     Default,

@@ -1,7 +1,8 @@
 //! The themes that ship inside velox.
 //!
 //! Every bundled theme gives a colour to each of the nine required keys: the seven roles, the
-//! background and the card surface.
+//! background and the card surface. The named parts take their role's colour until a user sets
+//! them.
 
 use velox_protocol::Role;
 
@@ -120,7 +121,7 @@ mod tests {
         for theme in ALL {
             let keys: Vec<Key> = theme.base.colours().map(|(key, _)| key).to_vec();
 
-            assert_eq!(keys, Key::ALL, "{}", theme.id);
+            assert_eq!(keys, Key::REQUIRED, "{}", theme.id);
         }
     }
 }
