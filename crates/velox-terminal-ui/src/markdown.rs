@@ -10,6 +10,7 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 use crate::highlight::Highlighter;
 use crate::style::{Line, Role, Span, Style};
+use crate::theme::Part;
 
 /// Turns streamed markdown into lines as each line of it completes.
 pub(crate) struct MarkdownStream {
@@ -331,16 +332,13 @@ impl Renderer {
             Event::End(tag) => self.end(tag),
             Event::Text(text) => self.text(&text),
             Event::Code(code) => {
-                let style = Style {
-                    role: Role::Accent,
-                    ..self.style()
-                };
+                let style = self.style().with_role(Role::Accent);
                 self.spans.push(Span::new(&code, style));
             }
             Event::SoftBreak | Event::HardBreak => self.flush(),
             Event::Rule => {
                 self.begin_block();
-                self.spans.push(Span::new(RULE, Style::of(Role::Muted)));
+                self.spans.push(Span::new(RULE, Style::part(Part::Border)));
                 self.flush();
                 self.gap = true;
             }
@@ -539,10 +537,10 @@ impl Renderer {
         for (index, row) in table.rows.into_iter().enumerate() {
             if index == 1 {
                 let divider: Vec<Span> = join_cells(
-                    widths
-                        .iter()
-                        .map(|width| vec![Span::new(&"─".repeat(*width), Style::PLAIN)]),
-                    &Span::new("─┼─", Style::of(Role::Muted)),
+                    widths.iter().map(|width| {
+                        vec![Span::new(&"─".repeat(*width), Style::part(Part::Border))]
+                    }),
+                    &Span::new("─┼─", Style::part(Part::Border)),
                 );
                 self.emit(Line::new(divider));
             }
@@ -556,7 +554,7 @@ impl Renderer {
                     }
                     padded
                 }),
-                &Span::new(CELL_SEPARATOR, Style::of(Role::Muted)),
+                &Span::new(CELL_SEPARATOR, Style::part(Part::Border)),
             ));
             self.emit(line);
         }
@@ -639,7 +637,7 @@ impl Renderer {
 
     fn quote_prefix(&self) -> Vec<Span> {
         (0..self.quotes)
-            .map(|_| Span::new(QUOTE_BAR, Style::of(Role::Muted)))
+            .map(|_| Span::new(QUOTE_BAR, Style::part(Part::Border)))
             .collect()
     }
 }
@@ -710,7 +708,10 @@ mod tests {
 
         assert_eq!(
             laid_out.iter().map(Line::annotated).collect::<Vec<_>>(),
-            ["‹bold: a›‹muted:  │ ›‹bold: bb›", "─‹muted: ─┼─›──"]
+            [
+                "‹bold: a›‹border:  │ ›‹bold: bb›",
+                "‹border: ─›‹border: ─┼─›‹border: ──›"
+            ]
         );
         assert_eq!(
             stream
@@ -718,7 +719,7 @@ mod tests {
                 .iter()
                 .map(Line::annotated)
                 .collect::<Vec<_>>(),
-            ["1‹muted:  │ ›2 "]
+            ["1‹border:  │ ›2 "]
         );
     }
 

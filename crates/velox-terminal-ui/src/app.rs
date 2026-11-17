@@ -36,6 +36,7 @@ use crate::plugin_dialog::{Outcome as PluginOutcome, PluginDialog};
 use crate::screen::{Cursor, Live};
 use crate::shown::Shown;
 use crate::style::{Line, Role, Span, Style};
+use crate::theme::Part;
 use crate::wrap::wrap;
 
 /// What the user asked for that the TUI cannot do itself.
@@ -1362,7 +1363,7 @@ impl App {
 }
 
 fn rule(width: usize) -> Line {
-    Line::styled(&"─".repeat(width), Style::of(Role::Muted))
+    Line::styled(&"─".repeat(width), Style::part(Part::Border))
 }
 
 #[cfg(test)]

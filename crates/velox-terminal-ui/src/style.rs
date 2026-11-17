@@ -1,18 +1,32 @@
-//! Styled text: spans with a semantic role, lines made of spans, and their ANSI form.
+//! Styled text: spans with a semantic ink, lines made of spans, and their ANSI form.
 //!
-//! Nothing here knows a colour. A [`Role`], which plugins use too, says what a span *means*; the
-//! [`Theme`] says how that looks when a line becomes [ANSI](Line::to_ansi).
+//! Nothing here knows a colour. A [`Role`], which plugins use too, or a named [`Part`] of the TUI
+//! says what a span *means*; the [`Theme`] says how that looks when a line becomes
+//! [ANSI](Line::to_ansi).
 
 use unicode_width::UnicodeWidthStr;
 pub(crate) use velox_protocol::Role;
 use velox_protocol::{Image, StyledLine, StyledSpan};
 
-use crate::theme::Theme;
+use crate::theme::{Part, Theme};
 
-/// A role plus the text modifiers, which are bits.
+/// What colours the text of a span: the role it plays, or the named part of the TUI it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ink {
+    Role(Role),
+    Part(Part),
+}
+
+impl Default for Ink {
+    fn default() -> Self {
+        Self::Role(Role::Text)
+    }
+}
+
+/// An ink plus the text modifiers, which are bits.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Style {
-    pub(crate) role: Role,
+    pub(crate) ink: Ink,
     pub(crate) modifiers: u8,
 }
 
@@ -26,11 +40,25 @@ impl Style {
     const SURFACE: u8 = 16;
 
     pub(crate) const fn of(role: Role) -> Self {
-        Self { role, modifiers: 0 }
+        Self {
+            ink: Ink::Role(role),
+            modifiers: 0,
+        }
+    }
+
+    /// The style of a named part of the TUI.
+    pub(crate) const fn part(part: Part) -> Self {
+        Self {
+            ink: Ink::Part(part),
+            modifiers: 0,
+        }
     }
 
     pub(crate) fn with_role(self, role: Role) -> Self {
-        Self { role, ..self }
+        Self {
+            ink: Ink::Role(role),
+            ..self
+        }
     }
 
     fn of_span(span: &StyledSpan) -> Self {
@@ -100,7 +128,7 @@ impl Style {
             None
         };
         let codes: Vec<String> = theme
-            .foreground(self.role)
+            .foreground(self.ink)
             .into_iter()
             .chain(modifiers)
             .chain(surface)
@@ -138,8 +166,10 @@ impl Span {
     fn annotated(&self) -> String {
         let style = self.style;
         let mut tags = Vec::new();
-        if style.role != Role::Text {
-            tags.push(format!("{:?}", style.role).to_lowercase());
+        match style.ink {
+            Ink::Role(Role::Text) => {}
+            Ink::Role(role) => tags.push(format!("{role:?}").to_lowercase()),
+            Ink::Part(part) => tags.push(part.name().to_owned()),
         }
         for (bit, name) in [
             (Style::BOLD, "bold"),
@@ -370,6 +400,15 @@ mod tests {
         let line = Line::styled("hi", Style::PLAIN);
 
         assert_eq!(line.to_ansi(&Theme::truecolour("text = \"default\"")), "hi");
+    }
+
+    #[test]
+    fn a_part_is_coloured_by_the_theme_and_modifiers_stay_as_they_were() {
+        let line = Line::styled("> ", Style::part(Part::Prompt).bold());
+
+        let themed = Theme::truecolour("prompt = \"#112233\"");
+
+        assert_eq!(line.to_ansi(&themed), "\x1b[38;2;17;34;51;1m> \x1b[0m");
     }
 
     #[test]

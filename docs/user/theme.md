@@ -18,7 +18,7 @@ extends = "catppuccin-mocha"   # the default; "catppuccin" names the family
 [colors]
 accent = "#f5c2e7"
 error = "oklch(0.7 0.2 20)"
-dim = 238                      # a palette index
+border = 238                   # a palette index
 surface = "default"            # cards are not filled
 ```
 
@@ -51,12 +51,24 @@ The seven **roles** colour text by what it means. Plugins use roles too, so thei
 | `dim` | barely-there text |
 | `success`, `warning`, `error` | something went well, needs attention, failed |
 
-Two more keys are not roles:
+Two keys are not roles:
 
 | Key | Colours |
 | --- | --- |
 | `surface` | what cards are filled with, edge to edge, padding included |
 | `background` | the terminal's background. Accepted, but velox does not change your terminal's background yet: it has no effect |
+
+A few named **parts** of the TUI have a colour of their own. Until you set one, it takes the colour its role ended up with, your overrides included:
+
+| Key | Colours | Until set, as |
+| --- | --- | --- |
+| `prompt` | the `>` before your message, and before a picker's filter | `accent` |
+| `pointer` | the `▸` on a picker's row and on a confirmation's answer | `accent` |
+| `border` | rules and the separators between things: table lines, quote bars, the footer's dots | `muted` |
+| `code_comment` | comments in code blocks | `dim` |
+| `code_string` | strings in code blocks | `success` |
+| `code_constant` | numbers and constants in code blocks | `warning` |
+| `code_keyword` | keywords in code blocks | `accent` |
 
 Bold, italic, underline and strikethrough are not themeable: they stay as they are.
 

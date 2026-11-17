@@ -12,6 +12,7 @@ use crate::editor::{Editor, Keyed};
 use crate::keymap::{Asked, ConfirmAction, DialogAction, InputAction, Key, Keymap, Reaction};
 use crate::picker::{Entry, GUTTER, Pick, Picker, View, row_of, title_line};
 use crate::style::{Line, Role, Span, Style};
+use crate::theme::Part;
 use crate::wrap::wrap;
 
 /// What a key did to a dialog.
@@ -257,13 +258,19 @@ fn confirm_view(
     } else {
         (other, chosen)
     };
-    let marker = |on: bool| if on { "▸ " } else { "  " };
+    let marker = |on: bool| {
+        if on {
+            Span::new("▸ ", Style::part(Part::Pointer).bold())
+        } else {
+            Span::new("  ", Style::PLAIN)
+        }
+    };
     let buttons = Line::new(vec![
         Span::new(GUTTER, Style::PLAIN),
-        Span::new(marker(yes), yes_style),
+        marker(yes),
         Span::new("Yes", yes_style),
         Span::new("   ", Style::PLAIN),
-        Span::new(marker(!yes), no_style),
+        marker(!yes),
         Span::new("No", no_style),
     ]);
     // The cursor sits on the text of the answer Enter gives: after the spans before it.
@@ -291,7 +298,7 @@ fn input_view(
     width: usize,
     keymap: &Keymap,
 ) -> View {
-    let rule = Line::styled(&"─".repeat(width), Style::of(Role::Muted));
+    let rule = Line::styled(&"─".repeat(width), Style::part(Part::Border));
     let mut rows = vec![title_line(title, &[note]), rule.clone()];
     let mut view = if masked {
         masked_view(editor, width)

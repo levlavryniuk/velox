@@ -418,18 +418,16 @@ fn colours_of(terminal: &Emulator, text: &str) -> (Paint, Paint) {
 }
 
 #[tokio::test]
-async fn the_theme_colours_the_prompt_marker_a_plugins_roles_and_the_card_surface() {
-    let theme = themed("accent = \"#0a0b0c\"\nsuccess = \"#0d0e0f\"\nsurface = \"#111213\"");
+async fn the_theme_colours_the_prompt_a_plugins_roles_and_the_card_surface() {
+    let theme = themed(
+        "prompt = \"#010203\"\naccent = \"#0a0b0c\"\nsuccess = \"#0d0e0f\"\nsurface = \"#111213\"",
+    );
 
     let terminal = conversation_in(theme).await;
 
     let rgb = |red, green, blue| Paint::Rgb(red, green, blue);
     let surface = rgb(0x11, 0x12, 0x13);
-    assert_eq!(
-        colours_of(&terminal, "> go").0,
-        rgb(0x0a, 0x0b, 0x0c),
-        "the prompt marker is accent"
-    );
+    assert_eq!(colours_of(&terminal, "> go").0, rgb(1, 2, 3), "the prompt");
     assert_eq!(
         colours_of(&terminal, "chatty"),
         (rgb(0x0a, 0x0b, 0x0c), surface),

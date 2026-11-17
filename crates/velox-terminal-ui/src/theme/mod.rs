@@ -1,8 +1,8 @@
 //! The colours the TUI draws in.
 //!
 //! A [`Theme`] is a bundled theme with the user's overrides from `theme.toml` on top. Nothing
-//! else in the TUI knows a colour: text says what it *means* with a role, and the theme says how
-//! that looks.
+//! else in the TUI knows a colour: text says what it *means* with a role or a named part, and the
+//! theme says how that looks.
 
 mod bundled;
 mod colour;
@@ -16,9 +16,11 @@ use bundled::Bundled;
 use colour::{Colour, Depth, Ground};
 use file::Choice;
 use key::Key;
-use velox_protocol::Role;
 
 pub use file::ThemeError;
+pub(crate) use key::Part;
+
+use crate::style::Ink;
 
 /// The colours of the TUI: one for each role, for the terminal's background and the card
 /// surface, and for each named part of the TUI.
@@ -72,7 +74,8 @@ impl Theme {
         Ok(Self::resolve(&choice, depth))
     }
 
-    /// The bundled theme `choice` extends with its overrides on top.
+    /// The bundled theme `choice` extends with its overrides on top. A part nobody set takes the
+    /// colour its role ended up with, overrides included.
     fn resolve(choice: &Choice, depth: Depth) -> Self {
         let base: &Bundled = choice.extends.unwrap_or(bundled::DEFAULT);
         let overridden = |key: Key| {
@@ -83,11 +86,17 @@ impl Theme {
                 .find(|(set, _)| *set == key)
                 .map(|(_, colour)| *colour)
         };
-        let colours = base
+        let mut colours: Vec<(Key, Colour)> = base
             .base
             .colours()
             .map(|(key, colour)| (key, overridden(key).unwrap_or(colour)))
             .to_vec();
+        for part in Part::ALL {
+            let key = Key::Part(part);
+            let colour =
+                overridden(key).unwrap_or_else(|| colour_in(&colours, Key::Role(part.fallback())));
+            colours.push((key, colour));
+        }
         Self { depth, colours }
     }
 
@@ -98,16 +107,17 @@ impl Theme {
         Self::parse(&source, Path::new("theme.toml"), Some("truecolor")).unwrap()
     }
 
-    /// The SGR parameters that colour the text of `role`, or `None` when it is the terminal's
-    /// own.
-    #[must_use]
-    pub fn foreground(&self, role: Role) -> Option<String> {
-        colour_in(&self.colours, Key::Role(role)).sgr(Ground::Foreground, self.depth)
+    /// The SGR parameters that colour the text of `ink`, or `None` when it is the terminal's own.
+    pub(crate) fn foreground(&self, ink: Ink) -> Option<String> {
+        let key = match ink {
+            Ink::Role(role) => Key::Role(role),
+            Ink::Part(part) => Key::Part(part),
+        };
+        colour_in(&self.colours, key).sgr(Ground::Foreground, self.depth)
     }
 
     /// The SGR parameters that fill a card, or `None` when cards are not filled.
-    #[must_use]
-    pub fn surface(&self) -> Option<String> {
+    pub(crate) fn surface(&self) -> Option<String> {
         colour_in(&self.colours, Key::Surface).sgr(Ground::Background, self.depth)
     }
 }
@@ -138,7 +148,11 @@ mod tests {
     }
 
     fn role(theme: &Theme, role: Role) -> Option<String> {
-        theme.foreground(role)
+        theme.foreground(Ink::Role(role))
+    }
+
+    fn part(theme: &Theme, part: Part) -> Option<String> {
+        theme.foreground(Ink::Part(part))
     }
 
     #[test]
@@ -180,6 +194,33 @@ mod tests {
         assert_eq!(role(&theme, Role::Warning).as_deref(), Some("38;5;208"));
         assert_eq!(role(&theme, Role::Error).as_deref(), Some("91"));
         assert_eq!(role(&theme, Role::Text), role(&truecolour(""), Role::Text));
+    }
+
+    #[test]
+    fn a_part_nobody_set_takes_the_colour_its_role_ended_up_with() {
+        let theme =
+            truecolour("[colors]\naccent = \"#ff0000\"\nmuted = \"#00ff00\"\ndim = \"#0000ff\"");
+
+        assert_eq!(part(&theme, Part::Prompt), role(&theme, Role::Accent));
+        assert_eq!(part(&theme, Part::Pointer), role(&theme, Role::Accent));
+        assert_eq!(part(&theme, Part::CodeKeyword), role(&theme, Role::Accent));
+        assert_eq!(part(&theme, Part::Border), role(&theme, Role::Muted));
+        assert_eq!(part(&theme, Part::CodeComment), role(&theme, Role::Dim));
+        assert_eq!(part(&theme, Part::CodeString), role(&theme, Role::Success));
+        assert_eq!(
+            part(&theme, Part::CodeConstant),
+            role(&theme, Role::Warning)
+        );
+    }
+
+    #[test]
+    fn a_part_the_user_set_keeps_its_own_colour() {
+        let theme =
+            truecolour("[colors]\naccent = \"#ff0000\"\nborder = \"#123456\"\ncode_string = 2");
+
+        assert_eq!(part(&theme, Part::Border).as_deref(), Some("38;2;18;52;86"));
+        assert_eq!(part(&theme, Part::CodeString).as_deref(), Some("38;5;2"));
+        assert_eq!(part(&theme, Part::Prompt), role(&theme, Role::Accent));
     }
 
     #[test]

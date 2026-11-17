@@ -242,6 +242,7 @@ mod tests {
     use velox_protocol::{StyledLine, ToolOutput};
 
     use super::*;
+    use crate::style::Ink;
     use crate::theme::Theme;
 
     /// The key the pager is on in the tests.
@@ -397,7 +398,7 @@ mod tests {
         let lines = card.shortened(0, PAGER);
 
         assert_eq!(text(&lines), ["✗ shell ", "", "  no such file"]);
-        assert_eq!(lines[2].spans[1].style.role, Role::Error);
+        assert_eq!(lines[2].spans[1].style.ink, Ink::Role(Role::Error));
         assert!(card.is_finished());
     }
 }

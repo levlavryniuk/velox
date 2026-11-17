@@ -8,6 +8,7 @@ use crate::keymap::{
     self, Actions, Asked, DialogAction, Key, KeyAction, Keymap, Kind, PickerAction, Reaction,
 };
 use crate::style::{Line, Role, Span, Style, sanitize};
+use crate::theme::Part;
 
 /// The most list rows shown at once; the list scrolls to keep the selection in view.
 const MAX_LIST_ROWS: usize = 8;
@@ -309,7 +310,7 @@ impl<T: Clone> Picker<T> {
         if !detail.is_empty() {
             rows.push(Line::styled(
                 &format!("{GUTTER}{}", "─".repeat(width.saturating_sub(2))),
-                Style::of(Role::Dim),
+                Style::part(Part::Border),
             ));
             rows.extend(detail);
         }
@@ -365,7 +366,7 @@ impl<T: Clone> Picker<T> {
     fn query_line(&self) -> Line {
         Line::new(vec![
             Span::new(GUTTER, Style::PLAIN),
-            Span::new("> ", Style::of(Role::Accent)),
+            Span::new("> ", Style::part(Part::Prompt)),
             Span::new(&self.query, Style::PLAIN),
         ])
     }
@@ -380,9 +381,9 @@ impl<T: Clone> Picker<T> {
         let entry = self.entries.get(*self.visible.get(position)?)?;
         let selected = position == self.cursor;
         let (marker, style) = if selected {
-            ("▸ ", Style::of(Role::Accent))
+            (Style::part(Part::Pointer), Style::of(Role::Accent))
         } else {
-            ("  ", Style::PLAIN)
+            (Style::PLAIN, Style::PLAIN)
         };
         let note = entry.note.chars().count();
         let room = width.saturating_sub(GUTTER.len() + MARKER_WIDTH + note + 2);
@@ -391,7 +392,7 @@ impl<T: Clone> Picker<T> {
         let pad = " ".repeat(width.saturating_sub(used).max(1));
         Some(Line::new(vec![
             Span::new(GUTTER, Style::PLAIN),
-            Span::new(marker, style),
+            Span::new(if selected { "▸ " } else { "  " }, marker),
             Span::new(&label, style),
             Span::new(&pad, Style::PLAIN),
             Span::new(&entry.note, Style::of(Role::Muted)),
