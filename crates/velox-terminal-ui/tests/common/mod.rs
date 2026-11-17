@@ -3,13 +3,13 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use tokio::sync::mpsc;
-use velox_terminal_ui::{EditorEnv, Keymap, Options, run_with};
+use velox_terminal_ui::{EditorEnv, Keymap, Options, Theme, run_with};
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness};
 
 mod keys;
@@ -77,6 +77,7 @@ pub(crate) fn options() -> Options {
         presets: Vec::new(),
         keymap: Keymap::default(),
         keybinds_path: None,
+        theme: Theme::parse("", Path::new("theme.toml"), Some("truecolor")).unwrap(),
         editor: EditorEnv::default(),
     }
 }

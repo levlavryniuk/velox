@@ -1,11 +1,13 @@
 //! Styled text: spans with a semantic role, lines made of spans, and their ANSI form.
 //!
-//! Nothing here knows a colour. A [`Role`], which plugins use too, says what a span *means*; [`Style::sgr`] maps it to
-//! one of the 16 ANSI colours, so the terminal's own theme decides how it looks.
+//! Nothing here knows a colour. A [`Role`], which plugins use too, says what a span *means*; the
+//! [`Theme`] says how that looks when a line becomes [ANSI](Line::to_ansi).
 
 use unicode_width::UnicodeWidthStr;
 pub(crate) use velox_protocol::Role;
 use velox_protocol::{Image, StyledLine, StyledSpan};
+
+use crate::theme::Theme;
 
 /// A role plus the text modifiers, which are bits.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -70,9 +72,8 @@ impl Style {
         self.with(Self::STRIKETHROUGH)
     }
 
-    /// The style on the surface of a card: a background of its own, which the terminal's theme
-    /// picks. Muted text, which is the colour of that background in most themes, turns faint
-    /// instead.
+    /// The style on the surface of a card: the background the theme gives cards, if it gives
+    /// them one.
     #[must_use]
     pub(crate) const fn on_surface(self) -> Self {
         self.with(Self::SURFACE)
@@ -82,18 +83,8 @@ impl Style {
         self.modifiers & bit != 0
     }
 
-    /// The SGR parameters for this style, or `None` when it is plain.
-    fn sgr(self) -> Option<String> {
-        let role = match self.role {
-            Role::Text => None,
-            Role::Accent => Some("36"),
-            Role::Muted if self.has(Self::SURFACE) => Some("2"),
-            Role::Muted => Some("90"),
-            Role::Dim => Some("2"),
-            Role::Success => Some("32"),
-            Role::Warning => Some("33"),
-            Role::Error => Some("31"),
-        };
+    /// The SGR parameters for this style in `theme`, or `None` when it is plain.
+    fn sgr(self, theme: &Theme) -> Option<String> {
         let modifiers = [
             (Self::BOLD, "1"),
             (Self::ITALIC, "3"),
@@ -101,9 +92,19 @@ impl Style {
             (Self::STRIKETHROUGH, "9"),
         ]
         .into_iter()
-        .filter_map(|(bit, code)| self.has(bit).then_some(code));
-        let surface = self.has(Self::SURFACE).then_some("100");
-        let codes: Vec<&str> = role.into_iter().chain(modifiers).chain(surface).collect();
+        .filter(|(bit, _)| self.has(*bit))
+        .map(|(_, code)| code.to_owned());
+        let surface = if self.has(Self::SURFACE) {
+            theme.surface()
+        } else {
+            None
+        };
+        let codes: Vec<String> = theme
+            .foreground(self.role)
+            .into_iter()
+            .chain(modifiers)
+            .chain(surface)
+            .collect();
         (!codes.is_empty()).then(|| codes.join(";"))
     }
 }
@@ -145,6 +146,7 @@ impl Span {
             (Style::ITALIC, "italic"),
             (Style::UNDERLINE, "underline"),
             (Style::STRIKETHROUGH, "strike"),
+            (Style::SURFACE, "surface"),
         ] {
             if style.has(bit) {
                 tags.push(name.to_owned());
@@ -291,14 +293,14 @@ impl Line {
         out
     }
 
-    /// The line as the terminal receives it: each styled span sets its style and resets it, so a
-    /// row never leaks style into the next.
-    pub(crate) fn to_ansi(&self) -> String {
+    /// The line as the terminal receives it, coloured by `theme`: each styled span sets its style
+    /// and resets it, so a row never leaks style into the next.
+    pub(crate) fn to_ansi(&self, theme: &Theme) -> String {
         if let Some(raw) = &self.raw {
             return raw.clone();
         }
         self.spans.iter().fold(String::new(), |mut out, span| {
-            match span.style.sgr() {
+            match span.style.sgr(theme) {
                 Some(codes) if !span.text.is_empty() => {
                     out.push_str("\x1b[");
                     out.push_str(&codes);
@@ -317,6 +319,11 @@ impl Line {
 mod tests {
     use super::*;
 
+    /// A theme whose colours are easy to read in SGR.
+    fn ansi_theme() -> Theme {
+        Theme::truecolour("success = \"green\"\nerror = \"red\"\nsurface = \"bright_black\"")
+    }
+
     #[test]
     fn control_characters_never_reach_a_span() {
         let span = Span::new("a\x1b[31mred\x07\r\n\u{9b}b\x7f", Style::PLAIN);
@@ -334,7 +341,10 @@ mod tests {
         let line = Line::from_styled(&sent);
 
         assert_eq!(line.text(), "ok[31m red");
-        assert_eq!(line.to_ansi(), "\x1b[32;1;4mok\x1b[0m[31m red");
+        assert_eq!(
+            line.to_ansi(&ansi_theme()),
+            "\x1b[32;1;4mok\x1b[0m\x1b[38;2;205;214;244m[31m red\x1b[0m"
+        );
     }
 
     #[test]
@@ -345,10 +355,34 @@ mod tests {
     #[test]
     fn a_styled_span_resets_after_itself() {
         let line = Line::new(vec![
-            Span::new("plain ", Style::PLAIN),
+            Span::new("plain ", Style::of(Role::Text)),
             Span::new("loud", Style::of(Role::Error).bold()),
         ]);
 
-        assert_eq!(line.to_ansi(), "plain \x1b[31;1mloud\x1b[0m");
+        assert_eq!(
+            line.to_ansi(&ansi_theme()),
+            "\x1b[38;2;205;214;244mplain \x1b[0m\x1b[31;1mloud\x1b[0m"
+        );
+    }
+
+    #[test]
+    fn a_role_the_theme_leaves_to_the_terminal_is_unstyled() {
+        let line = Line::styled("hi", Style::PLAIN);
+
+        assert_eq!(line.to_ansi(&Theme::truecolour("text = \"default\"")), "hi");
+    }
+
+    #[test]
+    fn on_a_card_text_has_the_surface_behind_it_and_no_surface_means_no_fill() {
+        let line = Line::styled("body", Style::of(Role::Muted)).on_surface();
+
+        assert_eq!(
+            line.to_ansi(&Theme::truecolour("muted = 7\nsurface = \"#000001\"")),
+            "\x1b[38;5;7;48;2;0;0;1mbody\x1b[0m"
+        );
+        assert_eq!(
+            line.to_ansi(&Theme::truecolour("muted = 7\nsurface = \"default\"")),
+            "\x1b[38;5;7mbody\x1b[0m"
+        );
     }
 }

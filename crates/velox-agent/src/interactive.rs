@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use velox_terminal_ui::{EditorEnv, Keymap, Options};
+use velox_terminal_ui::{EditorEnv, Keymap, Options, Theme};
 
 use crate::ask;
 use crate::cli::{Cli, SessionChoice};
@@ -12,8 +12,8 @@ use crate::print;
 use crate::session;
 
 /// Runs the interactive Front-end until the user quits.
-pub(crate) async fn run(cli: Cli, keybinds: Keybinds) -> ExitCode {
-    let choice = match resolve(&cli.session.choice(), &cli, &keybinds.keymap).await {
+pub(crate) async fn run(cli: Cli, keybinds: Keybinds, theme: Theme) -> ExitCode {
+    let choice = match resolve(&cli.session.choice(), &cli, &keybinds.keymap, theme.clone()).await {
         Ok(Some(choice)) => choice,
         Ok(None) => return ExitCode::SUCCESS,
         Err((message, code)) => return print::fail(&message, code),
@@ -40,6 +40,7 @@ pub(crate) async fn run(cli: Cli, keybinds: Keybinds) -> ExitCode {
         presets: plugins::PRESETS.to_vec(),
         keymap: keybinds.keymap,
         keybinds_path: keybinds.path,
+        theme,
         editor: EditorEnv::from_process(),
     };
     match velox_terminal_ui::run(&started.core, options).await {
@@ -57,6 +58,7 @@ async fn resolve(
     choice: &SessionChoice,
     cli: &Cli,
     keymap: &Keymap,
+    theme: Theme,
 ) -> Result<Option<SessionChoice>, (String, u8)> {
     let SessionChoice::Pick = choice else {
         return Ok(Some(choice.clone()));
@@ -76,7 +78,7 @@ async fn resolve(
             print::EXIT_USAGE,
         ));
     }
-    let picked = velox_terminal_ui::pick_session(&sessions, keymap)
+    let picked = velox_terminal_ui::pick_session(&sessions, keymap, theme)
         .await
         .map_err(|error| (format!("the terminal failed: {error}"), print::EXIT_FAILURE))?;
     Ok(picked.map(SessionChoice::Id))

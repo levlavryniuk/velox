@@ -15,6 +15,7 @@ mod providers;
 mod session;
 mod setup;
 mod table;
+mod theme;
 
 use std::process::ExitCode;
 
@@ -79,10 +80,14 @@ async fn front_end(cli: cli::Cli) -> ExitCode {
         Ok(keybinds) => keybinds,
         Err(message) => return print::fail(&message, print::EXIT_USAGE),
     };
+    let theme = match theme::load() {
+        Ok(theme) => theme,
+        Err(message) => return print::fail(&message, print::EXIT_USAGE),
+    };
     if let Some(code) = setup::first_run(&cli, || Ok(keybinds.keymap.clone())).await {
         return code;
     }
-    interactive::run(cli, keybinds).await
+    interactive::run(cli, keybinds, theme).await
 }
 
 /// Runs `run` with the keymap of the questions it may put to the terminal. The file is read

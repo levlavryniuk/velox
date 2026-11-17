@@ -1,0 +1,10 @@
+---
+source: crates/velox-terminal-ui/src/card.rs
+expression: "lines.iter().map(Line::annotated).collect::<Vec<_>>().join(\"\\n\")"
+---
+‹surface:  ›  ⟵ hang " "
+‹surface:  ›‹success+surface: ✓›‹surface:  ›‹accent+bold+surface: shell›‹muted+surface:  ls›  ⟵ hang "   "
+‹surface:  ›  ⟵ hang " "
+‹surface:  ›‹surface:   ›‹muted+surface: line 1›  ⟵ hang "   "
+‹surface:  ›‹surface:   ›‹muted+surface: line 2›  ⟵ hang "   "
+‹surface:  ›  ⟵ hang " "

@@ -91,6 +91,13 @@ impl Theme {
         Self { depth, colours }
     }
 
+    /// Catppuccin Mocha in true colour, with `colors`, the body of a `[colors]` table, on top.
+    #[cfg(test)]
+    pub(crate) fn truecolour(colors: &str) -> Self {
+        let source = format!("[colors]\n{colors}");
+        Self::parse(&source, Path::new("theme.toml"), Some("truecolor")).unwrap()
+    }
+
     /// The SGR parameters that colour the text of `role`, or `None` when it is the terminal's
     /// own.
     #[must_use]

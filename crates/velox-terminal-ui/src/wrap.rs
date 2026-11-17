@@ -190,6 +190,7 @@ mod tests {
 
     use super::*;
     use crate::style::Role;
+    use crate::theme::Theme;
 
     fn texts(rows: &[Line]) -> Vec<String> {
         rows.iter().map(Line::text).collect()
@@ -239,10 +240,13 @@ mod tests {
         ]);
 
         let rows = wrap(&line, 12);
+        let theme = Theme::truecolour("text = \"default\"\nerror = \"red\"");
 
         assert_eq!(texts(&rows), ["plain loud", "words"]);
         assert_eq!(
-            rows.iter().map(Line::to_ansi).collect::<Vec<_>>(),
+            rows.iter()
+                .map(|row| row.to_ansi(&theme))
+                .collect::<Vec<_>>(),
             ["plain \x1b[31mloud\x1b[0m", "\x1b[31mwords\x1b[0m"]
         );
     }

@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,8 +15,8 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use futures_util::stream::Stream;
 use serde_json::json;
 use tokio::sync::mpsc;
-use velox_terminal_ui::{EditorEnv, Keymap, Options, Size, Terminal, run_with};
-use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, PendingRequest};
+use velox_terminal_ui::{EditorEnv, Keymap, Options, Size, Terminal, Theme, run_with};
+use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, Paint, PendingRequest};
 
 /// The size of the test terminal.
 const SIZE: Size = Size {
@@ -94,6 +94,13 @@ async fn drive(
     drive_from(harness, terminal, size, options(), keys, script).await
 }
 
+/// The theme `theme.toml` would give with `colors` as its `[colors]` table, on a terminal that
+/// declares true colour.
+fn themed(colors: &str) -> Theme {
+    let source = format!("[colors]\n{colors}");
+    Theme::parse(&source, Path::new("theme.toml"), Some("truecolor")).unwrap()
+}
+
 /// The options of a session that has not begun.
 fn options() -> Options {
     Options {
@@ -105,6 +112,7 @@ fn options() -> Options {
         presets: Vec::new(),
         keymap: Keymap::default(),
         keybinds_path: None,
+        theme: themed(""),
         editor: EditorEnv::default(),
     }
 }
@@ -365,7 +373,11 @@ async fn a_tool_that_renders_itself_shows_its_own_lines_and_the_pager_gets_them_
         call_tools(provider, &[("c", "chatty", json!({}))]).await;
         say(provider, "ok").await;
     };
-    let outcome = drive(&mut harness, &terminal, TALL, keys, script).await;
+    let options = Options {
+        theme: themed("text = \"default\"\nsuccess = \"green\"\naccent = \"cyan\""),
+        ..options()
+    };
+    let outcome = drive_from(&mut harness, &terminal, TALL, options, keys, script).await;
     outcome.result.unwrap();
 
     insta::assert_snapshot!(calm(&terminal.transcript()));
@@ -374,6 +386,78 @@ async fn a_tool_that_renders_itself_shows_its_own_lines_and_the_pager_gets_them_
         outcome.paged[0].replace('\x1b', "ESC"),
         "ESC[32m✓ESC[0m ESC[36;1mchattyESC[0m (rendered by the tool)\n\n  ESC[32mfinal: doneESC[0m",
         "the pager gets the card with its styling"
+    );
+}
+
+/// Runs a session in which the user says `go`, the `chatty` tool is called and the model says
+/// `ok`, with `theme`, and returns the terminal it ended on.
+async fn conversation_in(theme: Theme) -> Emulator {
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(TALL.height, TALL.width);
+    let mut keys = submit("go");
+    keys.push((Event::FocusGained, 700));
+    keys.extend(quit());
+    let script = async |provider: &mut FakeProviderHandle| {
+        call_tools(provider, &[("c", "chatty", json!({}))]).await;
+        say(provider, "ok").await;
+    };
+    let options = Options { theme, ..options() };
+    drive_from(&mut harness, &terminal, TALL, options, keys, script)
+        .await
+        .result
+        .unwrap();
+    terminal
+}
+
+/// The foreground and background of the cell where `text` begins on `terminal`.
+fn colours_of(terminal: &Emulator, text: &str) -> (Paint, Paint) {
+    let (row, column) = terminal
+        .find(text)
+        .unwrap_or_else(|| panic!("`{text}` is not on the screen:\n{}", terminal.screen_text()));
+    terminal.colours(row, column).unwrap()
+}
+
+#[tokio::test]
+async fn the_theme_colours_the_prompt_marker_a_plugins_roles_and_the_card_surface() {
+    let theme = themed("accent = \"#0a0b0c\"\nsuccess = \"#0d0e0f\"\nsurface = \"#111213\"");
+
+    let terminal = conversation_in(theme).await;
+
+    let rgb = |red, green, blue| Paint::Rgb(red, green, blue);
+    let surface = rgb(0x11, 0x12, 0x13);
+    assert_eq!(
+        colours_of(&terminal, "> go").0,
+        rgb(0x0a, 0x0b, 0x0c),
+        "the prompt marker is accent"
+    );
+    assert_eq!(
+        colours_of(&terminal, "chatty"),
+        (rgb(0x0a, 0x0b, 0x0c), surface),
+        "the plugin's accent text, on the card"
+    );
+    assert_eq!(
+        colours_of(&terminal, "final: done"),
+        (rgb(0x0d, 0x0e, 0x0f), surface),
+        "the plugin's success text"
+    );
+    assert_eq!(
+        colours_of(&terminal, "● ok").0,
+        rgb(0x0a, 0x0b, 0x0c),
+        "the answer's marker is accent too"
+    );
+}
+
+#[tokio::test]
+async fn a_surface_of_default_leaves_the_cards_unfilled() {
+    let terminal = conversation_in(themed("surface = \"default\"")).await;
+
+    let (_, background) = colours_of(&terminal, "chatty");
+    let (row, _) = terminal.find("chatty").unwrap();
+    assert_eq!(background, Paint::Default);
+    assert_eq!(
+        terminal.colours(row, TALL.width - 1).unwrap().1,
+        Paint::Default,
+        "and no fill runs to the edge"
     );
 }
 

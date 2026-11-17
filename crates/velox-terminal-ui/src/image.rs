@@ -7,6 +7,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use velox_protocol::Image;
 
 use crate::style::{Line, Role, Span, Style};
+use crate::theme::Theme;
 
 const MAX_WIDTH: usize = 60;
 const CELL_ASPECT: usize = 2;
@@ -60,7 +61,13 @@ impl Protocol {
 /// `lead` says, every row is filled with the surface to the full width, so the image sits in
 /// the card rather than on top of it. Without graphics support the one row says what the image
 /// is.
-pub(crate) fn render(image: &Image, lead: &Line, width: usize, protocol: Protocol) -> Vec<Line> {
+pub(crate) fn render(
+    image: &Image,
+    lead: &Line,
+    width: usize,
+    protocol: Protocol,
+    theme: &Theme,
+) -> Vec<Line> {
     let (pixels_wide, pixels_high) = dimensions(image).unwrap_or((800, 600));
     let columns = width.saturating_sub(lead.width() + 1).clamp(1, MAX_WIDTH);
     let rows = pixels_high
@@ -84,7 +91,11 @@ pub(crate) fn render(image: &Image, lead: &Line, width: usize, protocol: Protoco
         Line::blank().with_fill(lead.fill),
         width - lead.width().min(width),
     );
-    let first = format!("{}{sequence}{}", lead.to_ansi(), remainder.to_ansi());
+    let first = format!(
+        "{}{sequence}{}",
+        lead.to_ansi(theme),
+        remainder.to_ansi(theme)
+    );
     let blank = surfaced(Line::blank().with_fill(lead.fill), width);
     std::iter::once(Line::raw(first))
         .chain(std::iter::repeat_n(blank, rows.saturating_sub(1)))
@@ -133,6 +144,11 @@ fn iterm2(data: &str, columns: usize, rows: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A theme that leaves text to the terminal and fills cards with bright black.
+    fn theme() -> Theme {
+        Theme::truecolour("text = \"default\"\nsurface = \"bright_black\"")
+    }
 
     #[test]
     fn kitty_output_has_protocol_parameters_and_base64_payload() {
@@ -196,17 +212,23 @@ mod tests {
 
     #[test]
     fn unsupported_terminals_show_the_image_dimensions() {
-        let lines = render(&unreadable(), &Line::default(), 80, Protocol::None);
+        let lines = render(
+            &unreadable(),
+            &Line::default(),
+            80,
+            Protocol::None,
+            &theme(),
+        );
 
         assert_eq!(lines[0].text(), "[image png 800×600]");
     }
 
     #[test]
     fn on_a_card_every_row_of_the_image_is_the_surface_to_the_full_width() {
-        let rows = render(&unreadable(), &card_lead(), 20, Protocol::Kitty);
+        let rows = render(&unreadable(), &card_lead(), 20, Protocol::Kitty, &theme());
 
         let surface = "\x1b[100m";
-        let first = rows[0].to_ansi();
+        let first = rows[0].to_ansi(&theme());
         assert!(
             first.starts_with(&format!("{surface}   \x1b[0m\x1b_Ga=T")),
             "{first:?}"
@@ -217,7 +239,10 @@ mod tests {
         );
         assert!(rows.len() > 1);
         for row in &rows[1..] {
-            assert_eq!(row.to_ansi(), format!("{surface}{}\x1b[0m", " ".repeat(20)));
+            assert_eq!(
+                row.to_ansi(&theme()),
+                format!("{surface}{}\x1b[0m", " ".repeat(20))
+            );
         }
     }
 
@@ -225,15 +250,15 @@ mod tests {
     fn the_image_is_drawn_after_the_lead_and_off_a_card_the_rows_are_plain() {
         let lead = Line::new(vec![Span::new("  ", Style::PLAIN)]);
 
-        let rows = render(&unreadable(), &lead, 20, Protocol::Kitty);
+        let rows = render(&unreadable(), &lead, 20, Protocol::Kitty, &theme());
 
-        assert!(rows[0].to_ansi().starts_with("  \x1b_Ga=T"));
-        assert_eq!(rows[1].to_ansi(), "");
+        assert!(rows[0].to_ansi(&theme()).starts_with("  \x1b_Ga=T"));
+        assert_eq!(rows[1].to_ansi(&theme()), "");
     }
 
     #[test]
     fn the_placeholder_on_a_card_is_filled_too() {
-        let rows = render(&unreadable(), &card_lead(), 40, Protocol::None);
+        let rows = render(&unreadable(), &card_lead(), 40, Protocol::None, &theme());
 
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].width(), 40);

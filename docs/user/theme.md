@@ -1,0 +1,65 @@
+# Theme
+
+The TUI draws in the colours of a theme: Catppuccin Mocha, with whatever personal overrides you put in `theme.toml`. Without the file, Mocha applies as it is.
+
+## The file
+
+`~/.config/velox/theme.toml`, or the file `VELOX_THEME` names. `--config` and `VELOX_CONFIG` do not move it, and `config.toml` never holds colours, so print mode never reads it. A missing or empty file means Catppuccin Mocha, and velox never writes it.
+
+The file is read once, when the interactive front-end starts and before anything is drawn, so a change takes effect the next time you start velox (`/reload` does not read it yet). A file that does not parse stops startup and names the file, line and column of every problem, with the choices that would have been valid.
+
+## Format
+
+An optional `extends` and an optional flat `[colors]` table. This is the whole format:
+
+```toml
+extends = "catppuccin-mocha"   # the default; "catppuccin" names the family
+
+[colors]
+accent = "#f5c2e7"
+error = "oklch(0.7 0.2 20)"
+dim = 238                      # a palette index
+surface = "default"            # cards are not filled
+```
+
+- `extends` names a bundled theme, never another file, and there is no chaining. At the moment the only bundled theme is Catppuccin Mocha, which both `catppuccin` (the family) and `catppuccin-mocha` (the variant) name.
+- What you write in `[colors]` replaces that colour in the bundled theme and leaves the rest. Unknown keys, unknown names and values that are not colours are errors.
+
+### Colours
+
+Each value is one of:
+
+| Written as | Means |
+| --- | --- |
+| `"#rrggbb"`, `"#rgb"` | an RGB colour |
+| `"oklch(L C H)"` | an OKLCH colour: lightness from 0 to 1 or `70%`, chroma, hue in degrees. A colour outside the sRGB gamut is clipped to it |
+| `"red"`, `"bright_red"` | one of the terminal's own 16 colours: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, each also with a `bright_` prefix. They are lowercase |
+| `238` | an entry 0 to 255 of the terminal's 256-colour palette. It is a TOML integer, not a string |
+| `"default"` | the terminal's own foreground or background; for `surface`, no fill |
+
+The terminal's own colours and palette entries follow your terminal's configuration, which is how a theme can follow it. RGB colours need a terminal that says it supports true colour with `COLORTERM=truecolor` (or `24bit`); without it velox approximates each one with the nearest of the 256-colour palette.
+
+### Keys
+
+The seven **roles** colour text by what it means. Plugins use roles too, so their output follows your theme.
+
+| Key | Colours |
+| --- | --- |
+| `text` | ordinary text |
+| `accent` | headings, names, keywords, the answer marker |
+| `muted` | secondary information |
+| `dim` | barely-there text |
+| `success`, `warning`, `error` | something went well, needs attention, failed |
+
+Two more keys are not roles:
+
+| Key | Colours |
+| --- | --- |
+| `surface` | what cards are filled with, edge to edge, padding included |
+| `background` | the terminal's background. Accepted, but velox does not change your terminal's background yet: it has no effect |
+
+Bold, italic, underline and strikethrough are not themeable: they stay as they are.
+
+## What is not here yet
+
+Choosing a theme from a list (`/theme` and the setup wizard), the other bundled themes, light variants chosen by your terminal's background, and setting the terminal's background are not part of velox yet. The `vx -r` session picker uses your theme; the setup wizard still draws in Catppuccin Mocha.
