@@ -79,7 +79,7 @@ Two keys are not roles:
 | Key | Colours |
 | --- | --- |
 | `surface` | what cards are filled with, edge to edge, padding included |
-| `background` | the terminal's background. Accepted, but velox does not change your terminal's background yet: it has no effect |
+| `background` | the terminal's background, while velox has the terminal. See [The terminal's background](#the-terminals-background) |
 
 A few named **parts** of the TUI have a colour of their own. Until you set one, it takes the colour its role ended up with, your overrides included:
 
@@ -95,6 +95,35 @@ A few named **parts** of the TUI have a colour of their own. Until you set one, 
 
 Bold, italic, underline and strikethrough are not themeable: they stay as they are.
 
+## The terminal's background
+
+The theme's `background` is the colour of the whole terminal, not just of what velox draws on. When velox starts it asks the terminal what its background is (see [Light and dark](#light-and-dark)), remembers it, and sets the terminal's background to the theme's with `OSC 11`. It gives the remembered background back:
+
+- before your editor (`Ctrl+E`) or the pager has the terminal, so that they see your own background, not the theme's;
+- when velox exits, including when it stops on an error or a panic.
+
+When velox gets the terminal back from your editor or the pager it asks for the background again, so a change you made meanwhile is respected, and a theme family chooses its variant again.
+
+If velox could not learn the terminal's background, it gives back the terminal's default with `OSC 111` instead. That also discards a background that a program had set for itself.
+
+### Transparency
+
+`background = "default"` leaves the terminal's background alone. velox then writes nothing to change it, so a transparent or image background stays as it is. If a `/reload` changes a coloured background to `default`, velox gives the remembered background back once and leaves it from then on.
+
+Cards are filled with `surface` whatever `background` is: for them to be transparent too, set `surface = "default"` as well.
+
+A terminal palette colour has no value velox can send, so `background = "red"` or `background = 236` do the same as `"default"`: the terminal's background is left alone. Use a hex or OKLCH colour to set it.
+
+### What this can and cannot do
+
+Setting the background is best effort. A terminal that ignores `OSC 11` keeps its own background and velox draws its colours on it. Terminal multiplexers may keep the sequences to themselves, answer for themselves or pass them on only in part, and neither side says whether a set worked. velox sends it anyway and always tries to give the background back, but cannot promise it.
+
+The background cannot be given back when velox is killed (`SIGKILL`), when the machine loses power, when the process aborts or when the connection to the terminal breaks. If your terminal is left with velox's background, this puts it back to the terminal's default:
+
+```sh
+printf '\033]111\033\\'
+```
+
 ## What is not here yet
 
-Choosing a theme from a list (`/theme` and the setup wizard) and setting the terminal's background are not part of velox yet. The `vx -r` session picker uses your theme; the setup wizard still draws in Catppuccin Mocha.
+Choosing a theme from a list (`/theme` and the setup wizard) is not part of velox yet, and neither is `/reload` reading the theme again. The `vx -r` session picker uses your theme's colours but leaves the terminal's background alone, and the setup wizard still draws in Catppuccin Mocha.

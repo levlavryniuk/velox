@@ -83,6 +83,23 @@ impl<W: Write> Screen<W> {
         &self.theme
     }
 
+    /// Colours what is drawn from now on by `theme`. What is already on the terminal stays as it
+    /// was drawn until [`replay`](Self::replay)ed.
+    pub(crate) fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+    }
+
+    /// Where drawing goes, for what is not drawing: a question to the terminal.
+    pub(crate) fn out(&mut self) -> &mut W {
+        &mut self.out
+    }
+
+    /// Writes `bytes` to the terminal as they are: control sequences that do not draw.
+    pub(crate) fn write_raw(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.out.write_all(bytes)?;
+        self.out.flush()
+    }
+
     pub(crate) fn size(&self) -> Size {
         self.size
     }
