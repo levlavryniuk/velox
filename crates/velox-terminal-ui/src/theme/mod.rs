@@ -21,6 +21,7 @@ pub use file::ThemeError;
 pub(crate) use key::Part;
 
 use crate::style::Ink;
+use crate::terminal_background::Rgb;
 
 /// The colours of the TUI: one for each role, for the terminal's background and the card
 /// surface, and for each named part of the TUI.
@@ -137,6 +138,16 @@ impl Theme {
             Ink::Part(part) => Key::Part(part),
         };
         colour_in(&self.colours, key).sgr(Ground::Foreground, self.depth)
+    }
+
+    /// The colour velox sets the terminal's background to, or `None` when the theme leaves it to
+    /// the terminal. A terminal palette colour has no value that can be sent, so it leaves it
+    /// to the terminal too.
+    pub(crate) fn background(&self) -> Option<Rgb> {
+        match colour_in(&self.colours, Key::Background) {
+            Colour::Rgb(red, green, blue) => Some(Rgb::from_8bit(red, green, blue)),
+            Colour::Default | Colour::Ansi(_) | Colour::Indexed(_) => None,
+        }
     }
 
     /// The SGR parameters that fill a card, or `None` when cards are not filled.

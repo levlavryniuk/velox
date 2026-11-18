@@ -12,6 +12,9 @@ use crate::theme::Tone;
 /// Asks the terminal for its background colour.
 pub(crate) const QUERY: &[u8] = b"\x1b]11;?\x1b\\";
 
+/// Puts the terminal's background back to its own default, whatever it was before.
+pub(crate) const RESET: &[u8] = b"\x1b]111\x1b\\";
+
 /// What follows `ESC ]` in an answer to [`QUERY`].
 const ANSWER_PREFIX: &str = "11;";
 
@@ -27,6 +30,25 @@ pub(crate) struct Rgb {
 }
 
 impl Rgb {
+    /// The colour of three 8-bit channels.
+    pub(crate) fn from_8bit(red: u8, green: u8, blue: u8) -> Self {
+        let widen = |channel: u8| u16::from(channel) * 0x101;
+        Self {
+            red: widen(red),
+            green: widen(green),
+            blue: widen(blue),
+        }
+    }
+
+    /// Makes the terminal's background this colour.
+    pub(crate) fn set(self) -> Vec<u8> {
+        format!(
+            "\x1b]11;rgb:{:04x}/{:04x}/{:04x}\x1b\\",
+            self.red, self.green, self.blue
+        )
+        .into_bytes()
+    }
+
     /// The colour of `text`, the part of an answer after `11;`: `rgb:` and three channels of one
     /// to four hex digits, which are fractions of full intensity whatever their length.
     fn parse(text: &str) -> Option<Self> {
@@ -38,6 +60,11 @@ impl Rgb {
             blue: channels.next()??,
         };
         channels.next().is_none().then_some(rgb)
+    }
+
+    /// The tone of a terminal whose background is `background`: dark when it could not be told.
+    pub(crate) fn tone_of(background: Option<Self>) -> Tone {
+        background.map_or(Tone::Dark, Self::tone)
     }
 
     /// Whether this is the background of a light terminal or of a dark one: light at a relative

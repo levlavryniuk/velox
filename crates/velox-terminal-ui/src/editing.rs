@@ -8,6 +8,7 @@ use velox_engine::Core;
 
 use crate::app::Action;
 use crate::background::Background;
+use crate::console::Console;
 use crate::draft_file::DraftFile;
 use crate::tui::{Options, Terminal, Tui};
 
@@ -23,7 +24,7 @@ impl<W: Write> Tui<W> {
     pub(crate) async fn edit_draft(
         &mut self,
         core: &Core,
-        terminal: &mut impl Terminal,
+        terminal: &mut Console<impl Terminal>,
         options: &Options,
         background: &mut Background<'_>,
         draft: &str,
@@ -43,6 +44,7 @@ impl<W: Write> Tui<W> {
             }
         };
         self.screen.erase_live()?;
+        self.restore_background(terminal)?;
         self.app.begin_external_edit();
         let (exit, deferred) = match terminal.hand_off() {
             Ok(()) => {
@@ -55,6 +57,7 @@ impl<W: Write> Tui<W> {
             Ok(size) => size,
             Err(error) => return Err(restore_failed(&error, &exit, &file.retain())),
         };
+        self.retake_background(terminal).await?;
         self.screen.replay(size);
         let settled = file.settle(&editor, exit);
         if let Some(text) = settled.replacement {
