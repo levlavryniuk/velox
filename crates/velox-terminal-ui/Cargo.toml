@@ -12,11 +12,12 @@ crossterm = { version = "0.29.0", features = ["event-stream"] }
 futures-util = { version = "0.3.34", default-features = false }
 imagesize = "0.15.0"
 ignore = "0.4.25"
+nix = { version = "0.31.3", default-features = false, features = ["signal"] }
 pulldown-cmark = { version = "0.13.4", default-features = false }
 serde_json = "1.0.154"
 shlex = "2.0.1"
 syntect = { version = "5.3.0", default-features = false, features = ["default-syntaxes", "parsing", "regex-fancy"] }
-tokio = { version = "1.53.3", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tokio = { version = "1.53.3", features = ["io-util", "macros", "process", "rt", "signal", "sync", "time"] }
 tempfile = "3.27.0"
 toml_edit = "0.25.17"
 unicode-segmentation = { version = "1.13.3", default-features = false }

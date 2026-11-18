@@ -108,9 +108,14 @@ Bold, italic, underline and strikethrough are not themeable: they stay as they a
 The theme's `background` is the colour of the whole terminal, not just of what velox draws on. When velox starts it asks the terminal what its background is (see [Light and dark](#light-and-dark)), remembers it, and sets the terminal's background to the theme's with `OSC 11`. It gives the remembered background back:
 
 - before your editor (`Ctrl+E`) or the pager has the terminal, so that they see your own background, not the theme's;
-- when velox exits, including when it stops on an error or a panic.
+- before velox stops because it was asked to, for example by `kill -TSTP` or by your shell's job control;
+- when velox exits, including when it is ended by `SIGTERM`, `SIGHUP` or a `SIGINT` from outside the terminal, and when it stops on an error or a panic.
 
-When velox gets the terminal back from your editor or the pager it asks for the background again, so a change you made meanwhile is respected, and a theme family chooses its variant again.
+When velox gets the terminal back from your editor, the pager or a stop, it asks for the background again, so a change you made meanwhile is respected, and a theme family chooses its variant again. The same goes for a `SIGCONT` that did not follow a stop of velox's own, which means something else stopped it: it takes the terminal again and draws everything again.
+
+`Ctrl+Z` is not a stop in velox: in the TUI it is only a key, as raw mode makes every key. A stop comes from outside, and an editor or pager you suspend with `Ctrl+Z` suspends velox with it.
+
+A `SIGTERM` or `SIGHUP` that comes while your editor or the pager has the terminal takes effect when it exits. A `SIGINT` that comes then is theirs: it is the Ctrl+C you pressed in the editor or the pager, which reaches every program of the job, and velox does not end because of it.
 
 If velox could not learn the terminal's background, it gives back the terminal's default with `OSC 111` instead. That also discards a background that a program had set for itself.
 
@@ -126,7 +131,7 @@ A terminal palette colour has no value velox can send, so `background = "red"` o
 
 Setting the background is best effort. A terminal that ignores `OSC 11` keeps its own background and velox draws its colours on it. Terminal multiplexers may keep the sequences to themselves, answer for themselves or pass them on only in part, and neither side says whether a set worked. velox sends it anyway and always tries to give the background back, but cannot promise it.
 
-The background cannot be given back when velox is killed (`SIGKILL`), when the machine loses power, when the process aborts or when the connection to the terminal breaks. If your terminal is left with velox's background, this puts it back to the terminal's default:
+The signals are handled without writing to the terminal inside the signal handler: it only notes the signal, and everything else is done by velox afterwards. The background cannot be given back when velox is killed (`SIGKILL`), when the machine loses power, when the process aborts or when the connection to the terminal breaks. If your terminal is left with velox's background, this puts it back to the terminal's default:
 
 ```sh
 printf '\033]111\033\\'

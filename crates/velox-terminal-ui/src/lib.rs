@@ -50,4 +50,4 @@ pub use prompter::Prompter;
 pub use screen::Size;
 pub use terminal::StdTerminal;
 pub use theme::{Theme, ThemeError, Tone};
-pub use tui::{Options, Terminal, run, run_with};
+pub use tui::{Options, Signal, Terminal, run, run_with};

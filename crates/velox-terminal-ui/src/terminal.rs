@@ -13,12 +13,13 @@ use crossterm::event::{
 };
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use crossterm::{cursor, execute};
-use futures_util::{Stream, StreamExt};
+use futures_util::{FutureExt, Stream, StreamExt};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
+use tokio::signal::unix::{Signal as UnixSignal, SignalKind, signal};
 
 use crate::screen::Size;
-use crate::tui::Terminal;
+use crate::tui::{Signal, Terminal};
 
 /// The pager when `$PAGER` is not set.
 const DEFAULT_PAGER: &str = "less";
@@ -133,16 +134,81 @@ fn leave() -> io::Result<()> {
     .collect()
 }
 
+/// The signals the TUI answers itself, which for as long as they are listened to no longer do
+/// what they do to any other process: stopping it, or ending it without a word.
+///
+/// Listening is tokio's, so the handlers do nothing but note that a signal came; everything that
+/// has to be done about it, which includes writing to the terminal, is done by the TUI after.
+struct Signals {
+    /// The terminal's `SIGTSTP`: stop.
+    stop: UnixSignal,
+    /// `SIGCONT`: the process was continued.
+    resume: UnixSignal,
+    /// `SIGTERM` and `SIGHUP`: end.
+    terminate: [UnixSignal; 2],
+    /// `SIGINT`: end. It is a signal, not a key, only when it comes from outside the terminal:
+    /// raw mode makes Ctrl+C a key. While another program has the terminal it is that
+    /// program's: Ctrl+C reaches every process of the foreground job.
+    interrupt: UnixSignal,
+}
+
+impl Signals {
+    fn listen() -> io::Result<Self> {
+        Ok(Self {
+            stop: signal(SignalKind::from_raw(nix::libc::SIGTSTP))?,
+            resume: signal(SignalKind::from_raw(nix::libc::SIGCONT))?,
+            terminate: [
+                signal(SignalKind::terminate())?,
+                signal(SignalKind::hangup())?,
+            ],
+            interrupt: signal(SignalKind::interrupt())?,
+        })
+    }
+
+    /// Whether the process was continued or is asked to end.
+    fn poll(&mut self, cx: &mut Context<'_>) -> Poll<Signal> {
+        if self.resume.poll_recv(cx).is_ready() {
+            return Poll::Ready(Signal::Continue);
+        }
+        let ended = self
+            .terminate
+            .iter_mut()
+            .chain([&mut self.interrupt])
+            .any(|signal| signal.poll_recv(cx).is_ready());
+        if ended {
+            Poll::Ready(Signal::Terminate)
+        } else {
+            Poll::Pending
+        }
+    }
+
+    /// Forgets the interrupts that came while another program had the terminal.
+    fn forget_interrupts(&mut self) {
+        while self.interrupt.recv().now_or_never().is_some() {}
+    }
+
+    /// Stops the process until it is continued. The `SIGCONT` that continues it is not news
+    /// afterwards: it is what the TUI has been waiting for.
+    async fn stop(&mut self) -> io::Result<()> {
+        nix::sys::signal::raise(nix::sys::signal::Signal::SIGSTOP).map_err(io::Error::from)?;
+        self.resume.recv().await;
+        Ok(())
+    }
+}
+
 /// The process's terminal: keys from stdin, and a pager run through the shell.
 pub struct StdTerminal {
     /// `None` while another program has the terminal: a reader of stdin would take keys meant
     /// for it.
     events: Option<EventStream>,
     pager: String,
+    /// What the process is told besides keys, when the terminal answers it.
+    signals: Option<Signals>,
 }
 
 impl StdTerminal {
-    /// The terminal, with the pager `$PAGER` names.
+    /// The terminal, with the pager `$PAGER` names, whose process is left to the default of every
+    /// signal.
     pub(crate) fn new() -> Self {
         let pager = std::env::var("PAGER")
             .ok()
@@ -151,7 +217,21 @@ impl StdTerminal {
         Self {
             events: Some(EventStream::new()),
             pager,
+            signals: None,
         }
+    }
+
+    /// The terminal as [`new`](Self::new), which also answers the signals that stop, continue and
+    /// end the process, so that the terminal is given back before it does.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the signals cannot be listened to.
+    pub(crate) fn answering_signals() -> io::Result<Self> {
+        Ok(Self {
+            signals: Some(Signals::listen()?),
+            ..Self::new()
+        })
     }
 }
 
@@ -169,7 +249,7 @@ impl Stream for StdTerminal {
 impl Terminal for StdTerminal {
     async fn page(&mut self, text: &str) -> io::Result<()> {
         self.hand_off()?;
-        let shown = run_pager(&self.pager, text).await;
+        let shown = paged(&self.pager, text, self.signals.as_mut()).await;
         let back = self.take_back();
         shown.and(back.map(drop))
     }
@@ -180,6 +260,9 @@ impl Terminal for StdTerminal {
     }
 
     fn take_back(&mut self) -> io::Result<Size> {
+        if let Some(signals) = self.signals.as_mut() {
+            signals.forget_interrupts();
+        }
         enter()?;
         self.events = Some(EventStream::new());
         let (width, height) = crossterm::terminal::size()?;
@@ -188,6 +271,27 @@ impl Terminal for StdTerminal {
 
     fn background_wait(&self) -> Option<Duration> {
         Some(BACKGROUND_WAIT)
+    }
+
+    fn poll_stop(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        match self.signals.as_mut() {
+            Some(signals) => signals.stop.poll_recv(cx).map(drop),
+            None => Poll::Pending,
+        }
+    }
+
+    async fn stop(&mut self) -> io::Result<()> {
+        match self.signals.as_mut() {
+            Some(signals) => signals.stop().await,
+            None => Ok(()),
+        }
+    }
+
+    fn poll_signal(&mut self, cx: &mut Context<'_>) -> Poll<Signal> {
+        match self.signals.as_mut() {
+            Some(signals) => signals.poll(cx),
+            None => Poll::Pending,
+        }
     }
 
     fn guard_background(&mut self, restore: Option<&[u8]>) {
@@ -203,6 +307,26 @@ impl Terminal for StdTerminal {
             .stderr(Stdio::null());
         // Not waited for: the opener may stay until the browser exits. The runtime reaps it.
         command.spawn().map(drop)
+    }
+}
+
+/// Runs the pager as [`run_pager`] does, and stops this process whenever it is asked to, as the
+/// pager stops with it: they are in the one foreground job, and the shell has to see it stopped.
+async fn paged(pager: &str, text: &str, mut signals: Option<&mut Signals>) -> io::Result<()> {
+    let mut running = std::pin::pin!(run_pager(pager, text));
+    loop {
+        let stop = std::future::poll_fn(|cx| match signals.as_deref_mut() {
+            Some(signals) => signals.stop.poll_recv(cx).map(drop),
+            None => Poll::Pending,
+        });
+        tokio::select! {
+            shown = &mut running => return shown,
+            () = stop => {
+                if let Some(signals) = signals.as_deref_mut() {
+                    signals.stop().await?;
+                }
+            }
+        }
     }
 }
 
@@ -240,6 +364,26 @@ mod tests {
         restore_background(&mut out).unwrap();
 
         assert_eq!(out, b"put right");
+    }
+
+    /// Polls `signals` once.
+    async fn told(signals: &mut Signals) -> Poll<Signal> {
+        std::future::poll_fn(|cx| Poll::Ready(signals.poll(cx))).await
+    }
+
+    #[tokio::test]
+    async fn an_interrupt_is_an_end_unless_another_program_had_the_terminal_when_it_came() {
+        let mut signals = Signals::listen().unwrap();
+        let interrupt = nix::sys::signal::Signal::SIGINT;
+
+        nix::sys::signal::raise(interrupt).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(told(&mut signals).await, Poll::Ready(Signal::Terminate));
+
+        nix::sys::signal::raise(interrupt).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        signals.forget_interrupts();
+        assert_eq!(told(&mut signals).await, Poll::Pending);
     }
 
     #[tokio::test]
