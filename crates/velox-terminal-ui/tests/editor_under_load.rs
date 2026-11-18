@@ -63,6 +63,7 @@ fn options() -> Options {
         keymap: Keymap::default(),
         keybinds_path: None,
         theme: Theme::default(),
+        theme_path: None,
         editor: EditorEnv::default(),
     }
 }

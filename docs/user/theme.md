@@ -6,7 +6,15 @@ The TUI draws in the colours of a theme: a bundled one, with whatever personal o
 
 `~/.config/velox/theme.toml`, or the file `VELOX_THEME` names. `--config` and `VELOX_CONFIG` do not move it, and `config.toml` never holds colours, so print mode never reads it. A missing or empty file means the Catppuccin family, and velox never writes it.
 
-The file is read once, when the interactive front-end starts and before anything is drawn, so a change takes effect the next time you start velox (`/reload` does not read it yet). A file that does not parse stops startup and names the file, line and column of every problem, with the choices that would have been valid.
+The file is read when the interactive front-end starts, before anything is drawn, and again on `/reload`. There is no file watching. A file that does not parse stops startup and names the file, line and column of every problem, with the choices that would have been valid.
+
+### Reloading
+
+`/reload` reads `theme.toml` again together with the keymap and the config, each on its own: one that fails never stops the others. A valid file applies at once to the live area and to everything drawn from then on. What is already in your scrollback keeps the colours it was drawn in, and velox does not clear or redraw it for the sake of a new theme.
+
+A file that does not parse is reported with its problems and the theme in use stays, so a typo does not take the colours away mid-session. A missing file is the default theme.
+
+`/reload` does not ask the terminal for its background again, so a theme family keeps the variant it was given at startup, and the background that velox gives back at exit is still the one it found before it changed anything.
 
 ## Bundled themes
 
@@ -108,7 +116,7 @@ If velox could not learn the terminal's background, it gives back the terminal's
 
 ### Transparency
 
-`background = "default"` leaves the terminal's background alone. velox then writes nothing to change it, so a transparent or image background stays as it is. If a `/reload` changes a coloured background to `default`, velox gives the remembered background back once and leaves it from then on.
+`background = "default"` leaves the terminal's background alone. velox then writes nothing to change it, so a transparent or image background stays as it is. If a [reload](#reloading) changes a coloured background to `default`, velox gives the remembered background back once and leaves it from then on.
 
 Cards are filled with `surface` whatever `background` is: for them to be transparent too, set `surface = "default"` as well.
 
@@ -126,4 +134,4 @@ printf '\033]111\033\\'
 
 ## What is not here yet
 
-Choosing a theme from a list (`/theme` and the setup wizard) is not part of velox yet, and neither is `/reload` reading the theme again. The `vx -r` session picker uses your theme's colours but leaves the terminal's background alone, and the setup wizard still draws in Catppuccin Mocha.
+Choosing a theme from a list (`/theme` and the setup wizard) is not part of velox yet. The `vx -r` session picker uses your theme's colours but leaves the terminal's background alone, and the setup wizard still draws in Catppuccin Mocha.

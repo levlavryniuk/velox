@@ -158,6 +158,7 @@ fn options(theme: Theme) -> Options {
         keymap: Keymap::default(),
         keybinds_path: None,
         theme,
+        theme_path: None,
         editor: EditorEnv::default(),
     }
 }
@@ -170,13 +171,25 @@ struct Session {
 }
 
 impl Session {
-    /// The colour the user's message was drawn in: the theme's prompt colour.
+    /// The colour the user's message `go` was drawn in: the theme's prompt colour.
     fn prompt_colour(&self) -> Paint {
-        let (row, column) = self
-            .terminal
-            .find("> g")
-            .unwrap_or_else(|| panic!("no message on the screen:\n{}", self.terminal.transcript()));
+        self.colour_of("> g")
+    }
+
+    /// The colour of the text that begins with `text` somewhere on the screen.
+    fn colour_of(&self, text: &str) -> Paint {
+        let (row, column) = self.terminal.find(text).unwrap_or_else(|| {
+            panic!(
+                "`{text}` is not on the screen:\n{}",
+                self.terminal.transcript()
+            )
+        });
         self.terminal.colours(row, column).unwrap().0
+    }
+
+    /// Everything the screen shows and has scrolled away.
+    fn shown(&self) -> String {
+        self.terminal.transcript()
     }
 
     /// Everything written to the terminal.
@@ -221,11 +234,12 @@ async fn session_with(
         }
     };
     let model = async |provider: &mut FakeProviderHandle| {
-        if let Ok(Some(request)) =
-            tokio::time::timeout(Duration::from_secs(5), provider.next_request()).await
+        let mut patience = Duration::from_secs(5);
+        while let Ok(Some(request)) = tokio::time::timeout(patience, provider.next_request()).await
         {
             request.text("ok");
             request.finish();
+            patience = Duration::from_millis(400);
         }
     };
     let (result, (), ()) = tokio::join!(
@@ -562,4 +576,160 @@ async fn the_original_background_is_back_before_the_editor_has_the_terminal() {
         written.matches(&set(MOCHA_BACKGROUND)).count() == 2,
         "set again after: {written:?}"
     );
+}
+
+/// A session that starts in the theme `before`, with `after` in the theme file for `/reload`,
+/// and sends `keys`, then `/reload`, then says `go`.
+async fn reloading(
+    before: &str,
+    after: &str,
+    wait: Option<Duration>,
+    keys: Vec<(Event, u64)>,
+) -> Session {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("theme.toml");
+    std::fs::write(&path, after).unwrap();
+    let options = Options {
+        theme_path: Some(path),
+        ..options(theme(before))
+    };
+    let mut steps = keys;
+    steps.extend(typed("/reload"));
+    steps.push(key(KeyCode::Enter, KeyModifiers::NONE));
+    steps.push((Event::FocusGained, 300));
+    session_with(options, wait, steps).await
+}
+
+/// The keys of a message `first`, sent and answered.
+fn first_message() -> Vec<(Event, u64)> {
+    let mut keys = typed("first");
+    keys.push(key(KeyCode::Enter, KeyModifiers::NONE));
+    keys.push((Event::FocusGained, 300));
+    keys
+}
+
+#[tokio::test]
+async fn a_reload_recolours_what_is_drawn_next_and_leaves_what_is_in_scrollback() {
+    let mut keys = answer(ORIGINAL, 0);
+    keys.extend(first_message());
+
+    let session = reloading(
+        "",
+        "[colors]\nprompt = \"#0a0b0c\"\nbackground = \"#102030\"",
+        WAIT,
+        keys,
+    )
+    .await;
+
+    assert_eq!(
+        session.colour_of("> first"),
+        MOCHA_ACCENT,
+        "as it was drawn"
+    );
+    assert_eq!(session.prompt_colour(), rgb(0x0a, 0x0b, 0x0c));
+    assert!(
+        session.shown().contains("Reloaded the theme"),
+        "{}",
+        session.shown()
+    );
+    let written = session.written();
+    assert!(
+        written.contains(&set("1010/2020/3030")),
+        "the new background is set"
+    );
+    assert_eq!(
+        written.matches(QUERY).count(),
+        1,
+        "the terminal is not asked again"
+    );
+    assert_eq!(
+        last_background_sequence(&written),
+        set(ORIGINAL),
+        "and what was saved before velox changed it is what comes back"
+    );
+    assert!(
+        !written.contains("\x1b[3J"),
+        "scrollback is not wiped for a theme: {written:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_reload_keeps_the_variant_the_terminal_chose_for_the_family() {
+    let session = reloading(
+        "extends = \"catppuccin\"",
+        "extends = \"catppuccin\"\n[colors]\nsuccess = \"#00ff00\"",
+        WAIT,
+        answer(LIGHT, 0),
+    )
+    .await;
+
+    assert_eq!(session.prompt_colour(), LATTE_ACCENT);
+}
+
+#[tokio::test]
+async fn a_reload_that_fails_keeps_the_last_good_theme_and_still_reloads_the_rest() {
+    let mut keys = answer(ORIGINAL, 0);
+    keys.extend(first_message());
+
+    let session = reloading("", "[colors]\naccent = \"#12\"\n", WAIT, keys).await;
+
+    let shown = session.shown();
+    // The narrow terminal wraps messages wherever it must, so the words are run together. The
+    // last is the config's reload, which went on.
+    let run_together: String = shown.split_whitespace().collect();
+    for expected in [
+        "notreloaded,thelastgoodthemeiskept",
+        "theme.toml:2:10:`accent`:`#12`isnotacolour",
+        "thereisnoconfigfiletoreload",
+    ] {
+        assert!(run_together.contains(expected), "{expected}: {shown}");
+    }
+    assert_eq!(session.prompt_colour(), MOCHA_ACCENT);
+    assert_eq!(
+        background_changes(&session.written()),
+        2,
+        "the background was not touched"
+    );
+}
+
+#[tokio::test]
+async fn a_reload_to_a_transparent_background_gives_the_original_back_once_and_then_leaves_it() {
+    let session = reloading(
+        "",
+        "[colors]\nbackground = \"default\"",
+        WAIT,
+        answer(ORIGINAL, 0),
+    )
+    .await;
+
+    let written = session.written();
+    let sequences: Vec<&str> = written.matches("\x1b]11;rgb:").collect();
+    assert_eq!(sequences.len(), 2, "set once, restored once: {written:?}");
+    assert_eq!(
+        last_background_sequence(&written),
+        set(ORIGINAL),
+        "and nothing was sent at exit"
+    );
+    assert_eq!(
+        session.guarded.lock().unwrap().last(),
+        Some(&None),
+        "nothing to put right once it is given back"
+    );
+}
+
+#[tokio::test]
+async fn a_reload_from_a_transparent_background_to_a_colour_sets_it_and_gives_it_back_at_exit() {
+    let session = reloading(
+        "[colors]\nbackground = \"default\"",
+        "[colors]\nbackground = \"#102030\"",
+        WAIT,
+        answer(ORIGINAL, 0),
+    )
+    .await;
+
+    let written = session.written();
+    let first = written.find(&set("1010/2020/3030")).expect("set on reload");
+    assert!(first > written.find(QUERY).unwrap());
+    assert_eq!(background_changes(&written), 2, "once set, once given back");
+    assert_eq!(last_background_sequence(&written), set(ORIGINAL));
 }

@@ -10,10 +10,18 @@ use crate::keybinds::Keybinds;
 use crate::plugins;
 use crate::print;
 use crate::session;
+use crate::theme::UserTheme;
 
 /// Runs the interactive Front-end until the user quits.
-pub(crate) async fn run(cli: Cli, keybinds: Keybinds, theme: Theme) -> ExitCode {
-    let choice = match resolve(&cli.session.choice(), &cli, &keybinds.keymap, theme.clone()).await {
+pub(crate) async fn run(cli: Cli, keybinds: Keybinds, theme: UserTheme) -> ExitCode {
+    let choice = match resolve(
+        &cli.session.choice(),
+        &cli,
+        &keybinds.keymap,
+        theme.theme.clone(),
+    )
+    .await
+    {
         Ok(Some(choice)) => choice,
         Ok(None) => return ExitCode::SUCCESS,
         Err((message, code)) => return print::fail(&message, code),
@@ -40,7 +48,8 @@ pub(crate) async fn run(cli: Cli, keybinds: Keybinds, theme: Theme) -> ExitCode 
         presets: plugins::PRESETS.to_vec(),
         keymap: keybinds.keymap,
         keybinds_path: keybinds.path,
-        theme,
+        theme: theme.theme,
+        theme_path: theme.path,
         editor: EditorEnv::from_process(),
     };
     match velox_terminal_ui::run(&started.core, options).await {

@@ -57,6 +57,8 @@ pub struct Options {
     pub keybinds_path: Option<PathBuf>,
     /// The colours the TUI draws in.
     pub theme: Theme,
+    /// The file `/reload` reads the theme from again; `None` when there is none.
+    pub theme_path: Option<PathBuf>,
     /// The editor the environment names, which the draft is edited in on request.
     pub editor: EditorEnv,
 }
@@ -479,7 +481,7 @@ where
                             }
                         }
                         Some(action) => {
-                            tui.carry_out(core, &options, &mut background.commands, action).await?;
+                            tui.carry_out(core, &mut terminal, &options, &mut background.commands, action).await?;
                         }
                         None => {}
                     }
@@ -491,7 +493,7 @@ where
             }
             happened = background.next() => {
                 if let Some(next) = tui.happened(core, &mut terminal, happened) {
-                    tui.carry_out(core, &options, &mut background.commands, next).await?;
+                    tui.carry_out(core, &mut terminal, &options, &mut background.commands, next).await?;
                 }
                 if redraw {
                     tui.present()?;
