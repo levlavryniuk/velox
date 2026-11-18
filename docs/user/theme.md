@@ -1,10 +1,10 @@
 # Theme
 
-The TUI draws in the colours of a theme: a bundled one, with whatever personal overrides you put in `theme.toml`. Without the file it is Catppuccin Mocha as it is.
+The TUI draws in the colours of a theme: a bundled one, with whatever personal overrides you put in `theme.toml`. Without the file it is Catppuccin, in the variant that suits your terminal.
 
 ## The file
 
-`~/.config/velox/theme.toml`, or the file `VELOX_THEME` names. `--config` and `VELOX_CONFIG` do not move it, and `config.toml` never holds colours, so print mode never reads it. A missing or empty file means Catppuccin Mocha, and velox never writes it.
+`~/.config/velox/theme.toml`, or the file `VELOX_THEME` names. `--config` and `VELOX_CONFIG` do not move it, and `config.toml` never holds colours, so print mode never reads it. A missing or empty file means the Catppuccin family, and velox never writes it.
 
 The file is read once, when the interactive front-end starts and before anything is drawn, so a change takes effect the next time you start velox (`/reload` does not read it yet). A file that does not parse stops startup and names the file, line and column of every problem, with the choices that would have been valid.
 
@@ -25,14 +25,18 @@ The file is read once, when the interactive front-end starts and before anything
 
 A family with no light variant gives its dark one on every terminal. The colours are the upstream palettes'; the licences are credited in `crates/velox-terminal-ui/src/theme/bundled.rs`, next to how each palette's colours map to the keys below. Dracula and Nord have no tone between their text and their comments, so for those `muted` (Dracula Dark, Nord) or `dim` (Dracula Light) is the midpoint of the two nearest colours.
 
-A family resolves to its dark variant for now: velox does not yet look at your terminal's background, so to have a light theme, name its variant.
+### Light and dark
+
+When it starts, velox asks your terminal what its background colour is (the `OSC 11` query, which most modern terminals answer) and waits up to 150 ms for the answer. A background whose relative luminance is 0.5 or more is light, anything else is dark. A family then gives its light variant on a light terminal and its dark one otherwise, and the overrides in `[colors]` apply on top either way. A terminal that does not answer in time, or whose answer cannot be read, counts as dark.
+
+A pinned variant ignores all this. So does a family with no light variant. velox asks once when it takes over the terminal at startup, so a change of your terminal's background later is picked up the next time you start velox. Terminal multiplexers may answer for themselves or not at all: under one, pin a variant if the family picks the wrong one.
 
 ## Format
 
 An optional `extends` and an optional flat `[colors]` table. This is the whole format:
 
 ```toml
-extends = "catppuccin-mocha"   # the default; "catppuccin" names the family
+extends = "catppuccin"         # the default: a family, so Mocha or Latte by your terminal
 
 [colors]
 accent = "#f5c2e7"
@@ -93,4 +97,4 @@ Bold, italic, underline and strikethrough are not themeable: they stay as they a
 
 ## What is not here yet
 
-Choosing a theme from a list (`/theme` and the setup wizard), light variants chosen by your terminal's background, and setting the terminal's background are not part of velox yet. The `vx -r` session picker uses your theme; the setup wizard still draws in Catppuccin Mocha.
+Choosing a theme from a list (`/theme` and the setup wizard) and setting the terminal's background are not part of velox yet. The `vx -r` session picker uses your theme; the setup wizard still draws in Catppuccin Mocha.

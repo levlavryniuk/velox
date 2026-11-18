@@ -41,6 +41,8 @@ pub struct Emulator {
 struct State {
     parser: vt100::Parser,
     bytes_written: usize,
+    /// Every byte written, as the terminal received it.
+    written: Vec<u8>,
     /// Whether erasing the whole screen first moves it into scrollback.
     scrolls_on_clear: bool,
 }
@@ -73,6 +75,7 @@ impl Emulator {
             state: Rc::new(RefCell::new(State {
                 parser,
                 bytes_written: 0,
+                written: Vec::new(),
                 scrolls_on_clear,
             })),
         }
@@ -95,6 +98,13 @@ impl Emulator {
     #[must_use]
     pub fn bytes_written(&self) -> usize {
         self.state.borrow().bytes_written
+    }
+
+    /// Everything written to the terminal, escape sequences included, as the terminal received
+    /// it.
+    #[must_use]
+    pub fn written(&self) -> String {
+        String::from_utf8_lossy(&self.state.borrow().written).into_owned()
     }
 
     /// The visible screen as text, one line per row, without trailing blank rows.
@@ -204,6 +214,7 @@ impl io::Write for Emulator {
             state.parser.process(bytes);
         }
         state.bytes_written += bytes.len();
+        state.written.extend_from_slice(bytes);
         Ok(bytes.len())
     }
 

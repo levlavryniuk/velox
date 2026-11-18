@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crossterm::event::Event as Input;
-use futures_util::{Stream, StreamExt};
+use futures_util::Stream;
 use tokio::time::{MissedTickBehavior, interval};
 use velox_engine::{
     AuthError, Core, Event, Preset, RunError, RunOutcome, Selection, SteerError, ToolDisplay,
@@ -23,11 +23,13 @@ use crate::enable::{EnableError, Enabled};
 use crate::external_editor::EditorEnv;
 use crate::footer::Footer;
 use crate::keymap::Keymap;
+use crate::keys::Keys;
 use crate::paths::Roots;
 use crate::screen::{Screen, Size};
 use crate::style::Line;
 use crate::terminal::{self, StdTerminal};
-use crate::theme::Theme;
+use crate::terminal_background::Rgb;
+use crate::theme::{Theme, Tone};
 
 /// How often the spinner moves while a run is in progress.
 const SPINNER_INTERVAL: Duration = Duration::from_millis(100);
@@ -82,6 +84,13 @@ pub trait Terminal: Stream<Item = io::Result<Input>> + Unpin {
     /// Fails when the terminal could not be put back in the mode the TUI needs; it is not to be
     /// drawn on or read then.
     fn take_back(&mut self) -> io::Result<Size>;
+
+    /// How long to wait for the terminal to say what its background is, which is how the TUI
+    /// tells a light terminal from a dark one. `None`, as it is unless a terminal says otherwise,
+    /// when the terminal cannot be asked.
+    fn background_wait(&self) -> Option<Duration> {
+        None
+    }
 
     /// Opens `url` in the user's browser, without waiting for it.
     ///
@@ -379,15 +388,21 @@ pub async fn run(core: &Core, options: Options) -> io::Result<()> {
 /// Returns the error when `terminal` fails or `out` cannot be written.
 pub async fn run_with<T, W>(
     core: &Core,
-    options: Options,
+    mut options: Options,
     size: Size,
     mut terminal: T,
-    out: W,
+    mut out: W,
 ) -> io::Result<()>
 where
     T: Terminal,
     W: Write,
 {
+    let mut keys = Keys::default();
+    let tone = keys
+        .background(&mut terminal, &mut out)
+        .await?
+        .map_or(Tone::Dark, Rgb::tone);
+    options.theme = options.theme.for_tone(tone);
     let mut tui = Tui::start(out, size, core, &options)?;
     let mut background = Background::new(core);
     let mut spinner = interval(SPINNER_INTERVAL);
@@ -396,7 +411,7 @@ where
     loop {
         let redraw = resize_due.is_none();
         tokio::select! {
-            next = terminal.next() => {
+            next = keys.next(&mut terminal) => {
                 let Some(next) = next else { break };
                 let next = next?;
                 if let Input::Resize(..) = next {

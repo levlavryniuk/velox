@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::pin::Pin;
 use std::process::Stdio;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use crossterm::event::{
     DisableBracketedPaste, EnableBracketedPaste, Event as Input, EventStream,
@@ -27,6 +28,10 @@ const BROWSER_OPENER: &str = if cfg!(target_os = "macos") {
 } else {
     "xdg-open"
 };
+
+/// How long to wait for the terminal to say its background: long enough for a terminal that
+/// answers, and not so long that one that does not holds up the start.
+const BACKGROUND_WAIT: Duration = Duration::from_millis(150);
 
 /// What `less` should do when `$LESS` says nothing: pass ANSI styling through.
 const LESS_OPTIONS: &str = "R";
@@ -138,6 +143,10 @@ impl Terminal for StdTerminal {
         self.events = Some(EventStream::new());
         let (width, height) = crossterm::terminal::size()?;
         Ok(Size { width, height })
+    }
+
+    fn background_wait(&self) -> Option<Duration> {
+        Some(BACKGROUND_WAIT)
     }
 
     fn open(&mut self, url: &str) -> io::Result<()> {
