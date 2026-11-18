@@ -1,12 +1,31 @@
 # Theme
 
-The TUI draws in the colours of a theme: Catppuccin Mocha, with whatever personal overrides you put in `theme.toml`. Without the file, Mocha applies as it is.
+The TUI draws in the colours of a theme: a bundled one, with whatever personal overrides you put in `theme.toml`. Without the file it is Catppuccin Mocha as it is.
 
 ## The file
 
 `~/.config/velox/theme.toml`, or the file `VELOX_THEME` names. `--config` and `VELOX_CONFIG` do not move it, and `config.toml` never holds colours, so print mode never reads it. A missing or empty file means Catppuccin Mocha, and velox never writes it.
 
 The file is read once, when the interactive front-end starts and before anything is drawn, so a change takes effect the next time you start velox (`/reload` does not read it yet). A file that does not parse stops startup and names the file, line and column of every problem, with the choices that would have been valid.
+
+## Bundled themes
+
+| Family | Dark variant | Light variant |
+| --- | --- | --- |
+| `catppuccin` (the default) | `catppuccin-mocha` | `catppuccin-latte` |
+| `tokyo-night` | `tokyo-night-night` | `tokyo-night-day` |
+| `gruvbox` | `gruvbox-dark` | `gruvbox-light` |
+| `dracula` | `dracula-dark` | `dracula-light` (Alucard) |
+| `nord` | `nord` | none |
+| `rose-pine` | `rose-pine-main` | `rose-pine-dawn` |
+| `one` | `one-dark` | `one-light` |
+| `kanagawa` | `kanagawa-wave` | `kanagawa-lotus` |
+| `everforest` | `everforest-dark` | `everforest-light` |
+| `solarized` | `solarized-dark` | `solarized-light` |
+
+A family with no light variant gives its dark one on every terminal. The colours are the upstream palettes'; the licences are credited in `crates/velox-terminal-ui/src/theme/bundled.rs`, next to how each palette's colours map to the keys below. Dracula and Nord have no tone between their text and their comments, so for those `muted` (Dracula Dark, Nord) or `dim` (Dracula Light) is the midpoint of the two nearest colours.
+
+A family resolves to its dark variant for now: velox does not yet look at your terminal's background, so to have a light theme, name its variant.
 
 ## Format
 
@@ -22,7 +41,7 @@ border = 238                   # a palette index
 surface = "default"            # cards are not filled
 ```
 
-- `extends` names a bundled theme, never another file, and there is no chaining. At the moment the only bundled theme is Catppuccin Mocha, which both `catppuccin` (the family) and `catppuccin-mocha` (the variant) name.
+- `extends` names a bundled theme, never another file, and there is no chaining. It names either a **family**, which leaves the choice between its dark and light variants to velox, or one **variant**, which pins that one. [Bundled themes](#bundled-themes) lists both.
 - What you write in `[colors]` replaces that colour in the bundled theme and leaves the rest. Unknown keys, unknown names and values that are not colours are errors.
 
 ### Colours
@@ -74,4 +93,4 @@ Bold, italic, underline and strikethrough are not themeable: they stay as they a
 
 ## What is not here yet
 
-Choosing a theme from a list (`/theme` and the setup wizard), the other bundled themes, light variants chosen by your terminal's background, and setting the terminal's background are not part of velox yet. The `vx -r` session picker uses your theme; the setup wizard still draws in Catppuccin Mocha.
+Choosing a theme from a list (`/theme` and the setup wizard), light variants chosen by your terminal's background, and setting the terminal's background are not part of velox yet. The `vx -r` session picker uses your theme; the setup wizard still draws in Catppuccin Mocha.

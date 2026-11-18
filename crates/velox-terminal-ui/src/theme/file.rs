@@ -10,15 +10,15 @@ use std::path::{Path, PathBuf};
 use toml_edit::{Document, Item, TableLike, Value};
 use velox_engine::line_and_column;
 
-use super::bundled::{self, Bundled};
+use super::bundled::{self, Extends};
 use super::colour::{Colour, FORMS};
 use super::key::Key;
 
 /// What `theme.toml` asks for.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct Choice {
-    /// The bundled theme `extends` names; `None` when it is not there.
-    pub(super) extends: Option<&'static Bundled>,
+    /// The bundled family or variant `extends` names; `None` when it is not there.
+    pub(super) extends: Option<Extends>,
     /// The colours the user sets, in the order they wrote them.
     pub(super) overrides: Vec<(Key, Colour)>,
 }
@@ -134,7 +134,7 @@ impl Reader {
             return;
         };
         match bundled::find(name) {
-            Some(theme) => self.choice.extends = Some(theme),
+            Some(extends) => self.choice.extends = Some(extends),
             None => self.problem(
                 item.span(),
                 format!(
