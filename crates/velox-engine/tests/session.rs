@@ -24,14 +24,20 @@ fn cwd() -> PathBuf {
     PathBuf::from(CWD)
 }
 
-/// The one session file under `dir`.
-fn session_file(dir: &TempDir) -> PathBuf {
+/// Every session file under `dir`.
+fn session_files(dir: &TempDir) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for cwd_dir in std::fs::read_dir(dir.path()).unwrap() {
         for file in std::fs::read_dir(cwd_dir.unwrap().path()).unwrap() {
             files.push(file.unwrap().path());
         }
     }
+    files
+}
+
+/// The one session file under `dir`.
+fn session_file(dir: &TempDir) -> PathBuf {
+    let mut files = session_files(dir);
     assert_eq!(files.len(), 1, "{files:?}");
     files.remove(0)
 }
@@ -816,6 +822,68 @@ fn a_session_another_process_has_open_is_continued_in_a_copy_with_a_warning() {
     assert_eq!(copy.warnings().len(), 1, "{:?}", copy.warnings());
     assert!(copy.warnings()[0].contains("another velox process"));
     assert!(copy.warnings()[0].contains(&id));
+}
+
+#[test]
+fn opening_a_session_another_process_has_open_creates_no_file_until_something_is_written() {
+    let dir = TempDir::new().unwrap();
+    let held = held_open(&dir);
+    let id = held.id().unwrap().to_owned();
+
+    let mut copy = store(&dir).open(&id).unwrap();
+
+    assert_eq!(session_files(&dir).len(), 1, "only the original's file");
+    copy.append_message(Message::user("first words in the copy"))
+        .unwrap();
+    assert_eq!(session_files(&dir).len(), 2, "the copy's file now exists");
+}
+
+#[test]
+fn a_copy_that_was_never_written_to_is_not_listed() {
+    let dir = TempDir::new().unwrap();
+    let held = held_open(&dir);
+    let id = held.id().unwrap().to_owned();
+
+    let _copy = store(&dir).open(&id).unwrap();
+
+    let listed = store(&dir).list_sessions(&cwd()).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, id);
+}
+
+#[test]
+fn a_copy_holds_the_inherited_history_and_the_first_message_once_written() {
+    let dir = TempDir::new().unwrap();
+    let held = held_open(&dir);
+    let id = held.id().unwrap().to_owned();
+    let mut copy = store(&dir).open(&id).unwrap();
+    let copy_id = copy.id().unwrap().to_owned();
+
+    copy.append_message(Message::user("first words in the copy"))
+        .unwrap();
+    drop(copy);
+
+    let reopened = store(&dir).open(&copy_id).unwrap();
+    assert_eq!(
+        user_texts(reopened.messages()),
+        ["hi", "first words in the copy"]
+    );
+}
+
+#[test]
+fn a_copy_can_amend_inherited_history_before_anything_is_written() {
+    let dir = TempDir::new().unwrap();
+    let held = held_open(&dir);
+    let id = held.id().unwrap().to_owned();
+    let mut copy = store(&dir).open(&id).unwrap();
+    let copy_id = copy.id().unwrap().to_owned();
+
+    copy.amend(0).unwrap();
+    copy.append_message(Message::user("edited")).unwrap();
+    drop(copy);
+
+    let reopened = store(&dir).open(&copy_id).unwrap();
+    assert_eq!(user_texts(reopened.messages()), ["edited"]);
 }
 
 #[test]

@@ -3,8 +3,8 @@
 //! Files sit at `<root>/<working directory>/<start time>_<id>.jsonl`. Listing scans the files;
 //! there is no index.
 
-use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{BufRead, BufReader, Write};
+use std::fs::{self, TryLockError};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use velox_protocol::Message;
 
 use super::format::{self, Header};
-use super::{Session, SessionError, lock};
+use super::{Session, SessionError};
 
 /// How many characters of the first user message a [`SessionInfo`] previews.
 const PREVIEW_CHARS: usize = 200;
@@ -154,8 +154,9 @@ fn resume(path: &Path) -> Result<Session, SessionError> {
 }
 
 /// A new session, next to `source`, that starts from a copy of what `source` holds now. Reading
-/// needs no lock, so this works while another process has `source` open; the copy is a file of
-/// its own, locked from before it has any content.
+/// needs no lock, so this works while another process has `source` open. The copy's file is
+/// created when something is first written to it, so merely opening a session leaves no file
+/// behind.
 fn fork(source: &Path) -> Result<Session, SessionError> {
     let bytes = fs::read(source).map_err(SessionError::io(source))?;
     let original = format::parse(source, &bytes)?;
@@ -168,31 +169,12 @@ fn fork(source: &Path) -> Result<Session, SessionError> {
     for located in &original.entries {
         copy.extend(format::encode(&located.entry)?);
     }
-    let mut forked = Session::load(write_locked(&path, &copy)?, &path)?;
+    let mut forked = Session::forked(&path, copy)?;
     forked.warnings.push(format!(
         "session {} is open in another velox process, so this continues in a copy of it: session {id}",
         original.header.id
     ));
     Ok(forked)
-}
-
-/// Creates the file at `path` with `bytes` in it and returns it locked. A file that could not be
-/// written is removed.
-fn write_locked(path: &Path, bytes: &[u8]) -> Result<File, SessionError> {
-    let mut file = OpenOptions::new()
-        .read(true)
-        .append(true)
-        .create_new(true)
-        .open(path)
-        .map_err(SessionError::io(path))?;
-    lock(&file, path)?;
-    if let Err(error) = file.write_all(bytes) {
-        // The write error is the one worth reporting; a file that cannot be removed either
-        // is left for the user to find.
-        fs::remove_file(path).ok();
-        return Err(SessionError::io(path)(error));
-    }
-    Ok(file)
 }
 
 /// What is directly inside `dir`; nothing when it does not exist.

@@ -2,9 +2,9 @@
 //!
 //! The file is created on the first write, appended to as messages complete, and locked for as
 //! long as the [`Session`] is open, so a second process cannot interleave its own entries. A
-//! session that is locked when it is resumed is continued in a copy instead (see
-//! [`SessionStore::open`]). The only thing that removes entries is [`Session::amend`], which cuts
-//! the file back.
+//! session that is locked when it is resumed is continued in a copy instead, which is likewise
+//! created on its first write (see [`SessionStore::open`]). The only thing that removes entries
+//! is [`Session::amend`], which cuts the file back.
 
 mod format;
 mod repair;
@@ -109,6 +109,9 @@ pub struct Session {
     location: Option<Location>,
     /// The locked file; `None` until the first write creates it.
     file: Option<File>,
+    /// The start of a fork's file, header included, until the file is created; empty otherwise.
+    /// The file then begins with these bytes instead of a fresh header.
+    copy: Vec<u8>,
     /// How many bytes the entries take, header included: where the next one starts. An
     /// ephemeral session counts the bytes it would write.
     len: usize,
@@ -183,12 +186,23 @@ impl Session {
         Self::new(Some(Location { header, path }), None)
     }
 
+    /// A session stored at `path` that continues a copy of another session, `copy` being the
+    /// start of its file: a header and the entries it inherits. The file is created when the
+    /// first entry is written.
+    fn forked(path: &Path, copy: Vec<u8>) -> Result<Self, SessionError> {
+        let loaded = format::parse(path, &copy)?;
+        let mut session = Self::restored(loaded, path, None);
+        session.copy = copy;
+        Ok(session)
+    }
+
     fn new(location: Option<Location>, file: Option<File>) -> Self {
         Self {
             messages: Vec::new(),
             model: None,
             location,
             file,
+            copy: Vec::new(),
             len: 0,
             user_messages: Vec::new(),
             plugin_entries: Vec::new(),
@@ -219,19 +233,24 @@ impl Session {
             .map_err(SessionError::io(path))?;
         let loaded = format::parse(path, &bytes)?;
         let warning = repair_tail(&file, &loaded).map_err(SessionError::io(path))?;
-        let len = loaded.appendable_len();
-
-        let location = Location {
-            header: loaded.header,
-            path: path.to_owned(),
-        };
-        let mut session = Self::new(Some(location), Some(file));
-        session.len = len;
-        session.restore(loaded.entries);
+        let mut session = Self::restored(loaded, path, Some(file));
         session
             .warnings
             .extend(warning.map(|text| format!("{}: {text}", path.display())));
         Ok(session)
+    }
+
+    /// The session `loaded` from the file at `path`, which is `file` once it has been created.
+    fn restored(loaded: Loaded, path: &Path, file: Option<File>) -> Self {
+        let len = loaded.appendable_len();
+        let location = Location {
+            header: loaded.header,
+            path: path.to_owned(),
+        };
+        let mut session = Self::new(Some(location), file);
+        session.len = len;
+        session.restore(loaded.entries);
+        session
     }
 
     /// Replays the entries read from a file.
@@ -388,6 +407,7 @@ impl Session {
             file.set_len(cut_start as u64)
                 .map_err(SessionError::io(&location.path))?;
         }
+        self.copy.truncate(cut_start);
         self.len = cut_start;
         self.model = cut_at.model.clone();
         self.user_messages.truncate(n);
@@ -437,13 +457,15 @@ impl Session {
         let line = format::encode(entry)?;
         if let Some(location) = &self.location {
             if self.file.is_none() {
-                let (file, header_len) = create_file(
+                let (file, len) = create_file(
                     location,
+                    &self.copy,
                     #[cfg(test)]
                     &mut self.fault,
                 )?;
                 self.file = Some(file);
-                self.len = header_len;
+                self.copy = Vec::new();
+                self.len = len;
             }
             if let Some(file) = &mut self.file
                 && let Err(error) = write_bytes(
@@ -494,17 +516,22 @@ fn lock(file: &File, path: &Path) -> Result<(), SessionError> {
     }
 }
 
-/// Creates the session file, locks it, and writes the header, which takes the returned number of
-/// bytes.
+/// Creates the session file, locks it, and writes what it starts with: `copy` when a fork has
+/// one, else the header. Returns the file and the number of bytes written.
 fn create_file(
     location: &Location,
+    copy: &[u8],
     #[cfg(test)] fault: &mut Option<WriteFault>,
 ) -> Result<(File, usize), SessionError> {
     let path = &location.path;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(SessionError::io(parent))?;
     }
-    let header = format::encode(&location.header)?;
+    let start = if copy.is_empty() {
+        format::encode(&location.header)?
+    } else {
+        copy.to_vec()
+    };
     let mut file = OpenOptions::new()
         .create_new(true)
         .append(true)
@@ -513,14 +540,14 @@ fn create_file(
     lock(&file, path)?;
     if let Err(error) = write_bytes(
         &mut file,
-        &header,
+        &start,
         #[cfg(test)]
         fault,
     ) {
         std::fs::remove_file(path).map_err(SessionError::io(path))?;
         return Err(SessionError::io(path)(error));
     }
-    Ok((file, header.len()))
+    Ok((file, start.len()))
 }
 
 fn write_bytes(
