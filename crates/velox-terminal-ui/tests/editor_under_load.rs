@@ -183,7 +183,10 @@ async fn session(
         }
     };
     let playing = script(provider, &scene);
-    let running = run_with(core, options, SIZE, Keys::new(receiver), terminal.clone());
+    terminal.feed(keys::ENTER_ALT_SCREEN);
+    let mut keyboard = Keys::new(receiver);
+    keyboard.screen = Some(terminal.clone());
+    let running = run_with(core, options, SIZE, keyboard, terminal.clone());
     let (result, (), ()) =
         tokio::time::timeout(LIMIT, async { tokio::join!(running, typing, playing) })
             .await

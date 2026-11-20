@@ -9,6 +9,15 @@ expression: "pictures.of(\"asking\")"
  * ask dialog={"kind":"confirm","message":"It cannot be
    undone.\nReally?","title":"Delete it?"}
 
+
+
+
+
+
+
+
+
+
  Delete it?
  It cannot be undone.
  Really?

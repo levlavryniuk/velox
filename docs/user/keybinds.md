@@ -82,7 +82,7 @@ An action that has nothing to do **declines**, and the key goes on to the next F
 
 ## Default keys
 
-This table is checked against the built-in defaults by a test. Actions marked `â€”` have no key by default (`/thinking` covers `open_thinking`).
+This table is checked against the built-in defaults by a test. Actions marked `â€”` have no key by default (`/thinking` covers `open_thinking`; Ctrl+U scrolls, so `delete_to_line_start` is yours to bind).
 
 | Focus | Action | Default keys | What it does |
 |---|---|---|---|
@@ -95,6 +95,8 @@ This table is checked against the built-in defaults by a test. Actions marked `â
 | `draft` | `amend` | `escape` | Leave Amend; on an empty idle draft, pressed twice in a row, open the Amend picker |
 | `draft` | `history_prev` | `up` | Recall an older message, from the top row of the draft |
 | `draft` | `history_next` | `down` | Recall a newer message, from the bottom row of the draft |
+| `draft` | `scroll_up` | `ctrl+u` | Scroll the conversation up half a screen |
+| `draft` | `scroll_down` | `ctrl+d` | Scroll the conversation down half a screen |
 | `input` | `submit` | `enter` | Send the draft |
 | `input` | `newline` | `shift+enter`, `alt+enter`, `ctrl+j` | Start a new line |
 | `input` | `left` | `left` | Move left |
@@ -108,7 +110,7 @@ This table is checked against the built-in defaults by a test. Actions marked `â
 | `input` | `delete_back` | `backspace` | Delete the character before the cursor |
 | `input` | `delete_forward` | `delete` | Delete the character after the cursor |
 | `input` | `delete_word_back` | `ctrl+w`, `alt+backspace` | Delete the word before the cursor |
-| `input` | `delete_to_line_start` | `ctrl+u` | Delete to the start of the line |
+| `input` | `delete_to_line_start` | â€” | Delete to the start of the line |
 | `input` | `delete_to_line_end` | `ctrl+k` | Delete to the end of the line |
 | `app` | `clear_or_quit` | `ctrl+c` | Clear the draft and leave Amend; pressed twice in a row, quit |
 | `app` | `interrupt` | `escape` | Abort the run, else cancel the running command |
@@ -132,7 +134,13 @@ This table is checked against the built-in defaults by a test. Actions marked `â
 | `confirm` | `choose` | `enter` | Give the answer under the cursor |
 | `dialog` | `cancel` | `escape`, `ctrl+c` | Give the question up |
 
-Three defaults differ from older versions, on purpose. Ctrl+E is the external editor and no longer moves to the end of the line (End does). Ctrl+Enter no longer submits, because modifiers match exactly. Alt+Backspace deletes a word.
+Four defaults differ from older versions, on purpose. Ctrl+E is the external editor and no longer moves to the end of the line (End does). Ctrl+Enter no longer submits, because modifiers match exactly. Alt+Backspace deletes a word. Ctrl+U scrolls the conversation up, as in vim, and no longer deletes to the start of the line; bind `delete_to_line_start` to another key if you want it back.
+
+## Scrolling and the mouse
+
+Velox draws on the terminal's alternate screen and scrolls the conversation itself, so the editor and footer stay at the bottom while you read above them. Ctrl+U and Ctrl+D scroll half a screen up and down, wherever the cursor is in the draft, and typing does not move the view. Scrolling back to the end follows the latest again, as does sending a message or clicking **â†“ Jump to latest**. The mouse wheel scrolls too, and the scrollbar can be dragged.
+
+Because the terminal no longer owns the scrollback, velox selects text itself: drag, double-click for a word, triple-click for a row. A selection is copied when you let go, through the terminal's clipboard support (OSC 52; tmux needs `set-clipboard on`). Most terminals let you hold Shift while dragging to use their own selection instead. When velox exits, the whole conversation is printed into your shell's scrollback. Images in tool output show as a one-line placeholder.
 
 ## The external editor
 

@@ -599,20 +599,25 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_w_deletes_a_word_and_ctrl_u_a_line() {
+    fn ctrl_w_deletes_a_word_and_a_line_is_deleted_by_the_key_the_user_gives_it() {
+        let keymap = Keymap::parse(
+            "[input]\ndelete_to_line_start = \"ctrl+u\"\n",
+            std::path::Path::new("keybinds.toml"),
+        )
+        .unwrap();
         let mut editor = Editor::default();
         type_text(&mut editor, "one two three");
         editor.on_key(
             with(KeyModifiers::CONTROL, KeyCode::Char('w')),
             WIDTH,
-            &Keymap::default(),
+            &keymap,
         );
         assert_eq!(rows(&editor), [" one two"]);
 
         editor.on_key(
             with(KeyModifiers::CONTROL, KeyCode::Char('u')),
             WIDTH,
-            &Keymap::default(),
+            &keymap,
         );
         assert_eq!(rows(&editor), [" "]);
     }

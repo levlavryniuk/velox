@@ -225,7 +225,7 @@ async fn moving_the_cursor_applies_nothing_and_cancelling_changes_neither_the_fi
 }
 
 #[tokio::test]
-async fn choosing_saves_the_theme_and_draws_what_comes_next_in_it_without_touching_scrollback() {
+async fn choosing_saves_the_theme_and_draws_the_whole_conversation_in_it() {
     let file = ThemeFile::holding(Some("# my colours\n[colors]\nborder = 238 # quiet\n"));
     let mut steps = command("first");
     steps.extend(command("/theme"));
@@ -248,8 +248,8 @@ async fn choosing_saves_the_theme_and_draws_what_comes_next_in_it_without_touchi
     );
     assert_eq!(
         colour_of(&terminal, "> first"),
-        MOCHA_ACCENT,
-        "as it was drawn"
+        LATTE_ACCENT,
+        "what was said before changes with the theme"
     );
     assert_eq!(colour_of(&terminal, "> second"), LATTE_ACCENT);
     let shown = terminal.transcript();

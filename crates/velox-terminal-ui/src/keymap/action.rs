@@ -13,7 +13,7 @@ use super::target::TargetId;
 pub(crate) enum Focus {
     /// The candidates for what is being typed after a slash, while they are on show.
     Completion,
-    /// The main draft as a whole: Amend and the draft's history.
+    /// The main draft as a whole: Amend, the draft's history and scrolling the conversation.
     Draft,
     /// Editing text.
     Input,
@@ -64,7 +64,7 @@ impl Focus {
     pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Completion => "the candidates for a command or its arguments, while they show",
-            Self::Draft => "the main draft as a whole: Amend and its history",
+            Self::Draft => "the main draft as a whole: Amend, its history and scrolling",
             Self::Input => "editing text, in the draft and in forms",
             Self::App => "velox as a whole, once nothing nearer took the key",
             Self::ModelPicker => "the model picker, besides what any picker has",
@@ -250,6 +250,10 @@ pub(crate) enum DraftAction {
     HistoryPrev,
     /// Recalls a newer message from the bottom row of the draft; declines on any other row.
     HistoryNext,
+    /// Scrolls the conversation up half a screen.
+    ScrollUp,
+    /// Scrolls the conversation down half a screen.
+    ScrollDown,
 }
 
 impl Actions for DraftAction {
@@ -278,6 +282,18 @@ impl Actions for DraftAction {
             "history_next",
             &["down"],
             "Recall a newer message, from the bottom row of the draft",
+        ),
+        (
+            Self::ScrollUp,
+            "scroll_up",
+            &["ctrl+u"],
+            "Scroll the conversation up half a screen",
+        ),
+        (
+            Self::ScrollDown,
+            "scroll_down",
+            &["ctrl+d"],
+            "Scroll the conversation down half a screen",
         ),
     ];
 }
@@ -403,7 +419,7 @@ impl Actions for InputAction {
         (
             Self::DeleteToLineStart,
             "delete_to_line_start",
-            &["ctrl+u"],
+            &[],
             "Delete to the start of the line",
         ),
         (

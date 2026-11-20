@@ -10,7 +10,7 @@ The file is read when the interactive front-end starts, before anything is drawn
 
 ### Reloading
 
-`/reload` reads `theme.toml` again together with the keymap and the config, each on its own: one that fails never stops the others. A valid file applies at once to the live area and to everything drawn from then on. What is already in your scrollback keeps the colours it was drawn in, and velox does not clear or redraw it for the sake of a new theme.
+`/reload` reads `theme.toml` again together with the keymap and the config, each on its own: one that fails never stops the others. A valid file applies at once to everything on screen, the conversation above included, which velox draws again in the new colours.
 
 A file that does not parse is reported with its problems and the theme in use stays, so a typo does not take the colours away mid-session. A missing file is the default theme.
 
@@ -26,7 +26,7 @@ The list has a row for each variant, by family and with the dark variant before 
 - On a narrow terminal the swatches are cut from the right, and finally dropped, so that no label is cut.
 - Moving the cursor only changes what the picker shows. Nothing is applied, saved, or sent to the terminal until you press Enter, and Esc leaves everything as it was.
 
-Enter reads `theme.toml` again, checks it, and saves the variant you chose as `extends`, which pins that variant: it no longer follows your terminal's background. Only then is it applied, to the live area at once. Everything already in your scrollback keeps the colours it was drawn in. The overrides applied are the ones the file has now, so what you edited while the list was open counts.
+Enter reads `theme.toml` again, checks it, and saves the variant you chose as `extends`, which pins that variant: it no longer follows your terminal's background. Only then is it applied at once to everything on screen, the conversation included. The overrides applied are the ones the file has now, so what you edited while the list was open counts.
 
 Saving changes the value of `extends`, or adds the line when there is none, and nothing else: comments, spacing, your `[colors]` and any other content stay as they are. A missing file, and the directory above it, are created. A symlink is followed, so a file in your dotfiles repository stays one. The file is written beside itself and renamed over it.
 

@@ -18,8 +18,8 @@ Use a scratch theme file so your own is safe: `export VELOX_THEME=$(mktemp -d)/t
 - [ ] **`/theme` list.** The rows show swatches in the right colours, the sample under the list
       follows the cursor, and `type` filters. Moving the cursor does not change the terminal's
       background. Esc changes nothing and creates no file.
-- [ ] **Choosing.** Enter applies the theme at once, background included. What was in scrollback is not
-      redrawn. The file now has `extends = "<variant id>"` and what else you had in it.
+- [ ] **Choosing.** Enter applies the theme at once, background included. The conversation above is drawn
+      again in the new colours. The file now has `extends = "<variant id>"` and what else you had in it.
 - [ ] **During a run.** Start a long answer, open `/theme` while it streams and choose: the run goes on
       in the new colours.
 - [ ] **Transparency.** Put `background = "default"` in `[colors]` and `/reload`: the terminal's own

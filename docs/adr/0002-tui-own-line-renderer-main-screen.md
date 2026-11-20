@@ -1,3 +1,7 @@
+---
+status: superseded by ADR 0004 (the main screen and its native scrollback); the own line renderer and the rejection of ratatui stand
+---
+
 # The TUI is our own line renderer on the main screen, not ratatui
 
 The TUI renders with a renderer of our own, modelled on pi-tui and built on crossterm. Finished blocks are written once into the terminal's native scrollback. Only a live area at the bottom of the screen (streaming tail, running tools, widgets, the editor or a dialog, and the footer) is redrawn. Each redraw diffs that area line by line inside synchronized output (CSI 2026). There is no alternate-screen mode in v1. Ratatui is the obvious Rust choice and Codex proves it at agent scale, but we don't use its widgets or its `Terminal`.

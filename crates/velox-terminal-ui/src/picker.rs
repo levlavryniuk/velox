@@ -1,5 +1,5 @@
 //! A list to choose from, with a filter box and a detail pane. It takes the editor's place in
-//! the live area while it is open.
+//! the bottom of the screen while it is open.
 
 use crossterm::event::KeyEvent;
 
@@ -12,7 +12,7 @@ use crate::theme::Part;
 
 /// The most list rows shown at once; the list scrolls to keep the selection in view.
 const MAX_LIST_ROWS: usize = 8;
-/// Rows of the live area the picker leaves to the footer and the terminal's edge.
+/// Rows of the dock the picker leaves to the footer and the terminal's edge.
 const RESERVED_ROWS: usize = 2;
 /// How many entries Page Up and Page Down move by.
 const PAGE: usize = 5;

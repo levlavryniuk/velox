@@ -1,4 +1,6 @@
-//! The line renderer, ADR 0002's main-screen design.
+//! The inline renderer, for what asks the user things before there is a conversation to show:
+//! the setup wizard's prompts and the session picker of `vx -r`. The TUI itself draws on the
+//! alternate screen ([`canvas`](crate::canvas), ADR 0004).
 //!
 //! Finished lines are written once, above the live area, and become the terminal's own
 //! scrollback. Only the live area at the bottom is redrawn, and only the rows that changed.
@@ -10,33 +12,10 @@
 
 use std::io::{self, Write};
 
-use crate::image::{self, Protocol};
+use crate::geometry::{Cursor, Live, Size};
 use crate::style::Line;
 use crate::theme::Theme;
 use crate::wrap::wrap;
-
-/// The terminal's size in cells.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Size {
-    /// Columns.
-    pub width: u16,
-    /// Rows.
-    pub height: u16,
-}
-
-/// Where the text cursor sits in the live area.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Cursor {
-    pub(crate) row: usize,
-    pub(crate) col: usize,
-}
-
-/// The bottom of the screen: rows already fitted to the terminal's width, and the cursor if the
-/// user is typing.
-pub(crate) struct Live {
-    pub(crate) rows: Vec<Line>,
-    pub(crate) cursor: Option<Cursor>,
-}
 
 /// What the terminal shows of the live area.
 #[derive(Default)]
@@ -51,7 +30,7 @@ struct Drawn {
 const KEPT_LINES: usize = 10_000;
 
 /// Draws finished lines and the live area to `out`.
-pub(crate) struct Screen<W> {
+pub(crate) struct Inline<W> {
     out: W,
     size: Size,
     drawn: Drawn,
@@ -61,11 +40,10 @@ pub(crate) struct Screen<W> {
     /// Every line written into scrollback, kept so a width change can replay the conversation
     /// wrapped at the new width.
     committed: std::collections::VecDeque<Line>,
-    image_protocol: Protocol,
     theme: Theme,
 }
 
-impl<W: Write> Screen<W> {
+impl<W: Write> Inline<W> {
     pub(crate) fn new(out: W, size: Size, theme: Theme) -> Self {
         Self {
             out,
@@ -73,31 +51,8 @@ impl<W: Write> Screen<W> {
             drawn: Drawn::default(),
             stale: false,
             committed: std::collections::VecDeque::new(),
-            image_protocol: Protocol::detect(),
             theme,
         }
-    }
-
-    /// The theme lines are coloured by.
-    pub(crate) fn theme(&self) -> &Theme {
-        &self.theme
-    }
-
-    /// Colours what is drawn from now on by `theme`. What is already on the terminal stays as it
-    /// was drawn until [`replay`](Self::replay)ed.
-    pub(crate) fn set_theme(&mut self, theme: Theme) {
-        self.theme = theme;
-    }
-
-    /// Where drawing goes, for what is not drawing: a question to the terminal.
-    pub(crate) fn out(&mut self) -> &mut W {
-        &mut self.out
-    }
-
-    /// Writes `bytes` to the terminal as they are: control sequences that do not draw.
-    pub(crate) fn write_raw(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.out.write_all(bytes)?;
-        self.out.flush()
     }
 
     pub(crate) fn size(&self) -> Size {
@@ -112,23 +67,6 @@ impl<W: Write> Screen<W> {
         self.size = size;
     }
 
-    /// Forgets what was committed, so that the next [`present`](Self::present) wipes the screen
-    /// and scrollback and draws only what is committed from then on: the conversation on show
-    /// is being replaced.
-    pub(crate) fn wipe(&mut self) {
-        self.committed.clear();
-        self.stale = true;
-    }
-
-    /// The terminal was given to another program, which drew on it and may have resized it as it
-    /// pleased, and is back with the size it has now. Nothing on it can be trusted, the cursor's
-    /// place included, so the next [`present`](Self::present) wipes the screen and scrollback and
-    /// replays the conversation.
-    pub(crate) fn replay(&mut self, size: Size) {
-        self.size = size;
-        self.stale = true;
-    }
-
     /// Writes `commit` into scrollback, then brings the live area up to date with `live`.
     pub(crate) fn present(&mut self, commit: &[Line], live: &Live) -> io::Result<()> {
         let width = usize::from(self.size.width);
@@ -138,24 +76,7 @@ impl<W: Write> Screen<W> {
         while self.committed.len() > KEPT_LINES {
             self.committed.pop_front();
         }
-        let mut shown_rows = Vec::new();
-        let mut shown_cursor = live.cursor;
-        for (index, line) in live.rows.iter().enumerate() {
-            if let Some(cursor) = shown_cursor
-                && cursor.row == index
-            {
-                shown_cursor = Some(Cursor {
-                    row: shown_rows.len(),
-                    col: cursor.col,
-                });
-            }
-            shown_rows.extend(self.render(std::slice::from_ref(line)));
-        }
-        let shown = Live {
-            rows: shown_rows,
-            cursor: shown_cursor,
-        };
-        let (rows, cursor) = self.fit(&shown);
+        let (rows, cursor) = self.fit(live);
 
         let frame = if std::mem::take(&mut self.stale) {
             self.full_redraw(&rows, cursor)
@@ -222,24 +143,13 @@ impl<W: Write> Screen<W> {
         Ok(())
     }
 
-    fn render(&self, lines: &[Line]) -> Vec<Line> {
-        let width = usize::from(self.size.width);
-        lines
-            .iter()
-            .flat_map(|line| match &line.image {
-                Some(image) => image::render(image, line, width, self.image_protocol, &self.theme),
-                None => vec![line.clone()],
-            })
-            .collect()
-    }
-
     fn wrap_rows<'a>(
         &self,
         lines: impl IntoIterator<Item = &'a Line>,
         width: usize,
     ) -> Vec<String> {
-        self.render(&lines.into_iter().cloned().collect::<Vec<_>>())
-            .iter()
+        lines
+            .into_iter()
             .flat_map(|line| wrap(line, width))
             .map(|line| line.to_ansi(&self.theme))
             .collect()
@@ -274,7 +184,7 @@ impl<W: Write> Screen<W> {
 }
 
 /// `line` as terminal text of at most `width` columns, cut if it is wider.
-fn fit_row(line: &Line, width: usize, theme: &Theme) -> String {
+pub(crate) fn fit_row(line: &Line, width: usize, theme: &Theme) -> String {
     if line.width() <= width {
         line.to_ansi(theme)
     } else {
@@ -427,44 +337,9 @@ mod tests {
         Theme::truecolour("text = \"default\"")
     }
 
-    fn screen(size: Size) -> (Screen<Emulator>, Emulator) {
+    fn screen(size: Size) -> (Inline<Emulator>, Emulator) {
         let emulator = Emulator::new(size.height, size.width);
-        (Screen::new(emulator.clone(), size, plain_text()), emulator)
-    }
-
-    /// A 1×1 PNG.
-    const PNG: &[u8] = &[
-        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
-        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
-        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8,
-        0xff, 0xff, 0x3f, 0x00, 0x05, 0xfe, 0x02, 0xfe, 0xa7, 0x35, 0x81, 0x84, 0x00, 0x00, 0x00,
-        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
-    ];
-
-    #[test]
-    fn a_committed_image_is_sent_to_the_terminal_once_as_graphics_over_blank_rows() {
-        let mut screen = Screen::new(Vec::new(), SIZE, plain_text());
-        screen.image_protocol = Protocol::Kitty;
-        let image = Line::image(velox_protocol::Image { data: PNG.to_vec() });
-
-        screen.present(&[image], &live(&["editor"])).unwrap();
-
-        let written = String::from_utf8(screen.out.clone()).unwrap();
-        assert_eq!(written.matches("\x1b_Ga=T,f=100,q=2,C=1,c=").count(), 1);
-        assert!(written.contains("\x1b\\"), "the graphics command is closed");
-    }
-
-    #[test]
-    fn without_graphics_an_image_is_committed_as_its_placeholder() {
-        let mut screen = Screen::new(Vec::new(), SIZE, plain_text());
-        screen.image_protocol = Protocol::None;
-        let image = Line::image(velox_protocol::Image { data: PNG.to_vec() });
-
-        screen.present(&[image], &live(&["editor"])).unwrap();
-
-        let written = String::from_utf8(screen.out.clone()).unwrap();
-        assert!(written.contains("[image png 1×1]"), "{written:?}");
-        assert!(!written.contains("\x1b_G"));
+        (Inline::new(emulator.clone(), size, plain_text()), emulator)
     }
 
     #[test]
@@ -587,7 +462,7 @@ mod tests {
         };
         let terminal = Emulator::scrolling_on_clear(size.height, size.width);
         terminal.feed("$ velox\r\n");
-        let mut screen = Screen::new(terminal.clone(), size, plain_text());
+        let mut screen = Inline::new(terminal.clone(), size, plain_text());
         let working = live(&["working", "editor", "footer"]);
         screen.present(&[], &working).unwrap();
 
@@ -668,7 +543,7 @@ mod tests {
     /// Plays `steps` on a screen drawing to `terminal`, presenting after each one, and returns
     /// every line committed, the last live area and the last size.
     fn play(steps: Vec<Step>, size: Size, terminal: &Emulator) -> (Vec<String>, Vec<String>, Size) {
-        let mut screen = Screen::new(terminal.clone(), size, plain_text());
+        let mut screen = Inline::new(terminal.clone(), size, plain_text());
         let mut committed = Vec::new();
         let mut last = Vec::new();
         for step in steps {

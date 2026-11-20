@@ -1,5 +1,5 @@
-//! Driving the TUI: the terminal's setup, and the loop between the keyboard, the Core and the
-//! screen.
+//! Driving the TUI: the terminal's setup, and the loop between the keyboard and the mouse, the
+//! Core and the screen.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use crossterm::event::Event as Input;
+use crossterm::event::{Event as Input, MouseEvent};
 use futures_util::Stream;
 use tokio::time::{MissedTickBehavior, interval};
 use velox_engine::{
@@ -20,18 +20,20 @@ use velox_protocol::{AuthMethod, LoginNotice, Message, ProviderErrorKind};
 use crate::app::{Action, App};
 use crate::backdrop::Backdrop;
 use crate::background::{Background, Commands, Finished, Happened};
+use crate::canvas::Canvas;
 use crate::console::{Console, Heard};
 use crate::dialog::{Dialog, Outcome};
 use crate::enable::{EnableError, Enabled};
 use crate::external_editor::EditorEnv;
 use crate::footer::Footer;
+use crate::geometry::Size;
 use crate::keymap::Keymap;
 use crate::paths::Roots;
-use crate::screen::{Screen, Size};
 use crate::style::Line;
 use crate::terminal::{self, StdTerminal};
 use crate::terminal_background::Rgb;
 use crate::theme::Theme;
+use crate::view::{Layout, View};
 
 /// How often the spinner moves while a run is in progress.
 const SPINNER_INTERVAL: Duration = Duration::from_millis(100);
@@ -112,6 +114,17 @@ pub trait Terminal: Stream<Item = io::Result<Input>> + Unpin {
         None
     }
 
+    /// Gives the terminal back to the shell for good, which is on its own screen, in its own
+    /// mode: no key is read after. A terminal with nothing to give back, as it is unless a
+    /// terminal says otherwise, is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the terminal could not be left.
+    fn release(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
     /// Tells the terminal what puts its background right again, while the TUI has changed it,
     /// and `None` when it has not. The terminal sends it if the TUI is gone before it could: a
     /// crash, or the process being ended.
@@ -149,10 +162,11 @@ pub trait Terminal: Stream<Item = io::Result<Input>> + Unpin {
     fn open(&mut self, url: &str) -> io::Result<()>;
 }
 
-/// The app and the screen it draws on.
+/// The app, the screen it draws on and what is on show of it.
 pub(crate) struct Tui<W> {
     pub(crate) app: App,
-    pub(crate) screen: Screen<W>,
+    pub(crate) canvas: Canvas<W>,
+    pub(crate) view: View,
     /// What the user has chosen for their next message. Every message they submit carries it
     /// until a run has taken the messages it went with and runs on it.
     pub(crate) staged: Option<Selection>,
@@ -188,18 +202,16 @@ impl<W: Write> Tui<W> {
         }
         Self {
             app,
-            screen: Screen::new(out, size, options.theme.clone()),
+            canvas: Canvas::new(out, size, options.theme.clone()),
+            view: View::default(),
             staged: None,
             backdrop,
         }
     }
 
     /// Applies an input, and returns what the user asked for that the TUI cannot do itself.
-    /// A resize is only noted: the caller debounces the redraw, because the terminal repaints
-    /// what it holds as it re-wraps, and drawing before it has finished paints from an anchor
-    /// that no longer exists.
     fn input(&mut self, input: Input) -> Option<Action> {
-        let width = usize::from(self.screen.size().width);
+        let width = usize::from(self.canvas.size().width);
         match input {
             Input::Key(key) => self.app.on_key(key, width),
             Input::Paste(text) => {
@@ -207,11 +219,30 @@ impl<W: Write> Tui<W> {
                 None
             }
             Input::Resize(width, height) => {
-                self.screen.resize(Size { width, height });
+                self.canvas.resize(Size { width, height });
                 None
             }
-            Input::FocusGained | Input::FocusLost | Input::Mouse(_) => None,
+            Input::Mouse(mouse) => self.mouse(mouse),
+            Input::FocusGained | Input::FocusLost => None,
         }
+    }
+
+    /// The mouse scrolls the conversation and selects in it; what it selects is to be copied.
+    fn mouse(&mut self, mouse: MouseEvent) -> Option<Action> {
+        let layout = Self::layout(&mut self.app, self.canvas.size());
+        self.view
+            .mouse(mouse, &layout, Instant::now())
+            .map(Action::Copy)
+    }
+
+    /// What is to be on the screen of `size` now: the conversation, and the dock below it.
+    fn layout(app: &mut App, size: Size) -> Layout<'_> {
+        let (width, height) = (usize::from(size.width), usize::from(size.height));
+        let dock = app.dock(width, height);
+        // The scrollbar has a column of its own.
+        let wrapped = width.saturating_sub(1);
+        app.fit_transcript(wrapped);
+        Layout::new(size, app.document(wrapped), dock)
     }
 
     fn event(&mut self, core: &Core, event: Event) {
@@ -349,32 +380,29 @@ impl<W: Write> Tui<W> {
             .keymap_page(options.keybinds_path.as_deref(), &core.models())
     }
 
-    /// Shows `lines` in the pager, with the live area out of the way and the terminal's
-    /// background given back, and brings them back after.
+    /// Shows `lines` in the pager, with the terminal's background given back, and draws the
+    /// screen again after.
     async fn page<T: Terminal>(
         &mut self,
         terminal: &mut Console<T>,
         lines: &[Line],
     ) -> io::Result<()> {
-        self.screen.erase_live()?;
         self.restore_background(terminal)?;
-        let theme = self.screen.theme();
+        let theme = self.canvas.theme();
         let text: Vec<String> = lines.iter().map(|line| line.to_ansi(theme)).collect();
         if let Err(error) = terminal.page(&text.join("\n")).await {
             self.app.warn(&format!("could not open the pager: {error}"));
         }
         self.retake_background(terminal).await?;
+        self.canvas.forget();
         self.present()
     }
 
-    /// Writes what is new into scrollback and brings the live area up to date.
+    /// Draws the screen as it is now.
     pub(crate) fn present(&mut self) -> io::Result<()> {
-        let commits = self.app.take_commits();
-        let size = self.screen.size();
-        let live = self
-            .app
-            .live(usize::from(size.width), usize::from(size.height));
-        self.screen.present(&commits, &live)
+        let layout = Self::layout(&mut self.app, self.canvas.size());
+        let frame = self.view.compose(&layout);
+        self.canvas.present(&frame)
     }
 
     /// Starts the plugin command `name`, or says one is already running.
@@ -429,6 +457,11 @@ impl<W: Write> Tui<W> {
     ) -> io::Result<Flow> {
         match action {
             Action::Quit => return Ok(Flow::Quit),
+            Action::Scroll(way) => {
+                let layout = Self::layout(&mut self.app, self.canvas.size());
+                self.view.scroll_half_page(way, &layout);
+            }
+            Action::Copy(text) => self.canvas.copy(&text)?,
             Action::Page(lines) => self.page(terminal, &lines).await?,
             Action::ShowKeymap => {
                 let page = self.keymap_page(core, options);
@@ -438,13 +471,17 @@ impl<W: Write> Tui<W> {
                 // Boxed to keep the future of the whole loop small.
                 Box::pin(self.edit_draft(core, terminal, options, background, &draft)).await?;
             }
-            Action::Submit(text) => match core.submit(self.submission(text)) {
-                Ok(started) => background.follow(started),
-                Err(error) => self.submit_failed(&error.to_string()),
-            },
+            Action::Submit(text) => {
+                self.view.follow();
+                match core.submit(self.submission(text)) {
+                    Ok(started) => background.follow(started),
+                    Err(error) => self.submit_failed(&error.to_string()),
+                }
+            }
             // A steer that finds the run over stays queued, and returns to the editor with the
             // rest when the run's end is shown.
             Action::Steer(text) => {
+                self.view.follow();
                 if let Err(SteerError::Skill(error)) =
                     core.steer(self.submission(text.clone())).await
                 {
@@ -488,7 +525,6 @@ impl<W: Write> Tui<W> {
     /// The process was asked to stop: gives the terminal and its background to the shell, stops,
     /// and takes them back when it is continued.
     async fn suspend<T: Terminal>(&mut self, terminal: &mut Console<T>) -> io::Result<()> {
-        self.screen.erase_live()?;
         self.restore_background(terminal)?;
         terminal.hand_off()?;
         terminal.stop().await?;
@@ -500,15 +536,16 @@ impl<W: Write> Tui<W> {
     async fn reacquire<T: Terminal>(&mut self, terminal: &mut Console<T>) -> io::Result<()> {
         let size = terminal.take_back()?;
         self.retake_background(terminal).await?;
-        self.screen.replay(size);
+        self.canvas.resize(size);
         self.present()
     }
 
-    /// Erases the live area and gives the terminal's background back, leaving the terminal to
-    /// the shell.
+    /// Gives the terminal and its background back to the shell, which has its own screen as it
+    /// was, and leaves the conversation on it: the alternate screen it was on is gone.
     fn finish(mut self, terminal: &mut impl Terminal) -> io::Result<()> {
-        self.screen.clear_live()?;
-        self.restore_background(terminal)
+        self.restore_background(terminal)?;
+        terminal.release()?;
+        self.canvas.print(self.app.transcript())
     }
 }
 
@@ -518,13 +555,13 @@ impl<W: Write> Tui<W> {
 ///
 /// Returns the error when the terminal cannot be set up, read or written.
 pub async fn run(core: &Core, options: Options) -> io::Result<()> {
-    let raw_mode = terminal::RawMode::enter()?;
+    let raw_mode = terminal::RawMode::enter_fullscreen()?;
     let (width, height) = crossterm::terminal::size()?;
     let result = run_with(
         core,
         options,
         Size { width, height },
-        StdTerminal::answering_signals()?,
+        StdTerminal::for_tui()?,
         io::stdout(),
     )
     .await;
@@ -559,9 +596,7 @@ where
     let mut background = Background::new(core);
     let mut spinner = interval(SPINNER_INTERVAL);
     spinner.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut resize_due: Option<Instant> = None;
     loop {
-        let redraw = resize_due.is_none();
         tokio::select! {
             heard = terminal.hear() => {
                 let Some(heard) = heard else { break };
@@ -577,53 +612,27 @@ where
                     }
                     Heard::Signal(Signal::Terminate) => break,
                 };
-                if let Input::Resize(..) = next {
-                    tui.input(next);
-                    resize_due = Some(Instant::now() + RESIZE_DEBOUNCE);
-                } else {
-                    if let Some(action) = tui.input(next)
-                        && let Flow::Quit = tui
-                            .act(core, &mut terminal, &options, &mut background, action)
-                            .await?
-                    {
-                        break;
-                    }
-                    background.completing.want(tui.app.wanted_completion());
-                    if resize_due.is_none() {
-                        tui.present()?;
-                    }
+                if let Some(action) = tui.input(next)
+                    && let Flow::Quit = tui
+                        .act(core, &mut terminal, &options, &mut background, action)
+                        .await?
+                {
+                    break;
                 }
+                background.completing.want(tui.app.wanted_completion());
+                tui.present()?;
             }
             happened = background.next() => {
                 if let Some(next) = tui.happened(core, &mut terminal, happened) {
                     tui.carry_out(core, &mut terminal, &options, &mut background.commands, next).await?;
                 }
-                if redraw {
-                    tui.present()?;
-                }
+                tui.present()?;
             }
             _ = spinner.tick(), if tui.app.needs_spinner() => {
                 tui.tick();
-                if redraw {
-                    tui.present()?;
-                }
-            }
-            () = sleep_until(resize_due), if !redraw => {
-                resize_due = None;
                 tui.present()?;
             }
         }
     }
     tui.finish(&mut terminal)
-}
-
-/// How long to let the terminal finish re-wrapping after a resize before drawing again.
-const RESIZE_DEBOUNCE: Duration = Duration::from_millis(150);
-
-/// Waits out the resize debounce, or never when there is none pending.
-async fn sleep_until(due: Option<Instant>) {
-    match due {
-        Some(at) => tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await,
-        None => std::future::pending().await,
-    }
 }

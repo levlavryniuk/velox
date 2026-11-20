@@ -1,8 +1,10 @@
-//! The real terminal: raw mode, the keyboard, the pager and the browser.
+//! The real terminal: raw mode, the alternate screen, the keyboard and the mouse, the pager and
+//! the browser.
 
 use std::io::{self, Write};
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -18,7 +20,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::signal::unix::{Signal as UnixSignal, SignalKind, signal};
 
-use crate::screen::Size;
+use crate::geometry::Size;
 use crate::tui::{Signal, Terminal};
 
 /// The pager when `$PAGER` is not set.
@@ -45,6 +47,19 @@ const MODIFY_OTHER_KEYS: &[u8] = b"\x1b[>4;1m";
 /// Turns modifyOtherKeys off again.
 const NO_MODIFY_OTHER_KEYS: &[u8] = b"\x1b[>4;0m";
 
+/// Moves to the alternate screen, which a program has to itself and which leaves the shell's
+/// screen as it was, and has the mouse reported: buttons and drags, as SGR sequences. Motion
+/// without a button is not asked for, which multiplexers are slow to pass on.
+const ENTER_FULLSCREEN: &[u8] = b"\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1006h";
+
+/// Undoes [`ENTER_FULLSCREEN`].
+const LEAVE_FULLSCREEN: &[u8] = b"\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1049l";
+
+/// Whether the terminal is on the alternate screen, so that leaving it once is all it takes:
+/// leaving the alternate screen twice would put the cursor back where it was when it was
+/// entered.
+static FULLSCREEN: AtomicBool = AtomicBool::new(false);
+
 /// What puts the terminal's background right again, while the TUI has changed it. It is written
 /// when the terminal is left, which is how a crash gives the background back: the TUI is not
 /// there to do it.
@@ -54,9 +69,17 @@ static BACKGROUND_RESTORE: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 pub(crate) struct RawMode;
 
 impl RawMode {
+    /// Raw mode on the screen the shell is on.
     pub(crate) fn enter() -> io::Result<Self> {
         leave_on_panic();
-        enter()?;
+        enter(false)?;
+        Ok(Self)
+    }
+
+    /// Raw mode on the alternate screen, with the mouse reported.
+    pub(crate) fn enter_fullscreen() -> io::Result<Self> {
+        leave_on_panic();
+        enter(true)?;
         Ok(Self)
     }
 }
@@ -101,9 +124,15 @@ impl Drop for RawMode {
     }
 }
 
-fn enter() -> io::Result<()> {
+fn enter(fullscreen: bool) -> io::Result<()> {
     enable_raw_mode()?;
     let mut out = io::stdout();
+    if fullscreen {
+        // Before it is written: a failed write may have got part of it through, and what is
+        // left is then to be undone all the same.
+        FULLSCREEN.store(true, Ordering::SeqCst);
+        out.write_all(ENTER_FULLSCREEN)?;
+    }
     execute!(out, EnableBracketedPaste)?;
     // tmux ignores the Kitty keyboard protocol below and passes Shift+Enter on as a plain
     // Enter, unless the program asks for modifyOtherKeys. A terminal that speaks the Kitty
@@ -118,16 +147,28 @@ fn enter() -> io::Result<()> {
     )
 }
 
+/// Leaves the alternate screen, if the terminal is on it.
+fn leave_fullscreen(out: &mut impl Write) -> io::Result<()> {
+    if FULLSCREEN.swap(false, Ordering::SeqCst) {
+        out.write_all(LEAVE_FULLSCREEN)
+    } else {
+        Ok(())
+    }
+}
+
 /// Gives the terminal back to the shell's mode. Every step is tried, whatever the ones before
 /// it did; the first failure is the one returned.
 fn leave() -> io::Result<()> {
     let mut out = io::stdout();
-    // A terminal without the Kitty keyboard protocol ignores the pop.
+    // A terminal without the Kitty keyboard protocol ignores the pop. The keyboard's flags are
+    // kept per screen, so they are popped before the alternate screen is left.
     [
         restore_background(&mut out),
         execute!(out, PopKeyboardEnhancementFlags),
         out.write_all(NO_MODIFY_OTHER_KEYS),
-        execute!(out, DisableBracketedPaste, cursor::Show),
+        execute!(out, DisableBracketedPaste),
+        leave_fullscreen(&mut out),
+        execute!(out, cursor::Show),
         disable_raw_mode(),
     ]
     .into_iter()
@@ -198,6 +239,8 @@ impl Signals {
 
 /// The process's terminal: keys from stdin, and a pager run through the shell.
 pub struct StdTerminal {
+    /// Whether it is taken back onto the alternate screen when another program is done with it.
+    fullscreen: bool,
     /// `None` while another program has the terminal: a reader of stdin would take keys meant
     /// for it.
     events: Option<EventStream>,
@@ -215,20 +258,23 @@ impl StdTerminal {
             .filter(|pager| !pager.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_PAGER.to_owned());
         Self {
+            fullscreen: false,
             events: Some(EventStream::new()),
             pager,
             signals: None,
         }
     }
 
-    /// The terminal as [`new`](Self::new), which also answers the signals that stop, continue and
-    /// end the process, so that the terminal is given back before it does.
+    /// The terminal as [`new`](Self::new) for the TUI, which lives on the alternate screen and
+    /// answers the signals that stop, continue and end the process, so that the terminal is given
+    /// back before it does.
     ///
     /// # Errors
     ///
     /// Fails when the signals cannot be listened to.
-    pub(crate) fn answering_signals() -> io::Result<Self> {
+    pub(crate) fn for_tui() -> io::Result<Self> {
         Ok(Self {
+            fullscreen: true,
             signals: Some(Signals::listen()?),
             ..Self::new()
         })
@@ -263,10 +309,15 @@ impl Terminal for StdTerminal {
         if let Some(signals) = self.signals.as_mut() {
             signals.forget_interrupts();
         }
-        enter()?;
+        enter(self.fullscreen)?;
         self.events = Some(EventStream::new());
         let (width, height) = crossterm::terminal::size()?;
         Ok(Size { width, height })
+    }
+
+    fn release(&mut self) -> io::Result<()> {
+        self.events = None;
+        leave()
     }
 
     fn background_wait(&self) -> Option<Duration> {

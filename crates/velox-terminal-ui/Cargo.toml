@@ -1,6 +1,6 @@
 [package]
 name = "velox-terminal-ui"
-description = "The velox interactive Front-end: a line renderer on the main screen, an editor and streaming markdown."
+description = "The velox interactive Front-end: a scrolling conversation on the alternate screen, an editor and streaming markdown."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

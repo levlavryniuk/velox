@@ -26,7 +26,7 @@ keybinds.toml  none, so these are the defaults
   accept_command_name   enter
     Take a command name that is only partly typed
 
-[draft]  the main draft as a whole: Amend and its history
+[draft]  the main draft as a whole: Amend, its history and scrolling
   external_editor       ctrl+e
     Edit the draft in your own editor
   amend                 escape
@@ -35,6 +35,10 @@ keybinds.toml  none, so these are the defaults
     Recall an older message, from the top row of the draft
   history_next          down
     Recall a newer message, from the bottom row of the draft
+  scroll_up             ctrl+u
+    Scroll the conversation up half a screen
+  scroll_down           ctrl+d
+    Scroll the conversation down half a screen
 
 [input]  editing text, in the draft and in forms
   submit                enter
@@ -63,7 +67,7 @@ keybinds.toml  none, so these are the defaults
     Delete the character after the cursor
   delete_word_back      disabled
     Delete the word before the cursor
-  delete_to_line_start  ctrl+u
+  delete_to_line_start  unbound
     Delete to the start of the line
   delete_to_line_end    ctrl+k
     Delete to the end of the line

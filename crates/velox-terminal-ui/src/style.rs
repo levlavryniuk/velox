@@ -43,6 +43,7 @@ impl Style {
     const UNDERLINE: u8 = 4;
     const STRIKETHROUGH: u8 = 8;
     const SURFACE: u8 = 16;
+    const REVERSE: u8 = 32;
 
     pub(crate) const fn of(role: Role) -> Self {
         Self::with_ink(Ink::Role(role))
@@ -121,6 +122,13 @@ impl Style {
         self.with(Self::STRIKETHROUGH)
     }
 
+    /// The style with the text and its background swapped, which is how a selection shows
+    /// whatever the theme.
+    #[must_use]
+    pub(crate) const fn reverse(self) -> Self {
+        self.with(Self::REVERSE)
+    }
+
     /// The style on the surface of a card: the background the theme gives cards, if it gives
     /// them one.
     #[must_use]
@@ -139,6 +147,7 @@ impl Style {
             (Self::ITALIC, "3"),
             (Self::UNDERLINE, "4"),
             (Self::STRIKETHROUGH, "9"),
+            (Self::REVERSE, "7"),
         ]
         .into_iter()
         .filter(|(bit, _)| self.has(*bit))
@@ -206,6 +215,7 @@ impl Span {
             (Style::UNDERLINE, "underline"),
             (Style::STRIKETHROUGH, "strike"),
             (Style::SURFACE, "surface"),
+            (Style::REVERSE, "reverse"),
         ] {
             if style.has(bit) {
                 tags.push(name.to_owned());
@@ -244,10 +254,8 @@ pub(crate) struct Line {
     pub(crate) hang: Vec<Span>,
     /// The line's background runs to the edge of the terminal.
     pub(crate) fill: bool,
-    /// A tool-output image, which the screen turns into graphics-protocol rows.
+    /// A tool-output image, which wrapping turns into a line that says what it is.
     pub(crate) image: Option<Image>,
-    /// A graphics-protocol row the screen produced. It is never model or plugin text.
-    raw: Option<String>,
 }
 
 impl Line {
@@ -257,7 +265,6 @@ impl Line {
             hang: Vec::new(),
             fill: false,
             image: None,
-            raw: None,
         }
     }
 
@@ -265,18 +272,10 @@ impl Line {
         Self::default()
     }
 
-    /// A tool-output image. The screen owns conversion to a terminal protocol.
+    /// A tool-output image.
     pub(crate) fn image(image: Image) -> Self {
         Self {
             image: Some(image),
-            ..Self::default()
-        }
-    }
-
-    /// A terminal graphics row produced by this Front-end, never from a plugin or model.
-    pub(crate) fn raw(raw: String) -> Self {
-        Self {
-            raw: Some(raw),
             ..Self::default()
         }
     }
@@ -286,17 +285,6 @@ impl Line {
     pub(crate) fn with_image(mut self, image: Option<Image>) -> Self {
         self.image = image;
         self
-    }
-
-    /// The same line, on a card's surface or not.
-    #[must_use]
-    pub(crate) fn with_fill(mut self, fill: bool) -> Self {
-        self.fill = fill;
-        self
-    }
-
-    pub(crate) fn is_special(&self) -> bool {
-        self.image.is_some() || self.raw.is_some()
     }
 
     /// A line a plugin sent.
@@ -355,9 +343,6 @@ impl Line {
     /// The line as the terminal receives it, coloured by `theme`: each styled span sets its style
     /// and resets it, so a row never leaks style into the next.
     pub(crate) fn to_ansi(&self, theme: &Theme) -> String {
-        if let Some(raw) = &self.raw {
-            return raw.clone();
-        }
         self.spans.iter().fold(String::new(), |mut out, span| {
             match span.style.sgr(theme) {
                 Some(codes) if !span.text.is_empty() => {

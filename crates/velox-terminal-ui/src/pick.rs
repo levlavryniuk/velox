@@ -9,8 +9,9 @@ use velox_engine::SessionInfo;
 use crate::app::Action;
 use crate::console::Console;
 use crate::dialog::{Dialog, Outcome};
+use crate::geometry::{Cursor, Live, Size};
+use crate::inline::Inline;
 use crate::keymap::Keymap;
-use crate::screen::{Cursor, Live, Screen, Size};
 use crate::terminal::{self, StdTerminal};
 use crate::terminal_background::Rgb;
 use crate::theme::Theme;
@@ -62,7 +63,7 @@ where
     let mut terminal = Console::new(terminal);
     let tone = Rgb::tone_of(terminal.background(&mut out).await?);
     let mut dialog = Dialog::sessions(sessions);
-    let mut screen = Screen::new(out, size, theme.for_tone(tone));
+    let mut screen = Inline::new(out, size, theme.for_tone(tone));
     let picked = loop {
         draw(&mut screen, &dialog, keymap)?;
         let Some(input) = terminal.next().await else {
@@ -87,7 +88,7 @@ where
     Ok(picked)
 }
 
-fn draw<W: Write>(screen: &mut Screen<W>, dialog: &Dialog, keymap: &Keymap) -> io::Result<()> {
+fn draw<W: Write>(screen: &mut Inline<W>, dialog: &Dialog, keymap: &Keymap) -> io::Result<()> {
     let size = screen.size();
     let view = dialog.view(usize::from(size.width), usize::from(size.height), keymap);
     let cursor = Cursor {

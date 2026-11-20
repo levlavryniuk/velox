@@ -469,9 +469,10 @@ async fn a_level_that_cannot_be_remembered_still_applies_and_says_it_was_not_sav
 
     let unsaved = pictures.of("unsaved");
     assert!(
-        unsaved.contains("thinking changed, favourite preference not saved"),
+        unsaved.contains("thinking changed, favourite preference not"),
         "{unsaved}"
     );
+    assert!(unsaved.contains("saved: "), "{unsaved}");
     assert_eq!(staged(unsaved), Some("fake/fake-2 (high)"));
     assert_eq!(favourites(&harness), ["fake/fake-2"]);
 }
