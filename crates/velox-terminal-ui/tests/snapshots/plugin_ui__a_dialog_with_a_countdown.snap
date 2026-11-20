@@ -8,6 +8,18 @@ expression: "pictures.of(\"counting\")"
 
  * confirm timeout_ms=2000 title=Quick, sure?
 
+
+
+
+
+
+
+
+
+
+
+
+
  Quick, sure?  2s left
    Yes   ▸ No
  y yes · n no · ← move · enter choose · esc cancel

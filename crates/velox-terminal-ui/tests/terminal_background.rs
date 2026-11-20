@@ -78,10 +78,18 @@ impl Keys {
                 signals: signal,
             },
             wait,
-            screen: Emulator::new(SIZE.height, SIZE.width),
+            screen: Self::on_alt_screen(),
             handoffs: Handoffs::default(),
             guarded: Arc::default(),
         }
+    }
+
+    /// A screen of the TUI's size, which the TUI has entered the alternate screen of before it
+    /// runs, as it does on a real one.
+    fn on_alt_screen() -> Emulator {
+        let screen = Emulator::new(SIZE.height, SIZE.width);
+        screen.feed("\x1b[?1049h");
+        screen
     }
 
     fn handed(&self, to: &'static str) {
@@ -98,10 +106,17 @@ impl Terminal for Keys {
 
     fn hand_off(&mut self) -> io::Result<()> {
         self.handed("another program");
+        self.screen.feed("\x1b[?1049l");
+        Ok(())
+    }
+
+    fn release(&mut self) -> io::Result<()> {
+        self.screen.feed("\x1b[?1049l");
         Ok(())
     }
 
     fn take_back(&mut self) -> io::Result<Size> {
+        self.screen.feed("\x1b[?1049h");
         Ok(SIZE)
     }
 
@@ -668,7 +683,7 @@ fn first_message() -> Vec<(Event, u64)> {
 }
 
 #[tokio::test]
-async fn a_reload_recolours_what_is_drawn_next_and_leaves_what_is_in_scrollback() {
+async fn a_reload_recolours_everything_on_screen_and_never_touches_scrollback() {
     let mut keys = answer(ORIGINAL, 0);
     keys.extend(first_message());
 
@@ -682,8 +697,8 @@ async fn a_reload_recolours_what_is_drawn_next_and_leaves_what_is_in_scrollback(
 
     assert_eq!(
         session.colour_of("> first"),
-        MOCHA_ACCENT,
-        "as it was drawn"
+        rgb(0x0a, 0x0b, 0x0c),
+        "what was said before changes with the theme: it is drawn from the conversation again"
     );
     assert_eq!(session.prompt_colour(), rgb(0x0a, 0x0b, 0x0c));
     assert!(

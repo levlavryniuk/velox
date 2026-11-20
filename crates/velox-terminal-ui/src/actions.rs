@@ -63,6 +63,8 @@ impl<W: Write> Tui<W> {
             | Action::Steer(_)
             | Action::Abort
             | Action::Page(_)
+            | Action::Scroll(_)
+            | Action::Copy(_)
             | Action::ShowKeymap
             | Action::EditDraft(_)
             | Action::Quit
@@ -88,7 +90,7 @@ impl<W: Write> Tui<W> {
             }
         };
         let displays = core.tool_displays(&amended.kept).await;
-        self.screen.wipe();
+        self.view.follow();
         self.app.amended(&amended.kept, &displays, &text);
         self.present()?;
         Ok(Some(amended.events))
@@ -148,7 +150,7 @@ impl<W: Write> Tui<W> {
         };
         let history = core.history().await;
         let displays = core.tool_displays(&history).await;
-        self.screen.wipe();
+        self.view.follow();
         self.app.restart(&history, &displays);
         for warning in &warnings {
             self.app.warn(warning);
@@ -217,7 +219,7 @@ impl<W: Write> Tui<W> {
             self.app.fail(NO_THEME_FILE);
             return;
         }
-        self.app.open(Dialog::themes(self.screen.theme()));
+        self.app.open(Dialog::themes(self.canvas.theme()));
     }
 
     /// Saves `chosen` in the theme file and draws in it from now on, or keeps the theme in use
@@ -232,7 +234,7 @@ impl<W: Write> Tui<W> {
             self.app.fail(NO_THEME_FILE);
             return Ok(());
         };
-        match self.screen.theme().pin(path, chosen) {
+        match self.canvas.theme().pin(path, chosen) {
             Ok(theme) => {
                 self.draw_in(terminal, &theme)?;
                 self.app.notice(&format!("Theme: {}", chosen.label()));
@@ -244,10 +246,10 @@ impl<W: Write> Tui<W> {
 
     /// Draws what comes next in `theme`. A family in it follows the terminal as it was found: the
     /// terminal's background is not asked for again, so what was saved before velox changed it is
-    /// still what is given back. What is in scrollback stays as it was drawn.
+    /// still what is given back.
     fn draw_in(&mut self, terminal: &mut impl Terminal, theme: &Theme) -> io::Result<()> {
-        let tone = self.screen.theme().tone();
-        self.screen.set_theme(theme.for_tone(tone));
+        let tone = self.canvas.theme().tone();
+        self.canvas.set_theme(theme.for_tone(tone));
         self.show_background(terminal)
     }
 

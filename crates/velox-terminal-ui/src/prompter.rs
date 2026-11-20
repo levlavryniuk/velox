@@ -14,10 +14,11 @@ use velox_protocol::{Answer, Dialog, LoginNotice, NotifyLevel, ThinkingLevel};
 use crate::app::Action;
 use crate::blocks;
 use crate::dialog::{Dialog as ModelDialog, Outcome as ModelOutcome};
+use crate::geometry::{Cursor, Live, Size};
+use crate::inline::Inline;
 use crate::keymap::{self, DialogAction, Key, KeyAction, Keymap, Reaction};
 use crate::picker::View;
 use crate::plugin_dialog::{Form, Outcome as FormOutcome};
-use crate::screen::{Cursor, Live, Screen, Size};
 use crate::style::{Line, Role, Span, Style};
 use crate::terminal::{RawMode, StdTerminal};
 use crate::theme::{BundledTheme, Theme};
@@ -156,7 +157,7 @@ impl Widget for ThemeChoosing {
 /// The terminal, put to use for asking questions one after another.
 pub struct Prompter<T, W> {
     terminal: T,
-    screen: Screen<W>,
+    screen: Inline<W>,
     keymap: Keymap,
     /// Keeps the terminal in the mode the dialogs need, when this prompter put it there.
     _raw_mode: Option<RawMode>,
@@ -193,7 +194,7 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
     fn build(terminal: T, out: W, size: Size, keymap: Keymap, raw_mode: Option<RawMode>) -> Self {
         Self {
             terminal,
-            screen: Screen::new(out, size, Theme::default()),
+            screen: Inline::new(out, size, Theme::default()),
             keymap,
             _raw_mode: raw_mode,
         }

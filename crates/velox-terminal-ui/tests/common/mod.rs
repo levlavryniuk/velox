@@ -107,7 +107,9 @@ pub(crate) async fn play_asking(
     let pictures = RefCell::new(Vec::new());
     let (core, provider) = harness.parts();
     let (sender, receiver) = mpsc::unbounded_channel();
+    terminal.feed(keys::ENTER_ALT_SCREEN);
     let mut keyboard = Keys::new(receiver);
+    keyboard.screen = Some(terminal.clone());
     keyboard.background_wait = background_wait;
     let opened = Arc::clone(&keyboard.opened);
     let shown_in_pager = Arc::clone(&keyboard.paged);

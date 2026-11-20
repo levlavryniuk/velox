@@ -169,7 +169,7 @@ async fn a_disabled_default_has_no_route_left() {
 
 #[tokio::test]
 async fn disabling_clear_or_quit_leaves_ctrl_c_with_nothing_to_do() {
-    let mut steps = vec![Type("keep"), ctrl('c'), ctrl('c'), Shot("kept"), ctrl('u')];
+    let mut steps = vec![Type("keep"), ctrl('c'), ctrl('c'), Shot("kept"), ctrl('w')];
     steps.extend(command("/quit"));
 
     let pictures = playing(keyed("[app]\nclear_or_quit = []\n"), steps).await;

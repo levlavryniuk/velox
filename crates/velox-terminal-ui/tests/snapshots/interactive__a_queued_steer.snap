@@ -1,10 +1,41 @@
 ---
 source: crates/velox-terminal-ui/tests/interactive.rs
-expression: snapshot_of(&queued)
+expression: calm(&queued.borrow())
 ---
 
 > go
 ● Working on A
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 * Working… (Esc to abort)
 ↳ actually, B
 ────────────────────────────────────────

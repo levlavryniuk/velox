@@ -9,6 +9,7 @@ use crossterm::event::Event;
 use futures_util::stream::Stream;
 use tokio::sync::mpsc;
 use velox_terminal_ui::{Size, Terminal};
+use velox_test_fakes::Emulator;
 
 pub(crate) const SIZE: Size = Size {
     width: 56,
@@ -27,7 +28,15 @@ pub(crate) struct Keys {
     /// How long the terminal takes to say its background, and `None` when it cannot be asked, as
     /// it cannot unless a scenario says it can.
     pub(crate) background_wait: Option<Duration>,
+    /// The screen this keyboard is the terminal of, when a scenario looks at it: the real
+    /// terminal leaves the alternate screen when it is handed to another program and goes back
+    /// to it when it is taken back, so this one does too.
+    pub(crate) screen: Option<Emulator>,
 }
+
+/// What puts a terminal on its alternate screen, and what takes it off.
+pub(crate) const ENTER_ALT_SCREEN: &str = "\x1b[?1049h";
+const LEAVE_ALT_SCREEN: &str = "\x1b[?1049l";
 
 impl Keys {
     pub(crate) fn new(receiver: mpsc::UnboundedReceiver<Event>) -> Self {
@@ -37,6 +46,13 @@ impl Keys {
             paged: Arc::default(),
             restore_fails: Arc::default(),
             background_wait: None,
+            screen: None,
+        }
+    }
+
+    fn show(&self, sequence: &str) {
+        if let Some(screen) = &self.screen {
+            screen.feed(sequence);
         }
     }
 }
@@ -48,6 +64,12 @@ impl Terminal for Keys {
     }
 
     fn hand_off(&mut self) -> io::Result<()> {
+        self.show(LEAVE_ALT_SCREEN);
+        Ok(())
+    }
+
+    fn release(&mut self) -> io::Result<()> {
+        self.show(LEAVE_ALT_SCREEN);
         Ok(())
     }
 
@@ -55,6 +77,7 @@ impl Terminal for Keys {
         if self.restore_fails.load(Ordering::SeqCst) {
             return Err(io::Error::other("the terminal would not come back"));
         }
+        self.show(ENTER_ALT_SCREEN);
         Ok(SIZE)
     }
 

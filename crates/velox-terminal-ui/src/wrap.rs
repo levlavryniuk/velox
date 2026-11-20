@@ -6,6 +6,7 @@
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use crate::image;
 use crate::style::{Line, Span, Style};
 
 /// The narrowest width wrapping works with: room for one wide character.
@@ -63,10 +64,11 @@ impl Row {
     }
 }
 
-/// `line` as rows no wider than `width`.
+/// `line` as rows no wider than `width`. A line that holds an image is wrapped as what stands
+/// in for it.
 pub(crate) fn wrap(line: &Line, width: usize) -> Vec<Line> {
-    if line.is_special() {
-        return vec![line.clone()];
+    if let Some(picture) = &line.image {
+        return wrap(&image::placeholder(picture, line), width);
     }
     let width = width.max(MIN_WIDTH);
     let hang: &[Span] = if line.hang.iter().map(Span::width).sum::<usize>() * 2 > width {

@@ -1,6 +1,6 @@
 ---
 source: crates/velox-terminal-ui/tests/interactive.rs
-expression: snapshot_of(&aborted)
+expression: calm(&aborted.borrow())
 ---
 
 > go
@@ -8,6 +8,32 @@ expression: snapshot_of(&aborted)
 ● Working on it
 
 aborted
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 ────────────────────────────────────────
  first thought
 

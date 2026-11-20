@@ -28,6 +28,9 @@ const SIZE: Size = Size {
 struct Keys {
     receiver: mpsc::UnboundedReceiver<Event>,
     paged: Arc<Mutex<Vec<String>>>,
+    /// The screen of this terminal, which leaves the alternate screen when another program has
+    /// it and returns to it after, as the real one does.
+    screen: Emulator,
 }
 
 impl Terminal for Keys {
@@ -37,10 +40,17 @@ impl Terminal for Keys {
     }
 
     fn hand_off(&mut self) -> io::Result<()> {
+        self.screen.feed("\x1b[?1049l");
+        Ok(())
+    }
+
+    fn release(&mut self) -> io::Result<()> {
+        self.screen.feed("\x1b[?1049l");
         Ok(())
     }
 
     fn take_back(&mut self) -> io::Result<Size> {
+        self.screen.feed("\x1b[?1049h");
         Ok(SIZE)
     }
 
@@ -130,9 +140,11 @@ async fn drive_from(
     let (core, provider) = harness.parts();
     let (sender, receiver) = mpsc::unbounded_channel();
     let paged = Arc::new(Mutex::new(Vec::new()));
+    terminal.feed("\x1b[?1049h");
     let keyboard = Keys {
         receiver,
         paged: Arc::clone(&paged),
+        screen: terminal.clone(),
     };
     let typing = async {
         for (event, pause) in keys {
@@ -179,7 +191,7 @@ fn resize(width: u16, height: u16) -> Event {
 }
 
 #[tokio::test]
-async fn a_resize_while_streaming_leaves_the_scrollback_clean() {
+async fn a_resize_while_streaming_shows_the_answer_once() {
     let mut harness = Harness::new().await;
     let terminal = Emulator::new(24, 60);
 
@@ -194,8 +206,7 @@ async fn a_resize_while_streaming_leaves_the_scrollback_clean() {
         .await
         .unwrap();
 
-    // The answer ran across the resize; nothing it drew may have been pushed into scrollback,
-    // and the answer is on screen once, not twice.
+    // The answer ran across the resize, and it is in the shell once when velox is gone, not twice.
     assert_eq!(terminal.scrollback_text(), "", "{}", terminal.transcript());
     let transcript = terminal.transcript();
     assert_eq!(transcript.matches("Hi there").count(), 1, "{transcript}");
@@ -237,7 +248,7 @@ async fn ctrl_c_once_clears_the_editor_and_the_next_enter_submits_nothing() {
         .unwrap();
 
     // The first Ctrl+C cleared the editor, so the Enter submitted nothing and no block was
-    // committed: the screen holds nothing but the empty live area.
+    // committed: the screen holds nothing but the empty dock.
     assert_eq!(terminal.transcript(), "");
 }
 
@@ -494,7 +505,7 @@ async fn a_long_result_is_previewed_and_ctrl_o_pages_all_of_it() {
     );
     assert!(
         terminal.cursor_visible(),
-        "the live area is back after the pager"
+        "the screen is back after the pager"
     );
 }
 

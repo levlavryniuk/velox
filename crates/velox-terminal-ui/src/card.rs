@@ -31,7 +31,7 @@ enum Status {
     Failed,
 }
 
-/// One tool call, from the moment it starts to the moment it is committed to scrollback.
+/// One tool call, from the moment it starts to the moment it is committed to the conversation.
 pub(crate) struct Card {
     id: String,
     header: Vec<Line>,
@@ -74,7 +74,7 @@ impl Card {
         self.body = body(result, display);
     }
 
-    /// The card as it is shown in the live area and in scrollback: the header and the last lines
+    /// The card as it is shown while it runs and in the conversation: the header and the last lines
     /// of the body, on a surface of its own with a row of padding above and below. `tick` moves the spinner of a running call,
     /// and `pager_key` is the key that shows the whole body, when there is one.
     pub(crate) fn preview(&self, tick: usize, pager_key: Option<&str>) -> Vec<Line> {

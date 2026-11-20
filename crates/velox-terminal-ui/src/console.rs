@@ -11,7 +11,7 @@ use crossterm::event::Event as Input;
 use futures_util::{Stream, StreamExt};
 use tokio::time::{Instant, timeout_at};
 
-use crate::screen::Size;
+use crate::geometry::Size;
 use crate::terminal_background::{QUERY, Replies, Rgb, Step};
 use crate::tui::{Signal, Terminal};
 
@@ -132,6 +132,10 @@ impl<T: Terminal> Terminal for Console<T> {
 
     fn take_back(&mut self) -> io::Result<Size> {
         self.terminal.take_back()
+    }
+
+    fn release(&mut self) -> io::Result<()> {
+        self.terminal.release()
     }
 
     fn background_wait(&self) -> Option<Duration> {

@@ -1,8 +1,8 @@
 //! The velox TUI: the interactive Front-end.
 //!
-//! It draws on the terminal's main screen with a line renderer of its own (ADR 0002): finished
-//! blocks go once into the terminal's scrollback, and only a live area at the bottom (the
-//! streaming tail, running tool calls, the editor and the footer) is redrawn.
+//! It draws on the terminal's alternate screen with a line renderer of its own (ADR 0004): the
+//! conversation scrolls in a viewport that velox owns, above a dock that stays at the bottom (the
+//! editor or a question, and the footer), and the mouse scrolls and selects in it.
 #![deny(missing_docs)]
 
 mod actions;
@@ -11,7 +11,9 @@ mod app;
 mod backdrop;
 mod background;
 mod blocks;
+mod canvas;
 mod card;
+mod cells;
 mod completion;
 mod console;
 mod dialog;
@@ -22,8 +24,10 @@ mod enable;
 mod external_editor;
 mod footer;
 mod fuzzy;
+mod geometry;
 mod highlight;
 mod image;
+mod inline;
 mod keymap;
 mod keymap_page;
 mod markdown;
@@ -33,7 +37,8 @@ mod pick;
 mod picker;
 mod plugin_dialog;
 mod prompter;
-mod screen;
+mod scroll;
+mod selection;
 mod shown;
 mod staging;
 mod style;
@@ -41,14 +46,16 @@ mod terminal;
 mod terminal_background;
 mod theme;
 mod theme_picker;
+mod transcript;
 mod tui;
+mod view;
 mod wrap;
 
 pub use external_editor::EditorEnv;
+pub use geometry::Size;
 pub use keymap::{DefaultBinding, Keymap, KeymapError, default_bindings};
 pub use pick::{pick_session, pick_session_with};
 pub use prompter::Prompter;
-pub use screen::Size;
 pub use terminal::StdTerminal;
 pub use theme::{BundledTheme, PinError, Theme, ThemeError, Tone};
 pub use tui::{Options, Signal, Terminal, run, run_with};

@@ -1,8 +1,9 @@
 //! What the TUI is showing and doing: the conversation so far, the run in progress, and the
 //! editor, as a state machine that turns Core events and keys into lines.
 //!
-//! Finished lines queue up in `commits` for the screen to write into scrollback. The rest of
-//! the state is the *live area*, rebuilt on demand by [`App::live`].
+//! Finished lines go into the [`Transcript`]. What is not finished is rebuilt on demand: the
+//! [`tail`](App::document) of the conversation, which goes after them, and the
+//! [`dock`](App::dock), which stays at the bottom of the screen.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -25,6 +26,7 @@ use crate::completion::{Completions, Wanted};
 use crate::dialog::{Dialog, Outcome};
 use crate::editor::Editor;
 use crate::footer::{self, Footer};
+use crate::geometry::{Cursor, Live};
 use crate::keymap::{
     self, AppAction, CompletionAction, DraftAction, InputAction, Key, KeyAction, Keymap, Reaction,
     Target, TargetId,
@@ -33,10 +35,11 @@ use crate::keymap_page::Page;
 use crate::markdown::{MarkdownStream, render_all};
 use crate::paths::Roots;
 use crate::plugin_dialog::{Outcome as PluginOutcome, PluginDialog};
-use crate::screen::{Cursor, Live};
+use crate::scroll::Way;
 use crate::shown::Shown;
 use crate::style::{Line, Role, Span, Style};
 use crate::theme::{BundledTheme, Part};
+use crate::transcript::{Document, Transcript};
 use crate::wrap::wrap;
 
 /// What the user asked for that the TUI cannot do itself.
@@ -58,6 +61,10 @@ pub(crate) enum Action {
     SetTheme(&'static BundledTheme),
     /// Edit this draft, which is the whole of what the editor holds, in the user's own editor.
     EditDraft(String),
+    /// Scroll the conversation half a screen.
+    Scroll(Way),
+    /// Put this text on the clipboard.
+    Copy(String),
     /// Leave velox.
     Quit,
     /// Run this plugin command with these arguments.
@@ -115,7 +122,8 @@ pub(crate) enum Direction {
     Previous,
 }
 
-/// The kinds of block in scrollback; blocks of different kinds are set apart by a blank line.
+/// The kinds of block in the conversation; blocks of different kinds are set apart by a blank
+/// line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     User,
@@ -152,8 +160,8 @@ pub(crate) struct App {
     cards: Vec<Card>,
     /// The last card committed, whole, for Ctrl+O.
     last_output: Option<Vec<Line>>,
-    /// Lines waiting to go into scrollback.
-    commits: Vec<Line>,
+    /// The finished lines of the conversation.
+    transcript: Transcript,
     /// The kind of the last block committed.
     last: Option<Kind>,
     /// The run in progress, if any.
@@ -230,7 +238,7 @@ impl App {
             answer_marked: false,
             cards: Vec::new(),
             last_output: None,
-            commits: Vec::new(),
+            transcript: Transcript::default(),
             last: None,
             run: None,
             queued: Vec::new(),
@@ -250,14 +258,13 @@ impl App {
     }
 
     /// Forgets the conversation on show and shows `history` in its place: a new session has none,
-    /// and a resumed one brings its own. What is committed from here is what the screen is
-    /// redrawn from, so the Front-end wipes the terminal first.
+    /// and a resumed one brings its own.
     pub(crate) fn restart(&mut self, history: &[Message], displays: &HashMap<String, ToolDisplay>) {
         self.stream = None;
         self.answer_marked = false;
         self.cards.clear();
         self.last_output = None;
-        self.commits.clear();
+        self.transcript.clear();
         self.last = None;
         self.run = None;
         self.queued.clear();
@@ -278,9 +285,14 @@ impl App {
         }
     }
 
-    /// Takes the lines that are ready for scrollback.
-    pub(crate) fn take_commits(&mut self) -> Vec<Line> {
-        std::mem::take(&mut self.commits)
+    /// Wraps the conversation to `width`, which [`document`](Self::document) is then at.
+    pub(crate) fn fit_transcript(&mut self, width: usize) {
+        self.transcript.fit(width);
+    }
+
+    /// The finished lines of the conversation, as the blocks made them.
+    pub(crate) fn transcript(&self) -> &[Line] {
+        self.transcript.lines()
     }
 
     /// Whether a run is in progress.
@@ -424,6 +436,8 @@ impl App {
                 return Reaction::Acts(Some(Action::EditDraft(self.editor.expanded_text())));
             }
             DraftAction::Amend => return self.amend_key(press),
+            DraftAction::ScrollUp => return Reaction::Acts(Some(Action::Scroll(Way::Up))),
+            DraftAction::ScrollDown => return Reaction::Acts(Some(Action::Scroll(Way::Down))),
             DraftAction::HistoryPrev => self.editor.recall_older_from_top(width),
             DraftAction::HistoryNext => self.editor.recall_newer_from_bottom(width),
         };
@@ -1067,7 +1081,7 @@ impl App {
         self.cards.iter_mut().find(|card| card.id() == id)
     }
 
-    /// Commits the cards at the front that have finished, so cards reach scrollback in call
+    /// Commits the cards at the front that have finished, so cards reach the conversation in call
     /// order whatever order the calls finished in.
     fn commit_finished_cards(&mut self) {
         let finished = self
@@ -1081,17 +1095,18 @@ impl App {
         }
     }
 
-    /// Commits `card` with a blank line before it, as it is in the live area: the surfaces of
+    /// Commits `card` with a blank line before it, as it is while it runs: the surfaces of
     /// two cards are set apart.
     fn commit_card(&mut self, card: &Card) {
         self.last = Some(Kind::Tool);
-        self.commits.push(Line::blank());
-        self.commits
-            .extend(card.preview(0, self.pager_key().as_deref()));
+        self.transcript.push([Line::blank()]);
+        self.transcript
+            .push(card.preview(0, self.pager_key().as_deref()));
         self.last_output = Some(card.full());
     }
 
-    /// Adds a message of the session's history to scrollback, as the run that made it showed it.
+    /// Adds a message of the session's history to the conversation, as the run that made it
+    /// showed it.
     /// `calls` holds the tool calls seen so far that have not met their result.
     fn replay(
         &mut self,
@@ -1189,25 +1204,34 @@ impl App {
             return;
         }
         if self.last != Some(kind) {
-            self.commits.push(Line::blank());
+            self.transcript.push([Line::blank()]);
         }
         self.last = Some(kind);
-        self.commits.extend(lines);
+        self.transcript.push(lines);
     }
 
-    /// The live area, top to bottom: the line being streamed, the running tool calls (or the
-    /// status when there are none), the editor between its rules, and the footer.
-    pub(crate) fn live(&self, width: usize, height: usize) -> Live {
-        let mut rows = self.tail(width);
+    /// The conversation as rows at the width of the last [`fit_transcript`](Self::fit_transcript):
+    /// what is finished, then what is still going on: the line being streamed and the running
+    /// tool calls.
+    pub(crate) fn document(&self, width: usize) -> Document<'_> {
+        let mut tail = self.tail(width);
         let pager_key = self.pager_key();
         for card in &self.cards {
-            rows.push(Line::blank());
-            rows.extend(
+            tail.push(Line::blank());
+            tail.extend(
                 card.preview(self.spinner, pager_key.as_deref())
                     .iter()
                     .flat_map(|line| wrap(line, width)),
             );
         }
+        self.transcript.document(tail)
+    }
+
+    /// What stays at the bottom of the screen, top to bottom: the status when a run is working
+    /// with no tool call to show it, what plugins show, the steers the run has not taken, the
+    /// editor between its rules, and the footer.
+    pub(crate) fn dock(&self, width: usize, height: usize) -> Live {
+        let mut rows = Vec::new();
         if self.is_running() && self.cards.is_empty() {
             rows.push(self.status());
         } else if let Some(name) = &self.commanding

@@ -43,7 +43,6 @@ impl<W: Write> Tui<W> {
                 return self.present();
             }
         };
-        self.screen.erase_live()?;
         self.restore_background(terminal)?;
         self.app.begin_external_edit();
         let (exit, deferred) = match terminal.hand_off() {
@@ -58,7 +57,7 @@ impl<W: Write> Tui<W> {
             Err(error) => return Err(restore_failed(&error, &exit, &file.retain())),
         };
         self.retake_background(terminal).await?;
-        self.screen.replay(size);
+        self.canvas.resize(size);
         let settled = file.settle(&editor, exit);
         if let Some(text) = settled.replacement {
             self.app.edited_externally(&text);

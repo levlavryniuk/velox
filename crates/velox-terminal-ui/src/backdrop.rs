@@ -62,7 +62,7 @@ impl<W: Write> Tui<W> {
     /// Makes the terminal's background the theme's, or lets it be its own if the theme has no
     /// colour for it.
     pub(crate) fn show_background(&mut self, terminal: &mut impl Terminal) -> io::Result<()> {
-        let wanted = self.screen.theme().background();
+        let wanted = self.canvas.theme().background();
         let Some(backdrop) = self.backdrop.as_mut() else {
             return Ok(());
         };
@@ -89,9 +89,9 @@ impl<W: Write> Tui<W> {
         if self.backdrop.is_none() {
             return Ok(());
         }
-        let original = terminal.background(self.screen.out()).await?;
+        let original = terminal.background(self.canvas.out()).await?;
         let tone = Rgb::tone_of(original);
-        self.screen.set_theme(self.screen.theme().for_tone(tone));
+        self.canvas.set_theme(self.canvas.theme().for_tone(tone));
         self.backdrop = Some(Backdrop::new(original));
         self.show_background(terminal)
     }
@@ -100,7 +100,7 @@ impl<W: Write> Tui<W> {
     /// case this is gone before it can.
     fn write_background(&mut self, bytes: &[u8], terminal: &mut impl Terminal) -> io::Result<()> {
         if !bytes.is_empty() {
-            self.screen.write_raw(bytes)?;
+            self.canvas.write_raw(bytes)?;
         }
         let restoring = self.backdrop.as_ref().map(Backdrop::restoring);
         terminal.guard_background(restoring.as_deref().filter(|bytes| !bytes.is_empty()));
