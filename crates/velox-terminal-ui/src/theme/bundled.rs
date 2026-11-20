@@ -52,12 +52,36 @@ impl Base {
     }
 }
 
-/// One bundled theme: a variant of a [`Family`].
+/// One bundled theme, such as Catppuccin Mocha: a variant of a family, which has a dark one and,
+/// where the original has one, a light one.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Bundled {
+pub struct Bundled {
     /// What `extends` pins.
     pub(super) id: &'static str,
+    /// What a person calls it: its family and, where the family has several, the variant.
+    pub(super) label: &'static str,
     pub(super) base: Base,
+}
+
+impl Bundled {
+    /// What `extends` in `theme.toml` names to pin this theme.
+    #[must_use]
+    pub fn id(&self) -> &'static str {
+        self.id
+    }
+
+    /// What a person calls it, such as `Catppuccin Mocha`.
+    #[must_use]
+    pub fn label(&self) -> &'static str {
+        self.label
+    }
+
+    /// The bundled theme whose [id](Self::id) is `id`; a family is not one, for it leaves the
+    /// choice of variant to the terminal.
+    #[must_use]
+    pub fn find(id: &str) -> Option<&'static Self> {
+        variant(id)
+    }
 }
 
 /// The bundled themes that share one look: a dark one and, where the original has one, a light
@@ -112,6 +136,7 @@ static FAMILIES: [Family; 10] = [
             // `surface` Surface 0.
             Bundled {
                 id: "catppuccin-mocha",
+                label: "Catppuccin Mocha",
                 base: Base {
                     text: Colour::Rgb(0xcd, 0xd6, 0xf4),
                     accent: Colour::Rgb(0xcb, 0xa6, 0xf7),
@@ -128,6 +153,7 @@ static FAMILIES: [Family; 10] = [
             // Latte, mapped as Mocha is.
             Bundled {
                 id: "catppuccin-latte",
+                label: "Catppuccin Latte",
                 base: Base {
                     text: Colour::Rgb(0x4c, 0x4f, 0x69),
                     accent: Colour::Rgb(0x88, 0x39, 0xef),
@@ -151,6 +177,7 @@ static FAMILIES: [Family; 10] = [
             // bg_highlight.
             Bundled {
                 id: "tokyo-night-night",
+                label: "Tokyo Night",
                 base: Base {
                     text: Colour::Rgb(0xc0, 0xca, 0xf5),
                     accent: Colour::Rgb(0x7a, 0xa2, 0xf7),
@@ -167,6 +194,7 @@ static FAMILIES: [Family; 10] = [
             // Day, mapped as Night is; `error` is red1, the darker red.
             Bundled {
                 id: "tokyo-night-day",
+                label: "Tokyo Night Day",
                 base: Base {
                     text: Colour::Rgb(0x37, 0x60, 0xbf),
                     accent: Colour::Rgb(0x2e, 0x7d, 0xe9),
@@ -189,6 +217,7 @@ static FAMILIES: [Family; 10] = [
             // `dim` gray and `surface` bg1.
             Bundled {
                 id: "gruvbox-dark",
+                label: "Gruvbox Dark",
                 base: Base {
                     text: Colour::Rgb(0xeb, 0xdb, 0xb2),
                     accent: Colour::Rgb(0xfe, 0x80, 0x19),
@@ -206,6 +235,7 @@ static FAMILIES: [Family; 10] = [
             // `dim` gray and `surface` bg1.
             Bundled {
                 id: "gruvbox-light",
+                label: "Gruvbox Light",
                 base: Base {
                     text: Colour::Rgb(0x3c, 0x38, 0x36),
                     accent: Colour::Rgb(0xaf, 0x3a, 0x03),
@@ -228,6 +258,7 @@ static FAMILIES: [Family; 10] = [
             // has no tone between the foreground and Comment, so `muted` is their midpoint.
             Bundled {
                 id: "dracula-dark",
+                label: "Dracula",
                 base: Base {
                     text: Colour::Rgb(0xf8, 0xf8, 0xf2),
                     accent: Colour::Rgb(0xbd, 0x93, 0xf9),
@@ -246,6 +277,7 @@ static FAMILIES: [Family; 10] = [
             // their midpoint.
             Bundled {
                 id: "dracula-light",
+                label: "Dracula Alucard",
                 base: Base {
                     text: Colour::Rgb(0x1f, 0x1f, 0x1f),
                     accent: Colour::Rgb(0x64, 0x4a, 0xc9),
@@ -269,6 +301,7 @@ static FAMILIES: [Family; 10] = [
             // `dim`. Nord has no light palette.
             Bundled {
                 id: "nord",
+                label: "Nord",
                 base: Base {
                     text: Colour::Rgb(0xd8, 0xde, 0xe9),
                     accent: Colour::Rgb(0x88, 0xc0, 0xd0),
@@ -291,6 +324,7 @@ static FAMILIES: [Family; 10] = [
             // no green), `warning` gold, `error` love, `background` base and `surface` overlay.
             Bundled {
                 id: "rose-pine-main",
+                label: "Rose Pine",
                 base: Base {
                     text: Colour::Rgb(0xe0, 0xde, 0xf4),
                     accent: Colour::Rgb(0xc4, 0xa7, 0xe7),
@@ -307,6 +341,7 @@ static FAMILIES: [Family; 10] = [
             // Dawn, mapped as Main is.
             Bundled {
                 id: "rose-pine-dawn",
+                label: "Rose Pine Dawn",
                 base: Base {
                     text: Colour::Rgb(0x46, 0x42, 0x61),
                     accent: Colour::Rgb(0x90, 0x7a, 0xa9),
@@ -331,6 +366,7 @@ static FAMILIES: [Family; 10] = [
             // and `surface` the visual selection grey of onedark.vim.
             Bundled {
                 id: "one-dark",
+                label: "One Dark",
                 base: Base {
                     text: Colour::Rgb(0xab, 0xb2, 0xbf),
                     accent: Colour::Rgb(0x61, 0xaf, 0xef),
@@ -347,6 +383,7 @@ static FAMILIES: [Family; 10] = [
             // One Light, mapped as One Dark is, with a `surface` of the light selection grey.
             Bundled {
                 id: "one-light",
+                label: "One Light",
                 base: Base {
                     text: Colour::Rgb(0x38, 0x3a, 0x42),
                     accent: Colour::Rgb(0x40, 0x78, 0xf2),
@@ -369,6 +406,7 @@ static FAMILIES: [Family; 10] = [
             // `background` sumiInk3 and `surface` sumiInk4.
             Bundled {
                 id: "kanagawa-wave",
+                label: "Kanagawa Wave",
                 base: Base {
                     text: Colour::Rgb(0xdc, 0xd7, 0xba),
                     accent: Colour::Rgb(0x7e, 0x9c, 0xd8),
@@ -387,6 +425,7 @@ static FAMILIES: [Family; 10] = [
             // lotusWhite2.
             Bundled {
                 id: "kanagawa-lotus",
+                label: "Kanagawa Lotus",
                 base: Base {
                     text: Colour::Rgb(0x54, 0x54, 0x64),
                     accent: Colour::Rgb(0x4d, 0x69, 0x9b),
@@ -410,6 +449,7 @@ static FAMILIES: [Family; 10] = [
             // bg2.
             Bundled {
                 id: "everforest-dark",
+                label: "Everforest Dark",
                 base: Base {
                     text: Colour::Rgb(0xd3, 0xc6, 0xaa),
                     accent: Colour::Rgb(0x7f, 0xbb, 0xb3),
@@ -426,6 +466,7 @@ static FAMILIES: [Family; 10] = [
             // Light, mapped as Dark is, with `surface` bg3.
             Bundled {
                 id: "everforest-light",
+                label: "Everforest Light",
                 base: Base {
                     text: Colour::Rgb(0x5c, 0x6a, 0x72),
                     accent: Colour::Rgb(0x3a, 0x94, 0xc5),
@@ -449,6 +490,7 @@ static FAMILIES: [Family; 10] = [
             // base03 and `surface` base02.
             Bundled {
                 id: "solarized-dark",
+                label: "Solarized Dark",
                 base: Base {
                     text: Colour::Rgb(0x93, 0xa1, 0xa1),
                     accent: Colour::Rgb(0x26, 0x8b, 0xd2),
@@ -466,6 +508,7 @@ static FAMILIES: [Family; 10] = [
             // base3 and `surface` base2.
             Bundled {
                 id: "solarized-light",
+                label: "Solarized Light",
                 base: Base {
                     text: Colour::Rgb(0x58, 0x6e, 0x75),
                     accent: Colour::Rgb(0x26, 0x8b, 0xd2),
@@ -485,19 +528,29 @@ static FAMILIES: [Family; 10] = [
 /// What the user gets when `extends` names nothing: the Catppuccin family.
 pub(super) const DEFAULT: Extends = Extends::Family(&FAMILIES[0]);
 
+/// Every bundled theme in the order a picker lists them: by family name, and within a family the
+/// dark variant before the light one.
+pub(super) fn all() -> Vec<&'static Bundled> {
+    let mut families: Vec<&Family> = FAMILIES.iter().collect();
+    families.sort_by_key(|family| family.name);
+    families.into_iter().flat_map(Family::variants).collect()
+}
+
+/// The bundled theme whose id is `id`.
+pub(super) fn variant(id: &str) -> Option<&'static Bundled> {
+    FAMILIES
+        .iter()
+        .flat_map(Family::variants)
+        .find(|variant| variant.id == id)
+}
+
 /// What `name` stands for: a family, or the id of one of its variants.
 pub(super) fn find(name: &str) -> Option<Extends> {
     FAMILIES
         .iter()
         .find(|family| family.name == name)
         .map(Extends::Family)
-        .or_else(|| {
-            FAMILIES
-                .iter()
-                .flat_map(Family::variants)
-                .find(|variant| variant.id == name)
-                .map(Extends::Variant)
-        })
+        .or_else(|| variant(name).map(Extends::Variant))
 }
 
 /// What `extends` may name: each family, followed by its variants.
@@ -567,6 +620,43 @@ mod tests {
             10,
             "the agreed shortlist of families is bundled"
         );
+    }
+
+    #[test]
+    fn the_catalogue_is_ordered_by_family_with_dark_before_light() {
+        let ids: Vec<&str> = all().into_iter().map(Bundled::id).collect();
+
+        assert_eq!(ids.len(), 19);
+        assert_eq!(
+            ids[..5],
+            [
+                "catppuccin-mocha",
+                "catppuccin-latte",
+                "dracula-dark",
+                "dracula-light",
+                "everforest-dark"
+            ]
+        );
+        assert_eq!(ids.last(), Some(&"tokyo-night-day"));
+        let nord = ids.iter().position(|id| *id == "nord").unwrap();
+        assert_eq!(
+            ids.get(nord + 1),
+            Some(&"one-dark"),
+            "nord has no light variant"
+        );
+    }
+
+    #[test]
+    fn every_variant_has_a_label_of_its_own_and_is_found_by_its_id() {
+        let mut labels: Vec<&str> = all().into_iter().map(Bundled::label).collect();
+        labels.sort_unstable();
+        labels.dedup();
+
+        assert_eq!(labels.len(), 19);
+        for theme in all() {
+            assert_eq!(variant(theme.id()), Some(theme));
+        }
+        assert_eq!(variant("catppuccin"), None, "a family is not a variant");
     }
 
     #[test]

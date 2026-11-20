@@ -6,6 +6,7 @@ use std::io;
 
 use velox_engine::{Cancel, ModelChoice, Selection, Ui, UiEvent};
 use velox_protocol::{Answer, Dialog, ThinkingLevel};
+use velox_terminal_ui::{BundledTheme, Theme};
 
 use super::Interface;
 
@@ -17,6 +18,8 @@ pub(crate) enum Do {
     Input(&'static str),
     Secret(&'static str),
     Model(&'static str, ThinkingLevel),
+    /// Chooses the bundled theme with this id.
+    Theme(&'static str),
     Cancel,
 }
 
@@ -91,9 +94,34 @@ impl Interface for User {
                 })
             }
             Do::Cancel => None,
-            other @ (Do::Select(_) | Do::Confirm(_) | Do::Input(_) | Do::Secret(_)) => {
+            other @ (Do::Select(_)
+            | Do::Confirm(_)
+            | Do::Input(_)
+            | Do::Secret(_)
+            | Do::Theme(_)) => {
                 panic!("{other:?} does not choose a model")
             }
+        };
+        std::future::ready(Ok(chosen))
+    }
+
+    fn choose_theme(
+        &mut self,
+        _current: &Theme,
+    ) -> impl Future<Output = io::Result<Option<&'static BundledTheme>>> {
+        let chosen = match self.next("a theme") {
+            Do::Theme(id) => {
+                let Some(chosen) = BundledTheme::find(id) else {
+                    panic!("{id} is not a bundled theme");
+                };
+                Some(chosen)
+            }
+            Do::Cancel => None,
+            other @ (Do::Select(_)
+            | Do::Confirm(_)
+            | Do::Input(_)
+            | Do::Secret(_)
+            | Do::Model(..)) => panic!("{other:?} does not choose a theme"),
         };
         std::future::ready(Ok(chosen))
     }

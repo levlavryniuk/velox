@@ -12,7 +12,7 @@ use std::io::{self, IsTerminal, Write};
 
 use velox_engine::{Cancel, ModelChoice, Selection, Ui};
 use velox_protocol::{Answer, Dialog};
-use velox_terminal_ui::{Prompter, Terminal};
+use velox_terminal_ui::{BundledTheme, Prompter, Terminal, Theme};
 
 /// Whether there is a person to ask: stdin and stdout are a terminal.
 pub(crate) fn on_a_terminal() -> bool {
@@ -31,6 +31,11 @@ pub(crate) trait Interface {
         choices: Vec<ModelChoice>,
         current: Option<Selection>,
     ) -> io::Result<Option<Selection>>;
+
+    /// Has the user choose a bundled theme, with the one `current` is built on first and every
+    /// theme shown with `current`'s overrides; `None` when they give up. Saving it is for the
+    /// caller.
+    async fn choose_theme(&mut self, current: &Theme) -> io::Result<Option<&'static BundledTheme>>;
 
     /// Runs `work` while the user is shown and asked what the plugins it talks to send on `ui`;
     /// the user ending it early cancels `cancel`.
@@ -84,6 +89,10 @@ impl<T: Terminal, W: Write> Interface for Prompter<T, W> {
         current: Option<Selection>,
     ) -> io::Result<Option<Selection>> {
         Prompter::choose_model(self, choices, current).await
+    }
+
+    async fn choose_theme(&mut self, current: &Theme) -> io::Result<Option<&'static BundledTheme>> {
+        Prompter::choose_theme(self, current).await
     }
 
     async fn serve<R>(

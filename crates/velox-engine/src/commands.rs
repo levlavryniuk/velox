@@ -33,12 +33,14 @@ pub enum Builtin {
     Reload,
     /// Show the keys the Front-end responds to.
     Keymap,
+    /// Choose the Front-end's theme.
+    Theme,
     /// Leave velox.
     Quit,
 }
 
 impl Builtin {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Model,
         Self::Thinking,
         Self::New,
@@ -46,6 +48,7 @@ impl Builtin {
         Self::Amend,
         Self::Reload,
         Self::Keymap,
+        Self::Theme,
         Self::Login,
         Self::Logout,
         Self::Quit,
@@ -69,6 +72,7 @@ impl Builtin {
             Self::Amend => "amend",
             Self::Reload => "reload",
             Self::Keymap => "keymap",
+            Self::Theme => "theme",
             Self::Quit => "quit",
         }
     }
@@ -86,6 +90,7 @@ impl Builtin {
             Self::Amend => "Edit an earlier message",
             Self::Reload => "Reload the config and the plugins",
             Self::Keymap => "Show the keys velox responds to",
+            Self::Theme => "Choose the colours velox draws in",
             Self::Quit => "Leave velox",
         }
     }

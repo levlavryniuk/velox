@@ -91,11 +91,24 @@ pub(crate) async fn play(
     steps: Vec<Step>,
     script: impl AsyncFnOnce(&mut FakeProviderHandle),
 ) -> (Emulator, Pictures) {
+    play_asking(harness, options, None, steps, script).await
+}
+
+/// [`play`] on a terminal that can be asked for its background, and takes `background_wait` to
+/// say what it is: it never says, so the Front-end waits that long and takes it for a dark one.
+pub(crate) async fn play_asking(
+    harness: &mut Harness,
+    options: Options,
+    background_wait: Option<Duration>,
+    steps: Vec<Step>,
+    script: impl AsyncFnOnce(&mut FakeProviderHandle),
+) -> (Emulator, Pictures) {
     let terminal = Emulator::new(SIZE.height, SIZE.width);
     let pictures = RefCell::new(Vec::new());
     let (core, provider) = harness.parts();
     let (sender, receiver) = mpsc::unbounded_channel();
-    let keyboard = Keys::new(receiver);
+    let mut keyboard = Keys::new(receiver);
+    keyboard.background_wait = background_wait;
     let opened = Arc::clone(&keyboard.opened);
     let shown_in_pager = Arc::clone(&keyboard.paged);
     let typing = async {

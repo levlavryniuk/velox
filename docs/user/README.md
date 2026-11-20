@@ -4,7 +4,7 @@ A pi-inspired coding agent in Rust. A small headless Core owns the conversation;
 
 ## Start
 
-After a release is tagged, install it with `cargo install --git https://github.com/levlavryniuk/velox --tag latest velox-agent`. Run `vx` in a terminal: the setup wizard enables the base `files` and `shell` plugins, offers a provider, asks you to log in if needed, picks a default model, and offers the opt-in `peers` Extra (off by default). `vx setup` runs it again, preserving config it does not own. Linux and macOS are supported.
+After a release is tagged, install it with `cargo install --git https://github.com/levlavryniuk/velox --tag latest velox-agent`. Run `vx` in a terminal: the setup wizard enables the base `files` and `shell` plugins, offers a provider, asks you to log in if needed, picks a default model, offers the opt-in `peers` Extra (off by default), and ends by asking which [theme](theme.md) to draw in. `vx setup` runs it again, preserving config it does not own. Linux and macOS are supported.
 
 The `files` plugin gives the agent `read`, `write` and `edit`. `edit` and `write` refuse to change an existing file the session has not `read`, or that changed since the session last read or wrote it (a formatter, an editor, a peer); the agent has to `read` it again first. A new session, including `/resume` and `/amend`, starts with nothing read. Changes made through `shell` are not tracked for stale-write protection.
 
@@ -66,6 +66,7 @@ Type `/` for completion of reserved commands, plugin commands and skills. A rese
 | `/amend` | Edit an earlier user message, discard everything after it, and run again. Also Esc twice on an empty editor. |
 | `/reload` | Reload config, plugins, skills and context files, `keybinds.toml` and `theme.toml`. A failure keeps the old working state; the keymap, the theme and the config reload independently. |
 | `/keymap` | Show the keys in effect, Focus by Focus, in the pager. See `vx docs keybinds`. |
+| `/theme` | Choose the colours velox draws in from the bundled themes, even while the agent works. The choice is saved in `theme.toml` and applies at once. See `vx docs theme`. |
 | `/quit` | Exit. |
 
 A model or thinking level you choose is **staged** for your next message: the footer shows it as `next: <model> (<level>)` beside the one in use until a run takes the message it was sent with, so a response never changes model halfway through. Messages you steer a run with carry the staged selection, are taken together at the next boundary, and the latest one's selection is used for them all. Choosing alone never submits, steers or interrupts, and a level the model cannot run shows as the nearest it can, with what you asked for beside it. `/new` keeps what is staged and `/resume` drops it.

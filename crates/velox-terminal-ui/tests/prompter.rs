@@ -12,7 +12,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use tokio::sync::mpsc::{self, UnboundedSender};
 use velox_engine::{AuthError, Cancel, CredentialStore, Registry, Selection, Setup, Ui};
 use velox_protocol::{Answer, AuthMethod, Dialog, ProviderErrorKind, ThinkingLevel};
-use velox_terminal_ui::{Keymap, Prompter};
+use velox_terminal_ui::{BundledTheme, Keymap, Prompter, Theme};
 use velox_test_fakes::{AUTH_URL, Emulator, Harness, IDP, LOGIN_ID, credential_for, login_plugin};
 
 use keys::{Keys, SIZE, calm};
@@ -99,6 +99,51 @@ async fn a_choice_is_made_with_the_arrows_and_remembered_above_the_next_question
 
     assert_eq!(answer, Some(Answer::Selected(1)));
     insta::assert_snapshot!(user.picture());
+}
+
+/// The theme `source` is, the text of a theme file, on a terminal that declares true colour.
+fn theme(source: &str) -> Theme {
+    Theme::parse(
+        source,
+        std::path::Path::new("theme.toml"),
+        Some("truecolor"),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_theme_is_chosen_from_the_list_that_starts_on_the_one_in_use() {
+    let (mut prompter, user) = setup_prompter();
+    user.type_in("alucard");
+    user.press(KeyCode::Enter);
+
+    let chosen = prompter
+        .choose_theme(&theme("extends = \"nord\""))
+        .await
+        .unwrap();
+
+    assert_eq!(chosen.map(BundledTheme::id), Some("dracula-light"));
+    assert_eq!(user.picture(), "", "nothing is left on the screen");
+}
+
+#[tokio::test]
+async fn the_theme_list_opens_on_the_theme_in_use_and_escape_gives_up_on_it() {
+    let (mut prompter, user) = setup_prompter();
+    user.press(KeyCode::Down);
+    user.press(KeyCode::Esc);
+    user.press(KeyCode::Enter);
+
+    let given_up = prompter
+        .choose_theme(&theme("extends = \"catppuccin-latte\""))
+        .await
+        .unwrap();
+    let kept = prompter
+        .choose_theme(&theme("extends = \"catppuccin-latte\""))
+        .await
+        .unwrap();
+
+    assert!(given_up.is_none());
+    assert_eq!(kept.map(BundledTheme::id), Some("catppuccin-latte"));
 }
 
 #[tokio::test]

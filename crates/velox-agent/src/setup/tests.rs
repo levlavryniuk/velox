@@ -1,6 +1,6 @@
 //! The wizard's flow, driven by a script of what the user does, against real and fake plugins.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use velox_engine::{Config, CredentialStore, Endpoint, Preset, PresetKind, Registry, Setup};
@@ -39,15 +39,39 @@ impl Machine {
         std::fs::write(path, source).unwrap();
     }
 
-    /// Runs the wizard over the plugins `offered` names, which the registry has.
+    fn theme_path(&self) -> PathBuf {
+        self.dir.path().join("config/theme.toml")
+    }
+
+    /// Runs the wizard over the plugins `offered` names, which the registry has, with nowhere to
+    /// save a theme.
     async fn run(&self, user: &mut User, offered: &[Preset]) -> Result<String, Stop> {
+        self.run_saving_the_theme_in(user, offered, None).await
+    }
+
+    /// [`run`](Self::run) that saves the theme in `theme`, when there is a file for it.
+    async fn run_saving_the_theme_in(
+        &self,
+        user: &mut User,
+        offered: &[Preset],
+        theme: Option<&Path>,
+    ) -> Result<String, Stop> {
         let registry = Registry::new().with(LOGIN_ID, login_plugin()).with(
             velox_plugin_openai_compat::ID,
             velox_plugin_openai_compat::plugin(),
         );
         let config = current_config(&self.config_path()).unwrap();
         let (setup, mut ui) = Setup::new(registry, self.credentials());
-        configure(&self.config_path(), &config, &setup, &mut ui, user, offered).await?;
+        configure(
+            &self.config_path(),
+            &config,
+            &setup,
+            &mut ui,
+            user,
+            offered,
+            theme,
+        )
+        .await?;
         Ok(std::fs::read_to_string(self.config_path()).unwrap())
     }
 }
@@ -128,6 +152,133 @@ async fn peers_is_opt_in_and_a_rerun_can_keep_or_disable_it() {
             enabled
         );
     }
+}
+
+/// What a first run with the login plugin answers, up to the question about the theme.
+fn answers_up_to_the_theme() -> Vec<Do> {
+    vec![
+        Do::Select(0),
+        Do::Select(API_KEY),
+        Do::Secret("sk-123"),
+        Do::Model("idp/idp-1", ThinkingLevel::Off),
+        Do::Select(0),
+    ]
+}
+
+#[tokio::test]
+async fn the_theme_is_the_last_question_and_is_saved_in_the_theme_file() {
+    let machine = Machine::new();
+    let mut script = answers_up_to_the_theme();
+    script.push(Do::Theme("catppuccin-latte"));
+    let mut user = User::new(script);
+
+    let written = machine
+        .run_saving_the_theme_in(&mut user, &[IDP_PLUGIN], Some(&machine.theme_path()))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(machine.theme_path()).unwrap(),
+        "extends = \"catppuccin-latte\"\n"
+    );
+    assert_eq!(
+        user.said.last().map(String::as_str),
+        Some("Theme: Catppuccin Latte")
+    );
+    assert!(Config::load(&machine.config_path()).is_ok(), "{written}");
+}
+
+#[tokio::test]
+async fn a_rerun_chooses_a_theme_without_losing_the_users_overrides_and_comments() {
+    let machine = Machine::new();
+    let source = "extends = \"nord\" # cool\n\n[colors]\naccent = \"#ff0000\"\n";
+    std::fs::create_dir_all(machine.theme_path().parent().unwrap()).unwrap();
+    std::fs::write(machine.theme_path(), source).unwrap();
+    let mut script = answers_up_to_the_theme();
+    script.push(Do::Theme("one-dark"));
+    let mut user = User::new(script);
+
+    machine
+        .run_saving_the_theme_in(&mut user, &[IDP_PLUGIN], Some(&machine.theme_path()))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(machine.theme_path()).unwrap(),
+        source.replace("\"nord\"", "\"one-dark\"")
+    );
+}
+
+#[tokio::test]
+async fn giving_up_on_the_theme_leaves_no_theme_file_and_still_writes_the_config() {
+    let machine = Machine::new();
+    let mut script = answers_up_to_the_theme();
+    script.push(Do::Cancel);
+    let mut user = User::new(script);
+
+    let written = machine
+        .run_saving_the_theme_in(&mut user, &[IDP_PLUGIN], Some(&machine.theme_path()))
+        .await
+        .unwrap();
+
+    assert!(!machine.theme_path().exists());
+    assert!(Config::load(&machine.config_path()).is_ok(), "{written}");
+}
+
+#[tokio::test]
+async fn a_theme_file_that_is_not_valid_is_left_alone_and_the_setup_goes_on_without_asking() {
+    let machine = Machine::new();
+    let broken = "[colors]\naccent = \"#12\"\n";
+    std::fs::create_dir_all(machine.theme_path().parent().unwrap()).unwrap();
+    std::fs::write(machine.theme_path(), broken).unwrap();
+    let mut user = User::new(answers_up_to_the_theme());
+
+    let written = machine
+        .run_saving_the_theme_in(&mut user, &[IDP_PLUGIN], Some(&machine.theme_path()))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(machine.theme_path()).unwrap(),
+        broken
+    );
+    let said = user.said.join("\n");
+    assert!(said.contains("Not asking for a theme"), "{said}");
+    assert!(said.contains("theme.toml:2:10"), "{said}");
+    assert!(Config::load(&machine.config_path()).is_ok(), "{written}");
+}
+
+#[tokio::test]
+async fn a_theme_that_could_not_be_saved_is_said_and_asked_again() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let machine = Machine::new();
+    let directory = machine.dir.path().join("dotfiles");
+    let theme = directory.join("theme.toml");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(&theme, "extends = \"nord\"\n").unwrap();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let mut script = answers_up_to_the_theme();
+    script.extend([Do::Theme("one-dark"), Do::Cancel]);
+    let mut user = User::new(script);
+
+    let written = machine
+        .run_saving_the_theme_in(&mut user, &[IDP_PLUGIN], Some(&theme))
+        .await
+        .unwrap();
+
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let said = user.said.join("\n");
+    assert!(
+        said.contains("the theme was not saved: could not write"),
+        "{said}"
+    );
+    assert!(said.contains("Pick again"), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(&theme).unwrap(),
+        "extends = \"nord\"\n"
+    );
+    assert!(Config::load(&machine.config_path()).is_ok(), "{written}");
 }
 
 /// A server that serves `ids` as its models at `/v1/models`, where `authorization` is `Some`

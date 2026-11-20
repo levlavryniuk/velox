@@ -469,6 +469,8 @@ impl<W: Write> Tui<W> {
             | Action::Enable(_)
             | Action::NewSession
             | Action::Reload
+            | Action::OpenTheme
+            | Action::SetTheme(_)
             | Action::SetModel { .. }
             | Action::SetThinking(_)
             | Action::CycleModel(_)

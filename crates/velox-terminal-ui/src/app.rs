@@ -36,7 +36,7 @@ use crate::plugin_dialog::{Outcome as PluginOutcome, PluginDialog};
 use crate::screen::{Cursor, Live};
 use crate::shown::Shown;
 use crate::style::{Line, Role, Span, Style};
-use crate::theme::Part;
+use crate::theme::{BundledTheme, Part};
 use crate::wrap::wrap;
 
 /// What the user asked for that the TUI cannot do itself.
@@ -52,6 +52,10 @@ pub(crate) enum Action {
     Page(Vec<Line>),
     /// `/keymap`: show the keys in effect in the pager.
     ShowKeymap,
+    /// `/theme`: put the bundled themes to the user.
+    OpenTheme,
+    /// Save this bundled theme as the user's, and draw in it from now on.
+    SetTheme(&'static BundledTheme),
     /// Edit this draft, which is the whole of what the editor holds, in the user's own editor.
     EditDraft(String),
     /// Leave velox.
@@ -604,6 +608,7 @@ impl App {
                 Builtin::New => Action::NewSession,
                 Builtin::Reload => Action::Reload,
                 Builtin::Keymap => Action::ShowKeymap,
+                Builtin::Theme => Action::OpenTheme,
                 Builtin::Quit => Action::Quit,
             }),
         }

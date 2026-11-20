@@ -1,7 +1,7 @@
 //! The setup wizard: on a first run with no config, and on demand with `vx setup`.
 //!
 //! The flow is in [`wizard`], which asks through an [`Interface`]; here it is given the terminal,
-//! and what it chose is written into the config file.
+//! and what it chose is written into the config file (and the theme into the theme file).
 
 #[cfg(test)]
 mod tests;
@@ -19,6 +19,7 @@ use crate::config;
 use crate::credentials;
 use crate::plugins::{self, BASE_PLUGINS, PRESETS};
 use crate::print;
+use crate::theme;
 use wizard::Chosen;
 
 /// `vx setup`: runs the wizard, whatever the config says now.
@@ -82,7 +83,17 @@ async fn configure_on_terminal(cli: &Cli, keymap: Keymap) -> Result<PathBuf, Sto
     let store = credentials::store(&config).map_err(Stop::Failed)?;
     let (setup, mut ui) = Setup::new(plugins::registry(&config), store);
     let mut prompter = Prompter::open(keymap)?;
-    configure(&path, &config, &setup, &mut ui, &mut prompter, &PRESETS).await?;
+    let theme_file = theme::file();
+    configure(
+        &path,
+        &config,
+        &setup,
+        &mut ui,
+        &mut prompter,
+        &PRESETS,
+        theme_file.as_deref(),
+    )
+    .await?;
     Ok(path)
 }
 
@@ -95,7 +106,9 @@ fn current_config(path: &Path) -> Result<Config, ConfigError> {
 }
 
 /// Asks the user what to set up, starting from `config`, which is what the file at `path` says
-/// now, and writes the answers into the file. Nothing is written if the user gives up.
+/// now, and writes the answers into the file. Nothing is written if the user gives up. The last
+/// question is the theme, which is saved in the theme file at `theme`, when there is one, as soon
+/// as it is chosen.
 async fn configure(
     path: &Path,
     config: &Config,
@@ -103,8 +116,9 @@ async fn configure(
     ui: &mut Ui,
     interface: &mut impl Interface,
     offered: &[Preset],
+    theme: Option<&Path>,
 ) -> Result<(), Stop> {
-    let chosen = wizard::choose(setup, ui, interface, config, offered).await?;
+    let chosen = wizard::choose(setup, ui, interface, config, offered, theme).await?;
     let mut file = ConfigFile::open(path).map_err(Stop::failed)?;
     apply(&mut file, &chosen);
     file.save().map_err(Stop::failed)

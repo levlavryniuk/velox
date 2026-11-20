@@ -56,6 +56,7 @@ impl Form {
                         label: option.clone(),
                         note: String::new(),
                         detail: Vec::new(),
+                        trail: Vec::new(),
                         value: index,
                     })
                     .collect();

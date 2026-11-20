@@ -1,0 +1,21 @@
+---
+source: crates/velox-terminal-ui/tests/theme_picker.rs
+expression: "pictures.of(\"picker\")"
+---
+ Theme  19 of 19
+ >
+   Catppuccin Mocha                       ····██████████
+   Catppuccin Latte                       ····██████████
+   Dracula                                ····██████████
+   Dracula Alucard                        ····██████████
+   Everforest Dark                        ····██████████
+   Everforest Light                       ····██████████
+   Gruvbox Dark                           ····██████████
+ ▸ Gruvbox Light                          ····██████████
+ ──────────────────────────────────────────────────────
+   Gruvbox Light  extends = "gruvbox-light"
+    Text     Accent   Muted
+    Success  Warning  Error
+   background: terminal default · surface: no fill
+ ↑↓ move · type to filter · enter choose · esc cancel
+/work/project · fake/fake-1 (off) · 0/100k · $0.000

@@ -20,7 +20,7 @@ use crate::plugin_dialog::{Form, Outcome as FormOutcome};
 use crate::screen::{Cursor, Live, Screen, Size};
 use crate::style::{Line, Role, Span, Style};
 use crate::terminal::{RawMode, StdTerminal};
-use crate::theme::Theme;
+use crate::theme::{BundledTheme, Theme};
 use crate::tui::Terminal;
 
 /// The thinking level the level picker starts at when nothing says otherwise.
@@ -125,6 +125,34 @@ impl Widget for ModelChoosing {
     }
 }
 
+/// The bundled themes to choose from, as `/theme` puts them.
+struct ThemeChoosing(ModelDialog);
+
+impl Widget for ThemeChoosing {
+    type Done = &'static BundledTheme;
+
+    fn key(&mut self, key: KeyEvent, _width: usize, keymap: &Keymap) -> Step<Self::Done> {
+        match self.0.handle(key, keymap) {
+            ModelOutcome::Chose(Action::SetTheme(theme)) => Step::Done(theme),
+            ModelOutcome::Closed => Step::Cancelled,
+            // The dialog is only ever built for a theme, and no other outcome comes of it.
+            ModelOutcome::Open
+            | ModelOutcome::Next(_)
+            | ModelOutcome::Chose(_)
+            | ModelOutcome::Meanwhile(_)
+            | ModelOutcome::Amend { .. } => Step::Open,
+        }
+    }
+
+    fn paste(&mut self, text: &str) {
+        self.0.paste(text);
+    }
+
+    fn view(&self, width: usize, height: usize, keymap: &Keymap) -> View {
+        self.0.view(width, height, keymap)
+    }
+}
+
 /// The terminal, put to use for asking questions one after another.
 pub struct Prompter<T, W> {
     terminal: T,
@@ -224,6 +252,21 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
             level.name()
         ))])?;
         Ok(Some(Selection { model, level }))
+    }
+
+    /// Has the user choose among the bundled themes, with the one `current` is built on under
+    /// the cursor and every theme shown with `current`'s overrides. `None` when the user gives
+    /// up. Nothing is saved or applied here: that is for [`Theme::pin`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the error when the terminal fails.
+    pub async fn choose_theme(
+        &mut self,
+        current: &Theme,
+    ) -> io::Result<Option<&'static BundledTheme>> {
+        self.drive(ThemeChoosing(ModelDialog::themes(current)))
+            .await
     }
 
     /// Runs `work` while the user is shown and asked what the plugins it talks to show and ask,

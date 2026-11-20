@@ -172,6 +172,7 @@ fn entry(
         label: model.to_string(),
         note,
         detail,
+        trail: Vec::new(),
         value: Listed {
             model: model.clone(),
             favourite,

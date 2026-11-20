@@ -8,7 +8,7 @@ use velox_engine::{
     UiEvent, name_endpoint,
 };
 use velox_protocol::{Answer, AuthMethod, Dialog, LoginNotice, NotifyLevel};
-use velox_terminal_ui::{Keymap, Prompter};
+use velox_terminal_ui::{BundledTheme, Keymap, Prompter, Theme};
 
 use super::{Account, Exit, Loaded};
 use crate::ask::{Interface, Stop, on_a_terminal, select};
@@ -348,6 +348,13 @@ impl Interface for Unattended {
         _choices: Vec<ModelChoice>,
         _current: Option<Selection>,
     ) -> impl Future<Output = io::Result<Option<Selection>>> {
+        std::future::ready(Ok(None))
+    }
+
+    fn choose_theme(
+        &mut self,
+        _current: &Theme,
+    ) -> impl Future<Output = io::Result<Option<&'static BundledTheme>>> {
         std::future::ready(Ok(None))
     }
 

@@ -8,13 +8,16 @@ use unicode_width::UnicodeWidthStr;
 pub(crate) use velox_protocol::Role;
 use velox_protocol::{Image, StyledLine, StyledSpan};
 
-use crate::theme::{Part, Theme};
+use crate::theme::{Colour, Ground, Part, Theme};
 
-/// What colours the text of a span: the role it plays, or the named part of the TUI it is.
+/// What colours the text of a span: the role it plays, the named part of the TUI it is, or, for
+/// showing what another theme looks like, a colour of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ink {
     Role(Role),
     Part(Part),
+    /// A colour that is the same whichever theme is in effect.
+    Fixed(Colour),
 }
 
 impl Default for Ink {
@@ -28,6 +31,8 @@ impl Default for Ink {
 pub(crate) struct Style {
     pub(crate) ink: Ink,
     pub(crate) modifiers: u8,
+    /// A colour of its own behind the text, the same whichever theme is in effect.
+    pub(crate) behind: Option<Colour>,
 }
 
 impl Style {
@@ -40,17 +45,33 @@ impl Style {
     const SURFACE: u8 = 16;
 
     pub(crate) const fn of(role: Role) -> Self {
-        Self {
-            ink: Ink::Role(role),
-            modifiers: 0,
-        }
+        Self::with_ink(Ink::Role(role))
     }
 
     /// The style of a named part of the TUI.
     pub(crate) const fn part(part: Part) -> Self {
+        Self::with_ink(Ink::Part(part))
+    }
+
+    /// Text in `colour`, whatever theme is in effect.
+    pub(crate) const fn fixed(colour: Colour) -> Self {
+        Self::with_ink(Ink::Fixed(colour))
+    }
+
+    const fn with_ink(ink: Ink) -> Self {
         Self {
-            ink: Ink::Part(part),
+            ink,
             modifiers: 0,
+            behind: None,
+        }
+    }
+
+    /// The style with `colour` behind the text, whatever theme is in effect.
+    #[must_use]
+    pub(crate) const fn on(self, colour: Colour) -> Self {
+        Self {
+            behind: Some(colour),
+            ..self
         }
     }
 
@@ -127,11 +148,15 @@ impl Style {
         } else {
             None
         };
+        let behind = self
+            .behind
+            .and_then(|colour| theme.paint(colour, Ground::Background));
         let codes: Vec<String> = theme
             .foreground(self.ink)
             .into_iter()
             .chain(modifiers)
             .chain(surface)
+            .chain(behind)
             .collect();
         (!codes.is_empty()).then(|| codes.join(";"))
     }
@@ -170,6 +195,10 @@ impl Span {
             Ink::Role(Role::Text) => {}
             Ink::Role(role) => tags.push(format!("{role:?}").to_lowercase()),
             Ink::Part(part) => tags.push(part.name().to_owned()),
+            Ink::Fixed(colour) => tags.push(format!("{colour:?}")),
+        }
+        if let Some(colour) = style.behind {
+            tags.push(format!("on {colour:?}"));
         }
         for (bit, name) in [
             (Style::BOLD, "bold"),

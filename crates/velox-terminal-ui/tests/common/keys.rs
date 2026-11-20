@@ -3,6 +3,7 @@
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crossterm::event::Event;
 use futures_util::stream::Stream;
@@ -23,6 +24,9 @@ pub(crate) struct Keys {
     pub(crate) paged: Arc<Mutex<Vec<String>>>,
     /// Whether the terminal cannot be taken back from a program it was handed to.
     pub(crate) restore_fails: Arc<AtomicBool>,
+    /// How long the terminal takes to say its background, and `None` when it cannot be asked, as
+    /// it cannot unless a scenario says it can.
+    pub(crate) background_wait: Option<Duration>,
 }
 
 impl Keys {
@@ -32,6 +36,7 @@ impl Keys {
             opened: Arc::default(),
             paged: Arc::default(),
             restore_fails: Arc::default(),
+            background_wait: None,
         }
     }
 }
@@ -51,6 +56,10 @@ impl Terminal for Keys {
             return Err(io::Error::other("the terminal would not come back"));
         }
         Ok(SIZE)
+    }
+
+    fn background_wait(&self) -> Option<Duration> {
+        self.background_wait
     }
 
     fn open(&mut self, url: &str) -> io::Result<()> {

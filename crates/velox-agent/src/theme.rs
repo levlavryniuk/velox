@@ -17,16 +17,21 @@ impl UserTheme {
     /// Reads the theme file `VELOX_THEME` or the home directory names. A file that is not there
     /// means the default theme; one that is invalid is an error to stop at, with its place.
     pub(crate) fn load() -> Result<Self, String> {
-        let path = path(
-            std::env::var_os("VELOX_THEME").map(Into::into),
-            std::env::home_dir(),
-        );
+        let path = file();
         let theme = match &path {
             Some(path) => Theme::load(path).map_err(|error| error.to_string())?,
             None => Theme::default(),
         };
         Ok(Self { theme, path })
     }
+}
+
+/// Where the user's theme file is: what `VELOX_THEME` and the home directory say.
+pub(crate) fn file() -> Option<PathBuf> {
+    path(
+        std::env::var_os("VELOX_THEME").map(Into::into),
+        std::env::home_dir(),
+    )
 }
 
 /// Picks the theme file: `VELOX_THEME`, then `~/.config/velox/theme.toml`. Like the keybinds

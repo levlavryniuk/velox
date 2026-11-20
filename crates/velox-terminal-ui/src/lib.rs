@@ -40,6 +40,7 @@ mod style;
 mod terminal;
 mod terminal_background;
 mod theme;
+mod theme_picker;
 mod tui;
 mod wrap;
 
@@ -49,5 +50,5 @@ pub use pick::{pick_session, pick_session_with};
 pub use prompter::Prompter;
 pub use screen::Size;
 pub use terminal::StdTerminal;
-pub use theme::{Theme, ThemeError, Tone};
+pub use theme::{BundledTheme, PinError, Theme, ThemeError, Tone};
 pub use tui::{Options, Signal, Terminal, run, run_with};

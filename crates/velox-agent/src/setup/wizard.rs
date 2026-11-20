@@ -1,5 +1,8 @@
 //! The setup wizard's flow, which does not care how its questions reach the user: pick a
-//! provider, meet its plugin (asking for the config it needs), log in, pick the model.
+//! provider, meet its plugin (asking for the config it needs), log in, pick the model, decide on
+//! the peers Extra, pick the theme.
+
+use std::path::Path;
 
 use serde_json::{Value, json};
 use velox_engine::{
@@ -7,6 +10,7 @@ use velox_engine::{
     name_endpoint,
 };
 use velox_protocol::AuthMethod;
+use velox_terminal_ui::Theme;
 
 use crate::ask::{Interface, Stop, confirm, schema, select};
 
@@ -23,14 +27,16 @@ pub(crate) struct Chosen {
     pub(crate) peers: bool,
 }
 
-/// Asks the user to choose a provider, log in to it and pick a model, starting from what `config`
-/// says now.
+/// Asks the user to choose a provider, log in to it, pick a model, decide on the peers Extra and
+/// pick a theme, starting from what `config` says now. The theme is saved in the file at `theme`
+/// when it is chosen; without one there is nowhere to save it, and it is not asked.
 pub(crate) async fn choose(
     setup: &Setup,
     ui: &mut Ui,
     interface: &mut impl Interface,
     config: &Config,
     offered: &[Preset],
+    theme: Option<&Path>,
 ) -> Result<Chosen, Stop> {
     let provider = pick_provider(interface, config, offered).await?;
     let named = if provider.kind.is_custom() {
@@ -47,12 +53,40 @@ pub(crate) async fn choose(
     };
     log_in(setup, ui, interface, &plugin).await?;
     let selection = pick_model(setup, interface, config, &plugin).await?;
+    let peers = pick_peers(interface, config).await?;
+    if let Some(theme) = theme {
+        pick_theme(interface, theme).await?;
+    }
     Ok(Chosen {
         plugin: provider.plugin,
         config: filled_in,
         selection,
-        peers: pick_peers(interface, config).await?,
+        peers,
     })
+}
+
+/// The last question: the theme, saved in the theme file at `path`. A user who gives up, or whose
+/// theme file is not valid, leaves it as it is, and the setup goes on: velox has a theme without
+/// one. A choice that could not be saved is put again.
+async fn pick_theme(interface: &mut impl Interface, path: &Path) -> Result<(), Stop> {
+    let current = match Theme::load(path) {
+        Ok(current) => current,
+        Err(error) => {
+            interface.note(&format!("Not asking for a theme: {error}"))?;
+            return Ok(());
+        }
+    };
+    interface.note("Pick the colours velox draws in. /theme changes them later.")?;
+    while let Some(chosen) = interface.choose_theme(&current).await? {
+        match current.pin(path, chosen) {
+            Ok(_) => {
+                interface.note(&format!("Theme: {}", chosen.label()))?;
+                return Ok(());
+            }
+            Err(error) => interface.note(&format!("{error}\nPick again, or give up on it."))?,
+        }
+    }
+    Ok(())
 }
 
 async fn pick_peers(interface: &mut impl Interface, config: &Config) -> Result<bool, Stop> {

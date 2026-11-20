@@ -7,7 +7,7 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use toml_edit::{Document, Item, TableLike, Value};
+use toml_edit::{Document, Item, TableLike, Value, value};
 use velox_engine::line_and_column;
 
 use super::bundled::{self, Extends};
@@ -85,18 +85,55 @@ pub(super) fn read(source: &str, path: &Path) -> Result<Choice, ThemeError> {
     if reader.problems.is_empty() {
         return Ok(reader.choice);
     }
-    let problems = reader
-        .problems
+    Err(invalid(source, path, reader.problems))
+}
+
+/// `problems` found in `source`, the text of the file at `path`, each with its line and column.
+fn invalid(source: &str, path: &Path, problems: Vec<Problem>) -> ThemeError {
+    let problems = problems
         .into_iter()
         .map(|Problem { at, message }| {
             let (line, column) = line_and_column(source, at.map_or(0, |at| at.start));
             format!("{line}:{column}: {message}")
         })
         .collect();
-    Err(ThemeError::Invalid {
+    ThemeError::Invalid {
         path: path.to_owned(),
         problems,
-    })
+    }
+}
+
+/// `source`, the text of the theme file at `path`, with `extends` set to `id` and everything
+/// else as it was: comments, spacing, the overrides. A file that has no `extends` gets one.
+///
+/// # Errors
+///
+/// Returns what is wrong with `source` when it is not a valid theme file: it is not edited then.
+pub(super) fn with_extends(source: &str, path: &Path, id: &str) -> Result<String, ThemeError> {
+    read(source, path)?;
+    let mut document = Document::parse(source)
+        .map_err(|error| {
+            let problem = Problem {
+                at: error.span(),
+                message: error.message().to_owned(),
+            };
+            invalid(source, path, vec![problem])
+        })?
+        .into_mut();
+    let root = document.as_table_mut();
+    match root.get_mut("extends") {
+        Some(item) => {
+            let mut chosen = Value::from(id);
+            if let Some(written) = item.as_value() {
+                *chosen.decor_mut() = written.decor().clone();
+            }
+            *item = Item::Value(chosen);
+        }
+        None => {
+            root.insert("extends", value(id));
+        }
+    }
+    Ok(document.to_string())
 }
 
 #[derive(Default)]

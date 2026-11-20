@@ -12,6 +12,8 @@ use crate::app::Action;
 use crate::keymap::Keymap;
 use crate::model_picker::{ModelPick, ModelPicker};
 use crate::picker::{Entry, Pick, Picker, View};
+use crate::theme::{BundledTheme, Theme};
+use crate::theme_picker;
 
 /// What a key did to a dialog.
 pub(crate) enum Outcome {
@@ -68,6 +70,8 @@ pub(crate) enum Dialog {
         provider: String,
         picker: Picker<AuthMethod>,
     },
+    /// A bundled theme to pin in the theme file.
+    Theme(Picker<&'static BundledTheme>),
 }
 
 impl Dialog {
@@ -111,6 +115,7 @@ impl Dialog {
                 label: level.name().to_owned(),
                 note: String::new(),
                 detail: Vec::new(),
+                trail: Vec::new(),
                 value: *level,
             })
             .collect();
@@ -137,6 +142,7 @@ impl Dialog {
                 },
                 note: session_note(info, now),
                 detail: Vec::new(),
+                trail: Vec::new(),
                 value: info.id.clone(),
             })
             .collect();
@@ -156,6 +162,7 @@ impl Dialog {
                     label: lines.clone().next().unwrap_or_default().trim().to_owned(),
                     note: message_note(candidate.index, lines.count()),
                     detail: Vec::new(),
+                    trail: Vec::new(),
                     value: (candidate.index, candidate.stored),
                 }
             })
@@ -170,12 +177,14 @@ impl Dialog {
             label: login.provider.clone(),
             note: provider_note(&login),
             detail: Vec::new(),
+            trail: Vec::new(),
             value: Account::Provider(login),
         });
         let offered = presets.into_iter().map(|preset| Entry {
             label: preset.label.to_owned(),
             note: "not set up yet".to_owned(),
             detail: Vec::new(),
+            trail: Vec::new(),
             value: Account::Preset(preset),
         });
         Self::accounts(Purpose::LogIn, known.chain(offered).collect())
@@ -190,6 +199,7 @@ impl Dialog {
                 label: login.provider.clone(),
                 note: provider_note(&login),
                 detail: Vec::new(),
+                trail: Vec::new(),
                 value: Account::Provider(login),
             });
         Self::accounts(Purpose::LogOut, logged_in.collect())
@@ -213,6 +223,7 @@ impl Dialog {
                 label: method.name().to_owned(),
                 note: String::new(),
                 detail: Vec::new(),
+                trail: Vec::new(),
                 value: method,
             })
             .collect();
@@ -221,6 +232,11 @@ impl Dialog {
             provider,
             picker: Picker::new(&title, entries, 0),
         }
+    }
+
+    /// The bundled themes to choose from, with the one `current` is built on under the cursor.
+    pub(crate) fn themes(current: &Theme) -> Self {
+        Self::Theme(theme_picker::picker(current))
     }
 
     pub(crate) fn handle(&mut self, key: KeyEvent, keymap: &Keymap) -> Outcome {
@@ -266,6 +282,11 @@ impl Dialog {
                     method,
                 }),
             },
+            Self::Theme(picker) => match picker.handle(key, keymap) {
+                Pick::Open => Outcome::Open,
+                Pick::Cancelled => Outcome::Closed,
+                Pick::Chosen(theme) => Outcome::Chose(Action::SetTheme(theme)),
+            },
         }
     }
 
@@ -278,6 +299,7 @@ impl Dialog {
             Self::Amend(picker) => picker.paste(text),
             Self::Provider { picker, .. } => picker.paste(text),
             Self::Method { picker, .. } => picker.paste(text),
+            Self::Theme(picker) => picker.paste(text),
         }
     }
 
@@ -309,6 +331,7 @@ impl Dialog {
             Self::Amend(picker) => picker.view(width, height, keymap),
             Self::Provider { picker, .. } => picker.view(width, height, keymap),
             Self::Method { picker, .. } => picker.view(width, height, keymap),
+            Self::Theme(picker) => picker.view(width, height, keymap),
         }
     }
 }

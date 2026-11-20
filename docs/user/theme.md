@@ -1,10 +1,10 @@
 # Theme
 
-The TUI draws in the colours of a theme: a bundled one, with whatever personal overrides you put in `theme.toml`. Without the file it is Catppuccin, in the variant that suits your terminal.
+The TUI draws in the colours of a theme: a bundled one, with whatever personal overrides you put in `theme.toml`. Without the file it is Catppuccin, in the variant that suits your terminal. Pick another with `/theme` or in the setup wizard.
 
 ## The file
 
-`~/.config/velox/theme.toml`, or the file `VELOX_THEME` names. `--config` and `VELOX_CONFIG` do not move it, and `config.toml` never holds colours, so print mode never reads it. A missing or empty file means the Catppuccin family, and velox never writes it.
+`~/.config/velox/theme.toml`, or the file `VELOX_THEME` names. `--config` and `VELOX_CONFIG` do not move it, and `config.toml` never holds colours, so print mode never reads it. A missing or empty file means the Catppuccin family. velox writes the file only when you [choose a theme](#choosing-a-theme), and then it changes `extends` and nothing else.
 
 The file is read when the interactive front-end starts, before anything is drawn, and again on `/reload`. There is no file watching. A file that does not parse stops startup and names the file, line and column of every problem, with the choices that would have been valid.
 
@@ -15,6 +15,30 @@ The file is read when the interactive front-end starts, before anything is drawn
 A file that does not parse is reported with its problems and the theme in use stays, so a typo does not take the colours away mid-session. A missing file is the default theme.
 
 `/reload` does not ask the terminal for its background again, so a theme family keeps the variant it was given at startup, and the background that velox gives back at exit is still the one it found before it changed anything.
+
+## Choosing a theme
+
+`/theme` opens a list of the bundled themes, and the setup wizard asks the same question as its last step, after the `peers` Extra. `/theme` works while the agent is working, as `/model` does: the run goes on and what it writes next is drawn in the new colours.
+
+The list has a row for each variant, by family and with the dark variant before the light one: `Catppuccin Mocha`, `Catppuccin Latte`, `Dracula`, `Dracula Alucard`, and so on. Typing filters it by family and variant name. It opens on the variant you are using now, which for a family is the one your terminal's background chose.
+
+- Each row ends with swatches of the theme's background, surface, text, accent, success, warning and error. The detail pane under the list shows the roles on the theme's surface, what choosing it saves (`extends = "catppuccin-latte"`), and what it does with the terminal's background and the card surface. Both are the theme **as you would get it**: your `[colors]` overrides are on top of every theme in the list. A colour that is the terminal's own, which is `default`, is labelled in the pane and shown as `··` in a row, not drawn.
+- On a narrow terminal the swatches are cut from the right, and finally dropped, so that no label is cut.
+- Moving the cursor only changes what the picker shows. Nothing is applied, saved, or sent to the terminal until you press Enter, and Esc leaves everything as it was.
+
+Enter reads `theme.toml` again, checks it, and saves the variant you chose as `extends`, which pins that variant: it no longer follows your terminal's background. Only then is it applied, to the live area at once. Everything already in your scrollback keeps the colours it was drawn in. The overrides applied are the ones the file has now, so what you edited while the list was open counts.
+
+Saving changes the value of `extends`, or adds the line when there is none, and nothing else: comments, spacing, your `[colors]` and any other content stay as they are. A missing file, and the directory above it, are created. A symlink is followed, so a file in your dotfiles repository stays one. The file is written beside itself and renamed over it.
+
+If it cannot be saved, the theme in use stays and the reason is said:
+
+- **The file is not valid.** The file, line and column of every problem are listed, and the file is not touched. Fix it, or choose again after `/reload` shows it is right.
+- **The file changed while it was being saved.** velox compares the file with what it read just before it replaces it, and if it differs leaves it as it is, so your change is not lost. Choose again. A change in the instant between that check and the replacement cannot be told from outside, and is lost.
+- **It could not be written.** The reason is the operating system's.
+
+In the wizard, giving up on the theme question ends the wizard as normal, and with no file a fresh setup is the Catppuccin family. A file that is not valid is reported and the question is skipped. A theme that could not be saved is asked again. The wizard does not ask the terminal for its background, so it starts on the dark variant of a family.
+
+`/theme` needs somewhere to save the choice: `VELOX_THEME`, or a home directory.
 
 ## Bundled themes
 
@@ -137,6 +161,10 @@ The signals are handled without writing to the terminal inside the signal handle
 printf '\033]111\033\\'
 ```
 
-## What is not here yet
+## What is not themed yet
 
-Choosing a theme from a list (`/theme` and the setup wizard) is not part of velox yet. The `vx -r` session picker uses your theme's colours but leaves the terminal's background alone, and the setup wizard still draws in Catppuccin Mocha.
+The `vx -r` session picker uses your theme's colours but leaves the terminal's background alone, and the setup wizard draws in Catppuccin Mocha whatever your theme says: only its theme list shows the other themes' colours.
+
+## Trying it on your terminal
+
+The tests use a virtual terminal. `docs/manual-tests/theme.md` in the repository is a checklist for trying the theme, the background and `/theme` on a real terminal and in a multiplexer.

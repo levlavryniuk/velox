@@ -28,12 +28,12 @@ async fn the_reserved_commands_come_first_then_the_plugins_in_config_order() {
     assert_eq!(
         names(&harness),
         [
-            "model", "thinking", "new", "resume", "amend", "reload", "keymap", "login", "logout",
-            "quit", "echo", "fail", "hang", "dawdle", "velox"
+            "model", "thinking", "new", "resume", "amend", "reload", "keymap", "theme", "login",
+            "logout", "quit", "echo", "fail", "hang", "dawdle", "velox"
         ]
     );
     assert_eq!(
-        kinds[..10],
+        kinds[..11],
         [
             CommandKind::Reserved(Builtin::Model),
             CommandKind::Reserved(Builtin::Thinking),
@@ -42,16 +42,17 @@ async fn the_reserved_commands_come_first_then_the_plugins_in_config_order() {
             CommandKind::Reserved(Builtin::Amend),
             CommandKind::Reserved(Builtin::Reload),
             CommandKind::Reserved(Builtin::Keymap),
+            CommandKind::Reserved(Builtin::Theme),
             CommandKind::Reserved(Builtin::Login),
             CommandKind::Reserved(Builtin::Logout),
             CommandKind::Reserved(Builtin::Quit),
         ]
     );
-    assert_eq!(kinds[10..14], [CommandKind::Plugin; 4]);
-    assert_eq!(kinds[14], CommandKind::Skill);
-    let echo = &commands[10];
+    assert_eq!(kinds[11..15], [CommandKind::Plugin; 4]);
+    assert_eq!(kinds[15], CommandKind::Skill);
+    let echo = &commands[11];
     assert_eq!(echo.description, "Repeats its arguments");
-    assert!(echo.completes && !commands[11].completes);
+    assert!(echo.completes && !commands[12].completes);
 }
 
 #[tokio::test]

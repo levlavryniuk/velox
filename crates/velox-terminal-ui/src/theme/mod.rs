@@ -8,17 +8,20 @@ mod bundled;
 mod colour;
 mod file;
 mod key;
+mod save;
 
 use std::io;
 use std::path::Path;
 
-use colour::{Colour, Depth, Ground};
+use bundled::{Bundled, Extends};
+use colour::Depth;
 use file::Choice;
-use key::Key;
 
-pub use bundled::Tone;
+pub use bundled::{Bundled as BundledTheme, Tone};
+pub(crate) use colour::{Colour, Ground};
 pub use file::ThemeError;
-pub(crate) use key::Part;
+pub(crate) use key::{Key, Part};
+pub use save::PinError;
 
 use crate::style::Ink;
 use crate::terminal_background::Rgb;
@@ -32,6 +35,9 @@ pub struct Theme {
     tone: Tone,
     /// What the file asked for, which the theme can be resolved from again for another [`Tone`].
     choice: Choice,
+    /// The bundled theme that `choice` and `tone` came to, whose colours the overrides are on top
+    /// of.
+    bundled: &'static Bundled,
     /// A colour for every [`Key`].
     colours: Vec<(Key, Colour)>,
 }
@@ -128,8 +134,45 @@ impl Theme {
             depth,
             tone,
             choice,
+            bundled: base,
             colours,
         }
+    }
+
+    /// The bundled theme this theme is built on, as it is for the terminal it was resolved for.
+    pub(crate) fn bundled(&self) -> &'static Bundled {
+        self.bundled
+    }
+
+    /// Every bundled theme, in the order a picker lists them, as this theme's overrides would
+    /// show it: the colours the user would get by choosing it.
+    pub(crate) fn previews(&self) -> Vec<Theme> {
+        bundled::all()
+            .into_iter()
+            .map(|bundled| {
+                let choice = Choice {
+                    extends: Some(Extends::Variant(bundled)),
+                    overrides: self.choice.overrides.clone(),
+                };
+                Self::resolve(choice, self.depth, self.tone)
+            })
+            .collect()
+    }
+
+    /// Saves `bundled` as the theme in the file at `path`, which is set to pin it and is
+    /// otherwise left as it is, and returns the theme that file now describes for the terminal
+    /// this one was resolved for: the overrides are those the file has now, which may not be
+    /// the ones this theme has.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PinError`] when the file is not valid, was changed by someone else while the
+    /// choice was being saved, or cannot be written. The file is left as it was then.
+    pub fn pin(&self, path: &Path, bundled: &BundledTheme) -> Result<Self, PinError> {
+        let edit = save::Edit::of(path, bundled.id())?;
+        edit.commit()?;
+        let saved = Self::parse_at(&edit.after, path, self.depth)?;
+        Ok(saved.for_tone(self.tone))
     }
 
     /// Catppuccin Mocha in true colour, with `colors`, the body of a `[colors]` table, on top.
@@ -141,18 +184,30 @@ impl Theme {
 
     /// The SGR parameters that colour the text of `ink`, or `None` when it is the terminal's own.
     pub(crate) fn foreground(&self, ink: Ink) -> Option<String> {
-        let key = match ink {
-            Ink::Role(role) => Key::Role(role),
-            Ink::Part(part) => Key::Part(part),
+        let colour = match ink {
+            Ink::Role(role) => self.colour(Key::Role(role)),
+            Ink::Part(part) => self.colour(Key::Part(part)),
+            Ink::Fixed(colour) => colour,
         };
-        colour_in(&self.colours, key).sgr(Ground::Foreground, self.depth)
+        self.paint(colour, Ground::Foreground)
+    }
+
+    /// The colour this theme gives `key`.
+    pub(crate) fn colour(&self, key: Key) -> Colour {
+        colour_in(&self.colours, key)
+    }
+
+    /// The SGR parameters that paint `colour` the way this terminal can show it, or `None` for
+    /// the terminal's own.
+    pub(crate) fn paint(&self, colour: Colour, ground: Ground) -> Option<String> {
+        colour.sgr(ground, self.depth)
     }
 
     /// The colour velox sets the terminal's background to, or `None` when the theme leaves it to
     /// the terminal. A terminal palette colour has no value that can be sent, so it leaves it
     /// to the terminal too.
     pub(crate) fn background(&self) -> Option<Rgb> {
-        match colour_in(&self.colours, Key::Background) {
+        match self.colour(Key::Background) {
             Colour::Rgb(red, green, blue) => Some(Rgb::from_8bit(red, green, blue)),
             Colour::Default | Colour::Ansi(_) | Colour::Indexed(_) => None,
         }
@@ -160,7 +215,7 @@ impl Theme {
 
     /// The SGR parameters that fill a card, or `None` when cards are not filled.
     pub(crate) fn surface(&self) -> Option<String> {
-        colour_in(&self.colours, Key::Surface).sgr(Ground::Background, self.depth)
+        self.paint(self.colour(Key::Surface), Ground::Background)
     }
 }
 
@@ -271,6 +326,85 @@ mod tests {
         let theme = truecolour("extends = \"nord\"");
 
         assert_eq!(theme.for_tone(Tone::Light), theme);
+    }
+
+    fn latte() -> &'static BundledTheme {
+        bundled::variant("catppuccin-latte").unwrap()
+    }
+
+    #[test]
+    fn pinning_saves_the_variant_and_is_that_variant_with_the_overrides_the_file_has_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("theme.toml");
+        std::fs::write(&path, "[colors]\naccent = \"#ff0000\"\n").unwrap();
+        let before = Theme::load(&path).unwrap();
+        std::fs::write(&path, "[colors]\naccent = \"#00ff00\" # edited\n").unwrap();
+
+        let pinned = before.pin(&path, latte()).unwrap();
+
+        assert_eq!(role(&pinned, Role::Text).as_deref(), Some(LATTE_TEXT));
+        assert_eq!(pinned.bundled().id(), "catppuccin-latte");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "extends = \"catppuccin-latte\"\n[colors]\naccent = \"#00ff00\" # edited\n"
+        );
+        assert_eq!(
+            Theme::load(&path).unwrap(),
+            pinned,
+            "what is saved is what is in use"
+        );
+    }
+
+    #[test]
+    fn a_failed_pin_leaves_the_theme_and_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("theme.toml");
+        std::fs::write(&path, "[colors]\naccent = \"#12\"\n").unwrap();
+
+        let error = Theme::default().pin(&path, latte()).unwrap_err();
+
+        assert!(matches!(error, PinError::Invalid(_)), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[colors]\naccent = \"#12\"\n"
+        );
+    }
+
+    #[test]
+    fn a_pinned_theme_keeps_the_terminals_tone_and_depth_it_was_chosen_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("theme.toml");
+        let light_256 = Theme::parse("", &path, None).unwrap().for_tone(Tone::Light);
+
+        let pinned = light_256
+            .pin(&path, bundled::variant("nord").unwrap())
+            .unwrap();
+
+        assert_eq!(pinned.tone(), Tone::Light);
+        assert!(
+            role(&pinned, Role::Text).unwrap().starts_with("38;5;"),
+            "approximated"
+        );
+    }
+
+    #[test]
+    fn previews_are_every_bundled_theme_with_the_overrides_on_top() {
+        let theme = truecolour("extends = \"nord\"\n[colors]\nerror = \"#123456\"");
+
+        let previews = theme.previews();
+
+        assert_eq!(previews.len(), 19);
+        assert!(
+            previews
+                .iter()
+                .all(|preview| role(preview, Role::Error).as_deref() == Some("38;2;18;52;86"))
+        );
+        let ids: Vec<&str> = previews
+            .iter()
+            .map(|preview| preview.bundled().id())
+            .collect();
+        assert_eq!(ids[0], "catppuccin-mocha");
+        assert_eq!(theme.bundled().id(), "nord");
     }
 
     #[test]

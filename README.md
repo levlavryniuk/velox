@@ -15,7 +15,7 @@ vx
 vx -p "Explain this project"
 ```
 
-The setup wizard enables the base tools, offers a provider, logs you in and picks a default model.
+The setup wizard enables the base tools, offers a provider, logs you in, and picks a default model and a theme.
 Later, `vx login` and `/login` add and log in to more providers, `vx models` lists what they
 offer, `vx doctor` says what is wrong and how to fix it, and `vx completions <shell>` sets up
 tab completion.

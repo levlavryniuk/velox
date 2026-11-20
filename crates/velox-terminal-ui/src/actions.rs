@@ -11,7 +11,7 @@ use crate::background::Commands;
 use crate::console::Console;
 use crate::dialog::Dialog;
 use crate::keymap::Keymap;
-use crate::theme::Theme;
+use crate::theme::{BundledTheme, Theme};
 use crate::tui::{Options, Terminal, Tui};
 
 impl<W: Write> Tui<W> {
@@ -52,6 +52,8 @@ impl<W: Write> Tui<W> {
             }
             Action::CancelCommand => commands.cancel(),
             Action::Reload => self.reload(core, terminal, options).await?,
+            Action::OpenTheme => self.open_themes(options),
+            Action::SetTheme(theme) => self.pick_theme(terminal, options, theme)?,
             Action::SetModel { model, level } => self.stage_model(core, model, level).await,
             Action::SetThinking(level) => self.stage_thinking(core, level).await,
             Action::CycleModel(direction) => self.cycle_model(core, direction).await,
@@ -188,9 +190,7 @@ impl<W: Write> Tui<W> {
         }
     }
 
-    /// Swaps in the theme `path` describes, or keeps the one in use and says why. The terminal's
-    /// background is not asked for again: what was saved before velox changed it is still what
-    /// is given back, and the family of the theme follows the terminal as it was found.
+    /// Swaps in the theme `path` describes, or keeps the one in use and says why.
     fn reload_theme(
         &mut self,
         terminal: &mut impl Terminal,
@@ -201,9 +201,7 @@ impl<W: Write> Tui<W> {
         };
         match Theme::load(path) {
             Ok(theme) => {
-                let tone = self.screen.theme().tone();
-                self.screen.set_theme(theme.for_tone(tone));
-                self.show_background(terminal)?;
+                self.draw_in(terminal, &theme)?;
                 self.app.notice("Reloaded the theme");
             }
             Err(error) => self.app.fail(&format!(
@@ -211,6 +209,46 @@ impl<W: Write> Tui<W> {
             )),
         }
         Ok(())
+    }
+
+    /// Puts the bundled themes to the user, when there is a theme file to save the choice in.
+    fn open_themes(&mut self, options: &Options) {
+        if options.theme_path.is_none() {
+            self.app.fail(NO_THEME_FILE);
+            return;
+        }
+        self.app.open(Dialog::themes(self.screen.theme()));
+    }
+
+    /// Saves `chosen` in the theme file and draws in it from now on, or keeps the theme in use
+    /// and says why not.
+    fn pick_theme(
+        &mut self,
+        terminal: &mut impl Terminal,
+        options: &Options,
+        chosen: &BundledTheme,
+    ) -> io::Result<()> {
+        let Some(path) = options.theme_path.as_deref() else {
+            self.app.fail(NO_THEME_FILE);
+            return Ok(());
+        };
+        match self.screen.theme().pin(path, chosen) {
+            Ok(theme) => {
+                self.draw_in(terminal, &theme)?;
+                self.app.notice(&format!("Theme: {}", chosen.label()));
+            }
+            Err(error) => self.app.fail(&error.to_string()),
+        }
+        Ok(())
+    }
+
+    /// Draws what comes next in `theme`. A family in it follows the terminal as it was found: the
+    /// terminal's background is not asked for again, so what was saved before velox changed it is
+    /// still what is given back. What is in scrollback stays as it was drawn.
+    fn draw_in(&mut self, terminal: &mut impl Terminal, theme: &Theme) -> io::Result<()> {
+        let tone = self.screen.theme().tone();
+        self.screen.set_theme(theme.for_tone(tone));
+        self.show_background(terminal)
     }
 
     async fn reload_core(&mut self, core: &Core, config_path: Option<&Path>) {
@@ -248,6 +286,10 @@ impl<W: Write> Tui<W> {
         self.show_footer(core);
     }
 }
+
+/// Why `/theme` has nowhere to save a choice.
+const NO_THEME_FILE: &str =
+    "there is no theme file to save a choice in: there is no home directory and no VELOX_THEME";
 
 /// The presets the config file does not have enabled yet. With no config to read, or one that
 /// does not load, nothing is offered: a provider could not be added to it.

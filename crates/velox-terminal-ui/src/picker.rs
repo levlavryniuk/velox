@@ -27,6 +27,9 @@ pub(crate) struct Entry<T> {
     /// Shown right of the label, in a muted style.
     pub(crate) note: String,
     pub(crate) detail: Vec<Line>,
+    /// Spans at the end of the row, after the note, such as colour swatches. They are shortened
+    /// from the right, and in the end dropped, to leave room for the widest label of the list.
+    pub(crate) trail: Vec<Span>,
     pub(crate) value: T,
 }
 
@@ -297,9 +300,10 @@ impl<T: Clone> Picker<T> {
 
         let mut rows = vec![self.title_line(note), self.query_line()];
         let (start, end) = self.window(list_rows);
+        let widest = self.widest_label();
         for position in start..end {
             rows.extend(self.heading_above(position, start));
-            rows.extend(self.row(position, width));
+            rows.extend(self.row(position, width, widest));
         }
         if self.visible.is_empty() {
             rows.push(Line::styled(
@@ -377,7 +381,17 @@ impl<T: Clone> Picker<T> {
         (start, (start + rows).min(self.visible.len()))
     }
 
-    fn row(&self, position: usize, width: usize) -> Option<Line> {
+    /// The columns of the longest label of the list, whatever the filter shows, so that what a
+    /// row has to give up for it does not change as the user types.
+    fn widest_label(&self) -> usize {
+        self.entries
+            .iter()
+            .map(|entry| entry.label.chars().count())
+            .max()
+            .unwrap_or_default()
+    }
+
+    fn row(&self, position: usize, width: usize, widest: usize) -> Option<Line> {
         let entry = self.entries.get(*self.visible.get(position)?)?;
         let selected = position == self.cursor;
         let (marker, style) = if selected {
@@ -386,17 +400,26 @@ impl<T: Clone> Picker<T> {
             (Style::PLAIN, Style::PLAIN)
         };
         let note = entry.note.chars().count();
-        let room = width.saturating_sub(GUTTER.len() + MARKER_WIDTH + note + 2);
+        let spare = width.saturating_sub(GUTTER.len() + MARKER_WIDTH + widest + note + 2);
+        let trail = fitted(&entry.trail, spare);
+        let trail_width: usize = trail.iter().map(Span::width).sum();
+        let reserved = note + trail_width + usize::from(trail_width > 0 && note > 0);
+        let room = width.saturating_sub(GUTTER.len() + MARKER_WIDTH + reserved + 2);
         let label: String = entry.label.chars().take(room).collect();
-        let used = GUTTER.len() + MARKER_WIDTH + label.chars().count() + note;
+        let used = GUTTER.len() + MARKER_WIDTH + label.chars().count() + reserved;
         let pad = " ".repeat(width.saturating_sub(used).max(1));
-        Some(Line::new(vec![
+        let mut spans = vec![
             Span::new(GUTTER, Style::PLAIN),
             Span::new(if selected { "▸ " } else { "  " }, marker),
             Span::new(&label, style),
             Span::new(&pad, Style::PLAIN),
             Span::new(&entry.note, Style::of(Role::Muted)),
-        ]))
+        ];
+        if note > 0 && trail_width > 0 {
+            spans.push(Span::new(" ", Style::PLAIN));
+        }
+        spans.extend(trail);
+        Some(Line::new(spans))
     }
 
     /// The selected entry's detail, indented under the list.
@@ -413,6 +436,19 @@ impl<T: Clone> Picker<T> {
                 .collect()
         })
     }
+}
+
+/// The leading `spans` that fit in `room` columns.
+fn fitted(spans: &[Span], room: usize) -> Vec<Span> {
+    let mut used = 0;
+    spans
+        .iter()
+        .take_while(|span| {
+            used += span.width();
+            used <= room
+        })
+        .cloned()
+        .collect()
 }
 
 /// The title of a dialog, with the dim `notes` that matter beside it (the ones that are empty
@@ -457,6 +493,7 @@ mod tests {
             label: label.to_owned(),
             note: String::new(),
             detail: Vec::new(),
+            trail: Vec::new(),
             value,
         };
         Picker::new(
@@ -518,6 +555,7 @@ mod tests {
             label: label.to_owned(),
             note: "100k".to_owned(),
             detail: Vec::new(),
+            trail: Vec::new(),
             value,
         };
         let picker = Picker::new("Pick", vec![entry("alpha", 1), entry("beta", 2)], 0);
@@ -546,6 +584,7 @@ mod tests {
                 label: format!("entry {index}"),
                 note: String::new(),
                 detail: Vec::new(),
+                trail: Vec::new(),
                 value: index,
             })
             .collect();

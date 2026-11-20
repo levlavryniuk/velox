@@ -74,7 +74,7 @@ A provider velox offers to set up without the user writing config: a first-party
 _Avoid_: template, profile
 
 **Setup wizard**:
-The first-run flow, re-runnable on demand, where the user chooses first-party plugins, logs in to providers, and picks a default model.
+The first-run flow, re-runnable on demand, where the user chooses first-party plugins, logs in to providers, and picks a default model and a theme.
 _Avoid_: installer, onboarding
 
 **Peer**:
