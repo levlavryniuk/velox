@@ -28,7 +28,7 @@ fn an_invalid_theme_file_stops_startup_with_its_file_line_column_and_valid_choic
     let output = velox_with_theme(
         &home,
         &[],
-        "extends = \"nord\"\n[colors]\naccent = \"#12\"\nsparkle = \"red\"\n",
+        "extends = \"neon\"\n[colors]\naccent = \"#12\"\nsparkle = \"red\"\n",
     );
 
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -37,7 +37,7 @@ fn an_invalid_theme_file_stops_startup_with_its_file_line_column_and_valid_choic
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(
         stderr.contains(&format!(
-            "{file}:1:11: unknown theme `nord`: the bundled themes are"
+            "{file}:1:11: unknown theme `neon`: the bundled themes are"
         )),
         "{stderr}"
     );

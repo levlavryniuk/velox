@@ -12,11 +12,11 @@ mod key;
 use std::io;
 use std::path::Path;
 
-use bundled::Bundled;
 use colour::{Colour, Depth, Ground};
 use file::Choice;
 use key::Key;
 
+pub use bundled::Tone;
 pub use file::ThemeError;
 pub(crate) use key::Part;
 
@@ -24,17 +24,28 @@ use crate::style::Ink;
 
 /// The colours of the TUI: one for each role, for the terminal's background and the card
 /// surface, and for each named part of the TUI.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Theme {
     depth: Depth,
+    /// What the file asked for, which the theme can be resolved from again for another [`Tone`].
+    choice: Choice,
     /// A colour for every [`Key`].
     colours: Vec<(Key, Colour)>,
 }
 
+/// Two themes are equal when they draw the same, however each was written.
+impl PartialEq for Theme {
+    fn eq(&self, other: &Self) -> bool {
+        self.depth == other.depth && self.colours == other.colours
+    }
+}
+
+impl Eq for Theme {}
+
 impl Default for Theme {
     /// Catppuccin Mocha, with the colour depth the terminal declares.
     fn default() -> Self {
-        Self::resolve(&Choice::default(), Depth::detect())
+        Self::resolve(Choice::default(), Depth::detect(), Tone::Dark)
     }
 }
 
@@ -58,9 +69,10 @@ impl Theme {
         }
     }
 
-    /// The theme that `source`, the text of a theme file at `path`, describes. `colorterm` is
-    /// what the terminal's `COLORTERM` says: RGB colours are approximated with the 256-colour
-    /// palette unless it is `truecolor` or `24bit`.
+    /// The theme that `source`, the text of a theme file at `path`, describes, for a dark
+    /// terminal until [`Theme::for_tone`] says otherwise. `colorterm` is what the terminal's
+    /// `COLORTERM` says: RGB colours are approximated with the 256-colour palette unless it is
+    /// `truecolor` or `24bit`.
     ///
     /// # Errors
     ///
@@ -71,13 +83,20 @@ impl Theme {
 
     fn parse_at(source: &str, path: &Path, depth: Depth) -> Result<Self, ThemeError> {
         let choice = file::read(source, path)?;
-        Ok(Self::resolve(&choice, depth))
+        Ok(Self::resolve(choice, depth, Tone::Dark))
     }
 
-    /// The bundled theme `choice` extends with its overrides on top. A part nobody set takes the
-    /// colour its role ended up with, overrides included.
-    fn resolve(choice: &Choice, depth: Depth) -> Self {
-        let base: &Bundled = choice.extends.unwrap_or(bundled::DEFAULT);
+    /// This theme for a terminal of `tone`: a family the file extends gives the variant that
+    /// suits it, and a pinned variant stays as it is. The file's overrides apply either way.
+    #[must_use]
+    pub fn for_tone(&self, tone: Tone) -> Self {
+        Self::resolve(self.choice.clone(), self.depth, tone)
+    }
+
+    /// The bundled theme `choice` extends, as it is for a terminal of `tone`, with its overrides
+    /// on top. A part nobody set takes the colour its role ended up with, overrides included.
+    fn resolve(choice: Choice, depth: Depth, tone: Tone) -> Self {
+        let base = choice.extends.unwrap_or(bundled::DEFAULT).resolve(tone);
         let overridden = |key: Key| {
             choice
                 .overrides
@@ -97,7 +116,11 @@ impl Theme {
                 overridden(key).unwrap_or_else(|| colour_in(&colours, Key::Role(part.fallback())));
             colours.push((key, colour));
         }
-        Self { depth, colours }
+        Self {
+            depth,
+            choice,
+            colours,
+        }
     }
 
     /// Catppuccin Mocha in true colour, with `colors`, the body of a `[colors]` table, on top.
@@ -178,6 +201,59 @@ mod tests {
         assert_eq!(truecolour("extends = \"catppuccin-mocha\""), plain);
     }
 
+    const LATTE_TEXT: &str = "38;2;76;79;105";
+    const MOCHA_TEXT: &str = "38;2;205;214;244";
+
+    #[test]
+    fn a_family_follows_the_terminals_tone() {
+        let theme = truecolour("extends = \"catppuccin\"");
+
+        assert_eq!(
+            role(&theme.for_tone(Tone::Light), Role::Text).as_deref(),
+            Some(LATTE_TEXT)
+        );
+        assert_eq!(
+            role(&theme.for_tone(Tone::Dark), Role::Text).as_deref(),
+            Some(MOCHA_TEXT)
+        );
+        assert_eq!(
+            theme.for_tone(Tone::Light).for_tone(Tone::Dark),
+            theme,
+            "the choice is kept, so a theme can follow the terminal back"
+        );
+    }
+
+    #[test]
+    fn a_pinned_variant_stays_what_it_is_on_any_terminal() {
+        let theme = truecolour("extends = \"catppuccin-mocha\"");
+
+        assert_eq!(theme.for_tone(Tone::Light), theme);
+    }
+
+    #[test]
+    fn overrides_apply_after_the_variant_is_resolved() {
+        let theme = truecolour(
+            "extends = \"catppuccin\"\n[colors]\naccent = \"#ff0000\"\nprompt = \"#00ff00\"",
+        )
+        .for_tone(Tone::Light);
+
+        assert_eq!(role(&theme, Role::Text).as_deref(), Some(LATTE_TEXT));
+        assert_eq!(role(&theme, Role::Accent).as_deref(), Some("38;2;255;0;0"));
+        assert_eq!(part(&theme, Part::Prompt).as_deref(), Some("38;2;0;255;0"));
+        assert_eq!(
+            part(&theme, Part::Pointer).as_deref(),
+            Some("38;2;255;0;0"),
+            "a part nobody set follows the overridden role"
+        );
+    }
+
+    #[test]
+    fn a_family_without_a_light_variant_is_the_same_on_every_terminal() {
+        let theme = truecolour("extends = \"nord\"");
+
+        assert_eq!(theme.for_tone(Tone::Light), theme);
+    }
+
     #[test]
     fn a_missing_file_is_the_default_theme() {
         let theme = Theme::load(Path::new("/no/such/dir/theme.toml")).unwrap();
@@ -252,7 +328,7 @@ mod tests {
     #[test]
     fn every_problem_is_reported_with_its_file_line_and_column() {
         let found = problems(
-            "extends = \"nord\"\n\
+            "extends = \"neon\"\n\
              [colors]\n\
              accent = \"#12\"\n\
              sparkle = \"red\"\n\
@@ -262,7 +338,7 @@ mod tests {
 
         assert_eq!(found.len(), 5, "{found:#?}");
         assert!(
-            found[0].starts_with(&format!("{PATH}:1:11: unknown theme `nord`: the bundled themes are catppuccin, catppuccin-mocha")),
+            found[0].starts_with(&format!("{PATH}:1:11: unknown theme `neon`: the bundled themes are catppuccin, catppuccin-mocha, catppuccin-latte, tokyo-night")),
             "{}", found[0]
         );
         assert!(
