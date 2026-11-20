@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crossterm::event::Event as Input;
-use futures_util::Stream;
+use futures_util::{Stream, StreamExt};
 use tokio::time::{MissedTickBehavior, interval};
 use velox_engine::{
     AuthError, Core, Event, Preset, RunError, RunOutcome, Selection, SteerError, ToolDisplay,
@@ -17,19 +17,20 @@ use velox_engine::{
 use velox_protocol::{AuthMethod, LoginNotice, Message, ProviderErrorKind};
 
 use crate::app::{Action, App};
+use crate::backdrop::Backdrop;
 use crate::background::{Background, Commands, Finished, Happened};
+use crate::console::Console;
 use crate::dialog::{Dialog, Outcome};
 use crate::enable::{EnableError, Enabled};
 use crate::external_editor::EditorEnv;
 use crate::footer::Footer;
 use crate::keymap::Keymap;
-use crate::keys::Keys;
 use crate::paths::Roots;
 use crate::screen::{Screen, Size};
 use crate::style::Line;
 use crate::terminal::{self, StdTerminal};
 use crate::terminal_background::Rgb;
-use crate::theme::{Theme, Tone};
+use crate::theme::Theme;
 
 /// How often the spinner moves while a run is in progress.
 const SPINNER_INTERVAL: Duration = Duration::from_millis(100);
@@ -87,10 +88,15 @@ pub trait Terminal: Stream<Item = io::Result<Input>> + Unpin {
 
     /// How long to wait for the terminal to say what its background is, which is how the TUI
     /// tells a light terminal from a dark one. `None`, as it is unless a terminal says otherwise,
-    /// when the terminal cannot be asked.
+    /// when the terminal's background can neither be asked for nor set: the TUI leaves it alone.
     fn background_wait(&self) -> Option<Duration> {
         None
     }
+
+    /// Tells the terminal what puts its background right again, while the TUI has changed it,
+    /// and `None` when it has not. The terminal sends it if the TUI is gone before it could: a
+    /// crash, or the process being ended.
+    fn guard_background(&mut self, _restore: Option<&[u8]>) {}
 
     /// Opens `url` in the user's browser, without waiting for it.
     ///
@@ -107,10 +113,19 @@ pub(crate) struct Tui<W> {
     /// What the user has chosen for their next message. Every message they submit carries it
     /// until a run has taken the messages it went with and runs on it.
     pub(crate) staged: Option<Selection>,
+    /// The terminal's background, when the TUI sets it; `None` when the terminal cannot be asked.
+    pub(crate) backdrop: Option<Backdrop>,
 }
 
 impl<W: Write> Tui<W> {
-    fn start(out: W, size: Size, core: &Core, options: &Options) -> io::Result<Self> {
+    /// The TUI, not yet drawn: it is for the caller to set the terminal's background first.
+    fn start(
+        out: W,
+        size: Size,
+        core: &Core,
+        options: &Options,
+        backdrop: Option<Backdrop>,
+    ) -> Self {
         let footer = Footer::new(
             &options.cwd,
             options.home.as_deref(),
@@ -128,13 +143,12 @@ impl<W: Write> Tui<W> {
         for warning in core.warnings() {
             app.warn(warning);
         }
-        let mut tui = Self {
+        Self {
             app,
             screen: Screen::new(out, size, options.theme.clone()),
             staged: None,
-        };
-        tui.present()?;
-        Ok(tui)
+            backdrop,
+        }
     }
 
     /// Applies an input, and returns what the user asked for that the TUI cannot do itself.
@@ -292,14 +306,21 @@ impl<W: Write> Tui<W> {
             .keymap_page(options.keybinds_path.as_deref(), &core.models())
     }
 
-    /// Shows `lines` in the pager, with the live area out of the way, and brings it back after.
-    async fn page(&mut self, terminal: &mut impl Terminal, lines: &[Line]) -> io::Result<()> {
+    /// Shows `lines` in the pager, with the live area out of the way and the terminal's
+    /// background given back, and brings them back after.
+    async fn page<T: Terminal>(
+        &mut self,
+        terminal: &mut Console<T>,
+        lines: &[Line],
+    ) -> io::Result<()> {
         self.screen.erase_live()?;
+        self.restore_background(terminal)?;
         let theme = self.screen.theme();
         let text: Vec<String> = lines.iter().map(|line| line.to_ansi(theme)).collect();
         if let Err(error) = terminal.page(&text.join("\n")).await {
             self.app.warn(&format!("could not open the pager: {error}"));
         }
+        self.retake_background(terminal).await?;
         self.present()
     }
 
@@ -354,9 +375,11 @@ impl<W: Write> Tui<W> {
         }
     }
 
-    /// Erases the live area, leaving the terminal to the shell.
-    fn finish(mut self) -> io::Result<()> {
-        self.screen.clear_live()
+    /// Erases the live area and gives the terminal's background back, leaving the terminal to
+    /// the shell.
+    fn finish(mut self, terminal: &mut impl Terminal) -> io::Result<()> {
+        self.screen.clear_live()?;
+        self.restore_background(terminal)
     }
 }
 
@@ -390,20 +413,20 @@ pub async fn run_with<T, W>(
     core: &Core,
     mut options: Options,
     size: Size,
-    mut terminal: T,
+    terminal: T,
     mut out: W,
 ) -> io::Result<()>
 where
     T: Terminal,
     W: Write,
 {
-    let mut keys = Keys::default();
-    let tone = keys
-        .background(&mut terminal, &mut out)
-        .await?
-        .map_or(Tone::Dark, Rgb::tone);
-    options.theme = options.theme.for_tone(tone);
-    let mut tui = Tui::start(out, size, core, &options)?;
+    let mut terminal = Console::new(terminal);
+    let original = terminal.background(&mut out).await?;
+    options.theme = options.theme.for_tone(Rgb::tone_of(original));
+    let backdrop = terminal.background_wait().map(|_| Backdrop::new(original));
+    let mut tui = Tui::start(out, size, core, &options, backdrop);
+    tui.show_background(&mut terminal)?;
+    tui.present()?;
     let mut background = Background::new(core);
     let mut spinner = interval(SPINNER_INTERVAL);
     spinner.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -411,7 +434,7 @@ where
     loop {
         let redraw = resize_due.is_none();
         tokio::select! {
-            next = keys.next(&mut terminal) => {
+            next = terminal.next() => {
                 let Some(next) = next else { break };
                 let next = next?;
                 if let Input::Resize(..) = next {
@@ -426,8 +449,15 @@ where
                             tui.page(&mut terminal, &page).await?;
                         }
                         Some(Action::EditDraft(draft)) => {
-                            tui.edit_draft(core, &mut terminal, &options, &mut background, &draft)
-                                .await?;
+                            // Boxed to keep the future of the whole loop small.
+                            Box::pin(tui.edit_draft(
+                                core,
+                                &mut terminal,
+                                &options,
+                                &mut background,
+                                &draft,
+                            ))
+                            .await?;
                         }
                         Some(Action::Submit(text)) => match core.submit(tui.submission(text)) {
                             Ok(started) => background.follow(started),
@@ -479,7 +509,7 @@ where
             }
         }
     }
-    tui.finish()
+    tui.finish(&mut terminal)
 }
 
 /// How long to let the terminal finish re-wrapping after a resize before drawing again.

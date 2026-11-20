@@ -3,16 +3,17 @@
 use std::io::{self, Write};
 
 use crossterm::event::{Event as Input, KeyEventKind};
+use futures_util::StreamExt;
 use velox_engine::SessionInfo;
 
 use crate::app::Action;
+use crate::console::Console;
 use crate::dialog::{Dialog, Outcome};
 use crate::keymap::Keymap;
-use crate::keys::Keys;
 use crate::screen::{Cursor, Live, Screen, Size};
 use crate::terminal::{self, StdTerminal};
 use crate::terminal_background::Rgb;
-use crate::theme::{Theme, Tone};
+use crate::theme::Theme;
 use crate::tui::Terminal;
 
 /// Shows `sessions` on the terminal and returns the id of the one the user chooses, or `None`
@@ -49,7 +50,7 @@ pub async fn pick_session(
 pub async fn pick_session_with<T, W>(
     sessions: &[SessionInfo],
     size: Size,
-    mut terminal: T,
+    terminal: T,
     mut out: W,
     keymap: &Keymap,
     theme: Theme,
@@ -58,16 +59,13 @@ where
     T: Terminal,
     W: Write,
 {
-    let mut keys = Keys::default();
-    let tone = keys
-        .background(&mut terminal, &mut out)
-        .await?
-        .map_or(Tone::Dark, Rgb::tone);
+    let mut terminal = Console::new(terminal);
+    let tone = Rgb::tone_of(terminal.background(&mut out).await?);
     let mut dialog = Dialog::sessions(sessions);
     let mut screen = Screen::new(out, size, theme.for_tone(tone));
     let picked = loop {
         draw(&mut screen, &dialog, keymap)?;
-        let Some(input) = keys.next(&mut terminal).await else {
+        let Some(input) = terminal.next().await else {
             break None;
         };
         match input? {

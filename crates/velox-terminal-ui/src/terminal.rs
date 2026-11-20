@@ -3,6 +3,7 @@
 use std::io::{self, Write};
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::{Mutex, Once, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -43,13 +44,52 @@ const MODIFY_OTHER_KEYS: &[u8] = b"\x1b[>4;1m";
 /// Turns modifyOtherKeys off again.
 const NO_MODIFY_OTHER_KEYS: &[u8] = b"\x1b[>4;0m";
 
+/// What puts the terminal's background right again, while the TUI has changed it. It is written
+/// when the terminal is left, which is how a crash gives the background back: the TUI is not
+/// there to do it.
+static BACKGROUND_RESTORE: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
 /// The terminal in the mode the TUI needs, until dropped.
 pub(crate) struct RawMode;
 
 impl RawMode {
     pub(crate) fn enter() -> io::Result<Self> {
+        leave_on_panic();
         enter()?;
         Ok(Self)
+    }
+}
+
+/// Has a panic leave the terminal before its message is printed, so that the message can be read
+/// and the terminal is not left in raw mode with a changed background.
+fn leave_on_panic() {
+    static INSTALLED: Once = Once::new();
+    INSTALLED.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            // Nothing can be done about a terminal that fails while it is being given back.
+            leave().ok();
+            previous(info);
+        }));
+    });
+}
+
+/// Remembers what puts the terminal's background right again, or that nothing has to.
+fn guard_restore(restore: Option<&[u8]>) {
+    *BACKGROUND_RESTORE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = restore.map(<[u8]>::to_vec);
+}
+
+/// Writes what puts the terminal's background right again, if it has been changed.
+fn restore_background(out: &mut impl Write) -> io::Result<()> {
+    let pending = BACKGROUND_RESTORE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    match pending {
+        Some(bytes) => out.write_all(&bytes),
+        None => Ok(()),
     }
 }
 
@@ -83,6 +123,7 @@ fn leave() -> io::Result<()> {
     let mut out = io::stdout();
     // A terminal without the Kitty keyboard protocol ignores the pop.
     [
+        restore_background(&mut out),
         execute!(out, PopKeyboardEnhancementFlags),
         out.write_all(NO_MODIFY_OTHER_KEYS),
         execute!(out, DisableBracketedPaste, cursor::Show),
@@ -149,6 +190,10 @@ impl Terminal for StdTerminal {
         Some(BACKGROUND_WAIT)
     }
 
+    fn guard_background(&mut self, restore: Option<&[u8]>) {
+        guard_restore(restore);
+    }
+
     fn open(&mut self, url: &str) -> io::Result<()> {
         let mut command = Command::new(BROWSER_OPENER);
         command
@@ -185,6 +230,17 @@ async fn run_pager(pager: &str, text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_background_the_tui_left_changed_is_put_right_once_when_the_terminal_is_left() {
+        guard_restore(Some(b"put right"));
+        let mut out = Vec::new();
+
+        restore_background(&mut out).unwrap();
+        restore_background(&mut out).unwrap();
+
+        assert_eq!(out, b"put right");
+    }
 
     #[tokio::test]
     async fn the_pager_is_a_shell_command_that_gets_the_text_on_stdin() {
