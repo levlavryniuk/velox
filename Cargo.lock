@@ -3256,6 +3256,7 @@ dependencies = [
  "ignore",
  "imagesize",
  "insta",
+ "nix 0.31.3",
  "proptest",
  "pulldown-cmark",
  "serde_json",

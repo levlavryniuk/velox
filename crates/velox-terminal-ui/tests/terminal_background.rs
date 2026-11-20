@@ -1,5 +1,6 @@
 //! The TUI and the terminal's background: it asks for the colour, a theme family follows the
-//! answer, and the theme's background is set and given back.
+//! answer, and the theme's background is set and given back, whenever the terminal is handed to
+//! something else, `/reload` changes the theme, or the process is stopped, continued or ended.
 //!
 //! The terminal's answer arrives as key events, as the key parser the TUI reads input with
 //! reports it; these tests send it the same way. What the TUI writes is read off the emulator,
@@ -18,7 +19,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use futures_util::stream::Stream;
 use tokio::sync::mpsc;
 use velox_terminal_ui::{
-    EditorEnv, Keymap, Options, Size, Terminal, Theme, pick_session_with, run_with,
+    EditorEnv, Keymap, Options, Signal, Size, Terminal, Theme, pick_session_with, run_with,
 };
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, Paint, collect};
 
@@ -37,6 +38,11 @@ type Handoffs = Arc<Mutex<Vec<(&'static str, String)>>>;
 /// `wait` says, or cannot be asked.
 struct Keys {
     receiver: mpsc::UnboundedReceiver<Event>,
+    /// Asks of the process to stop.
+    stops: mpsc::UnboundedReceiver<()>,
+    /// What else the process is told.
+    signals: mpsc::UnboundedReceiver<Signal>,
+    outside: Outside,
     wait: Option<Duration>,
     /// The screen, to see what had been written to it when the terminal was handed over.
     screen: Emulator,
@@ -45,10 +51,32 @@ struct Keys {
     guarded: Arc<Mutex<Vec<Option<Vec<u8>>>>>,
 }
 
+/// Where a test sends what the process is told from outside the terminal.
+#[derive(Clone)]
+struct Outside {
+    stops: mpsc::UnboundedSender<()>,
+    signals: mpsc::UnboundedSender<Signal>,
+}
+
+/// What the process is told from outside the terminal, and when, in milliseconds from the start.
+enum Told {
+    /// To stop, as `SIGTSTP` asks.
+    Stop,
+    Signal(Signal),
+}
+
 impl Keys {
     fn new(receiver: mpsc::UnboundedReceiver<Event>, wait: Option<Duration>) -> Self {
+        let (stop, stops) = mpsc::unbounded_channel();
+        let (signal, signals) = mpsc::unbounded_channel();
         Self {
             receiver,
+            stops,
+            signals,
+            outside: Outside {
+                stops: stop,
+                signals: signal,
+            },
             wait,
             screen: Emulator::new(SIZE.height, SIZE.width),
             handoffs: Handoffs::default(),
@@ -79,6 +107,22 @@ impl Terminal for Keys {
 
     fn background_wait(&self) -> Option<Duration> {
         self.wait
+    }
+
+    fn poll_stop(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+        self.stops.poll_recv(cx).map(drop)
+    }
+
+    async fn stop(&mut self) -> io::Result<()> {
+        self.handed("a stopped process");
+        Ok(())
+    }
+
+    fn poll_signal(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<Signal> {
+        match self.signals.poll_recv(cx) {
+            std::task::Poll::Ready(Some(signal)) => std::task::Poll::Ready(signal),
+            std::task::Poll::Ready(None) | std::task::Poll::Pending => std::task::Poll::Pending,
+        }
     }
 
     fn guard_background(&mut self, restore: Option<&[u8]>) {
@@ -206,14 +250,15 @@ impl Session {
 /// Starts a session in `theme` on a terminal that answers for as long as `wait` says, plays
 /// `keys` and then says `go` and quits.
 async fn session(theme: Theme, wait: Option<Duration>, keys: Vec<(Event, u64)>) -> Session {
-    session_with(options(theme), wait, keys).await
+    session_with(options(theme), wait, keys, Vec::new()).await
 }
 
-/// [`session`] with `options`.
+/// [`session`] with `options`, while the process is told `told` from outside the terminal.
 async fn session_with(
     options: Options,
     wait: Option<Duration>,
     mut keys: Vec<(Event, u64)>,
+    told: Vec<(u64, Told)>,
 ) -> Session {
     let mut harness = Harness::new().await;
     keys.extend(typed("go"));
@@ -227,10 +272,23 @@ async fn session_with(
     let terminal = keyboard.screen.clone();
     let handoffs = Arc::clone(&keyboard.handoffs);
     let guarded = Arc::clone(&keyboard.guarded);
+    let outside = keyboard.outside.clone();
     let typing = async {
         for (event, pause) in keys {
-            sender.send(event).unwrap();
+            // A session that was ended has no one to type to.
+            sender.send(event).ok();
             tokio::time::sleep(Duration::from_millis(pause)).await;
+        }
+    };
+    let telling = async {
+        let mut now = 0;
+        for (at, what) in told {
+            tokio::time::sleep(Duration::from_millis(at.saturating_sub(now))).await;
+            now = at;
+            match what {
+                Told::Stop => outside.stops.send(()).ok(),
+                Told::Signal(signal) => outside.signals.send(signal).ok(),
+            };
         }
     };
     let model = async |provider: &mut FakeProviderHandle| {
@@ -242,9 +300,10 @@ async fn session_with(
             patience = Duration::from_millis(400);
         }
     };
-    let (result, (), ()) = tokio::join!(
+    let (result, (), (), ()) = tokio::join!(
         run_with(core, options, SIZE, keyboard, terminal.clone()),
         typing,
+        telling,
         model(provider),
     );
     result.unwrap();
@@ -563,7 +622,7 @@ async fn the_original_background_is_back_before_the_editor_has_the_terminal() {
     keys.push(key(KeyCode::Char('e'), KeyModifiers::CONTROL));
     keys.push((Event::FocusGained, 3_000));
 
-    let session = session_with(options, WAIT, keys).await;
+    let session = session_with(options, WAIT, keys, Vec::new()).await;
 
     let handoffs = session.handoffs();
     let [("another program", before)] = handoffs.as_slice() else {
@@ -597,7 +656,7 @@ async fn reloading(
     steps.extend(typed("/reload"));
     steps.push(key(KeyCode::Enter, KeyModifiers::NONE));
     steps.push((Event::FocusGained, 300));
-    session_with(options, wait, steps).await
+    session_with(options, wait, steps, Vec::new()).await
 }
 
 /// The keys of a message `first`, sent and answered.
@@ -732,4 +791,133 @@ async fn a_reload_from_a_transparent_background_to_a_colour_sets_it_and_gives_it
     assert!(first > written.find(QUERY).unwrap());
     assert_eq!(background_changes(&written), 2, "once set, once given back");
     assert_eq!(last_background_sequence(&written), set(ORIGINAL));
+}
+
+/// A session of one message, `first`, answered, after which `told` is told; then `go` is said.
+async fn interrupted(theme: Theme, told: Vec<(u64, Told)>, after: Vec<(Event, u64)>) -> Session {
+    let mut keys = answer(ORIGINAL, 0);
+    keys.extend(first_message());
+    keys.extend(after);
+    session_with(options(theme), WAIT, keys, told).await
+}
+
+#[tokio::test]
+async fn a_request_to_stop_gives_the_terminal_and_its_background_back_before_stopping() {
+    let told = vec![(400, Told::Stop)];
+    let after = [vec![(Event::FocusGained, 150)], answer(WHITE, 300)].concat();
+
+    let session = interrupted(theme("extends = \"catppuccin\""), told, after).await;
+
+    let handoffs = session.handoffs();
+    let [("another program", _), ("a stopped process", at_stop)] = handoffs.as_slice() else {
+        panic!("the terminal was handed over and the process stopped, in that order: {handoffs:?}");
+    };
+    assert_eq!(last_background_sequence(at_stop), set(ORIGINAL));
+    let written = session.written();
+    assert_eq!(
+        written.matches(QUERY).count(),
+        2,
+        "asked again once continued"
+    );
+    assert!(
+        written.contains(&set(LATTE_BACKGROUND)),
+        "and the family follows what it found: {written:?}"
+    );
+    assert_eq!(last_background_sequence(&written), set(WHITE));
+}
+
+#[tokio::test]
+async fn a_process_that_was_continued_without_stopping_itself_takes_the_terminal_again() {
+    let told = vec![(400, Told::Signal(Signal::Continue))];
+    let after = [vec![(Event::FocusGained, 150)], answer(WHITE, 300)].concat();
+
+    let session = interrupted(theme("extends = \"catppuccin\""), told, after).await;
+
+    assert!(session.handoffs().is_empty(), "nothing was handed over");
+    let written = session.written();
+    assert_eq!(written.matches(QUERY).count(), 2);
+    assert!(written.contains(&set(LATTE_BACKGROUND)), "{written:?}");
+    assert_eq!(last_background_sequence(&written), set(WHITE));
+}
+
+#[tokio::test]
+async fn a_request_to_end_gives_the_terminal_back_and_ends_the_session() {
+    let told = vec![(400, Told::Signal(Signal::Terminate))];
+
+    let session = interrupted(theme(""), told, vec![(Event::FocusGained, 600)]).await;
+
+    assert_eq!(last_background_sequence(&session.written()), set(ORIGINAL));
+    assert!(
+        !session.shown().contains("> go"),
+        "what was typed after it is not taken: {}",
+        session.shown()
+    );
+    assert_eq!(session.guarded.lock().unwrap().last(), Some(&None));
+}
+
+/// Options for a session whose editor sleeps for `seconds` before it exits.
+fn slow_editor(dir: &tempfile::TempDir, seconds: &str) -> Options {
+    let editor = dir.path().join("editor");
+    std::fs::write(&editor, format!("#!/bin/sh\nsleep {seconds}\nexit 0\n")).unwrap();
+    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Options {
+        cwd: dir.path().to_owned(),
+        editor: EditorEnv {
+            visual: Some(format!("'{}'", editor.display())),
+            editor: None,
+        },
+        ..options(theme(""))
+    }
+}
+
+#[tokio::test]
+async fn a_request_to_stop_while_the_editor_has_the_terminal_stops_without_touching_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut keys = answer(ORIGINAL, 0);
+    keys.push(key(KeyCode::Char('e'), KeyModifiers::CONTROL));
+    keys.push((Event::FocusGained, 2_500));
+
+    let session = session_with(
+        slow_editor(&dir, "1.2"),
+        WAIT,
+        keys,
+        vec![(600, Told::Stop)],
+    )
+    .await;
+
+    let handoffs = session.handoffs();
+    let [("another program", _), ("a stopped process", at_stop)] = handoffs.as_slice() else {
+        panic!("the editor had it, and the process stopped meanwhile: {handoffs:?}");
+    };
+    assert_eq!(
+        last_background_sequence(at_stop),
+        set(ORIGINAL),
+        "already given back for the editor"
+    );
+}
+
+#[tokio::test]
+async fn a_request_to_end_while_the_editor_has_the_terminal_waits_for_the_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut keys = answer(ORIGINAL, 0);
+    keys.push(key(KeyCode::Char('e'), KeyModifiers::CONTROL));
+    keys.push((Event::FocusGained, 1_300));
+    // The terminal says its background when it is asked again, as the editor ends.
+    keys.extend(answer(ORIGINAL, 1_500));
+
+    let session = session_with(
+        slow_editor(&dir, "1"),
+        WAIT,
+        keys,
+        vec![(500, Told::Signal(Signal::Terminate))],
+    )
+    .await;
+
+    assert_eq!(session.handoffs().len(), 1, "the editor ran to its end");
+    assert!(
+        !session.shown().contains("> go"),
+        "and the session ended with it: {}",
+        session.shown()
+    );
+    assert_eq!(last_background_sequence(&session.written()), set(ORIGINAL));
 }

@@ -5,10 +5,11 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use crossterm::event::Event as Input;
-use futures_util::{Stream, StreamExt};
+use futures_util::Stream;
 use tokio::time::{MissedTickBehavior, interval};
 use velox_engine::{
     AuthError, Core, Event, Preset, RunError, RunOutcome, Selection, SteerError, ToolDisplay,
@@ -19,7 +20,7 @@ use velox_protocol::{AuthMethod, LoginNotice, Message, ProviderErrorKind};
 use crate::app::{Action, App};
 use crate::backdrop::Backdrop;
 use crate::background::{Background, Commands, Finished, Happened};
-use crate::console::Console;
+use crate::console::{Console, Heard};
 use crate::dialog::{Dialog, Outcome};
 use crate::enable::{EnableError, Enabled};
 use crate::external_editor::EditorEnv;
@@ -63,6 +64,22 @@ pub struct Options {
     pub editor: EditorEnv,
 }
 
+/// What the process is told from outside the terminal, besides the request to stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signal {
+    /// The process was continued, though it never stopped itself: something else stopped it, and
+    /// what is on the terminal cannot be trusted.
+    Continue,
+    /// The process is asked to end: the TUI gives the terminal back and exits.
+    Terminate,
+}
+
+/// Whether the TUI goes on after what the user asked for.
+enum Flow {
+    Go,
+    Quit,
+}
+
 /// What the TUI needs of the terminal besides drawing on it: what the user does, and a way to
 /// hand the terminal to a pager or the user's editor.
 pub trait Terminal: Stream<Item = io::Result<Input>> + Unpin {
@@ -99,6 +116,30 @@ pub trait Terminal: Stream<Item = io::Result<Input>> + Unpin {
     /// and `None` when it has not. The terminal sends it if the TUI is gone before it could: a
     /// crash, or the process being ended.
     fn guard_background(&mut self, _restore: Option<&[u8]>) {}
+
+    /// Ready when the process is asked to stop by something other than a key, such as
+    /// `kill -TSTP` or the shell's job control, which stops a program and what it started
+    /// together. The TUI answers with [`stop`](Self::stop). A terminal that is not told of it is
+    /// never ready.
+    fn poll_stop(&mut self, _cx: &mut Context<'_>) -> Poll<()> {
+        Poll::Pending
+    }
+
+    /// Stops the process, with the terminal in the shell's hands, and returns once it has been
+    /// continued.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the process could not be stopped.
+    fn stop(&mut self) -> impl Future<Output = io::Result<()>> {
+        std::future::ready(Ok(()))
+    }
+
+    /// Ready when the process is told something else that matters to the TUI. A terminal that is
+    /// not told of it is never ready.
+    fn poll_signal(&mut self, _cx: &mut Context<'_>) -> Poll<Signal> {
+        Poll::Pending
+    }
 
     /// Opens `url` in the user's browser, without waiting for it.
     ///
@@ -377,6 +418,90 @@ impl<W: Write> Tui<W> {
         }
     }
 
+    /// Does what the user asked for with `action`, and says whether the TUI goes on.
+    async fn act<T: Terminal>(
+        &mut self,
+        core: &Core,
+        terminal: &mut Console<T>,
+        options: &Options,
+        background: &mut Background<'_>,
+        action: Action,
+    ) -> io::Result<Flow> {
+        match action {
+            Action::Quit => return Ok(Flow::Quit),
+            Action::Page(lines) => self.page(terminal, &lines).await?,
+            Action::ShowKeymap => {
+                let page = self.keymap_page(core, options);
+                self.page(terminal, &page).await?;
+            }
+            Action::EditDraft(draft) => {
+                // Boxed to keep the future of the whole loop small.
+                Box::pin(self.edit_draft(core, terminal, options, background, &draft)).await?;
+            }
+            Action::Submit(text) => match core.submit(self.submission(text)) {
+                Ok(started) => background.follow(started),
+                Err(error) => self.submit_failed(&error.to_string()),
+            },
+            // A steer that finds the run over stays queued, and returns to the editor with the
+            // rest when the run's end is shown.
+            Action::Steer(text) => {
+                if let Err(SteerError::Skill(error)) =
+                    core.steer(self.submission(text.clone())).await
+                {
+                    self.app.steer_refused(&text, &error.to_string());
+                }
+            }
+            Action::Abort => core.abort(),
+            Action::Amend { index, text } => {
+                if let Some(started) = self.amend(core, index, text).await? {
+                    background.follow(started);
+                }
+            }
+            action @ (Action::Command { .. }
+            | Action::CancelCommand
+            | Action::OpenModels
+            | Action::OpenThinking
+            | Action::OpenSessions
+            | Action::OpenLogin
+            | Action::OpenLogout
+            | Action::Login { .. }
+            | Action::Logout(_)
+            | Action::Enable(_)
+            | Action::NewSession
+            | Action::Reload
+            | Action::SetModel { .. }
+            | Action::SetThinking(_)
+            | Action::CycleModel(_)
+            | Action::CycleThinking
+            | Action::ToggleFavourite(_)
+            | Action::Resume(_)
+            | Action::OpenAmend) => {
+                self.carry_out(core, terminal, options, &mut background.commands, action)
+                    .await?;
+            }
+        }
+        Ok(Flow::Go)
+    }
+
+    /// The process was asked to stop: gives the terminal and its background to the shell, stops,
+    /// and takes them back when it is continued.
+    async fn suspend<T: Terminal>(&mut self, terminal: &mut Console<T>) -> io::Result<()> {
+        self.screen.erase_live()?;
+        self.restore_background(terminal)?;
+        terminal.hand_off()?;
+        terminal.stop().await?;
+        self.reacquire(terminal).await
+    }
+
+    /// The terminal is the TUI's again after something else had it, and what is on it is not to
+    /// be trusted: takes it back and draws everything again.
+    async fn reacquire<T: Terminal>(&mut self, terminal: &mut Console<T>) -> io::Result<()> {
+        let size = terminal.take_back()?;
+        self.retake_background(terminal).await?;
+        self.screen.replay(size);
+        self.present()
+    }
+
     /// Erases the live area and gives the terminal's background back, leaving the terminal to
     /// the shell.
     fn finish(mut self, terminal: &mut impl Terminal) -> io::Result<()> {
@@ -397,7 +522,7 @@ pub async fn run(core: &Core, options: Options) -> io::Result<()> {
         core,
         options,
         Size { width, height },
-        StdTerminal::new(),
+        StdTerminal::answering_signals()?,
         io::stdout(),
     )
     .await;
@@ -436,54 +561,30 @@ where
     loop {
         let redraw = resize_due.is_none();
         tokio::select! {
-            next = terminal.next() => {
-                let Some(next) = next else { break };
-                let next = next?;
+            heard = terminal.hear() => {
+                let Some(heard) = heard else { break };
+                let next = match heard? {
+                    Heard::Input(next) => next,
+                    Heard::Stop => {
+                        tui.suspend(&mut terminal).await?;
+                        continue;
+                    }
+                    Heard::Signal(Signal::Continue) => {
+                        tui.reacquire(&mut terminal).await?;
+                        continue;
+                    }
+                    Heard::Signal(Signal::Terminate) => break,
+                };
                 if let Input::Resize(..) = next {
                     tui.input(next);
                     resize_due = Some(Instant::now() + RESIZE_DEBOUNCE);
                 } else {
-                    match tui.input(next) {
-                        Some(Action::Quit) => break,
-                        Some(Action::Page(lines)) => tui.page(&mut terminal, &lines).await?,
-                        Some(Action::ShowKeymap) => {
-                            let page = tui.keymap_page(core, &options);
-                            tui.page(&mut terminal, &page).await?;
-                        }
-                        Some(Action::EditDraft(draft)) => {
-                            // Boxed to keep the future of the whole loop small.
-                            Box::pin(tui.edit_draft(
-                                core,
-                                &mut terminal,
-                                &options,
-                                &mut background,
-                                &draft,
-                            ))
-                            .await?;
-                        }
-                        Some(Action::Submit(text)) => match core.submit(tui.submission(text)) {
-                            Ok(started) => background.follow(started),
-                            Err(error) => tui.submit_failed(&error.to_string()),
-                        },
-                        // A steer that finds the run over stays queued, and returns to the
-                        // editor with the rest when the run's end is shown.
-                        Some(Action::Steer(text)) => {
-                            if let Err(SteerError::Skill(error)) =
-                                core.steer(tui.submission(text.clone())).await
-                            {
-                                tui.app.steer_refused(&text, &error.to_string());
-                            }
-                        }
-                        Some(Action::Abort) => core.abort(),
-                        Some(Action::Amend { index, text }) => {
-                            if let Some(started) = tui.amend(core, index, text).await? {
-                                background.follow(started);
-                            }
-                        }
-                        Some(action) => {
-                            tui.carry_out(core, &mut terminal, &options, &mut background.commands, action).await?;
-                        }
-                        None => {}
+                    if let Some(action) = tui.input(next)
+                        && let Flow::Quit = tui
+                            .act(core, &mut terminal, &options, &mut background, action)
+                            .await?
+                    {
+                        break;
                     }
                     background.completing.want(tui.app.wanted_completion());
                     if resize_due.is_none() {

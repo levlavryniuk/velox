@@ -92,6 +92,12 @@ impl<W: Write> Tui<W> {
         loop {
             tokio::select! {
                 done = &mut editing => return (done, deferred),
+                // The editor was stopped by the same Ctrl+Z, or the same job control, as this.
+                // Failing to stop is not worth ending the edit for: the process is simply not
+                // stopped.
+                () = std::future::poll_fn(|cx| terminal.poll_stop(cx)) => {
+                    terminal.stop().await.ok();
+                }
                 happened = background.next() => {
                     deferred.extend(self.happened(core, terminal, happened));
                 }
