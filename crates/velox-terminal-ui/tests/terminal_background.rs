@@ -91,9 +91,9 @@ impl Keys {
 }
 
 impl Terminal for Keys {
-    async fn page(&mut self, _text: &str) -> io::Result<()> {
+    fn page(&mut self, _text: &str) -> impl Future<Output = io::Result<()>> {
         self.handed("the pager");
-        Ok(())
+        std::future::ready(Ok(()))
     }
 
     fn hand_off(&mut self) -> io::Result<()> {
@@ -113,9 +113,9 @@ impl Terminal for Keys {
         self.stops.poll_recv(cx).map(drop)
     }
 
-    async fn stop(&mut self) -> io::Result<()> {
+    fn stop(&mut self) -> impl Future<Output = io::Result<()>> {
         self.handed("a stopped process");
-        Ok(())
+        std::future::ready(Ok(()))
     }
 
     fn poll_signal(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<Signal> {

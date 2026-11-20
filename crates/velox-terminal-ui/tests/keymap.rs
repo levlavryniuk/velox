@@ -436,8 +436,9 @@ async fn a_reload_keeps_the_last_good_keymap_when_the_file_is_broken_and_still_r
         reloaded.contains("not reloaded, the last good keymap is kept"),
         "{reloaded}"
     );
+    let diagnostic = reloaded.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        reloaded.contains("keybinds.toml:2:1: unknown action `bogus`"),
+        diagnostic.contains("keybinds.toml:2:1: unknown action `bogus`"),
         "{reloaded}"
     );
     assert!(

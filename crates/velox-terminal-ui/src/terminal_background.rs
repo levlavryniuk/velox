@@ -356,7 +356,7 @@ mod tests {
         let (step, passed) = feed(&mut replies, answer("11;gibberish", string_terminator()));
 
         assert_eq!(step, Step::Answered(None));
-        assert!(passed.is_empty());
+        assert_eq!(passed, []);
     }
 
     #[test]
@@ -371,7 +371,7 @@ mod tests {
 
         assert_eq!(passed.len(), 2, "what was typed before it went through");
         assert_eq!(step, Step::Answered(Some(rgb(0, 0, 0))));
-        assert!(later.is_empty());
+        assert_eq!(later, []);
     }
 
     #[test]
@@ -398,7 +398,7 @@ mod tests {
         let third = answer("11;rgb:0000/0000/0000", bell());
         let (_, after) = feed(&mut replies, third.clone());
 
-        assert!(passed.is_empty());
+        assert_eq!(passed, []);
         assert_eq!(after, third, "a third is the user's");
     }
 
