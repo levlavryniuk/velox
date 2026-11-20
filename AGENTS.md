@@ -6,9 +6,8 @@ velox is in active development and has no users to keep compatible with yet. Bre
 
 ## Working agreement
 
-- **Never commit or push code to `main`.** Work on a branch and open a review PR. Use stacked PR if feature is complex..
+- You decide how to ship your work: commit directly, use a branch, or open a PR, whichever fits the change. A branch or PR is there when you want a second look or the change is large and risky; it is not required.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages (e.g. `feat(core): add session store`, `fix: handle empty input`, `docs: update CONTEXT.md`).
-- **Exception:** changes with no code (docs, `CONTEXT.md`, ADRs, research write-ups) skip the review and go straight to `main`, still as Conventional Commits.
 
 ## Code quality
 
@@ -24,7 +23,7 @@ velox is in active development and has no users to keep compatible with yet. Bre
 
 - Write the best code you have ever written. Code is craft: name things so they explain themselves, keep functions small and single-purpose, and make the shape of the code match the shape of the problem.
 - Fix a code smell the moment you introduce it (duplication, mysterious names, long functions, speculative generality, data clumps, feature envy). Don't leave it for a follow-up and don't wait for review to point it out.
-- Leave the code base tidier than you found it. Fix small mess you pass on the way (a stale comment, an unclear name, a dead branch) in the same change, as long as it stays within the PR's reviewable size.
+- Leave the code base tidier than you found it. Fix small mess you pass on the way (a stale comment, an unclear name, a dead branch) in the same change, as long as it stays within a reviewable size.
 - Before committing, reread your own diff as a reviewer would and ask what you would flag.
 
 ## Domain docs
