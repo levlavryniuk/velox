@@ -8,15 +8,18 @@ use velox_engine::{Config, Core, Events, Preset};
 
 use crate::app::Action;
 use crate::background::Commands;
+use crate::console::Console;
 use crate::dialog::Dialog;
 use crate::keymap::Keymap;
-use crate::tui::{Options, Tui};
+use crate::theme::Theme;
+use crate::tui::{Options, Terminal, Tui};
 
 impl<W: Write> Tui<W> {
     /// Carries out `action`, which needs the Core to answer or a command to be started.
     pub(crate) async fn carry_out(
         &mut self,
         core: &Core,
+        terminal: &mut Console<impl Terminal>,
         options: &Options,
         commands: &mut Commands<'_>,
         action: Action,
@@ -48,7 +51,7 @@ impl<W: Write> Tui<W> {
                 self.start_enable(commands, options.config_path.clone(), preset);
             }
             Action::CancelCommand => commands.cancel(),
-            Action::Reload => self.reload(core, options).await,
+            Action::Reload => self.reload(core, terminal, options).await?,
             Action::SetModel { model, level } => self.stage_model(core, model, level).await,
             Action::SetThinking(level) => self.stage_thinking(core, level).await,
             Action::CycleModel(direction) => self.cycle_model(core, direction).await,
@@ -152,11 +155,18 @@ impl<W: Write> Tui<W> {
         self.present()
     }
 
-    /// Reads the keymap and the config again. Each is its own file with its own outcome: one that
-    /// does not load never stops the other from being reloaded.
-    async fn reload(&mut self, core: &Core, options: &Options) {
+    /// Reads the keymap, the theme and the config again. Each is its own file with its own
+    /// outcome: one that does not load never stops the others from being reloaded.
+    async fn reload(
+        &mut self,
+        core: &Core,
+        terminal: &mut Console<impl Terminal>,
+        options: &Options,
+    ) -> io::Result<()> {
         self.reload_keymap(options.keybinds_path.as_deref());
+        self.reload_theme(terminal, options.theme_path.as_deref())?;
         self.reload_core(core, options.config_path.as_deref()).await;
+        Ok(())
     }
 
     /// Swaps in the keymap `path` describes, or keeps the one in use and says why.
@@ -176,6 +186,31 @@ impl<W: Write> Tui<W> {
                 self.app.keep_keymap(error.to_string());
             }
         }
+    }
+
+    /// Swaps in the theme `path` describes, or keeps the one in use and says why. The terminal's
+    /// background is not asked for again: what was saved before velox changed it is still what
+    /// is given back, and the family of the theme follows the terminal as it was found.
+    fn reload_theme(
+        &mut self,
+        terminal: &mut impl Terminal,
+        path: Option<&Path>,
+    ) -> io::Result<()> {
+        let Some(path) = path else {
+            return Ok(());
+        };
+        match Theme::load(path) {
+            Ok(theme) => {
+                let tone = self.screen.theme().tone();
+                self.screen.set_theme(theme.for_tone(tone));
+                self.show_background(terminal)?;
+                self.app.notice("Reloaded the theme");
+            }
+            Err(error) => self.app.fail(&format!(
+                "not reloaded, the last good theme is kept:\n{error}"
+            )),
+        }
+        Ok(())
     }
 
     async fn reload_core(&mut self, core: &Core, config_path: Option<&Path>) {

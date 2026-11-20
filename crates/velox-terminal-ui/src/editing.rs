@@ -71,7 +71,7 @@ impl<W: Write> Tui<W> {
             self.app.warn(&warning);
         }
         for action in deferred {
-            self.carry_out(core, options, &mut background.commands, action)
+            self.carry_out(core, terminal, options, &mut background.commands, action)
                 .await?;
         }
         self.present()

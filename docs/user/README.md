@@ -64,7 +64,7 @@ Type `/` for completion of reserved commands, plugin commands and skills. A rese
 | `/login`, `/logout` | Store or forget a provider credential. `/login` also lists the providers the config does not have yet, and enabling one writes it to the config and reloads. Login stays a human act. |
 | `/new`, `/resume` | Start a new session or select an earlier one of this directory. |
 | `/amend` | Edit an earlier user message, discard everything after it, and run again. Also Esc twice on an empty editor. |
-| `/reload` | Reload config, plugins, skills and context files, and `keybinds.toml`. A failure keeps the old working state; the keymap and the config reload independently. |
+| `/reload` | Reload config, plugins, skills and context files, `keybinds.toml` and `theme.toml`. A failure keeps the old working state; the keymap, the theme and the config reload independently. |
 | `/keymap` | Show the keys in effect, Focus by Focus, in the pager. See `vx docs keybinds`. |
 | `/quit` | Exit. |
 

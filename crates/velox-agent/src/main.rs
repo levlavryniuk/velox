@@ -80,7 +80,7 @@ async fn front_end(cli: cli::Cli) -> ExitCode {
         Ok(keybinds) => keybinds,
         Err(message) => return print::fail(&message, print::EXIT_USAGE),
     };
-    let theme = match theme::load() {
+    let theme = match theme::UserTheme::load() {
         Ok(theme) => theme,
         Err(message) => return print::fail(&message, print::EXIT_USAGE),
     };

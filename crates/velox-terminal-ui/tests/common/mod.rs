@@ -78,6 +78,7 @@ pub(crate) fn options() -> Options {
         keymap: Keymap::default(),
         keybinds_path: None,
         theme: Theme::parse("", Path::new("theme.toml"), Some("truecolor")).unwrap(),
+        theme_path: None,
         editor: EditorEnv::default(),
     }
 }

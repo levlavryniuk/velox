@@ -28,6 +28,8 @@ use crate::terminal_background::Rgb;
 #[derive(Debug, Clone)]
 pub struct Theme {
     depth: Depth,
+    /// The terminal this theme was resolved for.
+    tone: Tone,
     /// What the file asked for, which the theme can be resolved from again for another [`Tone`].
     choice: Choice,
     /// A colour for every [`Key`].
@@ -94,6 +96,11 @@ impl Theme {
         Self::resolve(self.choice.clone(), self.depth, tone)
     }
 
+    /// The tone of the terminal this theme was resolved for.
+    pub(crate) fn tone(&self) -> Tone {
+        self.tone
+    }
+
     /// The bundled theme `choice` extends, as it is for a terminal of `tone`, with its overrides
     /// on top. A part nobody set takes the colour its role ended up with, overrides included.
     fn resolve(choice: Choice, depth: Depth, tone: Tone) -> Self {
@@ -119,6 +126,7 @@ impl Theme {
         }
         Self {
             depth,
+            tone,
             choice,
             colours,
         }
