@@ -32,7 +32,11 @@ async fn bash_with(transport: Transport, cancel: Cancel, command: String) -> Too
     let (plugin, _) = load(transport).await;
     let cx = ToolCx::new(cancel, |_| {});
     plugin
-        .call_tool("bash", json!({ "command": command }), &cx)
+        .call_tool(
+            "bash",
+            json!({ "command": command, "timeout_seconds": 10 }),
+            &cx,
+        )
         .await
 }
 
@@ -61,7 +65,7 @@ velox_test_fakes::over_both_transports! {
             transport,
             DisplayRequest::Call {
                 tool: "bash".to_owned(),
-                args: json!({ "command": "ls -la" }),
+                args: json!({ "command": "ls -la", "timeout_seconds": 10 }),
             },
         )
         .await;
@@ -69,7 +73,7 @@ velox_test_fakes::over_both_transports! {
             transport,
             DisplayRequest::Call {
                 tool: "bash".to_owned(),
-                args: json!({ "command": "cd src\nmake" }),
+                args: json!({ "command": "cd src\nmake", "timeout_seconds": 10 }),
             },
         )
         .await;
@@ -80,7 +84,7 @@ velox_test_fakes::over_both_transports! {
     }
 
     async fn a_result_shows_the_output_and_marks_why_a_command_failed(transport) {
-        let args = json!({ "command": "make" });
+        let args = json!({ "command": "make", "timeout_seconds": 10 });
         let ok = rendered(
             transport,
             result_of(args.clone(), ToolResult::success(ToolOutput::text("a\nb"))),
@@ -107,7 +111,10 @@ velox_test_fakes::over_both_transports! {
         });
 
         let result = plugin
-            .call_tool("bash", json!({ "command": "echo first; sleep 0.4; echo second" }), &cx)
+            .call_tool("bash", json!({
+                "command": "echo first; sleep 0.4; echo second",
+                "timeout_seconds": 10,
+            }), &cx)
             .await;
 
         assert_eq!(result.text(), "first\nsecond");
@@ -135,6 +142,99 @@ velox_test_fakes::over_both_transports! {
         let sections = plugin.system_prompt().await.unwrap();
         assert_eq!(sections.len(), 1);
         assert!(sections[0].text.contains("`bash`"));
+        assert!(sections[0].text.contains("`timeout_seconds`"));
+        assert!(!sections[0].text.contains("no time limit"));
+    }
+
+    async fn the_schema_requires_a_positive_timeout(transport) {
+        let (_, manifest) = load(transport).await;
+        let parameters = &manifest.tools[0].parameters;
+
+        assert!(parameters["required"].as_array().unwrap().contains(&json!("timeout_seconds")));
+        assert_eq!(parameters["properties"]["timeout_seconds"]["type"], "integer");
+        assert_eq!(parameters["properties"]["timeout_seconds"]["minimum"], 1);
+    }
+
+    async fn a_missing_or_invalid_timeout_is_rejected_before_running(transport) {
+        let (plugin, _) = load(transport).await;
+        let dir = TempDir::new().unwrap();
+        let marker = dir.path().join("executed");
+        let command = format!("touch {}", marker.display());
+        let cx = ToolCx::new(Cancel::new(), |_| {});
+        let mut args = json!({ "command": command });
+
+        let result = plugin.call_tool("bash", args.clone(), &cx).await;
+        assert!(result.is_error, "a missing timeout was accepted");
+        for invalid in [json!(0), json!(-1), json!(1.5), json!(null), json!("10")] {
+            args["timeout_seconds"] = invalid;
+            let result = plugin.call_tool("bash", args.clone(), &cx).await;
+            assert!(result.is_error, "an invalid timeout was accepted: {args}");
+        }
+        assert!(!marker.exists(), "a rejected call still ran the command");
+    }
+
+    async fn a_timeout_kills_the_command_and_everything_it_started(transport) {
+        let (plugin, _) = load(transport).await;
+        let dir = TempDir::new().unwrap();
+        let pid_file = dir.path().join("pid");
+        let command = format!(
+            "trap '' TERM; echo before; sleep 300 & echo $! > {}; wait",
+            pid_file.display()
+        );
+        let cx = ToolCx::new(Cancel::new(), |_| {});
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            plugin.call_tool("bash", json!({ "command": command, "timeout_seconds": 1 }), &cx),
+        )
+        .await
+        .expect("a timed-out call returns promptly");
+
+        let pid = wait_for_pid(&pid_file).await;
+        assert!(result.is_error);
+        assert_eq!(result.text(), "before\n\nCommand timed out after 1s");
+        assert!(process_is_gone(&pid).await, "process {pid} survived the timeout");
+        // A timeout is one failed call, not a cancellation or a disabled plugin.
+        assert!(!cx.cancel().is_cancelled());
+        let next = plugin.call_tool(
+            "bash", json!({ "command": "echo next", "timeout_seconds": 10 }), &cx,
+        ).await;
+        assert!(!next.is_error);
+        assert_eq!(next.text(), "next");
+    }
+
+    async fn continuous_output_does_not_reset_the_deadline(transport) {
+        let (plugin, _) = load(transport).await;
+        let cx = ToolCx::new(Cancel::new(), |_| {});
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            plugin.call_tool("bash", json!({
+                "command": "while :; do echo still-running; done",
+                "timeout_seconds": 1,
+            }), &cx),
+        )
+        .await
+        .expect("continuous output must not postpone the timeout");
+
+        assert!(result.is_error);
+        assert!(result.text().contains("still-running"));
+        assert!(result.text().ends_with("Command timed out after 1s"));
+    }
+
+    async fn closing_output_does_not_disable_the_deadline(transport) {
+        let (plugin, _) = load(transport).await;
+        let cx = ToolCx::new(Cancel::new(), |_| {});
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            plugin.call_tool("bash", json!({
+                "command": "exec >/dev/null 2>&1; sleep 300",
+                "timeout_seconds": 1,
+            }), &cx),
+        )
+        .await
+        .expect("a command with closed output must still time out");
+
+        assert!(result.is_error);
+        assert_eq!(result.text(), "Command timed out after 1s");
     }
 
     async fn output_is_stdout_and_stderr_in_the_order_written(transport) {

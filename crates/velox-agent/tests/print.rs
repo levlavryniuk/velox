@@ -39,8 +39,8 @@ fn reads(path: &str) -> ResponseTemplate {
 }
 
 /// A model turn that calls `bash` with `command`.
-fn runs(command: &str) -> ResponseTemplate {
-    let arguments = json!({ "command": command }).to_string();
+fn runs(command: &str, timeout_seconds: u32) -> ResponseTemplate {
+    let arguments = json!({ "command": command, "timeout_seconds": timeout_seconds }).to_string();
     let call = json!({
         "choices": [{ "delta": { "tool_calls": [{
             "index": 0,
@@ -518,7 +518,7 @@ async fn tool_calls_are_silent_on_stderr_without_verbose() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_system_prompt_lists_the_enabled_plugins_and_bash_runs() {
-    let env = Env::scripted(vec![runs("echo from bash; exit 4"), answer()]).await;
+    let env = Env::scripted(vec![runs("echo from bash; exit 4", 10), answer()]).await;
     env.write_config("local/llama3.2");
 
     let output = env
@@ -543,6 +543,29 @@ async fn the_system_prompt_lists_the_enabled_plugins_and_bash_runs() {
             "role": "tool",
             "tool_call_id": "call_1",
             "content": "from bash\n\nCommand exited with code 4",
+        })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bash_timeout_returns_output_to_the_model_and_the_run_continues() {
+    let env = Env::scripted(vec![runs("echo before; sleep 5", 1), answer()]).await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(&["-p", "go", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Hello\n");
+    let bodies = env.bodies().await;
+    assert_eq!(bodies.len(), 2);
+    assert_eq!(
+        bodies[1]["messages"][3],
+        json!({
+            "role": "tool",
+            "tool_call_id": "call_1",
+            "content": "before\n\nCommand timed out after 1s",
         })
     );
 }
@@ -993,7 +1016,7 @@ async fn sigterm_stops_a_running_tool_and_leaves_a_valid_session() {
     let marker_dir = TempDir::new().unwrap();
     let started = marker_dir.path().join("started");
     let command = format!("touch {} && sleep 60", started.display());
-    let env = Env::new(runs(&command)).await;
+    let env = Env::new(runs(&command, 10)).await;
     env.write_config("local/llama3.2");
     let running = env.start();
     eventually("the tool to start", || started.exists()).await;

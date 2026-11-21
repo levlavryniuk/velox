@@ -18,10 +18,13 @@ pub const ID: &str = "shell";
 
 const PROMPT: &str = "\
 `bash` runs a command in the working directory and returns its combined stdout and stderr; \
-a non-zero exit is reported as an error. It has no time limit and stdin is closed, so never run \
-a command that waits for input. Start a long-running process in the background, with its output \
-redirected, rather than waiting on it. Long output is cut to its last lines: when you only need \
-part of it, filter it in the command.";
+a non-zero exit is reported as an error. Every call must set `timeout_seconds` to a positive \
+integer: choose a short limit for searches and a longer one for builds or tests. When the limit \
+expires, the command's process group is killed and the captured output is returned with a \
+timeout error. Stdin is closed, so never run a command that waits for input. Start a long-running \
+process in the background, with its output redirected, rather than waiting on it. Scope searches \
+to the relevant directory, not the whole computer. Long output is cut to its last lines: when \
+you only need part of it, filter it in the command.";
 
 fn builder() -> PluginBuilder {
     PluginBuilder::new(ID).tool(Bash).prompt_section(ID, PROMPT)
