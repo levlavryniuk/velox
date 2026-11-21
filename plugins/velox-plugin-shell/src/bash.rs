@@ -1,5 +1,6 @@
 //! The `bash` tool.
 
+use std::num::NonZeroU32;
 use std::os::fd::OwnedFd;
 use std::process::{ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -29,13 +30,17 @@ pub(crate) struct Bash;
 pub(crate) struct BashArgs {
     /// The command to run with `bash -c`, in the working directory.
     command: String,
+    /// Required time limit in seconds (a positive integer). On expiry, the command's process
+    /// group is killed and the captured output is returned with a timeout error.
+    timeout_seconds: NonZeroU32,
 }
 
 impl Tool for Bash {
     const NAME: &'static str = "bash";
     const DESCRIPTION: &'static str = "Run a bash command in the working directory and return \
-        its stdout and stderr together. A non-zero exit is an error. Output is cut to its last \
-        2000 lines or 50KB.";
+        its stdout and stderr together. Every call requires a positive timeout_seconds; on \
+        expiry the command's process group is killed and its output returned with a timeout \
+        error. A non-zero exit is an error. Output is cut to its last 2000 lines or 50KB.";
     // Commands may touch anything, including what another command in the group reads.
     const MODE: ExecutionMode = ExecutionMode::Sequential;
     type Args = BashArgs;
@@ -43,13 +48,18 @@ impl Tool for Bash {
     async fn call(&self, args: BashArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
         let running = Running::spawn(&args.command)
             .map_err(|error| ToolError::new(format!("cannot run bash: {error}")))?;
-        let (tail, end) = running.finish(cx).await;
+        let timeout = Duration::from_secs(u64::from(args.timeout_seconds.get()));
+        let (tail, end) = running.finish(cx, timeout).await;
         let shown = tail.show();
         match end {
             End::Exited(Ok(status)) if status.success() => Ok(success(&shown)),
             End::Exited(Ok(status)) => Err(failure(&shown, &describe_exit(status))),
             End::Exited(Err(error)) => Err(failure(&shown, &format!("Command failed: {error}"))),
             End::Cancelled => Err(failure(&shown, "Command cancelled")),
+            End::TimedOut => Err(failure(
+                &shown,
+                &format!("Command timed out after {}s", args.timeout_seconds),
+            )),
         }
     }
 
@@ -97,6 +107,7 @@ impl Tool for Bash {
 enum End {
     Exited(std::io::Result<ExitStatus>),
     Cancelled,
+    TimedOut,
 }
 
 /// A spawned command and the read end of the pipe its stdout and stderr share.
@@ -106,8 +117,8 @@ struct Running {
 }
 
 impl Running {
-    /// Starts `bash -c command` in its own process group, so cancelling reaches everything the
-    /// command started.
+    /// Starts `bash -c command` in its own process group, so cancellation and timeouts reach
+    /// everything the command started in that group.
     fn spawn(command: &str) -> std::io::Result<Self> {
         let (writer, output) = pipe::pipe()?;
         let writer: OwnedFd = writer.into_blocking_fd()?;
@@ -125,12 +136,14 @@ impl Running {
         Ok(Self { child, output })
     }
 
-    /// Collects output until the command exits or the call is cancelled, reporting what it has
-    /// printed so far while it runs.
+    /// Collects output until the command exits, the call is cancelled, or its deadline expires,
+    /// reporting what it has printed so far while it runs.
     ///
     /// Stops at the command's exit, not at the end of the pipe, so a background process that
     /// inherited it does not keep the call waiting.
-    async fn finish(mut self, cx: &ToolCx) -> (Tail, End) {
+    async fn finish(mut self, cx: &ToolCx, timeout: Duration) -> (Tail, End) {
+        let deadline = tokio::time::sleep(timeout);
+        tokio::pin!(deadline);
         let mut tail = Tail::default();
         let mut chunk = Vec::with_capacity(8 * 1024);
         let mut open = true;
@@ -140,6 +153,10 @@ impl Running {
                 () = cx.cancel().cancelled() => {
                     self.kill().await;
                     break End::Cancelled;
+                }
+                () = &mut deadline => {
+                    self.kill().await;
+                    break End::TimedOut;
                 }
                 status = self.child.wait() => break End::Exited(status),
                 read = self.output.read_buf(&mut chunk), if open => {

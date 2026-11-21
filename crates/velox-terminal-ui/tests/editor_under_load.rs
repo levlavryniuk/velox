@@ -326,7 +326,7 @@ async fn a_steer_the_run_took_while_the_editor_was_open_is_not_given_back() {
     let shop = Workshop::new();
     let mut harness = Harness::new().await;
 
-    let told = session(
+    let told = Box::pin(session(
         &mut harness,
         &shop,
         shop.editing(Some("edited")),
@@ -341,7 +341,7 @@ async fn a_steer_the_run_took_while_the_editor_was_open_is_not_given_back() {
             second.finish();
             scene.release().await;
         },
-    )
+    ))
     .await;
 
     assert!(!in_the_draft(&told.after, "steer me"), "{}", told.after);
@@ -365,7 +365,7 @@ async fn a_question_that_came_while_the_editor_was_open_is_put_after_it_with_its
     // The question waits for an answer, so the scenario ends only once it has one.
     typed.extend([Do::Pause(2_000), press(KeyCode::Char('y'))]);
 
-    let told = session(
+    let told = Box::pin(session(
         &mut harness,
         &shop,
         shop.editing(Some("edited")),
@@ -391,7 +391,7 @@ async fn a_question_that_came_while_the_editor_was_open_is_put_after_it_with_its
             request.text("ok");
             request.finish();
         },
-    )
+    ))
     .await;
 
     assert!(!told.during.contains("Push?"), "{}", told.during);
