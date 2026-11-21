@@ -22,6 +22,7 @@ velox-plugin-openai = { version = "0.2.9", path = "../../plugins/velox-plugin-op
 velox-plugin-openai-compat = { version = "0.2.9", path = "../../plugins/velox-plugin-openai-compat" }
 velox-plugin-shell = { version = "0.2.9", path = "../../plugins/velox-plugin-shell" }
 velox-plugin-peers = { version = "0.2.9", path = "../../plugins/velox-plugin-peers" }
+velox-plugin-web = { version = "0.2.9", path = "../../plugins/velox-plugin-web" }
 velox-protocol = { version = "0.2.9", path = "../velox-protocol" }
 velox-terminal-ui = { version = "0.2.9", path = "../velox-terminal-ui" }
 
