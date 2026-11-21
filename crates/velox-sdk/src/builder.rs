@@ -1,7 +1,7 @@
 //! The typed builder that erases author-written contributions into a [`Plugin`].
 
 use std::collections::HashSet;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -25,39 +25,105 @@ use crate::hooks::{
 use crate::provider::Provider;
 use crate::tool::Tool;
 
-type Providers = Vec<Arc<dyn DynProvider>>;
-type ProviderFactory<C> = Box<dyn Fn(&C) -> Result<Providers, PluginError> + Send + Sync>;
 type ConfigParser<C> = Box<dyn Fn(serde_json::Value) -> Result<C, PluginError> + Send + Sync>;
 
 /// Registers a plugin's contributions and builds the wire [`Plugin`].
 ///
 /// `C` is the plugin's typed config section; it is parsed at `initialize` and handed to the
-/// factories registered with [`providers`](Self::providers).
+/// factories registered with [`providers`](Self::providers), [`tools`](Self::tools) and
+/// [`commands`](Self::commands).
 #[must_use]
 pub struct PluginBuilder<C = ()> {
     id: String,
     parse_config: ConfigParser<C>,
     config_schema: Option<serde_json::Value>,
-    provider_sources: Vec<ProviderSource<C>>,
-    tools: Vec<Arc<dyn DynTool>>,
-    commands: Vec<Arc<dyn DynCommand>>,
+    sources: Contributions<C>,
     hooks: HookSet,
 }
 
-/// Where some of a plugin's providers come from.
-enum ProviderSource<C> {
-    /// One provider, built before the handshake.
-    Fixed(Arc<dyn DynProvider>),
-    /// Providers created from the plugin's config at every handshake.
-    FromConfig(ProviderFactory<C>),
+/// Where the plugin's providers, tools and commands come from.
+struct Contributions<C> {
+    providers: Sources<C, dyn DynProvider>,
+    tools: Sources<C, dyn DynTool>,
+    commands: Sources<C, dyn DynCommand>,
 }
 
-impl<C> ProviderSource<C> {
-    fn create(&self, config: &C) -> Result<Providers, PluginError> {
-        match self {
-            Self::Fixed(provider) => Ok(vec![Arc::clone(provider)]),
-            Self::FromConfig(factory) => factory(config),
+impl<C> Contributions<C> {
+    fn new() -> Self {
+        Self {
+            providers: Sources::new(),
+            tools: Sources::new(),
+            commands: Sources::new(),
         }
+    }
+
+    /// Runs every source on `config`, refusing a name used twice within a kind.
+    fn create(&self, config: &C) -> Result<Created, PluginError> {
+        let created = Created {
+            providers: self.providers.create(config)?,
+            tools: self.tools.create(config)?,
+            commands: self.commands.create(config)?,
+        };
+        reject_repeats(
+            "provider",
+            created.providers.iter().map(|provider| provider.id()),
+        )?;
+        reject_repeats("tool", created.tools.iter().map(|tool| tool.name()))?;
+        reject_repeats(
+            "command",
+            created.commands.iter().map(|command| command.name()),
+        )?;
+        Ok(created)
+    }
+}
+
+/// The contributions the sources made at the latest handshake.
+#[derive(Default)]
+struct Created {
+    providers: Vec<Arc<dyn DynProvider>>,
+    tools: Vec<Arc<dyn DynTool>>,
+    commands: Vec<Arc<dyn DynCommand>>,
+}
+
+/// Makes contributions from the plugin's config.
+type Factory<C, T> = Box<dyn Fn(&C) -> Result<Vec<Arc<T>>, PluginError> + Send + Sync>;
+
+/// Where some of a plugin's contributions of one kind come from, in registration order.
+struct Sources<C, T: ?Sized>(Vec<Source<C, T>>);
+
+enum Source<C, T: ?Sized> {
+    /// One contribution, built before the handshake.
+    Fixed(Arc<T>),
+    /// Contributions created from the plugin's config at every handshake.
+    FromConfig(Factory<C, T>),
+}
+
+impl<C, T: ?Sized> Sources<C, T> {
+    fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    fn fixed(&mut self, contribution: Arc<T>) {
+        self.0.push(Source::Fixed(contribution));
+    }
+
+    fn add_factory(
+        &mut self,
+        build: impl Fn(&C) -> Result<Vec<Arc<T>>, PluginError> + Send + Sync + 'static,
+    ) {
+        self.0.push(Source::FromConfig(Box::new(build)));
+    }
+
+    /// Every contribution, with the factories run on `config`.
+    fn create(&self, config: &C) -> Result<Vec<Arc<T>>, PluginError> {
+        let mut created = Vec::new();
+        for source in &self.0 {
+            match source {
+                Source::Fixed(contribution) => created.push(Arc::clone(contribution)),
+                Source::FromConfig(factory) => created.extend(factory(config)?),
+            }
+        }
+        Ok(created)
     }
 }
 
@@ -82,9 +148,7 @@ impl PluginBuilder<()> {
                 }
             }),
             config_schema: None,
-            provider_sources: Vec::new(),
-            tools: Vec::new(),
-            commands: Vec::new(),
+            sources: Contributions::new(),
             hooks: HookSet::default(),
         }
     }
@@ -103,9 +167,7 @@ impl<C: DeserializeOwned + JsonSchema + 'static> PluginBuilder<C> {
                     .map_err(|error| PluginError::new(format!("invalid config: {error}")))
             }),
             config_schema: Some(schemars::schema_for!(C).to_value()),
-            provider_sources: Vec::new(),
-            tools: Vec::new(),
-            commands: Vec::new(),
+            sources: Contributions::new(),
             hooks: HookSet::default(),
         }
     }
@@ -114,8 +176,7 @@ impl<C: DeserializeOwned + JsonSchema + 'static> PluginBuilder<C> {
 impl<C: 'static> PluginBuilder<C> {
     /// Contributes one provider.
     pub fn provider(mut self, provider: impl Provider) -> Self {
-        self.provider_sources
-            .push(ProviderSource::Fixed(Arc::new(provider)));
+        self.sources.providers.fixed(Arc::new(provider));
         self
     }
 
@@ -124,25 +185,56 @@ impl<C: 'static> PluginBuilder<C> {
         mut self,
         build: impl Fn(&C) -> Result<Vec<P>, PluginError> + Send + Sync + 'static,
     ) -> Self {
-        self.provider_sources
-            .push(ProviderSource::FromConfig(Box::new(move |config| {
-                Ok(build(config)?
-                    .into_iter()
-                    .map(|provider| Arc::new(provider) as Arc<dyn DynProvider>)
-                    .collect())
-            })));
+        self.sources.providers.add_factory(move |config| {
+            Ok(build(config)?
+                .into_iter()
+                .map(|provider| Arc::new(provider) as Arc<dyn DynProvider>)
+                .collect())
+        });
         self
     }
 
     /// Contributes a tool. Its name must be unique within the plugin, or the handshake fails.
     pub fn tool(mut self, tool: impl Tool) -> Self {
-        self.tools.push(Arc::new(tool));
+        self.sources.tools.fixed(Arc::new(tool));
+        self
+    }
+
+    /// Contributes the tools `build` creates from the plugin's config. It runs at every
+    /// handshake, so a reload with other config rebuilds them. A name shared with another tool,
+    /// fixed or made by a factory, fails the handshake.
+    pub fn tools<T: Tool>(
+        mut self,
+        build: impl Fn(&C) -> Result<Vec<T>, PluginError> + Send + Sync + 'static,
+    ) -> Self {
+        self.sources.tools.add_factory(move |config| {
+            Ok(build(config)?
+                .into_iter()
+                .map(|tool| Arc::new(tool) as Arc<dyn DynTool>)
+                .collect())
+        });
         self
     }
 
     /// Contributes a command. Its name must be unique within the plugin, or the handshake fails.
     pub fn command(mut self, command: impl Command) -> Self {
-        self.commands.push(Arc::new(command));
+        self.sources.commands.fixed(Arc::new(command));
+        self
+    }
+
+    /// Contributes the commands `build` creates from the plugin's config. It runs at every
+    /// handshake, so a reload with other config rebuilds them. A name shared with another
+    /// command, fixed or made by a factory, fails the handshake.
+    pub fn commands<K: Command>(
+        mut self,
+        build: impl Fn(&C) -> Result<Vec<K>, PluginError> + Send + Sync + 'static,
+    ) -> Self {
+        self.sources.commands.add_factory(move |config| {
+            Ok(build(config)?
+                .into_iter()
+                .map(|command| Arc::new(command) as Arc<dyn DynCommand>)
+                .collect())
+        });
         self
     }
 
@@ -203,11 +295,9 @@ impl<C: 'static> PluginBuilder<C> {
             id: self.id,
             parse_config: self.parse_config,
             config_schema: self.config_schema,
-            provider_sources: self.provider_sources,
-            providers: RwLock::new(Vec::new()),
+            sources: self.sources,
+            created: RwLock::default(),
             core: RwLock::default(),
-            tools: self.tools,
-            commands: self.commands,
             hooks: self.hooks,
         })
     }
@@ -217,12 +307,10 @@ struct Built<C> {
     id: String,
     parse_config: ConfigParser<C>,
     config_schema: Option<serde_json::Value>,
-    provider_sources: Vec<ProviderSource<C>>,
-    providers: RwLock<Providers>,
+    sources: Contributions<C>,
+    created: RwLock<Created>,
     /// The connection to the Core, which the contexts of the plugin's handlers carry.
     core: RwLock<CoreHandle>,
-    tools: Vec<Arc<dyn DynTool>>,
-    commands: Vec<Arc<dyn DynCommand>>,
     hooks: HookSet,
 }
 
@@ -234,10 +322,13 @@ impl<C> Built<C> {
             .clone()
     }
 
+    fn created(&self) -> RwLockReadGuard<'_, Created> {
+        self.created.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn provider(&self, id: &str) -> Result<Arc<dyn DynProvider>, ProviderError> {
-        self.providers
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.created()
+            .providers
             .iter()
             .find(|provider| provider.id() == id)
             .cloned()
@@ -249,13 +340,21 @@ impl<C> Built<C> {
             })
     }
 
+    fn tool(&self, name: &str) -> Option<Arc<dyn DynTool>> {
+        self.created()
+            .tools
+            .iter()
+            .find(|candidate| candidate.name() == name)
+            .cloned()
+    }
+
     fn call_tool_now<'a>(
         &'a self,
         tool: &'a str,
         args: serde_json::Value,
         cx: &'a ToolCx,
     ) -> BoxFuture<'a, ToolResult> {
-        let Some(found) = self.tools.iter().find(|candidate| candidate.name() == tool) else {
+        let Some(found) = self.tool(tool) else {
             let message = format!("plugin `{}` has no tool `{tool}`", self.id);
             return Box::pin(std::future::ready(ToolResult::error(message)));
         };
@@ -265,10 +364,12 @@ impl<C> Built<C> {
         })
     }
 
-    fn command(&self, name: &str) -> Result<&Arc<dyn DynCommand>, PluginError> {
-        self.commands
+    fn command(&self, name: &str) -> Result<Arc<dyn DynCommand>, PluginError> {
+        self.created()
+            .commands
             .iter()
             .find(|candidate| candidate.name() == name)
+            .cloned()
             .ok_or_else(|| {
                 PluginError::new(format!("plugin `{}` has no command `{name}`", self.id))
             })
@@ -276,10 +377,7 @@ impl<C> Built<C> {
 
     fn display_now(&self, request: &DisplayRequest) -> DisplayLines {
         let (DisplayRequest::Call { tool, .. } | DisplayRequest::Result { tool, .. }) = request;
-        self.tools
-            .iter()
-            .find(|candidate| candidate.name() == tool)?
-            .display(request)
+        self.tool(tool)?.display(request)
     }
 
     /// `error` that says what config the plugin wants, when it takes any.
@@ -293,33 +391,24 @@ impl<C> Built<C> {
     fn initialize_now(&self, params: InitializeParams) -> Result<Manifest, PluginError> {
         let config = (self.parse_config)(params.config).map_err(|error| self.with_schema(error))?;
         self.hooks.check()?;
-        let mut providers = Vec::new();
-        for source in &self.provider_sources {
-            providers.extend(source.create(&config)?);
-        }
-        reject_repeats("provider", providers.iter().map(|provider| provider.id()))?;
-        reject_repeats("tool", self.tools.iter().map(|tool| tool.name()))?;
-        reject_repeats(
-            "command",
-            self.commands.iter().map(|command| command.name()),
-        )?;
-        let declarations = providers
-            .iter()
-            .map(|provider| ProviderDeclaration {
-                id: provider.id().to_owned(),
-                auth: provider.auth(),
-            })
-            .collect();
-        *self
-            .providers
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = providers;
-        Ok(Manifest {
+        let created = self.sources.create(&config)?;
+        let manifest = Manifest {
             id: self.id.clone(),
             protocol: PROTOCOL_VERSION.to_owned(),
-            providers: declarations,
-            tools: self.tools.iter().map(|tool| tool.declaration()).collect(),
-            commands: self
+            providers: created
+                .providers
+                .iter()
+                .map(|provider| ProviderDeclaration {
+                    id: provider.id().to_owned(),
+                    auth: provider.auth(),
+                })
+                .collect(),
+            tools: created
+                .tools
+                .iter()
+                .map(|tool| tool.declaration())
+                .collect(),
+            commands: created
                 .commands
                 .iter()
                 .map(|command| command.declaration())
@@ -327,7 +416,9 @@ impl<C> Built<C> {
             hooks: self.hooks.subscribed(),
             events: self.hooks.subscribed_events(),
             config_schema: self.config_schema.clone(),
-        })
+        };
+        *self.created.write().unwrap_or_else(PoisonError::into_inner) = created;
+        Ok(manifest)
     }
 }
 

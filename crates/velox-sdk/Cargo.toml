@@ -20,3 +20,6 @@ velox-protocol = { version = "0.2.9", path = "../velox-protocol" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+serde = { version = "1.0.229", features = ["derive"] }

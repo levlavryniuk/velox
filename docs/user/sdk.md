@@ -52,6 +52,6 @@ The provider example is deliberately offline: it emits a fixed greeting and need
 
 ## Typed config and transport
 
-`PluginBuilder::<Config>::with_config(id)` accepts config deriving `Deserialize` and `JsonSchema`; reject unknown fields with `#[serde(deny_unknown_fields)]`. The SDK publishes its schema for setup/install prompts. Contributions remain fixed until the next initialize.
+`PluginBuilder::<Config>::with_config(id)` accepts config deriving `Deserialize` and `JsonSchema`; reject unknown fields with `#[serde(deny_unknown_fields)]`. The SDK publishes its schema for setup/install prompts. `.providers(...)`, `.tools(...)` and `.commands(...)` take a factory that receives the parsed config and runs at every handshake, so a reload with other config rebuilds what it made; `.tool(...)` and `.command(...)` stay fixed. A name used twice within a kind, fixed or made by a factory, fails the handshake. Contributions remain fixed until the next initialize.
 
 `velox_sdk::run` owns the subprocess runtime, dispatch, cancellation and bidirectional Core-call plumbing. Never log to stdout; it contains JSON-RPC only. For another language, use `vx docs protocol`, `vx docs schema` and `vx docs examples/python` instead of reimplementing the Rust SDK.
