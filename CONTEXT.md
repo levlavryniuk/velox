@@ -107,6 +107,16 @@ _Avoid_: middleware, interceptor, listener
 A notification that something happened in a session, which a plugin observes but can't change.
 _Avoid_: hook, callback, signal
 
+### Web access
+
+**Search backend**:
+A free, keyless remote web-search service that the web plugin queries for the model. Never visible to the model or the user, and not a provider.
+_Avoid_: provider, search provider, engine
+
+**Hosted reader**:
+A free, keyless remote service that fetches and extracts a public page when reading it directly came back blocked or incomplete. Used automatically and never visible to the model or the user.
+_Avoid_: proxy, scraper, reader provider
+
 ### Conversation
 
 **Session**:
