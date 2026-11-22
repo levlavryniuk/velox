@@ -14,6 +14,7 @@ velox is in active development and has no users to keep compatible with yet. Bre
 - **Once per clone:** `git config core.hooksPath .githooks`. The pre-commit hook runs `just ci` (fmt check, clippy, `cargo machete`, `cargo doc`).
 - **`--no-verify` is forbidden.** Fix what the hook reports.
 - **No hosted CI/CD. GitHub Actions and any other hosted pipeline are prohibited.** Do not add `.github/workflows/` or any CI/CD config. Checks run locally: `just ci` and the pre-commit hook. If a change seems to need a hosted pipeline, raise it with Levi instead of adding one.
+- **Run tests with `just test`** (cargo nextest, then doc tests), not `cargo test`: nextest runs each test in its own process. Extra arguments pass to nextest, e.g. `just test -p velox-plugin-web`; a failing single test file is `cargo nextest run -p <crate> --test <file>`.
 - Lints live in the root `[workspace.lints]`; every crate sets `lints.workspace = true`.
 - Suppress a lint only with `#[expect(lint, reason = "...")]` on the smallest item or statement. Never at module or crate level, and never `#[allow]`.
 - Integration test files (`tests/*.rs`) start with `#![cfg(test)]`: clippy's `allow-*-in-tests` covers `#[test]` functions and `cfg(test)` items, not the helpers in between.

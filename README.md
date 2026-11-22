@@ -50,6 +50,6 @@ links a Rust plugin under `~/.config/velox/plugins/`; edit it and ask the user t
 
 ```sh
 just ci                      # fmt, clippy, unused dependencies, layering, rustdoc
-cargo test --workspace       # includes executable documentation examples
+just test                    # cargo nextest, then the documentation examples
 just protocol-schema         # regenerate docs/user/schema.json after wire-type changes
 ```

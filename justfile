@@ -2,6 +2,12 @@
 clippy:
     cargo clippy --workspace --all-targets -- -D warnings
 
+# The test suite: nextest runs each test in its own process, which `cargo test` does not, so
+# tests that share process state cannot fail each other. nextest skips doc tests, so run those too.
+test *args:
+    cargo nextest run --workspace {{ args }}
+    cargo test --workspace --doc
+
 # Every local check: the pre-commit hook runs this. There is no hosted CI.
 ci:
     cargo fmt --check
