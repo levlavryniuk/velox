@@ -16,8 +16,12 @@ pub(crate) enum ReadError {
     Refused(Refusal),
     /// The server answered with a status that is no page.
     Status(StatusCode),
-    /// The server pointed somewhere else, which is not followed.
-    Redirect(Option<String>),
+    /// A redirect that says nothing about where to go.
+    RedirectWithoutTarget,
+    /// A redirect to something that is not a URL.
+    RedirectToNonsense(String),
+    /// More redirects than are followed.
+    TooManyRedirects(usize),
     /// The connection, the TLS handshake or the transfer failed.
     Transport(String),
     /// The type of the content is one the plugin does not read.
@@ -53,12 +57,14 @@ impl fmt::Display for ReadError {
             ),
             Self::Refused(reason) => write!(f, "{reason}"),
             Self::Status(status) => write_status(f, *status),
-            Self::Redirect(Some(location)) => write!(
-                f,
-                "the page redirects to {location}, and redirects are not followed: call web_read on that URL instead"
-            ),
-            Self::Redirect(None) => {
-                f.write_str("the page redirects, and redirects are not followed")
+            Self::RedirectWithoutTarget => {
+                f.write_str("the page redirects without saying where to")
+            }
+            Self::RedirectToNonsense(location) => {
+                write!(f, "the page redirects to `{location}`, which is not a URL")
+            }
+            Self::TooManyRedirects(limit) => {
+                write!(f, "the page redirected more than {limit} times")
             }
             Self::Transport(cause) => write!(f, "could not read the page: {cause}"),
             Self::UnsupportedType(media_type) => {

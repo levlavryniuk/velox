@@ -5,15 +5,20 @@
 
 use std::collections::HashMap;
 use std::io::Write as _;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use futures_util::future::join_all;
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 use velox_plugin_web::{Network, Resolver};
 use velox_sdk::{
     BoxFuture, Cancel, CoreHandle, CoreLink, CoreRequest, DisplayRequest, HostInfo,
@@ -615,19 +620,6 @@ mod fetching {
             }
         }
 
-        async fn a_redirect_is_reported_with_where_it_leads(transport) {
-            let (_dir, file) = session();
-            let server = MockServer::start().await;
-            serve(&server, "/page", ResponseTemplate::new(302).insert_header("location", "/elsewhere")).await;
-            let web = Web::start(transport, &Host::saved_at(&file), loopback()).await;
-
-            let result = web.read(&page(&server)).await;
-
-            assert!(result.is_error);
-            assert!(result.text().contains("/elsewhere"), "{}", result.text());
-            assert_eq!(server.received_requests().await.unwrap().len(), 1, "no hop was followed");
-        }
-
         async fn a_request_is_a_plain_get_that_names_velox_and_keeps_no_cookies(transport) {
             let (_dir, file) = session();
             let server = MockServer::start().await;
@@ -934,5 +926,609 @@ mod card {
 
             assert_eq!(shown, None);
         }
+    }
+}
+
+mod redirects {
+    use super::*;
+
+    async fn redirecting(server: &MockServer, from: &str, status: u16, to: &str) {
+        serve(
+            server,
+            from,
+            ResponseTemplate::new(status).insert_header("location", to),
+        )
+        .await;
+    }
+
+    async fn requests(server: &MockServer) -> usize {
+        server.received_requests().await.unwrap().len()
+    }
+
+    over_both_transports! {
+        async fn a_redirect_is_followed_and_the_provenance_shows_both_ends(transport) {
+            let (_dir, file) = session();
+            let web = Web::start(transport, &Host::saved_at(&file), loopback()).await;
+
+            for status in [301, 302, 303, 307, 308] {
+                let server = origin("text/plain", "arrived").await;
+                redirecting(&server, "/old", status, "/page").await;
+                let from = format!("{}/old", server.uri());
+
+                let result = web.read(&from).await;
+
+                assert!(!result.is_error, "{status}: {}", result.text());
+                let expected = format!("{}\n\narrived", provenance(&from, &page(&server)));
+                assert!(result.text().starts_with(&expected), "{status}: {}", result.text());
+            }
+        }
+
+        async fn a_location_may_be_relative_to_the_page_or_absolute(transport) {
+            let (_dir, file) = session();
+            let web = Web::start(transport, &Host::saved_at(&file), loopback()).await;
+
+            for (from, location) in [("/a/old", "../page"), ("/old", "/page"), ("/old", "page")] {
+                let server = origin("text/plain", "arrived").await;
+                redirecting(&server, from, 302, location).await;
+                let absolute = page(&server);
+
+                let result = web.read(&format!("{}{from}", server.uri())).await;
+
+                assert!(!result.is_error, "{from} -> {location}: {}", result.text());
+                assert!(result.text().contains(&format!("final URL: {absolute} ")), "{}", result.text());
+            }
+
+            let server = origin("text/plain", "arrived").await;
+            let absolute = page(&server);
+            redirecting(&server, "/old", 302, &absolute).await;
+            let result = web.read(&format!("{}/old", server.uri())).await;
+            assert!(!result.is_error, "{}", result.text());
+        }
+
+        async fn a_redirect_to_an_address_that_is_not_public_is_refused(transport) {
+            let (_dir, file) = session();
+            let web = Web::start(transport, &Host::saved_at(&file), loopback()).await;
+
+            for target in [
+                "http://169.254.169.254/latest/meta-data/",
+                "http://10.0.0.1:9/",
+                "http://192.168.1.1/",
+                "http://[::1]:9/",
+                "http://[fd00::1]/",
+                "http://0.0.0.0:9/",
+            ] {
+                let server = origin("text/plain", "unreachable").await;
+                redirecting(&server, "/old", 302, target).await;
+
+                let result = web.read(&format!("{}/old", server.uri())).await;
+
+                assert!(result.is_error, "{target}");
+                assert!(result.text().contains("refused"), "{target}: {}", result.text());
+                assert_eq!(requests(&server).await, 1, "{target}: only the first hop was made");
+            }
+        }
+
+        async fn a_redirect_to_another_scheme_or_with_credentials_is_refused(transport) {
+            let (_dir, file) = session();
+            let web = Web::start(transport, &Host::saved_at(&file), loopback()).await;
+
+            for (target, words) in [
+                ("file:///etc/passwd", "only http and https"),
+                ("ftp://127.0.0.1/x", "only http and https"),
+                ("data:text/plain,hi", "only http and https"),
+                ("http://user:pass@127.0.0.1:9/", "user name or password"),
+            ] {
+                let server = origin("text/plain", "unreachable").await;
+                redirecting(&server, "/old", 302, target).await;
+
+                let result = web.read(&format!("{}/old", server.uri())).await;
+
+                assert!(result.is_error, "{target}");
+                assert!(result.text().contains(words), "{target}: {}", result.text());
+            }
+        }
+
+        async fn five_redirects_are_followed_and_a_sixth_is_not(transport) {
+            let (_dir, file) = session();
+            let server = origin("text/plain", "the end").await;
+            for hop in 0..6 {
+                redirecting(&server, &format!("/hop/{hop}"), 302, &format!("/hop/{}", hop + 1)).await;
+            }
+            serve(&server, "/hop/6", ResponseTemplate::new(200).set_body_raw("the end", "text/plain")).await;
+            let web = Web::start(transport, &Host::saved_at(&file), loopback()).await;
+
+            let five = web.read(&format!("{}/hop/1", server.uri())).await;
+            let followed = requests(&server).await;
+            let six = web.read(&format!("{}/hop/0", server.uri())).await;
+
+            assert!(!five.is_error, "{}", five.text());
+            assert_eq!(followed, 6);
+            assert!(six.is_error);
+            assert!(six.text().contains("more than 5 times"), "{}", six.text());
+            assert_eq!(requests(&server).await - followed, 6, "the sixth redirect was not followed");
+        }
+
+        async fn a_redirect_loop_ends(transport) {
+            let (_dir, file) = session();
+            let server = MockServer::start().await;
+            redirecting(&server, "/a", 302, "/b").await;
+            redirecting(&server, "/b", 302, "/a").await;
+            let web = Web::start(transport, &Host::saved_at(&file), loopback()).await;
+
+            let result = web.read(&format!("{}/a", server.uri())).await;
+
+            assert!(result.is_error);
+            assert!(result.text().contains("more than 5 times"), "{}", result.text());
+            assert_eq!(requests(&server).await, 6);
+        }
+
+        async fn a_redirect_that_does_not_say_where_is_an_error(transport) {
+            let (_dir, file) = session();
+            let server = MockServer::start().await;
+            serve(&server, "/page", ResponseTemplate::new(302)).await;
+            let web = Web::start(transport, &Host::saved_at(&file), loopback()).await;
+
+            let result = web.read(&page(&server)).await;
+
+            assert!(result.is_error);
+            assert!(result.text().contains("without saying where"), "{}", result.text());
+        }
+
+        async fn a_3xx_that_is_no_redirect_is_not_followed(transport) {
+            let (_dir, file) = session();
+            let web = Web::start(transport, &Host::saved_at(&file), loopback()).await;
+
+            for status in [300, 304, 305] {
+                let server = origin("text/plain", "other").await;
+                redirecting(&server, "/old", status, "/page").await;
+
+                let result = web.read(&format!("{}/old", server.uri())).await;
+
+                assert!(result.is_error, "{status}");
+                assert!(result.text().contains(&format!("HTTP {status}")), "{status}: {}", result.text());
+                assert_eq!(requests(&server).await, 1, "{status}");
+            }
+        }
+    }
+
+    fn names() -> Names {
+        Names::default()
+            .with("public.test", &["127.0.0.1"])
+            .with("other.test", &["127.0.0.1"])
+            .with("internal.test", &["10.0.0.5"])
+    }
+
+    async fn through_names(server: &MockServer, from: &str) -> ToolResult {
+        let (_dir, file) = session();
+        let host = Host::saved_at(&file);
+        let web = Web::start_on(load(Transport::InProcess, names()), &host, loopback()).await;
+        web.read(&format!("http://{from}:{}/old", server.address().port()))
+            .await
+    }
+
+    #[tokio::test]
+    async fn each_hop_is_checked_against_the_address_its_name_resolves_to() {
+        let server = MockServer::start().await;
+        let target = format!("http://internal.test:{}/page", server.address().port());
+        redirecting(&server, "/old", 302, &target).await;
+
+        let result = through_names(&server, "public.test").await;
+
+        assert!(result.is_error);
+        assert!(
+            result.text().contains("internal.test resolves to 10.0.0.5"),
+            "{}",
+            result.text()
+        );
+        assert_eq!(requests(&server).await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_another_name_that_is_allowed_is_followed() {
+        let server = origin("text/plain", "over there").await;
+        let target = format!("http://other.test:{}/page", server.address().port());
+        redirecting(&server, "/old", 301, &target).await;
+
+        let result = through_names(&server, "public.test").await;
+
+        assert!(!result.is_error, "{}", result.text());
+        assert!(
+            result.text().contains(&format!("final URL: {target} ")),
+            "{}",
+            result.text()
+        );
+    }
+}
+
+mod rebinding {
+    use super::*;
+
+    /// Answers each lookup of any name with the next of its answers, round and round.
+    struct Rebinding {
+        answers: Vec<IpAddr>,
+        lookups: AtomicUsize,
+    }
+
+    impl Resolver for Rebinding {
+        fn resolve<'a>(&'a self, _host: &'a str) -> BoxFuture<'a, std::io::Result<Vec<IpAddr>>> {
+            Box::pin(async move {
+                let turn = self.lookups.fetch_add(1, Ordering::SeqCst) % self.answers.len();
+                Ok(self.answers.get(turn).copied().into_iter().collect())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn every_connection_is_checked_against_the_answer_it_is_made_with() {
+        let server = MockServer::start().await;
+        serve(
+            &server,
+            "/page",
+            ResponseTemplate::new(200)
+                .insert_header("connection", "close")
+                .set_body_raw("hi", "text/plain"),
+        )
+        .await;
+        let rebinding = Rebinding {
+            answers: ["127.0.0.1", "10.0.0.5", "127.0.0.1"]
+                .map(|ip| ip.parse().unwrap())
+                .to_vec(),
+            lookups: AtomicUsize::new(0),
+        };
+        let (_dir, file) = session();
+        let plugin = velox_plugin_web::plugin_with(Network::with_resolver(rebinding));
+        let web = Web::start_on(plugin, &Host::saved_at(&file), loopback()).await;
+        let url = format!("http://flip.test:{}/page", server.address().port());
+
+        let outcomes = [
+            web.read(&url).await,
+            web.read(&url).await,
+            web.read(&url).await,
+        ];
+
+        assert!(!outcomes[0].is_error, "{}", outcomes[0].text());
+        assert!(outcomes[1].is_error);
+        assert!(
+            outcomes[1].text().contains("refused"),
+            "{}",
+            outcomes[1].text()
+        );
+        assert!(!outcomes[2].is_error, "{}", outcomes[2].text());
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    }
+}
+
+/// Requests that are in flight for as long as the test wants them to be, and slow bodies, on a
+/// raw socket, so the plugin can be watched from the other end of the connection.
+mod slow {
+    use super::*;
+
+    /// How the origin lets the plugin down.
+    #[derive(Clone, Copy)]
+    enum Fault {
+        /// Takes the request and answers it only when released.
+        Hold,
+        /// Sends the start of a page and never the rest.
+        StallBody,
+    }
+
+    #[derive(Default, Clone, Copy)]
+    struct Counter {
+        now: usize,
+        peak: usize,
+    }
+
+    /// How many requests the origin holds, in all and per `Host` header.
+    #[derive(Default)]
+    struct Tally {
+        overall: Mutex<Counter>,
+        hosts: Mutex<HashMap<String, Counter>>,
+    }
+
+    impl Tally {
+        fn change(&self, host: &str, by: impl Fn(&mut Counter)) {
+            by(&mut self.overall.lock().unwrap());
+            by(self
+                .hosts
+                .lock()
+                .unwrap()
+                .entry(host.to_owned())
+                .or_default());
+        }
+
+        fn enter(&self, host: &str) {
+            self.change(host, |counter| {
+                counter.now += 1;
+                counter.peak = counter.peak.max(counter.now);
+            });
+        }
+
+        fn leave(&self, host: &str) {
+            self.change(host, |counter| counter.now -= 1);
+        }
+    }
+
+    struct Origin {
+        addr: SocketAddr,
+        tally: Arc<Tally>,
+        open: Arc<watch::Sender<bool>>,
+    }
+
+    impl Origin {
+        async fn start(fault: Fault) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let tally = Arc::new(Tally::default());
+            let open = Arc::new(watch::channel(false).0);
+            let (shared_tally, shared_open) = (Arc::clone(&tally), Arc::clone(&open));
+            tokio::spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    tokio::spawn(serve_one(
+                        stream,
+                        fault,
+                        Arc::clone(&shared_tally),
+                        shared_open.subscribe(),
+                    ));
+                }
+            });
+            Self { addr, tally, open }
+        }
+
+        fn url(&self, host: &str) -> String {
+            format!("http://{host}.test:{}/page", self.addr.port())
+        }
+
+        fn now(&self) -> usize {
+            self.tally.overall.lock().unwrap().now
+        }
+
+        fn peak(&self) -> usize {
+            self.tally.overall.lock().unwrap().peak
+        }
+
+        fn peak_of(&self, host: &str) -> usize {
+            self.tally.hosts.lock().unwrap()[&format!("{host}.test")].peak
+        }
+
+        /// Answers every request, those held and those to come.
+        fn release(&self) {
+            self.open.send_replace(true);
+        }
+    }
+
+    async fn serve_one(
+        mut stream: TcpStream,
+        fault: Fault,
+        tally: Arc<Tally>,
+        mut open: watch::Receiver<bool>,
+    ) {
+        let Some(host) = read_host(&mut stream).await else {
+            return;
+        };
+        match fault {
+            Fault::Hold => {
+                tally.enter(&host);
+                tokio::select! {
+                    () = released(&mut open) => {
+                        stream
+                            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+                            .await
+                            .unwrap();
+                    }
+                    () = disconnected(&mut stream) => {}
+                }
+            }
+            Fault::StallBody => {
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 1000\r\n\r\nthe start")
+                    .await
+                    .unwrap();
+                tally.enter(&host);
+                disconnected(&mut stream).await;
+            }
+        }
+        tally.leave(&host);
+    }
+
+    /// Reads a request up to its blank line and answers its `Host`, without the port.
+    async fn read_host(stream: &mut TcpStream) -> Option<String> {
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await.ok()?);
+        }
+        let head = String::from_utf8(head).ok()?;
+        let line = head
+            .lines()
+            .find(|line| line.to_ascii_lowercase().starts_with("host:"))?;
+        let host = line.split_once(':')?.1.trim();
+        Some(host.split(':').next()?.to_owned())
+    }
+
+    async fn released(open: &mut watch::Receiver<bool>) {
+        drop(open.wait_for(|open| *open).await);
+    }
+
+    async fn disconnected(stream: &mut TcpStream) {
+        let mut scratch = [0; 64];
+        while matches!(stream.read(&mut scratch).await, Ok(1..)) {}
+    }
+
+    fn names() -> Names {
+        ["a.test", "b.test", "c.test", "d.test"]
+            .into_iter()
+            .fold(Names::default(), |names, host| {
+                names.with(host, &["127.0.0.1"])
+            })
+    }
+
+    async fn web(saved: &Path) -> Arc<Web> {
+        let plugin = load(Transport::InProcess, names());
+        Arc::new(Web::start_on(plugin, &Host::saved_at(saved), loopback()).await)
+    }
+
+    /// Starts a read of each of `urls` and answers what they come to.
+    fn read_all(
+        web: &Arc<Web>,
+        urls: &[String],
+        cancel: &Cancel,
+    ) -> tokio::task::JoinHandle<Vec<ToolResult>> {
+        let calls: Vec<_> = urls
+            .iter()
+            .map(|url| {
+                let (web, url, cancel) = (Arc::clone(web), url.clone(), cancel.clone());
+                tokio::spawn(async move { web.read_with(&url, &cancel).await })
+            })
+            .collect();
+        tokio::spawn(async move {
+            join_all(calls)
+                .await
+                .into_iter()
+                .map(Result::unwrap)
+                .collect()
+        })
+    }
+
+    /// Lets the other tasks run until `condition` holds, without letting a paused clock move.
+    async fn until(condition: impl Fn() -> bool) {
+        for _ in 0..2_000_000 {
+            if condition() {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("the condition never held");
+    }
+
+    /// Gives the other tasks time to do what they would do if nothing held them back.
+    async fn settle() {
+        for _ in 0..5_000 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    fn no_stored_page(dir: &Path) {
+        let pages = dir.join("2026-01-01T00-00-00Z_abc.web");
+        assert!(!pages.exists() || std::fs::read_dir(pages).unwrap().count() == 0);
+    }
+
+    #[tokio::test]
+    async fn no_more_than_four_requests_are_in_flight_across_all_calls() {
+        let (_dir, file) = session();
+        let origin = Origin::start(Fault::Hold).await;
+        let web = web(&file).await;
+        let urls: Vec<_> = ["a", "a", "b", "b", "c", "c", "d", "d"]
+            .map(|host| origin.url(host))
+            .into();
+        let calls = read_all(&web, &urls, &Cancel::new());
+
+        until(|| origin.now() == 4).await;
+        settle().await;
+        assert_eq!(origin.now(), 4, "the others wait for a place");
+        origin.release();
+
+        let results = calls.await.unwrap();
+        assert!(results.iter().all(|result| !result.is_error));
+        assert_eq!(origin.peak(), 4);
+    }
+
+    #[tokio::test]
+    async fn no_more_than_two_requests_are_in_flight_to_one_host() {
+        let (_dir, file) = session();
+        let origin = Origin::start(Fault::Hold).await;
+        let web = web(&file).await;
+        let calls = read_all(&web, &vec![origin.url("a"); 5], &Cancel::new());
+
+        until(|| origin.now() == 2).await;
+        settle().await;
+        assert_eq!(origin.now(), 2);
+        origin.release();
+
+        let results = calls.await.unwrap();
+        assert!(results.iter().all(|result| !result.is_error));
+        assert_eq!(origin.peak_of("a"), 2);
+    }
+
+    #[tokio::test]
+    async fn calls_waiting_for_their_host_do_not_take_the_places_of_other_hosts() {
+        let (_dir, file) = session();
+        let origin = Origin::start(Fault::Hold).await;
+        let web = web(&file).await;
+        let mut urls = vec![origin.url("a"); 6];
+        urls.extend([origin.url("b"), origin.url("b")]);
+        let calls = read_all(&web, &urls, &Cancel::new());
+
+        until(|| origin.now() == 4).await;
+        origin.release();
+
+        assert!(calls.await.unwrap().iter().all(|result| !result.is_error));
+    }
+
+    /// The clock is paused, so the seconds pass at once.
+    #[tokio::test(start_paused = true)]
+    async fn the_wait_for_a_place_counts_against_the_deadline_of_a_call() {
+        let (_dir, file) = session();
+        let origin = Origin::start(Fault::Hold).await;
+        let web = web(&file).await;
+        let holding = read_all(&web, &vec![origin.url("a"); 2], &Cancel::new());
+        until(|| origin.now() == 2).await;
+        tokio::time::advance(Duration::from_secs(15)).await;
+        let started = tokio::time::Instant::now();
+
+        let waiting = web.read(&origin.url("a")).await;
+
+        assert!(waiting.is_error);
+        assert!(
+            waiting.text().contains("took longer than 20s"),
+            "{}",
+            waiting.text()
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(21),
+            "it had 20 seconds from the start, not from when it got a place: {:?}",
+            started.elapsed()
+        );
+        assert!(holding.await.unwrap().iter().all(|result| result.is_error));
+    }
+
+    /// The clock is paused, so the twenty seconds pass at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_body_that_stalls_hits_the_deadline_and_leaves_no_page() {
+        let (dir, file) = session();
+        let origin = Origin::start(Fault::StallBody).await;
+        let web = web(&file).await;
+        let call = read_all(&web, &[origin.url("a")], &Cancel::new());
+        until(|| origin.now() == 1).await;
+
+        let results = call.await.unwrap();
+
+        assert!(results[0].is_error);
+        assert!(
+            results[0].text().contains("took longer than 20s"),
+            "{}",
+            results[0].text()
+        );
+        no_stored_page(dir.path());
+    }
+
+    #[tokio::test]
+    async fn aborting_drops_every_request_in_flight_and_waiting_at_once() {
+        let (dir, file) = session();
+        let origin = Origin::start(Fault::Hold).await;
+        let web = web(&file).await;
+        let cancel = Cancel::new();
+        let mut urls = vec![origin.url("a"); 4];
+        urls.extend([origin.url("b"), origin.url("c"), origin.url("d")]);
+        let calls = read_all(&web, &urls, &cancel);
+        until(|| origin.now() == 4).await;
+
+        cancel.cancel();
+
+        let results = tokio::time::timeout(Duration::from_secs(10), calls)
+            .await
+            .expect("every call stopped when the run was aborted")
+            .unwrap();
+        assert!(results.iter().all(|result| result.is_error));
+        until(|| origin.now() == 0).await;
+        no_stored_page(dir.path());
     }
 }

@@ -11,7 +11,7 @@ use velox_sdk::{Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutpu
 use crate::content::ContentType;
 use crate::document::Document;
 use crate::error::ReadError;
-use crate::fetch::{Body, Fetcher, bounded};
+use crate::fetch::{Fetcher, bounded};
 use crate::files;
 use crate::limits::{DIRECT_TIMEOUT, TEXT_CAP};
 use crate::store::Store;
@@ -27,11 +27,11 @@ impl WebRead {
     }
 
     async fn fetch(&self, url: &Url) -> Result<Document, ReadError> {
-        let response = self.fetcher.get(url).await?;
-        let final_url = response.url().clone();
-        let content_type = ContentType::of(response.headers());
+        let page = self.fetcher.get(url).await?;
+        let final_url = page.url().clone();
+        let content_type = ContentType::of(page.headers());
         content_type.require_raw_text()?;
-        let body = Body::read(response, TEXT_CAP).await?;
+        let body = page.into_body(TEXT_CAP).await?;
         let text = content_type.decode(&body.bytes);
         // A body cut through a character decodes to a replacement character at its end.
         let text = if body.truncated {

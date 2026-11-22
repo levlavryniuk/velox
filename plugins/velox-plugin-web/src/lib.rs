@@ -11,6 +11,7 @@ mod gate;
 mod limits;
 mod network;
 mod read;
+mod slots;
 mod store;
 
 use std::process::ExitCode;
@@ -23,6 +24,7 @@ use crate::fetch::Fetcher;
 use crate::gate::AllowPrivate;
 pub use crate::network::{Network, Resolver, SystemResolver};
 use crate::read::WebRead;
+use crate::slots::Slots;
 use crate::store::Store;
 
 /// The plugin id used in config.
@@ -30,11 +32,13 @@ pub const ID: &str = "web";
 
 fn builder(network: Network) -> PluginBuilder<Config> {
     let store = Arc::new(Store::new());
+    // Shared by every handshake, so a reload does not reset how many requests are in flight.
+    let slots = Arc::new(Slots::new());
     PluginBuilder::<Config>::with_config(ID)
         .tools(move |config| {
             let allow = AllowPrivate::parse(&config.allow_private)?;
             Ok(vec![WebRead::new(
-                Fetcher::new(&network, allow)?,
+                Fetcher::new(&network, allow, Arc::clone(&slots))?,
                 Arc::clone(&store),
             )])
         })

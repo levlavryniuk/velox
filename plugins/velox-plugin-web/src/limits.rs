@@ -19,5 +19,15 @@ pub(crate) const SESSION_BUDGET: u64 = 50 * 1024 * 1024;
 /// sweeps it away as left behind by a process that never got to remove it.
 pub(crate) const STALE_AFTER: Duration = Duration::from_hours(24);
 
-/// How long the direct read of a page may take.
+/// How long the direct read of a page may take, the wait for a place among the requests in
+/// flight included.
 pub(crate) const DIRECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How many redirects a read follows before it gives up.
+pub(crate) const MAX_REDIRECTS: usize = 5;
+
+/// How many requests may be in flight at once, across every call.
+pub(crate) const MAX_IN_FLIGHT: usize = 4;
+
+/// How many of those may go to one host.
+pub(crate) const MAX_PER_HOST: usize = 2;
