@@ -23,6 +23,7 @@ use crate::background::{Background, Commands, Finished, Happened};
 use crate::canvas::Canvas;
 use crate::console::{Console, Heard};
 use crate::dialog::{Dialog, Outcome};
+use crate::draft_store::DraftStore;
 use crate::enable::{EnableError, Enabled};
 use crate::external_editor::EditorEnv;
 use crate::footer::Footer;
@@ -591,6 +592,7 @@ where
     options.theme = options.theme.for_tone(Rgb::tone_of(original));
     let backdrop = terminal.background_wait().map(|_| Backdrop::new(original));
     let mut tui = Tui::start(out, size, core, &options, backdrop);
+    let mut drafts = open_draft(core, &mut tui.app).await;
     tui.show_background(&mut terminal)?;
     tui.present()?;
     let mut background = Background::new(core);
@@ -612,12 +614,34 @@ where
                     }
                     Heard::Signal(Signal::Terminate) => break,
                 };
-                if let Some(action) = tui.input(next)
+                let action = tui.input(next);
+                if let Some(store) = &mut drafts {
+                    store.observe(tui.app.draft());
+                    if matches!(action, Some(Action::EditDraft(_)))
+                        && let Err(error) = store.flush(core).await
+                    {
+                        tui.app.warn(&format!("could not save draft: {error}"));
+                        store.retry_later();
+                    }
+                    if matches!(action, Some(Action::NewSession | Action::Resume(_)))
+                        && let Err(error) = store.flush(core).await
+                    {
+                        tui.app.warn(&format!("could not save draft; session not changed: {error}"));
+                        store.retry_later();
+                        tui.present()?;
+                        continue;
+                    }
+                }
+                let old_path = core.session_path().await;
+                if let Some(action) = action
                     && let Flow::Quit = tui
                         .act(core, &mut terminal, &options, &mut background, action)
                         .await?
                 {
                     break;
+                }
+                if core.session_path().await != old_path {
+                    drafts = open_draft(core, &mut tui.app).await;
                 }
                 background.completing.want(tui.app.wanted_completion());
                 tui.present()?;
@@ -628,11 +652,49 @@ where
                 }
                 tui.present()?;
             }
+            () = async { tokio::time::sleep_until(drafts.as_ref().and_then(DraftStore::deadline).unwrap_or_else(tokio::time::Instant::now)).await }, if drafts.as_ref().and_then(DraftStore::deadline).is_some() => {
+                if let Some(store) = &mut drafts
+                    && let Err(error) = store.flush(core).await
+                {
+                    tui.app.warn(&format!("could not save draft: {error}"));
+                    store.retry_later();
+                    tui.present()?;
+                }
+            }
             _ = spinner.tick(), if tui.app.needs_spinner() => {
                 tui.tick();
                 tui.present()?;
             }
         }
+        if let Some(store) = &mut drafts {
+            store.observe(tui.app.draft());
+            if !store.text().is_empty()
+                && tui.app.draft().is_empty()
+                && let Err(error) = store.flush(core).await
+            {
+                tui.app.warn(&format!("could not save draft: {error}"));
+                store.retry_later();
+            }
+        }
+    }
+    if let Some(store) = &mut drafts {
+        store.observe(tui.app.draft());
+        if let Err(error) = store.flush(core).await {
+            tui.app.warn(&format!("could not save draft: {error}"));
+        }
     }
     tui.finish(&mut terminal)
+}
+
+async fn open_draft(core: &Core, app: &mut App) -> Option<DraftStore> {
+    match DraftStore::open(core).await {
+        Ok(store) => {
+            app.restore_draft(store.text());
+            Some(store)
+        }
+        Err(error) => {
+            app.warn(&format!("could not restore draft: {error}"));
+            None
+        }
+    }
 }

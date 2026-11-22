@@ -175,6 +175,8 @@ pub(crate) struct App {
     keymap_failure: Option<String>,
     /// The key actions that need a second press and have had their first.
     armed: Armed,
+    /// Draft cleared by the first clear-or-quit press, restored if the next press quits.
+    quit_draft: Option<String>,
     /// The commands the user can type, for completion and for telling a command from a prompt.
     commands: Vec<CommandInfo>,
     /// A choice put to the user, which has the editor's place until it is answered.
@@ -244,6 +246,7 @@ impl App {
             queued: Vec::new(),
             spinner: 0,
             armed: Armed::default(),
+            quit_draft: None,
             commands,
             dialog: None,
             plugin_dialogs: VecDeque::new(),
@@ -271,6 +274,8 @@ impl App {
         self.dialog = None;
         self.amending = None;
         self.armed.amend = false;
+        self.armed.quit = false;
+        self.quit_draft = None;
         self.editor = Editor::with_history(history.iter().filter_map(|message| match message {
             Message::User { text } => Some(text.clone()),
             Message::Assistant(_) | Message::AgentNotice { .. } | Message::ToolResult { .. } => {
@@ -293,6 +298,17 @@ impl App {
     /// The finished lines of the conversation, as the blocks made them.
     pub(crate) fn transcript(&self) -> &[Line] {
         self.transcript.lines()
+    }
+
+    /// The complete unsent draft, including the contents of large pastes.
+    pub(crate) fn draft(&self) -> String {
+        self.editor.expanded_text()
+    }
+
+    /// Restores an unsent draft into the main editor.
+    pub(crate) fn restore_draft(&mut self, text: &str) {
+        self.editor.replace(text);
+        self.refresh_completion();
     }
 
     /// Whether a run is in progress.
@@ -340,6 +356,9 @@ impl App {
 
     pub(crate) fn on_key(&mut self, key: KeyEvent, width: usize) -> Option<Action> {
         let action = self.handle_key(key, width);
+        if key.kind == KeyEventKind::Press && !self.armed.quit {
+            self.quit_draft = None;
+        }
         self.sync_plugin_dialogs();
         action
     }
@@ -709,7 +728,13 @@ impl App {
     /// quits.
     fn clear_or_quit(&mut self, press: Press) -> Option<Action> {
         if press.fresh && press.armed.quit {
+            if let Some(draft) = self.quit_draft.take() {
+                self.editor.replace(&draft);
+            }
             return Some(Action::Quit);
+        }
+        if press.fresh {
+            self.quit_draft = Some(self.editor.expanded_text());
         }
         self.editor.clear();
         self.leave_amending();
@@ -771,6 +796,7 @@ impl App {
 
     pub(crate) fn on_paste(&mut self, text: &str) {
         self.armed.quit = false;
+        self.quit_draft = None;
         if let Some(dialog) = &mut self.dialog {
             dialog.paste(text);
             return;

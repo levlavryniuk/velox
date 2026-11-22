@@ -770,6 +770,24 @@ impl Core {
         display::tool_displays(&self.inner.loaded().tools, history, &self.inner.ui).await
     }
 
+    /// The path reserved for the open session, including one not yet written.
+    pub async fn session_path(&self) -> Option<std::path::PathBuf> {
+        self.inner
+            .session
+            .lock()
+            .await
+            .file()
+            .map(std::path::Path::to_owned)
+    }
+
+    /// Makes the open session discoverable before its first message.
+    ///
+    /// # Errors
+    /// Returns an error if the session cannot be saved.
+    pub async fn persist_session(&self) -> Result<(), SessionError> {
+        self.inner.session.lock().await.persist()
+    }
+
     /// The conversation of the open session.
     pub async fn history(&self) -> Vec<Message> {
         self.inner.session.lock().await.messages().to_vec()

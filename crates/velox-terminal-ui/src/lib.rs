@@ -18,6 +18,7 @@ mod completion;
 mod console;
 mod dialog;
 mod draft_file;
+mod draft_store;
 mod editing;
 mod editor;
 mod enable;

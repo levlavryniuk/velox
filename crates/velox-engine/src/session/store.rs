@@ -54,7 +54,7 @@ impl SessionStore {
         Self { root: root.into() }
     }
 
-    /// A new session for `cwd`. Its file is created when its first entry is written.
+    /// A new session for `cwd`. Its file is created on its first write or when persisted.
     #[must_use]
     pub fn create(&self, cwd: &Path) -> Session {
         let id = new_id();

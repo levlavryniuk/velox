@@ -464,7 +464,8 @@ async fn reload_loads_the_config_again_and_a_broken_file_keeps_the_old_one() {
     );
 
     std::fs::write(&path, "model = [").unwrap();
-    let mut steps = command("/reload");
+    let mut steps = vec![common::ctrl('c')];
+    steps.extend(command("/reload"));
     steps.push(Shot("broken"));
     steps.extend(quit());
     let (_, pictures) = play(&mut harness, with_options(), steps, silent).await;

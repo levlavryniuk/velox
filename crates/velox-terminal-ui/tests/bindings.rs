@@ -97,6 +97,39 @@ async fn a_key_runs_a_plugin_command_and_leaves_the_draft_and_its_history_alone(
 }
 
 #[tokio::test]
+async fn switching_sessions_restores_each_unsent_draft() {
+    let mut harness = Harness::new().await;
+    let keys = format!("{}{}", running("new", "", 'n'), running("resume", "", 'r'));
+    let (_, pictures) = play(
+        &mut harness,
+        keyed(&keys),
+        vec![
+            Type("first draft"),
+            alt('n'),
+            Type("second draft"),
+            alt('r'),
+            key(KeyCode::Enter),
+            Shot("first"),
+            alt('r'),
+            key(KeyCode::Enter),
+            Shot("second"),
+        ],
+        silent,
+    )
+    .await;
+    assert!(
+        pictures.of("first").contains("first draft"),
+        "{}",
+        pictures.of("first")
+    );
+    assert!(
+        pictures.of("second").contains("second draft"),
+        "{}",
+        pictures.of("second")
+    );
+}
+
+#[tokio::test]
 async fn a_key_carries_out_a_reserved_command() {
     let mut harness = Harness::new().await;
     let mut steps = vec![alt('m'), Shot("models")];

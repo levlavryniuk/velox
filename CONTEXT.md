@@ -128,8 +128,12 @@ Editing an earlier user message in a session, discarding every turn after it, re
 _Avoid_: fork, branch, rewind
 
 **Fork**:
-A new session started from a copy of another session's history, when a session is resumed while another velox process has it open. Like any session it is saved only once something is written to it, so looking at a session another process holds leaves no fork behind. The two sessions then diverge and never share a file; a session itself still never branches.
+A new session started from a copy of another session's history, when a session is resumed while another velox process has it open. The two sessions then diverge and never share a file; a session itself still never branches.
 _Avoid_: branch, duplicate
+
+**Draft**:
+The unsent text in a session's main input, kept separately from its conversation and restored when the session is resumed.
+_Avoid_: prompt, message
 
 **Run**:
 One activation of the agent, from accepted input until the model stops with nothing pending, or until it is aborted or fails. Only one run exists at a time.

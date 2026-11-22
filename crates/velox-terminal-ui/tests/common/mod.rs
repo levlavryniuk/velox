@@ -130,6 +130,7 @@ pub(crate) async fn play_asking(
                     .push((name, calm(&terminal.transcript()))),
             }
         }
+        drop(sender);
     };
     let playing = script(provider);
     let running = async {

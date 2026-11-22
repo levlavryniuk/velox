@@ -18,6 +18,143 @@ use velox_test_fakes::{FakeProviderHandle, Harness, UI_ID, tool_results, ui_plug
 
 use common::{Shot, Step, Type, Wait, command, ctrl, enter, key, options, play, quit, silent};
 
+#[tokio::test]
+async fn a_draft_before_the_first_message_is_saved_and_restored() {
+    let mut harness = Harness::new().await;
+    let session = harness.core().session_path().await.unwrap();
+    let draft = session.with_extension("draft");
+    let check = draft.clone();
+    play(
+        &mut harness,
+        options(),
+        vec![Type("unfinished prompt"), Wait(700)],
+        async move |_| {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(!check.exists(), "the draft should be debounced");
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            assert_eq!(std::fs::read_to_string(check).unwrap(), "unfinished prompt");
+        },
+    )
+    .await;
+    assert!(
+        session.exists(),
+        "the session must be discoverable before its first message"
+    );
+
+    let mut resumed = harness.resumed().await;
+    let (_, pictures) = play(
+        &mut resumed,
+        options(),
+        vec![Shot("restored"), Wait(50), ctrl('c')],
+        silent,
+    )
+    .await;
+    assert!(
+        pictures.of("restored").contains("unfinished prompt"),
+        "{}",
+        pictures.of("restored")
+    );
+    assert!(
+        !draft.exists(),
+        "clearing the editor must remove the saved draft"
+    );
+}
+
+#[tokio::test]
+async fn quitting_with_ctrl_c_restores_the_unsent_draft_on_continue() {
+    let mut harness = Harness::new().await;
+    play(
+        &mut harness,
+        options(),
+        vec![Type("keep this draft"), Wait(600), ctrl('c'), ctrl('c')],
+        silent,
+    )
+    .await;
+    let mut resumed = harness.resumed().await;
+    let (_, pictures) = play(&mut resumed, options(), vec![Shot("draft")], silent).await;
+    assert!(
+        pictures.of("draft").contains("keep this draft"),
+        "{}",
+        pictures.of("draft")
+    );
+}
+
+#[tokio::test]
+async fn quitting_before_the_save_delay_keeps_the_draft() {
+    let mut harness = Harness::new().await;
+    play(
+        &mut harness,
+        options(),
+        vec![Type("quick draft"), ctrl('c'), ctrl('c')],
+        silent,
+    )
+    .await;
+    let mut resumed = harness.resumed().await;
+    let (_, pictures) = play(&mut resumed, options(), vec![Shot("draft")], silent).await;
+    assert!(
+        pictures.of("draft").contains("quick draft"),
+        "{}",
+        pictures.of("draft")
+    );
+}
+
+#[tokio::test]
+async fn clearing_then_typing_replaces_the_old_draft_even_when_quitting() {
+    let mut harness = Harness::new().await;
+    play(
+        &mut harness,
+        options(),
+        vec![
+            Type("old draft"),
+            ctrl('c'),
+            Type("new draft"),
+            ctrl('c'),
+            ctrl('c'),
+        ],
+        silent,
+    )
+    .await;
+    let mut resumed = harness.resumed().await;
+    let (_, pictures) = play(&mut resumed, options(), vec![Shot("draft")], silent).await;
+    assert!(
+        pictures.of("draft").contains("new draft"),
+        "{}",
+        pictures.of("draft")
+    );
+    assert!(
+        !pictures.of("draft").contains("old draft"),
+        "{}",
+        pictures.of("draft")
+    );
+}
+
+#[tokio::test]
+async fn a_large_paste_is_saved_in_full_and_removed_on_submission() {
+    const TEXT: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\n";
+    let mut harness = Harness::new().await;
+    let path = harness
+        .core()
+        .session_path()
+        .await
+        .unwrap()
+        .with_extension("draft");
+    let check = path.clone();
+    play(
+        &mut harness,
+        options(),
+        vec![Type(TEXT), Wait(700), enter(), Wait(200)],
+        async move |provider| {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            assert_eq!(std::fs::read_to_string(check).unwrap(), TEXT);
+            let request = provider.next_request().await.unwrap();
+            request.text("ok");
+            request.finish();
+        },
+    )
+    .await;
+    assert!(!path.exists(), "a submitted draft must not be restored");
+}
+
 /// Options with the keymap `keybinds` describes.
 fn keyed(keybinds: &str) -> Options {
     Options {

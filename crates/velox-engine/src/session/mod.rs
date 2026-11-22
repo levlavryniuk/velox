@@ -181,14 +181,14 @@ impl Session {
         Self::new(None, None)
     }
 
-    /// A session stored at `location`, whose file is created when the first entry is written.
+    /// A session stored at `location`, whose file is created on its first write or when persisted.
     fn unwritten(header: Header, path: PathBuf) -> Self {
         Self::new(Some(Location { header, path }), None)
     }
 
     /// A session stored at `path` that continues a copy of another session, `copy` being the
-    /// start of its file: a header and the entries it inherits. The file is created when the
-    /// first entry is written.
+    /// start of its file: a header and the entries it inherits. The file is created on its first
+    /// write or when persisted.
     fn forked(path: &Path, copy: Vec<u8>) -> Result<Self, SessionError> {
         let loaded = format::parse(path, &copy)?;
         let mut session = Self::restored(loaded, path, None);
@@ -292,13 +292,43 @@ impl Session {
             .map(|location| location.header.id.as_str())
     }
 
-    /// The file the session is stored in, which exists once the first entry is written; `None`
-    /// for an ephemeral session.
+    /// The file the session is stored in, which exists after its first write or persistence;
+    /// `None` for an ephemeral session.
     #[must_use]
     pub fn file(&self) -> Option<&Path> {
         self.location
             .as_ref()
             .map(|location| location.path.as_path())
+    }
+
+    /// Makes a persistent session discoverable before its first message.
+    ///
+    /// # Errors
+    /// Returns an error if the session file cannot be created.
+    pub fn persist(&mut self) -> Result<(), SessionError> {
+        self.ensure_writable()?;
+        if let Some(location) = &self.location
+            && self.file.is_none()
+        {
+            let (file, len) = create_file(
+                location,
+                &self.copy,
+                #[cfg(test)]
+                &mut self.fault,
+            )?;
+            self.file = Some(file);
+            self.copy.clear();
+            self.len = len;
+        }
+        if let (Some(location), Some(file)) = (&self.location, &self.file) {
+            file.sync_all().map_err(SessionError::io(&location.path))?;
+            if let Some(parent) = location.path.parent() {
+                File::open(parent)
+                    .and_then(|dir| dir.sync_all())
+                    .map_err(SessionError::io(parent))?;
+            }
+        }
+        Ok(())
     }
 
     /// The conversation so far.
