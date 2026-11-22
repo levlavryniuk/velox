@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Why we moved our build cache to the edge | Fennel Engineering</title>
+  <meta name="description" content="How a three-person platform team cut CI times in half.">
+  <style>body { font-family: sans-serif; } .cookie { position: fixed; bottom: 0; }</style>
+  <script>window.dataLayer = window.dataLayer || []; function track(e) { dataLayer.push(e); }</script>
+</head>
+<body>
+  <div class="cookie" id="cookie-banner">We use cookies to improve your experience. <button>Accept all cookies</button></div>
+  <header class="site-header">
+    <a class="logo" href="/">Fennel Engineering</a>
+    <nav>
+      <ul>
+        <li><a href="/blog">Blog</a></li>
+        <li><a href="/careers">Careers</a></li>
+        <li><a href="/about">About the team</a></li>
+        <li><a href="/subscribe">Subscribe to updates</a></li>
+      </ul>
+    </nav>
+  </header>
+  <main>
+    <article>
+      <h1>Why we moved our build cache to the edge</h1>
+      <p class="byline">By Marta Okafor, platform engineer. Published 3 March 2026.</p>
+      <p>For two years our continuous integration builds started with the same ritual: download four gigabytes of cached dependencies from a single region, unpack them, and hope nothing had changed. On a good day that took ninety seconds. On a bad day, with the cache host under load, it took nine minutes and the build timed out.</p>
+      <h2>The problem with one big cache</h2>
+      <p>A single cache location means every build pays the distance to that location. Our runners live in three regions, but the cache lived in only one, so two thirds of our builds crossed an ocean before they compiled a single file. We measured it: the median restore time in Frankfurt was <strong>41 seconds</strong>, while in Virginia it was <em>6 seconds</em>.</p>
+      <blockquote>
+        <p>If your cache is slower than your compiler, you do not have a cache. You have a download.</p>
+      </blockquote>
+      <h2>What we changed</h2>
+      <p>We split the cache into small content-addressed chunks and served them through an edge network. The runners now fetch only the chunks a build actually needs. Three decisions made the difference:</p>
+      <ul>
+        <li>Chunks are keyed by the hash of their contents, so identical files are stored once.</li>
+        <li>Each runner keeps a local warm layer that survives between jobs.</li>
+        <li>Misses fall through to the origin, and the origin result is pushed to the edge in the background.</li>
+      </ul>
+      <p>You can read the full design in <a href="/docs/cache-design">the cache design document</a>, and the benchmark scripts are published at <a href="https://github.com/fennel-eng/cache-bench">fennel-eng/cache-bench</a>.</p>
+      <h2>Results</h2>
+      <p>After four weeks the median restore time dropped to 7 seconds in every region, and the nine-minute timeouts disappeared entirely. Total CI minutes fell by 48 percent, which paid for the edge service within the first month.</p>
+      <p>We still have open questions about eviction. Chunks that are rarely used still occupy edge storage, and we have not found a policy that beats plain least-recently-used by a meaningful margin.</p>
+    </article>
+    <aside class="related">
+      <h3>Related posts</h3>
+      <ul>
+        <li><a href="/blog/flaky-tests">Hunting flaky tests with replay</a></li>
+        <li><a href="/blog/monorepo-split">Splitting the monorepo without stopping the world</a></li>
+      </ul>
+    </aside>
+  </main>
+  <footer>
+    <form class="newsletter"><label>Join 12,000 engineers. <input type="email" placeholder="you@example.com"></label><button>Sign up</button></form>
+    <p>&copy; 2026 Fennel Labs. <a href="/privacy">Privacy policy</a> | <a href="/terms">Terms of service</a></p>
+  </footer>
+</body>
+</html>

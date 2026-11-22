@@ -2,16 +2,24 @@
 
 use std::error::Error;
 use std::fmt;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use reqwest::StatusCode;
 
 use crate::gate::{Blocked, Refusal};
+use crate::limits::MIN_HTML_CHARS;
 
 #[derive(Debug)]
 pub(crate) enum ReadError {
-    /// The source is not a URL at all.
+    /// The source has a scheme but is not a URL.
     NotAWebUrl(String),
+    /// A `file://` URL, which is not read: the path alone is.
+    FileUrl,
+    /// A file on disk that could not be opened.
+    LocalFile { path: PathBuf, cause: String },
+    /// A file on disk that is not a PDF, the only kind of file read from disk.
+    NotAPdf(PathBuf),
     /// The address gate or the scheme check refused the URL.
     Refused(Refusal),
     /// The server answered with a status that is no page.
@@ -26,6 +34,16 @@ pub(crate) enum ReadError {
     Transport(String),
     /// The type of the content is one the plugin does not read.
     UnsupportedType(String),
+    /// A bot check was served in place of the content.
+    Challenge,
+    /// An HTML page with next to no text: a shell that a script fills in, or an empty page.
+    Incomplete,
+    /// A download that went on past what is read of its kind.
+    TooLarge { what: &'static str, cap: usize },
+    /// A PDF that has pages but no text on them: a scan.
+    NoTextLayer,
+    /// A page or a PDF that could not be made sense of.
+    Unreadable { what: &'static str, cause: String },
     /// The read took longer than it may.
     TimedOut(Duration),
     /// The run was aborted.
@@ -51,9 +69,17 @@ impl ReadError {
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotAWebUrl(source) => write!(
+            Self::NotAWebUrl(source) => write!(f, "`{source}` is not a valid URL"),
+            Self::FileUrl => f.write_str(
+                "file:// URLs are not read: give the path of a PDF itself. Use `read` for any other file",
+            ),
+            Self::LocalFile { path, cause } => {
+                write!(f, "could not open `{}`: {cause}", path.display())
+            }
+            Self::NotAPdf(path) => write!(
                 f,
-                "`{source}` is not a URL. web_read reads http and https pages; use `read` for a file on disk"
+                "`{}` is not a PDF. web_read reads PDFs from disk; use `read` for any other file",
+                path.display()
             ),
             Self::Refused(reason) => write!(f, "{reason}"),
             Self::Status(status) => write_status(f, *status),
@@ -70,6 +96,21 @@ impl fmt::Display for ReadError {
             Self::UnsupportedType(media_type) => {
                 write!(f, "unsupported content type: {media_type}")
             }
+            Self::Challenge => f.write_str(
+                "the site answered with a bot check instead of the page, so the page is blocked",
+            ),
+            Self::Incomplete => write!(
+                f,
+                "the page has almost no text (under {MIN_HTML_CHARS} characters): it is probably \
+                 filled in by JavaScript, or empty"
+            ),
+            Self::TooLarge { what, cap } => {
+                write!(f, "the {what} is larger than {} MiB", cap / (1024 * 1024))
+            }
+            Self::NoTextLayer => f.write_str(
+                "the PDF has no text layer, so it is probably a scan: its text is not available",
+            ),
+            Self::Unreadable { what, cause } => write!(f, "could not read the {what}: {cause}"),
             Self::TimedOut(limit) => write!(f, "the page took longer than {}s", limit.as_secs()),
             Self::Cancelled => f.write_str("cancelled"),
         }

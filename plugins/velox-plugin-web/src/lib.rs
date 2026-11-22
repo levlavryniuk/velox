@@ -1,15 +1,18 @@
 //! Web access for the agent: reads web pages through a gate that keeps model-chosen URLs off
 //! private addresses, and stores each page beside the session for `read` to page through.
 
+mod challenge;
 mod config;
 mod content;
 mod document;
 mod error;
+mod extract;
 mod fetch;
 mod files;
 mod gate;
 mod limits;
 mod network;
+mod picture;
 mod read;
 mod slots;
 mod store;

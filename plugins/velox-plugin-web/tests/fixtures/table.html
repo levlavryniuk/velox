@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Embedded database benchmark, spring 2026 | Datum Review</title></head>
+<body>
+  <header><a href="/">Datum Review</a> <nav><a href="/reviews">Reviews</a> <a href="/benchmarks">Benchmarks</a> <a href="/newsletter">Newsletter</a></nav></header>
+  <main>
+    <article>
+      <h1>Embedded database benchmark, spring 2026</h1>
+      <p>We ran the same workload against four embedded databases on identical hardware: an eight-core laptop with a fast NVMe drive. Each number is the median of nine runs. Lower is better for latency, higher is better for throughput.</p>
+      <h2>Read and write throughput</h2>
+      <table>
+        <thead>
+          <tr><th>Engine</th><th>Reads per second</th><th>Writes per second</th><th>Disk size</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Alder</td><td>1,420,000</td><td>212,000</td><td>1.9 GB</td></tr>
+          <tr><td>Birch</td><td>980,000</td><td>305,000</td><td>2.4 GB</td></tr>
+          <tr><td>Cedar</td><td>1,150,000</td><td>158,000</td><td>1.2 GB</td></tr>
+          <tr><td>Dogwood</td><td>610,000</td><td>402,000</td><td>3.1 GB</td></tr>
+        </tbody>
+      </table>
+      <h2>Tail latency</h2>
+      <p>Throughput hides stalls. The second table shows the 99th percentile latency for a single write, in microseconds.</p>
+      <table>
+        <tr><th>Engine</th><th>p50</th><th>p99</th></tr>
+        <tr><td>Alder</td><td>31</td><td>420</td></tr>
+        <tr><td>Birch</td><td>22</td><td>1,900</td></tr>
+        <tr><td>Cedar</td><td>44</td><td>610</td></tr>
+        <tr><td>Dogwood</td><td>12</td><td>95</td></tr>
+      </table>
+      <p>Dogwood trades disk space for the lowest tail latency we measured; Cedar is the most compact. The raw data is on <a href="https://example.org/datum/spring-2026.csv">our data page</a>.</p>
+    </article>
+  </main>
+  <footer><p>Datum Review is reader supported. <a href="/ads">Advertise</a> | <a href="/contact">Contact us</a></p></footer>
+</body>
+</html>

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Configuration · Quill Docs</title>
+</head>
+<body>
+  <div class="topbar"><a href="/">Quill</a> <a href="/docs">Docs</a> <a href="/pricing">Pricing</a> <a href="/login">Sign in</a> <input type="search" placeholder="Search the docs"></div>
+  <div class="layout">
+    <nav class="sidebar" aria-label="Documentation">
+      <h2>Getting started</h2>
+      <ul>
+        <li><a href="/docs/install">Installation</a></li>
+        <li><a href="/docs/quickstart">Quickstart</a></li>
+        <li><a href="/docs/configuration">Configuration</a></li>
+      </ul>
+      <h2>Guides</h2>
+      <ul>
+        <li><a href="/docs/guides/themes">Themes</a></li>
+        <li><a href="/docs/guides/plugins">Plugins</a></li>
+        <li><a href="/docs/guides/deploy">Deploying</a></li>
+        <li><a href="/docs/guides/migrate">Migrating from v1</a></li>
+      </ul>
+      <h2>Reference</h2>
+      <ul>
+        <li><a href="/docs/reference/cli">Command line</a></li>
+        <li><a href="/docs/reference/api">API</a></li>
+      </ul>
+    </nav>
+    <main>
+      <p class="breadcrumb"><a href="/docs">Docs</a> / <a href="/docs/getting-started">Getting started</a> / Configuration</p>
+      <h1>Configuration</h1>
+      <p>Quill reads its settings from a file named <code>quill.toml</code> in the root of your project. Every key is optional; a missing key falls back to the default listed below.</p>
+      <h2>Site settings</h2>
+      <p>The <code>[site]</code> section controls how your site is built. The <code>title</code> key is shown in the browser tab and in feeds, and <code>base_url</code> is used to make absolute links.</p>
+      <p><strong>Note:</strong> when <code>base_url</code> ends without a trailing slash, Quill adds one for you, so <code>https://example.com/blog</code> and <code>https://example.com/blog/</code> behave the same.</p>
+      <h2>Build settings</h2>
+      <p>Set <code>output_dir</code> to change where the generated files go. The default is <code>public</code>. Quill removes the contents of this directory before every build, so never point it at a directory that holds files you want to keep.</p>
+      <h3>Incremental builds</h3>
+      <p>Incremental builds are on by default. To turn them off for a single run, pass <code>--clean</code> on the command line; see the <a href="/docs/reference/cli">command line reference</a> for every flag.</p>
+      <div class="pager"><a href="/docs/quickstart">&larr; Quickstart</a> <a href="/docs/guides/themes">Themes &rarr;</a></div>
+      <p class="edit"><a href="https://github.com/quill/docs/edit/main/configuration.md">Edit this page on GitHub</a></p>
+    </main>
+  </div>
+  <footer><p>Quill is open source. Released under the MIT license.</p></footer>
+</body>
+</html>

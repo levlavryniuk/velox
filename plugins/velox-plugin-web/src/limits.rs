@@ -5,6 +5,17 @@ use std::time::Duration;
 /// The most of a text body that is kept, counted after decompression.
 pub(crate) const TEXT_CAP: usize = 5 * 1024 * 1024;
 
+/// The most of a PDF that is downloaded or read from disk. A PDF over it is an error: a PDF cut
+/// short does not parse.
+pub(crate) const PDF_CAP: usize = 20 * 1024 * 1024;
+
+/// The most of an image that is downloaded. An image over it is an error, for the same reason.
+pub(crate) const IMAGE_CAP: usize = 10 * 1024 * 1024;
+
+/// How much text an HTML page has to give, trimmed and counted in characters, to count as read.
+/// A page with less is a shell that a script fills in, a bot check, or empty.
+pub(crate) const MIN_HTML_CHARS: usize = 200;
+
 /// How much of a page the model gets in the result of the call, about.
 pub(crate) const HEAD_BYTES: usize = 20 * 1024;
 

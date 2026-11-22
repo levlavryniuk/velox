@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Best way to back up a home server? - Homelab Forum</title></head>
+<body>
+  <header>
+    <a href="/">Homelab Forum</a>
+    <nav><a href="/latest">Latest</a> <a href="/categories">Categories</a> <a href="/tags">Tags</a> <a href="/login">Log in</a></nav>
+  </header>
+  <div class="wrap">
+    <aside class="categories">
+      <h3>Categories</h3>
+      <ul><li><a href="/c/hardware">Hardware</a></li><li><a href="/c/networking">Networking</a></li><li><a href="/c/storage">Storage</a></li><li><a href="/c/software">Software</a></li></ul>
+    </aside>
+    <main>
+      <h1>Best way to back up a home server?</h1>
+      <p class="meta">Posted in <a href="/c/storage">Storage</a> &middot; 4 replies &middot; 1,203 views</p>
+      <div class="post" id="post-1">
+        <div class="author"><a href="/u/delphine">delphine</a> <span class="when">2 days ago</span></div>
+        <div class="body">
+          <p>I run a small home server with about 6 TB of photos and documents on a mirrored pair of disks. A mirror is not a backup, I know. What is the simplest setup that gives me an offsite copy without a monthly bill that is bigger than the hardware cost?</p>
+        </div>
+      </div>
+      <div class="post" id="post-2">
+        <div class="author"><a href="/u/gorbert">gorbert</a> <span class="when">2 days ago</span></div>
+        <div class="body">
+          <p>Use restic to an object storage bucket. It deduplicates and encrypts on your machine, so the provider only sees opaque blobs. Six terabytes of mostly photos will cost you a few dollars a month.</p>
+        </div>
+      </div>
+      <div class="post" id="post-3">
+        <div class="author"><a href="/u/imke">imke</a> <span class="when">1 day ago</span></div>
+        <div class="body">
+          <p>Seconding restic. The part people skip is testing the restore. Once a quarter, pick a random folder and restore it to a scratch directory. A backup you have never restored is a hope, not a backup.</p>
+        </div>
+      </div>
+      <div class="post" id="post-4">
+        <div class="author"><a href="/u/delphine">delphine</a> <span class="when">1 day ago</span></div>
+        <div class="body">
+          <p>Thanks both. I will set up restic with a nightly timer and put a calendar reminder in for the quarterly restore test.</p>
+        </div>
+      </div>
+      <div class="pagination"><a href="?page=1">Previous</a> <a href="?page=2">Next page</a></div>
+    </main>
+    <aside class="ads"><h3>Sponsored</h3><p>Get 20% off cloud storage today only. <a href="/ad/1">Click here</a></p></aside>
+  </div>
+  <footer><p>Homelab Forum is community run. <a href="/guidelines">Guidelines</a> <a href="/privacy">Privacy</a></p></footer>
+</body>
+</html>

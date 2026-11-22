@@ -8,6 +8,7 @@ use reqwest::redirect::Policy;
 use reqwest::{Client, Response, StatusCode, Url, header};
 use velox_sdk::{Cancel, PluginError};
 
+use crate::challenge;
 use crate::error::ReadError;
 use crate::gate::{AllowPrivate, Gate};
 use crate::limits::MAX_REDIRECTS;
@@ -58,6 +59,21 @@ impl Page {
             bytes,
             truncated: false,
         })
+    }
+
+    /// Reads the whole body, which is an error when it goes on past `cap`. For a `what` that is
+    /// no use cut short.
+    pub(crate) async fn into_whole_body(
+        self,
+        cap: usize,
+        what: &'static str,
+    ) -> Result<Vec<u8>, ReadError> {
+        let body = self.into_body(cap).await?;
+        if body.truncated {
+            Err(ReadError::TooLarge { what, cap })
+        } else {
+            Ok(body.bytes)
+        }
     }
 }
 
@@ -124,6 +140,9 @@ impl Fetcher {
             .send()
             .await
             .map_err(|error| ReadError::from_transport(&error))?;
+        if challenge::in_headers(response.headers()) {
+            return Err(ReadError::Challenge);
+        }
         let status = response.status();
         if is_followed(status) {
             return redirect_target(&response).map(Hop::Redirect);

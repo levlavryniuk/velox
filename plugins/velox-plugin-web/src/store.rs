@@ -1,4 +1,4 @@
-//! Where fetched pages are kept: files beside the session, so `read` can page through them and
+//! Where fetched pages and images are kept: files beside the session, so `read` can page through them and
 //! they go away with it.
 
 use std::fs::{self, DirBuilder, File};
@@ -47,20 +47,23 @@ impl Store {
         }
     }
 
-    /// Writes `text` as the stored copy of `url`, replacing the one from an earlier read, and
-    /// answers where it is. `session_file` is where the session is saved, if it is.
+    /// Writes `content` as the stored copy of `url`, replacing the one from an earlier read, and
+    /// answers where it is. `session_file` is where the session is saved, if it is, and
+    /// `extension` is how the file ends: what `read` and the model take it for.
     pub(crate) async fn save(
         self: &Arc<Self>,
         session_file: Option<&Path>,
         url: &Url,
-        text: String,
+        extension: &str,
+        content: impl Into<Vec<u8>>,
     ) -> io::Result<PathBuf> {
         let store = Arc::clone(self);
         let session_file = session_file.map(Path::to_path_buf);
-        let name = file_name(url);
+        let name = file_name(url, extension);
+        let content = content.into();
         tokio::task::spawn_blocking(move || {
             let dir = store.directory(session_file.as_deref())?;
-            let path = write_private(&dir, &name, &text)?;
+            let path = write_private(&dir, &name, &content)?;
             evict_oldest(&dir, &path, store.budget)?;
             Ok(path)
         })
@@ -92,7 +95,7 @@ impl Store {
 }
 
 /// A hash of the URL, so one URL is always one file, and a slug of it to recognise it by.
-fn file_name(url: &Url) -> String {
+fn file_name(url: &Url, extension: &str) -> String {
     let hash = Sha256::digest(url.as_str().as_bytes());
     let prefix = hash.as_slice().first_chunk().copied().unwrap_or_default();
     let hash = format!("{:016x}", u64::from_be_bytes(prefix));
@@ -113,12 +116,12 @@ fn file_name(url: &Url) -> String {
         .collect::<Vec<_>>()
         .join("-");
     let slug: String = slug.chars().take(SLUG_CHARS).collect();
-    format!("{hash}-{}.txt", slug.trim_end_matches('-'))
+    format!("{hash}-{}.{extension}", slug.trim_end_matches('-'))
 }
 
-/// Writes `text` to `dir/name` for its owner only, through a temporary name so a reader never
+/// Writes `content` to `dir/name` for its owner only, through a temporary name so a reader never
 /// sees half of it. The directory is made, for its owner only, when it is not there.
-fn write_private(dir: &Path, name: &str, text: &str) -> io::Result<PathBuf> {
+fn write_private(dir: &Path, name: &str, content: &[u8]) -> io::Result<PathBuf> {
     static WRITES: AtomicU64 = AtomicU64::new(0);
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
@@ -130,7 +133,7 @@ fn write_private(dir: &Path, name: &str, text: &str) -> io::Result<PathBuf> {
         .create_new(true)
         .mode(0o600)
         .open(&temporary)
-        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .and_then(|mut file| file.write_all(content))
         .and_then(|()| fs::rename(&temporary, &path));
     if written.is_err() {
         fs::remove_file(&temporary).ok();
@@ -207,7 +210,7 @@ mod tests {
 
     #[test]
     fn a_name_is_a_hash_of_the_url_and_a_slug_of_where_it_points() {
-        let name = file_name(&url("https://Docs.Example.com/guide/Intro?x=1#top"));
+        let name = file_name(&url("https://Docs.Example.com/guide/Intro?x=1#top"), "txt");
         assert!(
             name.ends_with("-docs-example-com-guide-intro.txt"),
             "{name}"
@@ -216,13 +219,16 @@ mod tests {
         assert_eq!(hash.len(), 16);
         assert_ne!(
             name,
-            file_name(&url("https://docs.example.com/guide/Intro?x=2"))
+            file_name(&url("https://docs.example.com/guide/Intro?x=2"), "txt")
         );
     }
 
     #[test]
     fn a_long_url_gets_a_bounded_name() {
-        let name = file_name(&url(&format!("https://example.com/{}", "a".repeat(500))));
+        let name = file_name(
+            &url(&format!("https://example.com/{}", "a".repeat(500))),
+            "txt",
+        );
         assert!(name.len() < 80, "{name}");
     }
 
@@ -236,6 +242,7 @@ mod tests {
             .save(
                 Some(&session),
                 &url("https://example.com/a"),
+                "txt",
                 "text".to_owned(),
             )
             .await
@@ -255,11 +262,11 @@ mod tests {
         let page = url("https://example.com/a");
 
         let first = store
-            .save(Some(&session), &page, "one".to_owned())
+            .save(Some(&session), &page, "txt", "one".to_owned())
             .await
             .unwrap();
         let second = store
-            .save(Some(&session), &page, "two".to_owned())
+            .save(Some(&session), &page, "txt", "two".to_owned())
             .await
             .unwrap();
 
@@ -279,6 +286,7 @@ mod tests {
                 .save(
                     Some(&session),
                     &url(&format!("https://example.com/{page}")),
+                    "txt",
                     "x".repeat(10),
                 )
                 .await
@@ -290,6 +298,7 @@ mod tests {
             .save(
                 Some(&session),
                 &url("https://example.com/d"),
+                "txt",
                 "x".repeat(10),
             )
             .await
@@ -310,6 +319,7 @@ mod tests {
             .save(
                 Some(&session),
                 &url("https://example.com/big"),
+                "txt",
                 "x".repeat(50),
             )
             .await
@@ -324,7 +334,12 @@ mod tests {
         let store = store(root.path(), SESSION_BUDGET);
 
         let path = store
-            .save(None, &url("https://example.com/a"), "text".to_owned())
+            .save(
+                None,
+                &url("https://example.com/a"),
+                "txt",
+                "text".to_owned(),
+            )
             .await
             .unwrap();
         let dir = path.parent().unwrap().to_path_buf();
@@ -348,7 +363,12 @@ mod tests {
         age(&unrelated, STALE_AFTER + Duration::from_secs(60));
 
         store(root.path(), SESSION_BUDGET)
-            .save(None, &url("https://example.com/a"), "text".to_owned())
+            .save(
+                None,
+                &url("https://example.com/a"),
+                "txt",
+                "text".to_owned(),
+            )
             .await
             .unwrap();
 

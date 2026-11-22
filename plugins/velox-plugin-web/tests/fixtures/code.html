@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Parsing a config file in Rust | Rustacean Notes</title></head>
+<body>
+  <nav class="top"><a href="/">Rustacean Notes</a> <a href="/archive">Archive</a> <a href="/tags">Tags</a> <a href="/rss.xml">RSS</a></nav>
+  <main>
+    <article>
+      <h1>Parsing a config file in Rust</h1>
+      <p>Most command line tools need a config file sooner or later. This tutorial builds a small, strict parser with <code>serde</code> and <code>toml</code>, and shows how to turn a typo into a helpful error instead of a silent default.</p>
+      <h2>The data type</h2>
+      <p>Start with a plain struct and let the derive do the work. Marking it <code>deny_unknown_fields</code> makes a misspelled key an error:</p>
+<pre><code class="language-rust">#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    name: String,
+    retries: Option&lt;u32&gt;,
+    paths: Vec&lt;PathBuf&gt;,
+}</code></pre>
+      <h2>Loading it</h2>
+      <p>Reading the file and parsing it is two steps, and either can fail. Return one error type that says which:</p>
+<pre><code class="language-rust">fn load(path: &amp;Path) -> Result&lt;Config, LoadError&gt; {
+    let text = fs::read_to_string(path).map_err(LoadError::Read)?;
+    toml::from_str(&amp;text).map_err(LoadError::Parse)
+}</code></pre>
+      <p>Run it against a file with a typo and the message names the key:</p>
+<pre><code>unknown field `retires`, expected one of `name`, `retries`, `paths`</code></pre>
+      <h2>Next steps</h2>
+      <p>From here you can add defaults with <code>#[serde(default)]</code> and layer a user file over a project file. The full example lives in the <a href="https://github.com/rustacean-notes/config-example">example repository</a>.</p>
+    </article>
+  </main>
+  <footer><p>Rustacean Notes. Written by hand, compiled by machine. <a href="/about">About</a></p></footer>
+</body>
+</html>
