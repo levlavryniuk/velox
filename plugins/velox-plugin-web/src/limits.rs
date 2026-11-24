@@ -42,3 +42,30 @@ pub(crate) const MAX_IN_FLIGHT: usize = 4;
 
 /// How many of those may go to one host.
 pub(crate) const MAX_PER_HOST: usize = 2;
+
+/// How many results a search gives the model at most.
+pub(crate) const MAX_RESULTS: usize = 8;
+
+/// The longest a result's snippet may be, in characters, about.
+pub(crate) const SNIPPET_CHARS: usize = 300;
+
+/// How long one search backend is given to answer, the wait for a place among the requests in
+/// flight included.
+pub(crate) const SEARCH_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a whole search may take, every backend it tries included.
+pub(crate) const SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The most of a vendor's answer that is read. A longer answer is not one to make sense of.
+pub(crate) const ANSWER_CAP: usize = 5 * 1024 * 1024;
+
+/// How long a vendor is left alone after its first rate limit or bot check. Each one after it
+/// doubles the time, up to [`LONGEST_COOLDOWN`], until the vendor answers again.
+pub(crate) const RATE_LIMIT_COOLDOWN: Duration = Duration::from_mins(5);
+
+/// How long a vendor is left alone after a timeout or a server error, and the least time a
+/// vendor's own word on when its block ends counts for.
+pub(crate) const SHORT_COOLDOWN: Duration = Duration::from_secs(30);
+
+/// The longest a vendor is ever left alone, whatever it says.
+pub(crate) const LONGEST_COOLDOWN: Duration = Duration::from_hours(1);

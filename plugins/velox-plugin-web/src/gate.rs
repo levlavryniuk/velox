@@ -9,8 +9,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 
 use ipnet::IpNet;
-use reqwest::Url;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use reqwest::redirect::Policy;
+use reqwest::{Client, Url};
 use velox_sdk::PluginError;
 
 use crate::network::Resolver;
@@ -212,12 +213,19 @@ impl Gate {
         }
     }
 
-    /// The resolver for the client: it answers only when every address of a name passes.
-    pub(crate) fn resolver(&self, upstream: Arc<dyn Resolver>) -> Arc<GatedResolver> {
-        Arc::new(GatedResolver {
-            upstream,
-            allow: Arc::clone(&self.allow),
-        })
+    /// The HTTP client every request goes out on, its names looked up by `resolver`: each
+    /// connection passes the gate, and none has cookies, a proxy or redirects followed for it.
+    pub(crate) fn client(&self, resolver: Arc<dyn Resolver>) -> Result<Client, PluginError> {
+        Client::builder()
+            .user_agent(concat!("velox/", env!("CARGO_PKG_VERSION")))
+            .redirect(Policy::none())
+            .no_proxy()
+            .dns_resolver(Arc::new(GatedResolver {
+                upstream: resolver,
+                allow: Arc::clone(&self.allow),
+            }))
+            .build()
+            .map_err(|error| PluginError::new(format!("could not start the web client: {error}")))
     }
 
     /// Refuses what the client could not check when it connects: another scheme than `http` or

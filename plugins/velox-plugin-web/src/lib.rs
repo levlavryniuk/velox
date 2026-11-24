@@ -1,9 +1,11 @@
-//! Web access for the agent: reads web pages through a gate that keeps model-chosen URLs off
-//! private addresses, and stores each page beside the session for `read` to page through.
+//! Web access for the agent: searches the web through keyless search backends, and reads web
+//! pages through a gate that keeps model-chosen URLs off private addresses, storing each page
+//! beside the session for `read` to page through.
 
 mod challenge;
 mod config;
 mod content;
+mod cooldown;
 mod document;
 mod error;
 mod extract;
@@ -11,9 +13,12 @@ mod fetch;
 mod files;
 mod gate;
 mod limits;
+mod mcp;
 mod network;
 mod picture;
 mod read;
+mod search;
+mod service;
 mod slots;
 mod store;
 
@@ -23,10 +28,11 @@ use std::sync::Arc;
 use velox_sdk::{Plugin, PluginBuilder};
 
 use crate::config::Config;
+use crate::cooldown::Cooldowns;
 use crate::fetch::Fetcher;
-use crate::gate::AllowPrivate;
-pub use crate::network::{Network, Resolver, SystemResolver};
+pub use crate::network::{Network, Resolver, SystemResolver, Vendors};
 use crate::read::WebRead;
+use crate::search::WebSearch;
 use crate::slots::Slots;
 use crate::store::Store;
 
@@ -35,15 +41,24 @@ pub const ID: &str = "web";
 
 fn builder(network: Network) -> PluginBuilder<Config> {
     let store = Arc::new(Store::new());
-    // Shared by every handshake, so a reload does not reset how many requests are in flight.
+    // Shared by every handshake, so a reload resets neither how many requests are in flight
+    // nor which vendors are left alone.
     let slots = Arc::new(Slots::new());
+    let cooldowns = Arc::new(Cooldowns::default());
+    let read_network = network.clone();
+    let read_slots = Arc::clone(&slots);
     PluginBuilder::<Config>::with_config(ID)
         .tools(move |config| {
-            let allow = AllowPrivate::parse(&config.allow_private)?;
-            Ok(vec![WebRead::new(
-                Fetcher::new(&network, allow, Arc::clone(&slots))?,
-                Arc::clone(&store),
-            )])
+            let fetcher = Fetcher::new(&read_network, &config.gate()?, Arc::clone(&read_slots))?;
+            Ok(vec![WebRead::new(fetcher, Arc::clone(&store))])
+        })
+        .tools(move |config| {
+            Ok(vec![WebSearch::new(
+                &network,
+                &config.gate()?,
+                &slots,
+                Arc::clone(&cooldowns),
+            )?])
         })
         .observe(files::TellsOnce::default())
 }

@@ -4,13 +4,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt as _;
-use reqwest::redirect::Policy;
 use reqwest::{Client, Response, StatusCode, Url, header};
 use velox_sdk::{Cancel, PluginError};
 
 use crate::challenge;
 use crate::error::ReadError;
-use crate::gate::{AllowPrivate, Gate};
+use crate::gate::Gate;
 use crate::limits::MAX_REDIRECTS;
 use crate::network::Network;
 use crate::slots::{Slot, Slots};
@@ -41,24 +40,9 @@ impl Page {
 
     /// Reads the body as it arrives, decompressed, and stops at `cap` bytes.
     pub(crate) async fn into_body(self, cap: usize) -> Result<Body, ReadError> {
-        let mut stream = self.response.bytes_stream();
-        let mut bytes = Vec::new();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|error| ReadError::from_transport(&error))?;
-            let room = cap - bytes.len();
-            if chunk.len() > room {
-                bytes.extend_from_slice(chunk.get(..room).unwrap_or_default());
-                return Ok(Body {
-                    bytes,
-                    truncated: true,
-                });
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(Body {
-            bytes,
-            truncated: false,
-        })
+        read_capped(self.response, cap)
+            .await
+            .map_err(|error| ReadError::from_transport(&error))
     }
 
     /// Reads the whole body, which is an error when it goes on past `cap`. For a `what` that is
@@ -75,6 +59,28 @@ impl Page {
             Ok(body.bytes)
         }
     }
+}
+
+/// Reads the body of `response` as it arrives, decompressed, and stops at `cap` bytes.
+pub(crate) async fn read_capped(response: Response, cap: usize) -> Result<Body, reqwest::Error> {
+    let mut stream = response.bytes_stream();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        let room = cap - bytes.len();
+        if chunk.len() > room {
+            bytes.extend_from_slice(chunk.get(..room).unwrap_or_default());
+            return Ok(Body {
+                bytes,
+                truncated: true,
+            });
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(Body {
+        bytes,
+        truncated: false,
+    })
 }
 
 /// One step of a read: the page, or where to go next.
@@ -94,22 +100,12 @@ pub(crate) struct Fetcher {
 impl Fetcher {
     pub(crate) fn new(
         network: &Network,
-        allow: AllowPrivate,
+        gate: &Gate,
         slots: Arc<Slots>,
     ) -> Result<Self, PluginError> {
-        let gate = Gate::new(allow);
-        let client = Client::builder()
-            .user_agent(concat!("velox/", env!("CARGO_PKG_VERSION")))
-            .redirect(Policy::none())
-            .no_proxy()
-            .dns_resolver(gate.resolver(network.resolver.clone()))
-            .build()
-            .map_err(|error| {
-                PluginError::new(format!("could not start the web client: {error}"))
-            })?;
         Ok(Self {
-            client,
-            gate,
+            client: gate.client(Arc::clone(&network.resolver))?,
+            gate: gate.clone(),
             slots,
         })
     }

@@ -2,6 +2,9 @@
 
 use schemars::JsonSchema;
 use serde::Deserialize;
+use velox_sdk::PluginError;
+
+use crate::gate::{AllowPrivate, Gate};
 
 /// `[plugin.config]` of the web plugin.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -12,4 +15,11 @@ pub(crate) struct Config {
     /// other special addresses are refused unless they are listed here.
     #[serde(default)]
     pub(crate) allow_private: Vec<String>,
+}
+
+impl Config {
+    /// The address gate this config sets up.
+    pub(crate) fn gate(&self) -> Result<Gate, PluginError> {
+        AllowPrivate::parse(&self.allow_private).map(Gate::new)
+    }
 }

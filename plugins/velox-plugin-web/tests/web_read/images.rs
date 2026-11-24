@@ -57,7 +57,7 @@ over_both_transports! {
     async fn the_card_of_an_image_names_its_type_and_size(transport) {
         let (_dir, source, web, result) = read_image(transport, "image/png", PNG.to_vec()).await;
 
-        let body = lines(&web, DisplayRequest::Result {
+        let body = lines(&web.plugin, DisplayRequest::Result {
             tool: "web_read".to_owned(),
             args: json!({ "source": source }),
             result: result.clone(),
