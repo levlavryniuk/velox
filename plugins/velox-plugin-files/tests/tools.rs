@@ -116,6 +116,30 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(from.unwrap().0, ["read a:3-"]);
     }
 
+    async fn reading_a_skill_shows_its_name_instead_of_its_path(transport) {
+        let skill = rendered(
+            transport,
+            call_of("read", json!({ "path": "/home/me/.agents/skills/review/SKILL.md" })),
+        )
+        .await;
+        let part = rendered(
+            transport,
+            call_of("read", json!({ "path": "skills/review/SKILL.md", "offset": 5 })),
+        )
+        .await;
+        let reference = rendered(
+            transport,
+            call_of("read", json!({ "path": "skills/review/checklist.md" })),
+        )
+        .await;
+        let bare = rendered(transport, call_of("read", json!({ "path": "SKILL.md" }))).await;
+
+        assert_eq!(skill, Some((vec!["skill review".to_owned()], Role::Accent)));
+        assert_eq!(part.unwrap().0, ["skill review:5-"]);
+        assert_eq!(reference.unwrap().0, ["read skills/review/checklist.md"]);
+        assert_eq!(bare.unwrap().0, ["read SKILL.md"]);
+    }
+
     async fn a_write_call_shows_how_much_it_writes(transport) {
         let one = rendered(
             transport,

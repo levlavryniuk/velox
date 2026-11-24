@@ -14,6 +14,8 @@ use crate::picture::Picture;
 const MAX_LINES: usize = 2000;
 /// The most bytes of text one call returns.
 const MAX_BYTES: usize = 50 * 1024;
+/// The file a skill is defined in.
+const SKILL_FILE: &str = "SKILL.md";
 
 pub(crate) struct Read {
     ledger: Ledger,
@@ -63,13 +65,30 @@ impl Tool for Read {
     }
 
     fn display_call(&self, args: &ReadArgs) -> Option<Vec<StyledLine>> {
+        let mut spans = match skill_name(&args.path) {
+            Some(name) => vec![
+                StyledSpan::new("skill").role(Role::Accent).bold(),
+                StyledSpan::new(format!(" {name}")).bold(),
+            ],
+            None => vec![
+                StyledSpan::new("read").role(Role::Accent).bold(),
+                StyledSpan::new(format!(" {}", args.path)),
+            ],
+        };
         let range = requested_range(args.offset, args.limit);
-        Some(vec![StyledLine::from(vec![
-            StyledSpan::new("read").role(Role::Accent).bold(),
-            StyledSpan::new(format!(" {}", args.path)),
-            StyledSpan::new(range).role(Role::Muted),
-        ])])
+        spans.push(StyledSpan::new(range).role(Role::Muted));
+        Some(vec![StyledLine::from(spans)])
     }
+}
+
+/// The name of the skill whose `SKILL.md` is at `path`: the name of its directory, as pi names
+/// a skill. `None` for any other file.
+fn skill_name(path: &str) -> Option<&str> {
+    let path = Path::new(path);
+    if path.file_name()? != SKILL_FILE {
+        return None;
+    }
+    path.parent()?.file_name()?.to_str()
 }
 
 /// What `read` returns for an image file: the image, and a line saying what it is. The file is
