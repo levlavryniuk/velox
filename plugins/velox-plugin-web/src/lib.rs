@@ -1,7 +1,9 @@
 //! Web access for the agent: searches the web through keyless search backends, and reads web
 //! pages through a gate that keeps model-chosen URLs off private addresses, storing each page
-//! beside the session for `read` to page through.
+//! beside the session for `read` to page through. A public page that its site blocks is read
+//! through a keyless hosted reader instead.
 
+mod chain;
 mod challenge;
 mod config;
 mod content;
@@ -12,6 +14,7 @@ mod extract;
 mod fetch;
 mod files;
 mod gate;
+mod hosted;
 mod limits;
 mod mcp;
 mod network;
@@ -21,6 +24,7 @@ mod search;
 mod service;
 mod slots;
 mod store;
+mod vendor;
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -30,11 +34,13 @@ use velox_sdk::{Plugin, PluginBuilder};
 use crate::config::Config;
 use crate::cooldown::Cooldowns;
 use crate::fetch::Fetcher;
+use crate::hosted::Readers;
 pub use crate::network::{Network, Resolver, SystemResolver, Vendors};
 use crate::read::WebRead;
 use crate::search::WebSearch;
 use crate::slots::Slots;
 use crate::store::Store;
+use crate::vendor::Clients;
 
 /// The plugin id used in config.
 pub const ID: &str = "web";
@@ -47,18 +53,18 @@ fn builder(network: Network) -> PluginBuilder<Config> {
     let cooldowns = Arc::new(Cooldowns::default());
     let read_network = network.clone();
     let read_slots = Arc::clone(&slots);
+    let read_cooldowns = Arc::clone(&cooldowns);
     PluginBuilder::<Config>::with_config(ID)
         .tools(move |config| {
-            let fetcher = Fetcher::new(&read_network, &config.gate()?, Arc::clone(&read_slots))?;
-            Ok(vec![WebRead::new(fetcher, Arc::clone(&store))])
+            let gate = config.gate(&read_network)?;
+            let clients = Clients::new(&read_network, &gate, &read_slots)?;
+            let readers = Readers::new(&clients, &gate, &read_network, Arc::clone(&read_cooldowns));
+            let fetcher = Fetcher::new(&read_network, &gate, Arc::clone(&read_slots))?;
+            Ok(vec![WebRead::new(fetcher, readers, Arc::clone(&store))])
         })
         .tools(move |config| {
-            Ok(vec![WebSearch::new(
-                &network,
-                &config.gate()?,
-                &slots,
-                Arc::clone(&cooldowns),
-            )?])
+            let clients = Clients::new(&network, &config.gate(&network)?, &slots)?;
+            Ok(vec![WebSearch::new(&clients, Arc::clone(&cooldowns))])
         })
         .observe(files::TellsOnce::default())
 }

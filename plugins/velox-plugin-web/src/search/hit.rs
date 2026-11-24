@@ -47,6 +47,11 @@ pub(crate) fn first(hits: impl IntoIterator<Item = Hit>) -> Vec<Hit> {
     kept
 }
 
+/// `hits` as a backend's answer: no results is no answer.
+pub(crate) fn found(hits: Vec<Hit>) -> Option<Vec<Hit>> {
+    (!hits.is_empty()).then_some(hits)
+}
+
 fn folded(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

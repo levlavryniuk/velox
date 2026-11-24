@@ -38,15 +38,15 @@ impl Resolver for Ipv4Only {
     }
 }
 
-/// Where each vendor behind search is reached: scheme, host and port, such as
-/// `https://api.keenable.ai`. Each adapter adds the vendor's own path.
+/// Where each vendor behind search and the hosted readers is reached: scheme, host and port,
+/// such as `https://api.keenable.ai`. Each adapter adds the vendor's own path.
 #[derive(Debug, Clone)]
 pub struct Vendors {
-    /// Keenable, the first search backend.
+    /// Keenable, the first search backend and the first hosted reader.
     pub keenable: String,
-    /// Exa's MCP server, the second.
+    /// Exa's MCP server, the second search backend and the third hosted reader.
     pub exa: String,
-    /// Parallel's MCP server, the third.
+    /// Parallel's MCP server, the third search backend and the second hosted reader.
     pub parallel: String,
 }
 
@@ -66,6 +66,7 @@ impl Default for Vendors {
 pub struct Network {
     pub(crate) resolver: Arc<dyn Resolver>,
     pub(crate) vendors: Vendors,
+    pub(crate) public_stand_ins: Vec<IpAddr>,
 }
 
 impl Network {
@@ -75,6 +76,7 @@ impl Network {
         Self {
             resolver: Arc::new(resolver),
             vendors: Vendors::default(),
+            public_stand_ins: Vec::new(),
         }
     }
 
@@ -82,6 +84,17 @@ impl Network {
     #[must_use]
     pub fn with_vendors(self, vendors: Vendors) -> Self {
         Self { vendors, ..self }
+    }
+
+    /// This network, where servers at `addresses` stand in for sites on the public internet, as
+    /// test servers on loopback do. They are reached without `allow_private`, and their pages
+    /// may be handed to a hosted reader like any public page.
+    #[must_use]
+    pub fn with_public_stand_ins(self, addresses: impl IntoIterator<Item = IpAddr>) -> Self {
+        Self {
+            public_stand_ins: addresses.into_iter().collect(),
+            ..self
+        }
     }
 }
 

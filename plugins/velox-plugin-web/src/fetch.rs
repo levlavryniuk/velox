@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt as _;
 use reqwest::{Client, Response, StatusCode, Url, header};
+use tokio::time::Instant;
 use velox_sdk::{Cancel, PluginError};
 
 use crate::challenge;
@@ -172,17 +173,45 @@ fn redirect_target(response: &Response) -> Result<Url, ReadError> {
         .map_err(|_| ReadError::RedirectToNonsense(location.to_owned()))
 }
 
-/// Runs `work` for at most `limit`, and not past the abort of the run.
-pub(crate) async fn bounded<T>(
+/// Runs `work` until it is done or the run is aborted.
+pub(crate) async fn cancellable<T>(
     cancel: &Cancel,
-    limit: Duration,
     work: impl Future<Output = Result<T, ReadError>>,
 ) -> Result<T, ReadError> {
     tokio::select! {
         biased;
         () = cancel.cancelled() => Err(ReadError::Cancelled),
-        outcome = tokio::time::timeout(limit, work) => {
-            outcome.unwrap_or(Err(ReadError::TimedOut(limit)))
+        outcome = work => outcome,
+    }
+}
+
+/// When a read has to be done by, and the time limit that set it.
+#[derive(Clone, Copy)]
+pub(crate) struct Deadline {
+    at: Instant,
+    limit: Duration,
+}
+
+impl Deadline {
+    /// `limit` from now.
+    pub(crate) fn after(limit: Duration) -> Self {
+        Self {
+            at: Instant::now() + limit,
+            limit,
         }
+    }
+
+    pub(crate) fn at(self) -> Instant {
+        self.at
+    }
+
+    /// Runs `work`, unless the deadline passes first.
+    pub(crate) async fn bound<T>(
+        self,
+        work: impl Future<Output = Result<T, ReadError>>,
+    ) -> Result<T, ReadError> {
+        tokio::time::timeout_at(self.at, work)
+            .await
+            .unwrap_or(Err(ReadError::TimedOut(self.limit)))
     }
 }

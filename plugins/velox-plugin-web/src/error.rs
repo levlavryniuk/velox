@@ -7,8 +7,21 @@ use std::time::Duration;
 
 use reqwest::StatusCode;
 
+use crate::cooldown;
 use crate::gate::{Blocked, Refusal};
 use crate::limits::MIN_HTML_CHARS;
+use crate::service::Class;
+
+/// Why no hosted reader made up for a direct read that failed.
+#[derive(Debug)]
+pub(crate) enum Fallback {
+    /// Every reader asked had next to nothing of the page, or could not get it.
+    Nothing,
+    /// A reader failed, the last of them like this.
+    Failed(Class),
+    /// Every reader is being left alone, the first of them for this much longer.
+    Cooling(Duration),
+}
 
 #[derive(Debug)]
 pub(crate) enum ReadError {
@@ -48,6 +61,12 @@ pub(crate) enum ReadError {
     TimedOut(Duration),
     /// The run was aborted.
     Cancelled,
+    /// The page could not be read directly, for the reason `direct`, and no hosted reader got
+    /// it either.
+    Unrecovered {
+        direct: Box<ReadError>,
+        fallback: Fallback,
+    },
 }
 
 impl ReadError {
@@ -63,6 +82,36 @@ impl ReadError {
             source = cause.source();
         }
         Self::Transport(causes.join(": "))
+    }
+
+    /// Whether a hosted reader may get a page that a direct read failed to get like this: the
+    /// site blocked the read or failed, could not be reached in time, or sent next to nothing.
+    /// Every other failure is the page's own answer, such as that it is gone, or a rule of the
+    /// plugin's, such as a refused address or a size cap.
+    pub(crate) fn calls_for_reader(&self) -> bool {
+        match self {
+            Self::Status(status) => {
+                matches!(
+                    *status,
+                    StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+                ) || status.is_server_error()
+            }
+            Self::Transport(_) | Self::TimedOut(_) | Self::Challenge | Self::Incomplete => true,
+            Self::NotAWebUrl(_)
+            | Self::FileUrl
+            | Self::LocalFile { .. }
+            | Self::NotAPdf(_)
+            | Self::Refused(_)
+            | Self::RedirectWithoutTarget
+            | Self::RedirectToNonsense(_)
+            | Self::TooManyRedirects(_)
+            | Self::UnsupportedType(_)
+            | Self::TooLarge { .. }
+            | Self::NoTextLayer
+            | Self::Unreadable { .. }
+            | Self::Cancelled
+            | Self::Unrecovered { .. } => false,
+        }
     }
 }
 
@@ -113,6 +162,21 @@ impl fmt::Display for ReadError {
             Self::Unreadable { what, cause } => write!(f, "could not read the {what}: {cause}"),
             Self::TimedOut(limit) => write!(f, "the page took longer than {}s", limit.as_secs()),
             Self::Cancelled => f.write_str("cancelled"),
+            Self::Unrecovered { direct, fallback } => match fallback {
+                Fallback::Nothing => {
+                    write!(f, "{direct}, and no other way to read the page got it either")
+                }
+                Fallback::Failed(class) => write!(
+                    f,
+                    "{direct}, and reading it another way failed too: the last service tried \
+                     {class}"
+                ),
+                Fallback::Cooling(left) => write!(
+                    f,
+                    "{direct}, and reading it another way is rate-limited: retry in about {}",
+                    cooldown::in_minutes(*left)
+                ),
+            },
         }
     }
 }

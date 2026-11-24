@@ -124,13 +124,17 @@ impl AllowPrivate {
         Ok(allowed)
     }
 
-    /// Whether a connection to `ip` may open, for a URL that names `host`.
-    fn permits(&self, host: &str, ip: IpAddr) -> bool {
+    /// Whether `ip`, the address of a URL that names `host`, is one the user allowed.
+    fn covers(&self, host: &str, ip: IpAddr) -> bool {
         let ip = ip.to_canonical();
-        is_public(ip)
-            || self.addresses.contains(&ip)
+        self.addresses.contains(&ip)
             || self.ranges.iter().any(|range| range.contains(&ip))
-            || self.hostnames.contains(&normalize_host(host))
+            || self.names(host)
+    }
+
+    /// Whether the user named `host` itself.
+    fn names(&self, host: &str) -> bool {
+        self.hostnames.contains(&normalize_host(host))
     }
 }
 
@@ -204,12 +208,17 @@ impl fmt::Display for Refusal {
 #[derive(Clone)]
 pub(crate) struct Gate {
     allow: Arc<AllowPrivate>,
+    /// Addresses that stand in for the public internet, on a test network.
+    stand_ins: Arc<[IpAddr]>,
 }
 
 impl Gate {
-    pub(crate) fn new(allow: AllowPrivate) -> Self {
+    /// The gate that lets through the public internet, the `stand_ins` for it, and what `allow`
+    /// allows.
+    pub(crate) fn new(allow: AllowPrivate, stand_ins: &[IpAddr]) -> Self {
         Self {
             allow: Arc::new(allow),
+            stand_ins: stand_ins.iter().map(IpAddr::to_canonical).collect(),
         }
     }
 
@@ -222,7 +231,7 @@ impl Gate {
             .no_proxy()
             .dns_resolver(Arc::new(GatedResolver {
                 upstream: resolver,
-                allow: Arc::clone(&self.allow),
+                gate: self.clone(),
             }))
             .build()
             .map_err(|error| PluginError::new(format!("could not start the web client: {error}")))
@@ -238,20 +247,51 @@ impl Gate {
         if !url.username().is_empty() || url.password().is_some() {
             return Err(Refusal::Credentials);
         }
-        let literal = match url.host() {
-            Some(url::Host::Ipv4(ip)) => Some(IpAddr::V4(ip)),
-            Some(url::Host::Ipv6(ip)) => Some(IpAddr::V6(ip)),
-            Some(url::Host::Domain(_)) | None => None,
-        };
-        match literal {
-            Some(ip) if !self.allow.permits(&ip.to_string(), ip) => {
-                Err(Refusal::Address(Blocked {
-                    host: ip.to_string(),
-                    ip,
-                }))
-            }
+        match literal_address(url) {
+            Some(ip) if !self.permits(&ip.to_string(), ip) => Err(Refusal::Address(Blocked {
+                host: ip.to_string(),
+                ip,
+            })),
             Some(_) | None => Ok(()),
         }
+    }
+
+    /// Whether `url` is on the public internet: its address, or every address its name
+    /// resolves to with `resolver`, is public, and the user did not name its host as private.
+    /// What `allow_private` lets the plugin reach stays off the internet: only a public URL may
+    /// be handed to a service outside the user's network.
+    pub(crate) async fn is_public_url(&self, url: &Url, resolver: &dyn Resolver) -> bool {
+        if self.check_url(url).is_err() {
+            return false;
+        }
+        let addresses = match (literal_address(url), url.host_str()) {
+            (Some(ip), _) => vec![ip],
+            (None, Some(host)) if !self.allow.names(host) => {
+                resolver.resolve(host).await.unwrap_or_default()
+            }
+            (None, Some(_) | None) => Vec::new(),
+        };
+        !addresses.is_empty() && addresses.into_iter().all(|ip| self.is_public(ip))
+    }
+
+    /// Whether `ip` is on the public internet, or stands in for it.
+    fn is_public(&self, ip: IpAddr) -> bool {
+        let ip = ip.to_canonical();
+        is_public(ip) || self.stand_ins.contains(&ip)
+    }
+
+    /// Whether a connection to `ip` may open, for a URL that names `host`.
+    fn permits(&self, host: &str, ip: IpAddr) -> bool {
+        self.is_public(ip) || self.allow.covers(host, ip)
+    }
+}
+
+/// The address written into `url` as its host, if one is.
+fn literal_address(url: &Url) -> Option<IpAddr> {
+    match url.host()? {
+        url::Host::Ipv4(ip) => Some(IpAddr::V4(ip)),
+        url::Host::Ipv6(ip) => Some(IpAddr::V6(ip)),
+        url::Host::Domain(_) => None,
     }
 }
 
@@ -259,20 +299,20 @@ impl Gate {
 /// addresses is not allowed, so changing answers cannot get a private address past the gate.
 pub(crate) struct GatedResolver {
     upstream: Arc<dyn Resolver>,
-    allow: Arc<AllowPrivate>,
+    gate: Gate,
 }
 
 impl Resolve for GatedResolver {
     fn resolve(&self, name: Name) -> Resolving {
         let upstream = Arc::clone(&self.upstream);
-        let allow = Arc::clone(&self.allow);
+        let gate = self.gate.clone();
         let host = name.as_str().to_owned();
         Box::pin(async move {
             let ips = upstream.resolve(&host).await?;
             if ips.is_empty() {
                 return Err(format!("{host} has no addresses").into());
             }
-            if let Some(ip) = ips.iter().find(|ip| !allow.permits(&host, **ip)) {
+            if let Some(ip) = ips.iter().find(|ip| !gate.permits(&host, **ip)) {
                 return Err(Box::new(Blocked { host, ip: *ip }) as Box<dyn Error + Send + Sync>);
             }
             let addresses: Addrs = Box::new(

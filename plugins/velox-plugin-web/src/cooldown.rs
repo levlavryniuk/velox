@@ -29,7 +29,8 @@ struct Record {
     rate_limits: u32,
 }
 
-/// The cooldown of every route, by name, such as `keenable search`.
+/// The cooldown of every route, by name, such as `keenable` for Keenable's search and
+/// `keenable reader` for its hosted reader.
 #[derive(Default)]
 pub(crate) struct Cooldowns {
     routes: Mutex<HashMap<&'static str, Record>>,
@@ -69,5 +70,13 @@ impl Cooldowns {
 
     fn lock(&self) -> MutexGuard<'_, HashMap<&'static str, Record>> {
         self.routes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// `left`, rounded up to whole minutes, in words.
+pub(crate) fn in_minutes(left: Duration) -> String {
+    match left.as_secs().div_ceil(60) {
+        0 | 1 => "1 minute".to_owned(),
+        minutes => format!("{minutes} minutes"),
     }
 }

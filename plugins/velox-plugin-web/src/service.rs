@@ -1,5 +1,6 @@
-//! Calls to the vendors behind search: JSON in, a bounded answer out, through the address gate
-//! and within the limits on requests in flight, like every other request.
+//! Calls to the vendors behind search and the hosted readers: JSON in, a bounded answer out,
+//! through the address gate and within the limits on requests in flight, like every other
+//! request.
 
 use std::fmt;
 use std::sync::Arc;
@@ -121,7 +122,7 @@ impl Answer {
     }
 
     /// Whether a bot check was served in place of the answer.
-    fn is_challenge(&self) -> bool {
+    pub(crate) fn is_challenge(&self) -> bool {
         let is_html = self
             .headers
             .get(header::CONTENT_TYPE)

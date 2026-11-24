@@ -1439,6 +1439,8 @@ mod slow {
     }
 }
 
+#[path = "web_read/hosted.rs"]
+mod hosted;
 #[path = "web_read/html.rs"]
 mod html;
 #[path = "web_read/images.rs"]

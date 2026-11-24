@@ -14,7 +14,9 @@ use velox_sdk::{Cancel, CoreHandle, DisplayRequest, Plugin, ToolCx, ToolResult};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-use crate::support::{Host, Names, initialize, lines, loopback, session};
+use crate::support::{
+    Host, Names, initialize, later, lines, loopback, mcp, mcp_text, names_no_vendor, session,
+};
 
 const KEENABLE_PATH: &str = "/v1/search/public";
 const MCP_PATH: &str = "/mcp";
@@ -104,19 +106,6 @@ fn keenable(count: usize) -> ResponseTemplate {
         .set_body_json(json!({ "query": "q", "mode": "pro", "results": results }))
 }
 
-/// An MCP reply carrying `result`, as an event stream.
-fn mcp(result: &Value) -> ResponseTemplate {
-    let message = json!({ "jsonrpc": "2.0", "id": 1, "result": result });
-    ResponseTemplate::new(200).set_body_raw(
-        format!("event: message\ndata: {message}\n\n"),
-        "text/event-stream",
-    )
-}
-
-fn mcp_text(text: &str) -> Value {
-    json!({ "content": [{ "type": "text", "text": text }] })
-}
-
 /// Exa's answer with `count` results, in the text format of `web_search_exa`.
 fn exa(count: usize) -> ResponseTemplate {
     if count == 0 {
@@ -163,6 +152,22 @@ fn hangs() -> ResponseTemplate {
     keenable(1).set_delay(Duration::from_hours(1))
 }
 
+/// Searches while every backend hangs. Each gets the request in real time, and then the clock
+/// moves on ten seconds: a paused clock would jump ahead before a request is even sent.
+async fn search_while_all_hang(search: &Arc<Search>, mocks: &Mocks) -> ToolResult {
+    let call = tokio::spawn({
+        let search = Arc::clone(search);
+        async move { search.search("q").await }
+    });
+    for backend in [&mocks.keenable, &mocks.exa, &mocks.parallel] {
+        while asked(backend).await == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        later(Duration::from_secs(10)).await;
+    }
+    call.await.unwrap()
+}
+
 struct Search {
     plugin: Arc<dyn Plugin>,
 }
@@ -199,23 +204,6 @@ impl Search {
 fn served_by(result: &ToolResult) -> &str {
     assert!(!result.is_error, "{}", result.text());
     result.details["backend"].as_str().unwrap()
-}
-
-/// Moves the clock that cooldowns go by on by `by`, as if that much time had passed.
-async fn later(by: Duration) {
-    tokio::time::pause();
-    tokio::time::advance(by).await;
-    tokio::time::resume();
-}
-
-/// Fails when `text` names one of the vendors.
-fn names_no_vendor(text: &str) {
-    let text = text.to_lowercase();
-    let mut words = text.split(|c: char| !c.is_alphanumeric());
-    assert!(
-        !words.any(|word| ["keenable", "exa", "parallel"].contains(&word)),
-        "a vendor is named: {text}"
-    );
 }
 
 mod results {
@@ -509,15 +497,14 @@ mod outcomes {
         }
     }
 
-    /// The clock is paused, so the seconds pass at once.
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn a_backend_gets_ten_seconds_and_the_search_thirty() {
         let mocks = Mocks::start().await;
         mocks.answer(hangs(), hangs(), hangs()).await;
-        let search = Search::start(&mocks).await;
+        let search = Arc::new(Search::start(&mocks).await);
         let started = tokio::time::Instant::now();
 
-        let result = search.search("q").await;
+        let result = search_while_all_hang(&search, &mocks).await;
 
         assert!(result.is_error);
         assert!(result.text().contains("timed out"), "{}", result.text());
@@ -724,13 +711,12 @@ mod cooldown {
         );
     }
 
-    /// The clock is paused, so the seconds pass at once.
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn a_timeout_leaves_a_backend_alone_for_thirty_seconds() {
         let mocks = Mocks::start().await;
         mocks.answer(hangs(), hangs(), hangs()).await;
-        let search = Search::start(&mocks).await;
-        search.search("q").await;
+        let search = Arc::new(Search::start(&mocks).await);
+        search_while_all_hang(&search, &mocks).await;
 
         let cooling = search.search("q").await;
 

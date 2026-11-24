@@ -106,12 +106,17 @@ impl Article {
 
     /// The Markdown under its title, unless the page already has it as a heading.
     fn into_markdown(self) -> String {
-        let heading = format!("# {}", self.title);
-        if self.title.is_empty() || self.markdown.lines().any(|line| line == heading) {
-            self.markdown
-        } else {
-            format!("{heading}\n\n{}", self.markdown)
-        }
+        under_title(&self.title, self.markdown)
+    }
+}
+
+/// `markdown` under the heading `title`, unless it has that heading already or `title` is empty.
+pub(crate) fn under_title(title: &str, markdown: String) -> String {
+    let heading = format!("# {title}");
+    if title.is_empty() || markdown.lines().any(|line| line == heading) {
+        markdown
+    } else {
+        format!("{heading}\n\n{markdown}")
     }
 }
 

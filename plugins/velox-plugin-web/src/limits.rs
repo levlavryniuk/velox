@@ -34,6 +34,14 @@ pub(crate) const STALE_AFTER: Duration = Duration::from_hours(24);
 /// flight included.
 pub(crate) const DIRECT_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// How long a whole `web_read` of a URL may take: the direct read and every hosted reader
+/// asked after it.
+pub(crate) const READ_TIMEOUT: Duration = Duration::from_mins(1);
+
+/// How long one hosted reader is given, at most: it gets this or what is left of
+/// [`READ_TIMEOUT`], whichever is less.
+pub(crate) const READER_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// How many redirects a read follows before it gives up.
 pub(crate) const MAX_REDIRECTS: usize = 5;
 

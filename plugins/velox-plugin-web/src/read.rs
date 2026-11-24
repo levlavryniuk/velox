@@ -15,9 +15,10 @@ use crate::content::{ContentType, Kind};
 use crate::document::{Document, Provenance};
 use crate::error::ReadError;
 use crate::extract;
-use crate::fetch::{Body, Fetcher, bounded};
+use crate::fetch::{Body, Deadline, Fetcher, Page, cancellable};
 use crate::files;
-use crate::limits::{DIRECT_TIMEOUT, IMAGE_CAP, PDF_CAP, TEXT_CAP};
+use crate::hosted::{Readers, Unread};
+use crate::limits::{DIRECT_TIMEOUT, IMAGE_CAP, PDF_CAP, READ_TIMEOUT, TEXT_CAP};
 use crate::picture::Picture;
 use crate::store::Store;
 
@@ -126,46 +127,114 @@ impl Shown {
 
 pub(crate) struct WebRead {
     fetcher: Fetcher,
+    readers: Readers,
     store: Arc<Store>,
 }
 
+/// Why the direct read of a page failed, and whether a hosted reader may be asked for it.
+enum Missed {
+    /// The site blocked the read, failed, or sent next to nothing: a reader may get the page.
+    Recoverable(ReadError),
+    /// The page's own answer, a rule of the plugin's, or content that never leaves the machine.
+    Final(ReadError),
+}
+
+impl From<ReadError> for Missed {
+    fn from(error: ReadError) -> Self {
+        if error.calls_for_reader() {
+            Self::Recoverable(error)
+        } else {
+            Self::Final(error)
+        }
+    }
+}
+
 impl WebRead {
-    pub(crate) fn new(fetcher: Fetcher, store: Arc<Store>) -> Self {
-        Self { fetcher, store }
+    pub(crate) fn new(fetcher: Fetcher, readers: Readers, store: Arc<Store>) -> Self {
+        Self {
+            fetcher,
+            readers,
+            store,
+        }
     }
 
     async fn load(&self, source: &Source) -> Result<Fetched, ReadError> {
         match source {
-            Source::Web(url) => self.fetch(url).await,
-            Source::File { path, .. } => open(path).await,
+            Source::Web(url) => self.read(url).await,
+            Source::File { path, .. } => Deadline::after(DIRECT_TIMEOUT).bound(open(path)).await,
         }
     }
 
-    async fn fetch(&self, url: &Url) -> Result<Fetched, ReadError> {
-        let page = self.fetcher.get(url).await?;
-        let final_url = page.url().clone();
+    /// Reads `url` from its own server, or else through a hosted reader when the server
+    /// blocked the read or sent next to nothing. A hosted read looks like a direct one that
+    /// was not redirected.
+    async fn read(&self, url: &Url) -> Result<Fetched, ReadError> {
+        let budget = Deadline::after(READ_TIMEOUT);
+        let direct = match self.direct(url).await {
+            Ok(fetched) => return Ok(fetched),
+            Err(Missed::Final(error)) => return Err(error),
+            Err(Missed::Recoverable(error)) => error,
+        };
+        match self.readers.read(url, budget.at()).await {
+            Ok(copy) => {
+                let truncated = copy.truncated();
+                let provenance = Provenance::new(url, url);
+                Ok(Fetched::text(provenance, &copy.into_markdown(), truncated))
+            }
+            Err(Unread::NotPublic) => Err(direct),
+            Err(Unread::Gone(status)) => Err(ReadError::Status(status)),
+            Err(Unread::Failed(fallback)) => Err(ReadError::Unrecovered {
+                direct: Box::new(direct),
+                fallback,
+            }),
+        }
+    }
+
+    /// Reads `url` from its own server, within [`DIRECT_TIMEOUT`].
+    async fn direct(&self, url: &Url) -> Result<Fetched, Missed> {
+        let deadline = Deadline::after(DIRECT_TIMEOUT);
+        let page = deadline.bound(self.fetcher.get(url)).await?;
         let content_type = ContentType::of(page.headers());
-        let provenance = Provenance::new(url, &final_url);
-        match content_type.kind()? {
-            Kind::RawText => {
-                let body = page.into_body(TEXT_CAP).await?;
-                let text = decoded(&content_type, &body);
-                Ok(Fetched::text(provenance, &text, body.truncated))
-            }
-            Kind::Html => {
-                let body = page.into_body(TEXT_CAP).await?;
-                let markdown = extract::markdown(decoded(&content_type, &body), final_url).await?;
-                Ok(Fetched::text(provenance, &markdown, body.truncated))
-            }
-            Kind::Pdf => {
-                let bytes = page.into_whole_body(PDF_CAP, "PDF").await?;
-                let text = extract::pdf_text(bytes).await?;
-                Ok(Fetched::text(provenance, &text, false))
-            }
-            Kind::Image => {
-                let bytes = page.into_whole_body(IMAGE_CAP, "image").await?;
-                Ok(Fetched::image(provenance, content_type.media_type(), bytes))
-            }
+        let kind = content_type.kind().map_err(Missed::Final)?;
+        let provenance = Provenance::new(url, page.url());
+        let taken = deadline
+            .bound(take(page, kind, &content_type, provenance))
+            .await;
+        match kind {
+            // Read here or not at all: their content never leaves the machine.
+            Kind::Pdf | Kind::Image => taken.map_err(Missed::Final),
+            Kind::Html | Kind::RawText => taken.map_err(Missed::from),
+        }
+    }
+}
+
+/// Reads the body of `page`, which is of `kind`, and makes of it what is stored.
+async fn take(
+    page: Page,
+    kind: Kind,
+    content_type: &ContentType,
+    provenance: Provenance,
+) -> Result<Fetched, ReadError> {
+    match kind {
+        Kind::RawText => {
+            let body = page.into_body(TEXT_CAP).await?;
+            let text = decoded(content_type, &body);
+            Ok(Fetched::text(provenance, &text, body.truncated))
+        }
+        Kind::Html => {
+            let final_url = page.url().clone();
+            let body = page.into_body(TEXT_CAP).await?;
+            let markdown = extract::markdown(decoded(content_type, &body), final_url).await?;
+            Ok(Fetched::text(provenance, &markdown, body.truncated))
+        }
+        Kind::Pdf => {
+            let bytes = page.into_whole_body(PDF_CAP, "PDF").await?;
+            let text = extract::pdf_text(bytes).await?;
+            Ok(Fetched::text(provenance, &text, false))
+        }
+        Kind::Image => {
+            let bytes = page.into_whole_body(IMAGE_CAP, "image").await?;
+            Ok(Fetched::image(provenance, content_type.media_type(), bytes))
         }
     }
 }
@@ -258,8 +327,7 @@ impl Tool for WebRead {
             return Err(ToolError::new(files::REQUIRED));
         }
         let source = Source::parse(&args.source, &info.cwd)?;
-        let Fetched { file, shown } =
-            bounded(cx.cancel(), DIRECT_TIMEOUT, self.load(&source)).await?;
+        let Fetched { file, shown } = cancellable(cx.cancel(), self.load(&source)).await?;
         let path = self
             .store
             .save(

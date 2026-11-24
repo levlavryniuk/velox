@@ -1,5 +1,5 @@
-//! What the tests of both tools share: the part of the Core the plugin sees, and names that
-//! resolve to whatever a test needs.
+//! What the tests of both tools share: the part of the Core the plugin sees, names that resolve
+//! to whatever a test needs, and the vendors' ways of answering.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -12,6 +12,7 @@ use velox_sdk::{
     BoxFuture, CoreLink, CoreRequest, DisplayRequest, HostInfo, InitializeParams, NotifyLevel,
     PROTOCOL_VERSION, Plugin, PluginError,
 };
+use wiremock::ResponseTemplate;
 
 /// The part of the Core the plugin sees: where the session is stored, which plugins are loaded,
 /// and what the user was told.
@@ -120,6 +121,38 @@ pub(crate) fn session() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("2026-01-01T00-00-00Z_abc.jsonl");
     (dir, file)
+}
+
+/// Moves the clock the plugin goes by on by `by`, as if that much time had passed, and lets it
+/// run on in real time again.
+pub(crate) async fn later(by: std::time::Duration) {
+    tokio::time::pause();
+    tokio::time::advance(by).await;
+    tokio::time::resume();
+}
+
+/// An MCP reply carrying `result`, as an event stream.
+pub(crate) fn mcp(result: &Value) -> ResponseTemplate {
+    let message = json!({ "jsonrpc": "2.0", "id": 1, "result": result });
+    ResponseTemplate::new(200).set_body_raw(
+        format!("event: message\ndata: {message}\n\n"),
+        "text/event-stream",
+    )
+}
+
+/// The result of an MCP tool call that gave `text`.
+pub(crate) fn mcp_text(text: &str) -> Value {
+    json!({ "content": [{ "type": "text", "text": text }] })
+}
+
+/// Fails when `text` names one of the vendors.
+pub(crate) fn names_no_vendor(text: &str) {
+    let text = text.to_lowercase();
+    let mut words = text.split(|c: char| !c.is_alphanumeric());
+    assert!(
+        !words.any(|word| ["keenable", "exa", "parallel"].contains(&word)),
+        "a vendor is named: {text}"
+    );
 }
 
 /// What the card shows for `request`, line by line, or `None` when it leaves it to the

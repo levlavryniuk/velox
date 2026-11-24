@@ -5,6 +5,7 @@ use serde::Deserialize;
 use velox_sdk::PluginError;
 
 use crate::gate::{AllowPrivate, Gate};
+use crate::network::Network;
 
 /// `[plugin.config]` of the web plugin.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -18,8 +19,9 @@ pub(crate) struct Config {
 }
 
 impl Config {
-    /// The address gate this config sets up.
-    pub(crate) fn gate(&self) -> Result<Gate, PluginError> {
-        AllowPrivate::parse(&self.allow_private).map(Gate::new)
+    /// The address gate this config sets up on `network`.
+    pub(crate) fn gate(&self, network: &Network) -> Result<Gate, PluginError> {
+        AllowPrivate::parse(&self.allow_private)
+            .map(|allow| Gate::new(allow, &network.public_stand_ins))
     }
 }
