@@ -1,0 +1,13 @@
+---
+source: crates/velox-terminal-ui/src/markdown.rs
+expression: "drawn(&lines, 44)"
+---
+‹border: ┌──────┬─────────────────────────┬─────────┐›
+‹border: │ ›‹bold: Flag›‹border:  │ ›‹bold: What it does›           ‹border:  │ ›‹bold: Default›‹border:  │›
+‹border: ├──────┼─────────────────────────┼─────────┤›
+‹border: │ ›‹accent: -v›  ‹border:  │ ›prints ‹bold: every› step the  ‹border:  │ ›  ‹accent: false›‹border:  │›
+‹border: │ ›    ‹border:  │ ›agent takes            ‹border:  │ ›       ‹border:  │›
+‹border: ├──────┼─────────────────────────┼─────────┤›
+‹border: │ ›‹accent: -q›  ‹border:  │ ›see ‹underline: docs›               ‹border:  │ ›      ‹accent: 1›‹border:  │›
+‹border: │ ›    ‹border:  │ ›‹muted: (https://q.example)›    ‹border:  │ ›       ‹border:  │›
+‹border: └──────┴─────────────────────────┴─────────┘›

@@ -41,12 +41,12 @@ pub(crate) fn queued(text: &str) -> Vec<Line> {
 
 /// The lines of an assistant answer, set under a marker that tells the answer from the tool
 /// cards and reasoning around it. `marked` says whether the answer's marker has been placed: the
-/// first line with text takes it, and every line is indented under it.
+/// first line that shows anything takes it, and every line is indented under it.
 pub(crate) fn answer(lines: Vec<Line>, marked: &mut bool) -> Vec<Line> {
     lines
         .into_iter()
         .map(|line| {
-            if line.width() == 0 {
+            if line.is_blank() {
                 return line;
             }
             let lead = if std::mem::replace(marked, true) {
@@ -54,11 +54,7 @@ pub(crate) fn answer(lines: Vec<Line>, marked: &mut bool) -> Vec<Line> {
             } else {
                 Span::new("● ", Style::of(Role::Accent))
             };
-            let mut spans = vec![lead];
-            spans.extend(line.spans);
-            let mut hang = indent();
-            hang.extend(line.hang);
-            Line::new(spans).with_hang(hang)
+            line.prefixed(vec![lead], indent())
         })
         .collect()
 }

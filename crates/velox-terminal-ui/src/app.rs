@@ -1318,24 +1318,20 @@ impl App {
         cursor
     }
 
-    /// The part of the answer that is not markdown yet, as it will be written.
+    /// The part of the answer that is not committed yet, as it will be written.
     fn tail(&self, width: usize) -> Vec<Line> {
-        let line = match &self.stream {
+        let lines = match &self.stream {
             Some(Stream::Answer(markdown)) => {
                 let mut marked = self.answer_marked;
-                let tail = Line::plain(markdown.tail());
-                // An empty tail has no line to mark, and nothing to show.
-                blocks::answer(vec![tail], &mut marked)
-                    .pop()
-                    .unwrap_or_default()
+                blocks::answer(markdown.pending(), &mut marked)
             }
-            Some(Stream::Thinking(pending)) => blocks::thinking(pending),
+            Some(Stream::Thinking(pending)) => vec![blocks::thinking(pending)],
             None => return Vec::new(),
         };
-        if line.width() == 0 {
+        if lines.iter().all(Line::is_blank) {
             return Vec::new();
         }
-        wrap(&line, width)
+        lines.iter().flat_map(|line| wrap(line, width)).collect()
     }
 
     /// The steers the run has not taken, above the editor.

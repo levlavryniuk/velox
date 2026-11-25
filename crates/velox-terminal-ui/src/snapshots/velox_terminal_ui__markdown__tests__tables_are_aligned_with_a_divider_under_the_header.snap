@@ -1,9 +1,0 @@
----
-source: crates/velox-terminal-ui/src/markdown.rs
-expression: "rendered(\"| a | b |\\n|---|---|\\n| 1 | 2 |\\n\\nafter\")"
----
-‹bold: a›‹border:  │ ›‹bold: b›
-‹border: ─›‹border: ─┼─›‹border: ─›
-1‹border:  │ ›2
-
-after

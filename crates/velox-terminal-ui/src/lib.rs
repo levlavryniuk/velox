@@ -43,6 +43,7 @@ mod selection;
 mod shown;
 mod staging;
 mod style;
+mod table;
 mod terminal;
 mod terminal_background;
 mod theme;

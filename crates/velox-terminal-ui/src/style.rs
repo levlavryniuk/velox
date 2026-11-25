@@ -8,6 +8,7 @@ use unicode_width::UnicodeWidthStr;
 pub(crate) use velox_protocol::Role;
 use velox_protocol::{Image, StyledLine, StyledSpan};
 
+use crate::table::Table;
 use crate::theme::{Colour, Ground, Part, Theme};
 
 /// What colours the text of a span: the role it plays, the named part of the TUI it is, or, for
@@ -246,6 +247,16 @@ pub(crate) fn sanitize(text: &str) -> String {
     clean
 }
 
+/// What a line shows besides its text, which takes its shape only once the width the line is
+/// wrapped to is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Figure {
+    /// A tool-output image, which wrapping turns into a line that says what it is.
+    Image(Image),
+    /// A markdown table, which wrapping lays out to fit.
+    Table(Table),
+}
+
 /// One logical line: spans, and what continuation rows start with once the line is wrapped.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Line {
@@ -254,8 +265,8 @@ pub(crate) struct Line {
     pub(crate) hang: Vec<Span>,
     /// The line's background runs to the edge of the terminal.
     pub(crate) fill: bool,
-    /// A tool-output image, which wrapping turns into a line that says what it is.
-    pub(crate) image: Option<Image>,
+    /// Shown after the spans, its rows after the first starting with the hang.
+    pub(crate) figure: Option<Figure>,
 }
 
 impl Line {
@@ -264,7 +275,7 @@ impl Line {
             spans,
             hang: Vec::new(),
             fill: false,
-            image: None,
+            figure: None,
         }
     }
 
@@ -272,19 +283,34 @@ impl Line {
         Self::default()
     }
 
-    /// A tool-output image.
-    pub(crate) fn image(image: Image) -> Self {
+    /// A line that is only `figure`.
+    pub(crate) fn figure(figure: Figure) -> Self {
         Self {
-            image: Some(image),
+            figure: Some(figure),
             ..Self::default()
         }
     }
 
-    /// The same line, showing `image` after its spans.
+    /// The same line, showing `figure` after its spans.
     #[must_use]
-    pub(crate) fn with_image(mut self, image: Option<Image>) -> Self {
-        self.image = image;
+    pub(crate) fn with_figure(mut self, figure: Option<Figure>) -> Self {
+        self.figure = figure;
         self
+    }
+
+    /// The same line set in: `lead` before its first row, `hang` before the rows after it.
+    #[must_use]
+    pub(crate) fn prefixed(mut self, mut lead: Vec<Span>, mut hang: Vec<Span>) -> Self {
+        lead.append(&mut self.spans);
+        hang.append(&mut self.hang);
+        self.spans = lead;
+        self.hang = hang;
+        self
+    }
+
+    /// Whether the line shows nothing: no text and no figure.
+    pub(crate) fn is_blank(&self) -> bool {
+        self.width() == 0 && self.figure.is_none()
     }
 
     /// A line a plugin sent.

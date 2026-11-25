@@ -12,7 +12,7 @@ use crate::style::{Line, Role, Span, Style};
 pub(crate) fn placeholder(image: &Image, lead: &Line) -> Line {
     let (width, height) = dimensions(image).unwrap_or((800, 600));
     let mut line = lead.clone();
-    line.image = None;
+    line.figure = None;
     line.spans.push(Span::new(
         &format!("[image png {width}×{height}]"),
         Style::of(Role::Muted),
@@ -28,6 +28,7 @@ fn dimensions(image: &Image) -> Option<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::style::Figure;
 
     fn unreadable() -> Image {
         Image {
@@ -40,13 +41,13 @@ mod tests {
         let line = placeholder(&unreadable(), &Line::default());
 
         assert_eq!(line.text(), "[image png 800×600]");
-        assert_eq!(line.image, None);
+        assert_eq!(line.figure, None);
     }
 
     #[test]
     fn it_follows_what_the_line_before_it_holds_and_stays_on_the_cards_surface() {
         let lead = Line::new(vec![Span::new("   ", Style::PLAIN)])
-            .with_image(Some(unreadable()))
+            .with_figure(Some(Figure::Image(unreadable())))
             .on_surface();
 
         let line = placeholder(&unreadable(), &lead);

@@ -7,10 +7,11 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::image;
-use crate::style::{Line, Span, Style};
+use crate::style::{Figure, Line, Span, Style};
+use crate::table::Table;
 
 /// The narrowest width wrapping works with: room for one wide character.
-const MIN_WIDTH: usize = 2;
+pub(crate) const MIN_WIDTH: usize = 2;
 
 /// One grapheme with the style of the span it came from.
 struct Atom<'a> {
@@ -65,11 +66,32 @@ impl Row {
 }
 
 /// `line` as rows no wider than `width`. A line that holds an image is wrapped as what stands
-/// in for it.
+/// in for it, and one that holds a table is the table laid out to fit.
 pub(crate) fn wrap(line: &Line, width: usize) -> Vec<Line> {
-    if let Some(picture) = &line.image {
-        return wrap(&image::placeholder(picture, line), width);
+    match &line.figure {
+        Some(Figure::Image(picture)) => wrap(&image::placeholder(picture, line), width),
+        Some(Figure::Table(table)) => wrap_table(table, line, width),
+        None => wrap_text(line, width),
     }
+}
+
+/// `table` laid out in the room the line's spans leave, its first row after them and the rest
+/// after the hang. A table that cannot narrow enough is broken across rows like any text.
+fn wrap_table(table: &Table, line: &Line, width: usize) -> Vec<Line> {
+    table
+        .layout(width.saturating_sub(line.width()))
+        .into_iter()
+        .enumerate()
+        .flat_map(|(index, row)| {
+            let lead = if index == 0 { &line.spans } else { &line.hang };
+            let mut row = row.prefixed(lead.clone(), Vec::new());
+            row.fill = line.fill;
+            wrap_text(&row, width)
+        })
+        .collect()
+}
+
+fn wrap_text(line: &Line, width: usize) -> Vec<Line> {
     let width = width.max(MIN_WIDTH);
     let hang: &[Span] = if line.hang.iter().map(Span::width).sum::<usize>() * 2 > width {
         &[]
