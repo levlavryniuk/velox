@@ -17,7 +17,7 @@ use crate::ask::{Interface, Stop, on_a_terminal};
 use crate::cli::Cli;
 use crate::config;
 use crate::credentials;
-use crate::plugins::{self, BASE_PLUGINS, PRESETS};
+use crate::plugins::{self, BASE_PLUGINS, EXTRAS, PRESETS};
 use crate::print;
 use crate::theme;
 use wizard::Chosen;
@@ -125,16 +125,19 @@ async fn configure(
 }
 
 /// What the wizard owns of the config: the base plugins and the provider's entry, and the default
-/// model and level, and the peers Extra. The rest of the file is the user's.
+/// model and level, and the Extras, each with an entry that is enabled or not. The rest of the
+/// file is the user's.
 fn apply(file: &mut ConfigFile, chosen: &Chosen) {
     for base in BASE_PLUGINS {
         file.ensure_plugin(base);
     }
-    file.ensure_plugin(velox_plugin_peers::ID);
-    if chosen.peers {
-        file.enable_plugin(velox_plugin_peers::ID);
-    } else {
-        file.disable_plugin(velox_plugin_peers::ID);
+    for extra in &EXTRAS {
+        file.ensure_plugin(extra.id);
+        if chosen.extras.contains(&extra.id) {
+            file.enable_plugin(extra.id);
+        } else {
+            file.disable_plugin(extra.id);
+        }
     }
     file.enable_plugin(chosen.plugin);
     if let Some(section) = &chosen.config {

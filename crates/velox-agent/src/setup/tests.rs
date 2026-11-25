@@ -95,28 +95,44 @@ const OTHER_ENDPOINT: Preset = Preset {
 
 const API_KEY: usize = 1;
 
+/// The Extras by id, with the question about each, in the order the wizard asks them after the
+/// model.
+const ASKED_EXTRAS: [(&str, &str); 2] = [
+    ("peers", "Peer change notices (Extra)"),
+    ("web", "Web access (Extra)"),
+];
+
+/// `answers`, then the answers that leave every Extra as it is: the first option, which is what
+/// it is now.
+fn with_extras_unchanged(answers: impl IntoIterator<Item = Do>) -> Vec<Do> {
+    answers
+        .into_iter()
+        .chain(ASKED_EXTRAS.iter().map(|_| Do::Select(0)))
+        .collect()
+}
+
+/// The titles of the dialogs `asked`, then the questions about the Extras.
+fn then_extra_questions(asked: &[&'static str]) -> Vec<&'static str> {
+    let questions = ASKED_EXTRAS.iter().map(|(_, question)| *question);
+    asked.iter().copied().chain(questions).collect()
+}
+
 #[tokio::test]
 async fn a_first_run_logs_in_and_writes_a_whole_config() {
     let machine = Machine::new();
-    let mut user = User::new([
+    let mut user = User::new(with_extras_unchanged([
         Do::Select(0),
         Do::Select(API_KEY),
         Do::Secret("sk-123"),
         Do::Model("idp/idp-1", ThinkingLevel::Off),
-        Do::Select(0),
-    ]);
+    ]));
 
     let written = machine.run(&mut user, &[IDP_PLUGIN]).await.unwrap();
 
     insta::assert_snapshot!(written);
     assert_eq!(
         user.titles(),
-        [
-            "Provider",
-            "Log in to idp with",
-            "Enter idp API key",
-            "Peer change notices (Extra)"
-        ],
+        then_extra_questions(&["Provider", "Log in to idp with", "Enter idp API key"]),
         "plugin dialogs and the wizard's own are asked in turn"
     );
     assert_eq!(
@@ -126,43 +142,87 @@ async fn a_first_run_logs_in_and_writes_a_whole_config() {
     assert!(Config::load(&machine.config_path()).is_ok(), "{written}");
 }
 
-#[tokio::test]
-async fn peers_is_opt_in_and_a_rerun_can_keep_or_disable_it() {
+/// Runs the wizard three times on one machine, answering the question about the Extra `id`
+/// to turn it on, then to keep it on, then to turn it off, and checks its entry each time. The
+/// other Extras are left as they are.
+async fn an_extra_is_opt_in_and_a_rerun_can_keep_or_disable_it(id: &str) {
     let machine = Machine::new();
     machine
         .credentials()
         .put(IDP, Credential::api_key("sk-old"))
         .unwrap();
     for (choice, enabled) in [(1, true), (0, true), (1, false)] {
-        let mut user = User::new([
+        let mut script = vec![
             Do::Select(0),
             Do::Confirm(false),
             Do::Model("idp/idp-1", ThinkingLevel::Off),
-            Do::Select(choice),
-        ]);
-        machine.run(&mut user, &[IDP_PLUGIN]).await.unwrap();
-        let config = Config::load(&machine.config_path()).unwrap();
-        assert_eq!(
-            config
-                .plugins
+        ];
+        script.extend(
+            ASKED_EXTRAS
                 .iter()
-                .find(|entry| entry.id == "peers")
-                .unwrap()
-                .enabled,
-            enabled
+                .map(|(extra, _)| Do::Select(if *extra == id { choice } else { 0 })),
         );
+        let mut user = User::new(script);
+
+        machine.run(&mut user, &[IDP_PLUGIN]).await.unwrap();
+
+        let config = Config::load(&machine.config_path()).unwrap();
+        for (extra, _) in ASKED_EXTRAS {
+            let entry = config.plugins.iter().find(|entry| entry.id == extra);
+            let expected = extra == id && enabled;
+            assert_eq!(entry.map(|entry| entry.enabled), Some(expected), "{extra}");
+        }
     }
+}
+
+#[tokio::test]
+async fn peers_is_opt_in_and_a_rerun_can_keep_or_disable_it() {
+    an_extra_is_opt_in_and_a_rerun_can_keep_or_disable_it("peers").await;
+}
+
+#[tokio::test]
+async fn web_is_opt_in_and_a_rerun_can_keep_or_disable_it() {
+    an_extra_is_opt_in_and_a_rerun_can_keep_or_disable_it("web").await;
+}
+
+#[tokio::test]
+async fn the_web_question_says_where_queries_go_without_naming_a_service() {
+    let machine = Machine::new();
+    let mut user = User::new(answers_up_to_the_theme());
+
+    machine.run(&mut user, &[IDP_PLUGIN]).await.unwrap();
+
+    let note = user
+        .said
+        .iter()
+        .find(|said| said.contains("web"))
+        .expect("the web question comes with a note");
+    assert!(
+        note.contains("Search queries and page URLs go to free third-party web services"),
+        "{note}"
+    );
+    let words: Vec<String> = note
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_owned)
+        .collect();
+    for vendor in ["keenable", "exa", "parallel"] {
+        assert!(!words.iter().any(|word| word == vendor), "{note}");
+    }
+    let Some(Dialog::Select { options, .. }) = user.asked.last() else {
+        panic!("the web question is the last one");
+    };
+    assert_eq!(options, &["Off (default)", "On"]);
 }
 
 /// What a first run with the login plugin answers, up to the question about the theme.
 fn answers_up_to_the_theme() -> Vec<Do> {
-    vec![
+    with_extras_unchanged([
         Do::Select(0),
         Do::Select(API_KEY),
         Do::Secret("sk-123"),
         Do::Model("idp/idp-1", ThinkingLevel::Off),
-        Do::Select(0),
-    ]
+    ])
 }
 
 #[tokio::test]
@@ -310,29 +370,27 @@ fn anonymised(written: &str, server: &MockServer) -> String {
 async fn a_plugin_that_needs_config_has_it_asked_for_from_its_schema() {
     let machine = Machine::new();
     let server = models_endpoint(&["llama3.2", "qwen3"], None).await;
-    let mut user = User::new([
+    let mut user = User::new(with_extras_unchanged([
         Do::Select(0),
         Do::Input("ollama"),
         Do::Input(leaked(format!("{}/v1", server.uri()))),
         Do::Confirm(false),
         Do::Confirm(false),
         Do::Model("ollama/llama3.2", ThinkingLevel::Off),
-        Do::Select(0),
-    ]);
+    ]));
 
     let written = machine.run(&mut user, &[COMPAT_PLUGIN]).await.unwrap();
 
     insta::assert_snapshot!(anonymised(&written, &server));
     assert_eq!(
         user.titles(),
-        [
+        then_extra_questions(&[
             "Provider",
             "providers[1].id",
             "providers[1].base_url",
             "providers[1].requires_api_key",
             "Add another to providers?",
-            "Peer change notices (Extra)"
-        ],
+        ]),
         "the models are not asked for: the endpoint lists them"
     );
     assert!(Config::load(&machine.config_path()).is_ok());
@@ -342,27 +400,25 @@ async fn a_plugin_that_needs_config_has_it_asked_for_from_its_schema() {
 async fn an_endpoint_the_user_names_is_asked_only_for_its_name_and_address_and_wants_a_key() {
     let machine = Machine::new();
     let server = models_endpoint(&["big"], Some("Bearer sk-mine")).await;
-    let mut user = User::new([
+    let mut user = User::new(with_extras_unchanged([
         Do::Select(0),
         Do::Input(" mine "),
         Do::Input(leaked(format!("{}/v1", server.uri()))),
         Do::Secret("sk-mine"),
         Do::Model("mine/big", ThinkingLevel::Off),
-        Do::Select(0),
-    ]);
+    ]));
 
     let written = machine.run(&mut user, &[OTHER_ENDPOINT]).await.unwrap();
 
     insta::assert_snapshot!(anonymised(&written, &server));
     assert_eq!(
         user.titles(),
-        [
+        then_extra_questions(&[
             "Provider",
             "Name of the provider",
             "Base URL of its OpenAI-compatible API",
             "Enter mine API key",
-            "Peer change notices (Extra)"
-        ]
+        ])
     );
 }
 
@@ -379,23 +435,18 @@ async fn a_well_known_endpoint_is_logged_in_to_and_its_models_listed_without_ask
             requires_api_key: true,
         }),
     };
-    let mut user = User::new([
+    let mut user = User::new(with_extras_unchanged([
         Do::Select(0),
         Do::Secret("sk-or"),
         Do::Model("router/vendor/big", ThinkingLevel::Off),
-        Do::Select(0),
-    ]);
+    ]));
 
     let written = machine.run(&mut user, &[router]).await.unwrap();
 
     insta::assert_snapshot!(anonymised(&written, &server));
     assert_eq!(
         user.titles(),
-        [
-            "Provider",
-            "Enter router API key",
-            "Peer change notices (Extra)"
-        ]
+        then_extra_questions(&["Provider", "Enter router API key",])
     );
     assert!(Config::load(&machine.config_path()).is_ok(), "{written}");
 }
@@ -428,18 +479,17 @@ models = ["local-model"]
             requires_api_key: false,
         }),
     };
-    let mut user = User::new([
+    let mut user = User::new(with_extras_unchanged([
         Do::Select(0),
         Do::Model("router/vendor/big", ThinkingLevel::Off),
-        Do::Select(0),
-    ]);
+    ]));
 
     let written = machine.run(&mut user, &[router]).await.unwrap();
 
     insta::assert_snapshot!(anonymised(&written, &server));
     assert_eq!(
         user.titles(),
-        ["Provider", "Peer change notices (Extra)"],
+        then_extra_questions(&["Provider",]),
         "the provider the user already logged in to is not asked about again"
     );
 }
@@ -476,12 +526,11 @@ hook_timeout = "3s"
         .put(IDP, Credential::api_key("sk-old"))
         .unwrap();
     // The provider in use is first in the list, and logging in again is not asked for.
-    let mut user = User::new([
+    let mut user = User::new(with_extras_unchanged([
         Do::Select(0),
         Do::Confirm(false),
         Do::Model("idp/idp-1", ThinkingLevel::Off),
-        Do::Select(0),
-    ]);
+    ]));
 
     let written = machine
         .run(&mut user, &[COMPAT_PLUGIN, IDP_PLUGIN])
@@ -503,15 +552,14 @@ hook_timeout = "3s"
 #[tokio::test]
 async fn a_login_that_fails_is_offered_again() {
     let machine = Machine::new();
-    let mut user = User::new([
+    let mut user = User::new(with_extras_unchanged([
         Do::Select(0),
         Do::Select(API_KEY),
         Do::Cancel,
         Do::Confirm(true),
         Do::Secret("sk-second"),
         Do::Model("idp/idp-1", ThinkingLevel::Off),
-        Do::Select(0),
-    ]);
+    ]));
 
     machine.run(&mut user, &[IDP_PLUGIN]).await.unwrap();
 

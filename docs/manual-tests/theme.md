@@ -49,6 +49,6 @@ for each, and check:
 
 ## The setup wizard
 
-- [ ] `vx setup` ends with the theme list, after the `peers` question, with the same swatches.
+- [ ] `vx setup` ends with the theme list, after the questions about the Extras, with the same swatches.
 - [ ] Esc on it finishes the wizard and writes no theme file on a fresh machine.
 - [ ] Choosing one writes `extends` to the file `VELOX_THEME` names, and leaves any comments in it.

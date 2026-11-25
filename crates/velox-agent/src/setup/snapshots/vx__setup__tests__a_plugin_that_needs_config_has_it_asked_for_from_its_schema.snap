@@ -16,6 +16,10 @@ id = "peers"
 enabled = false
 
 [[plugin]]
+id = "web"
+enabled = false
+
+[[plugin]]
 id = "openai-compat"
 
 [[plugin.config.providers]]

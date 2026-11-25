@@ -44,6 +44,32 @@ pub(crate) const PRESETS: [Preset; 5] = [
 /// The base plugins, which the setup wizard enables without asking.
 pub(crate) const BASE_PLUGINS: [&str; 2] = [velox_plugin_files::ID, velox_plugin_shell::ID];
 
+/// An Extra the setup wizard offers, off until the user turns it on.
+pub(crate) struct Extra {
+    pub(crate) id: &'static str,
+    /// The question that offers it.
+    pub(crate) question: &'static str,
+    /// What it does, said before the question.
+    pub(crate) note: &'static str,
+}
+
+/// The Extras, in the order the setup wizard offers them.
+pub(crate) const EXTRAS: [Extra; 2] = [
+    Extra {
+        id: velox_plugin_peers::ID,
+        question: "Peer change notices (Extra)",
+        note: "The peers Extra tells the agent when files it has read change in another session \
+               or outside velox.",
+    },
+    Extra {
+        id: velox_plugin_web::ID,
+        question: "Web access (Extra)",
+        // Generic on purpose: which services they are is in the config docs, not here.
+        note: "The web Extra lets the agent search the web and read web pages. Search queries \
+               and page URLs go to free third-party web services.",
+    },
+];
+
 /// Every first-party plugin, by the id its `[[plugin]]` entry uses, and where `config` and the
 /// host say third-party plugins are installed.
 pub(crate) fn registry(config: &Config) -> Registry {

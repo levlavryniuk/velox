@@ -27,3 +27,7 @@ hook_timeout = "3s"
 [[plugin]]
 id = "peers"
 enabled = false
+
+[[plugin]]
+id = "web"
+enabled = false

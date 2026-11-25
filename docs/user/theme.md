@@ -18,7 +18,7 @@ A file that does not parse is reported with its problems and the theme in use st
 
 ## Choosing a theme
 
-`/theme` opens a list of the bundled themes, and the setup wizard asks the same question as its last step, after the `peers` Extra. `/theme` works while the agent is working, as `/model` does: the run goes on and what it writes next is drawn in the new colours.
+`/theme` opens a list of the bundled themes, and the setup wizard asks the same question as its last step, after the Extras. `/theme` works while the agent is working, as `/model` does: the run goes on and what it writes next is drawn in the new colours.
 
 The list has a row for each variant, by family and with the dark variant before the light one: `Catppuccin Mocha`, `Catppuccin Latte`, `Dracula`, `Dracula Alucard`, and so on. Typing filters it by family and variant name. It opens on the variant you are using now, which for a family is the one your terminal's background chose.
 

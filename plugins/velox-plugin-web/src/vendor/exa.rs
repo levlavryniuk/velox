@@ -17,7 +17,9 @@ use crate::vendor::endpoint;
 
 const PATH: &str = "/mcp";
 
-/// The `_meta` flag of a result that is Exa's free rate limit, which comes as HTTP 200.
+/// The `_meta` flag of a result that is Exa's free rate limit, which its MCP server documents as
+/// coming with HTTP 200. The hosted server has been seen to answer HTTP 429 with `Retry-After`
+/// instead, which is read like any vendor's 429.
 const RATE_LIMITED: &str = "ai.exa/rateLimited";
 
 /// What Exa says when the search found nothing.

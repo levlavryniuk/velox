@@ -1,6 +1,6 @@
 //! The setup wizard's flow, which does not care how its questions reach the user: pick a
 //! provider, meet its plugin (asking for the config it needs), log in, pick the model, decide on
-//! the peers Extra, pick the theme.
+//! each Extra, pick the theme.
 
 use std::path::Path;
 
@@ -13,6 +13,7 @@ use velox_protocol::AuthMethod;
 use velox_terminal_ui::Theme;
 
 use crate::ask::{Interface, Stop, confirm, schema, select};
+use crate::plugins::{EXTRAS, Extra};
 
 /// What the user chose.
 #[derive(Debug)]
@@ -23,11 +24,11 @@ pub(crate) struct Chosen {
     pub(crate) config: Option<Value>,
     /// The default model and the level it runs at.
     pub(crate) selection: Selection,
-    /// Whether the user opted in to the peers Extra.
-    pub(crate) peers: bool,
+    /// The ids of the Extras the user wants on. The others are off.
+    pub(crate) extras: Vec<&'static str>,
 }
 
-/// Asks the user to choose a provider, log in to it, pick a model, decide on the peers Extra and
+/// Asks the user to choose a provider, log in to it, pick a model, decide on each Extra and
 /// pick a theme, starting from what `config` says now. The theme is saved in the file at `theme`
 /// when it is chosen; without one there is nowhere to save it, and it is not asked.
 pub(crate) async fn choose(
@@ -53,7 +54,12 @@ pub(crate) async fn choose(
     };
     log_in(setup, ui, interface, &plugin).await?;
     let selection = pick_model(setup, interface, config, &plugin).await?;
-    let peers = pick_peers(interface, config).await?;
+    let mut extras = Vec::new();
+    for extra in &EXTRAS {
+        if wants(interface, config, extra).await? {
+            extras.push(extra.id);
+        }
+    }
     if let Some(theme) = theme {
         pick_theme(interface, theme).await?;
     }
@@ -61,7 +67,7 @@ pub(crate) async fn choose(
         plugin: provider.plugin,
         config: filled_in,
         selection,
-        peers,
+        extras,
     })
 }
 
@@ -89,18 +95,24 @@ async fn pick_theme(interface: &mut impl Interface, path: &Path) -> Result<(), S
     Ok(())
 }
 
-async fn pick_peers(interface: &mut impl Interface, config: &Config) -> Result<bool, Stop> {
+/// Whether the user wants `extra` on. It is off unless they turn it on, and a re-run offers
+/// what `config` says now first, so moving on never changes it.
+async fn wants(
+    interface: &mut impl Interface,
+    config: &Config,
+    extra: &Extra,
+) -> Result<bool, Stop> {
     let current = config
         .plugins
         .iter()
-        .any(|entry| entry.id == velox_plugin_peers::ID && entry.enabled);
+        .any(|entry| entry.id == extra.id && entry.enabled);
     let options = if current {
         vec!["On (current)".to_owned(), "Off".to_owned()]
     } else {
         vec!["Off (default)".to_owned(), "On".to_owned()]
     };
-    interface.note("The peers Extra tells the agent when files it has read change in another session or outside velox.")?;
-    let picked = select(interface, "Peer change notices (Extra)", options).await?;
+    interface.note(extra.note)?;
+    let picked = select(interface, extra.question, options).await?;
     Ok(if current { picked == 0 } else { picked == 1 })
 }
 
