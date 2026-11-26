@@ -107,6 +107,14 @@ _Avoid_: middleware, interceptor, listener
 A notification that something happened in a session, which a plugin observes but can't change.
 _Avoid_: hook, callback, signal
 
+**Questionnaire**:
+One to four questions the model puts to the user in a single tool call, each answered by choosing from the options it offers or by typing an answer, with an optional note. The user can submit it with some questions left blank.
+_Avoid_: form, survey, dialog
+
+**Decline**:
+The user closing a questionnaire without submitting it. The model learns only that they declined, and the run goes on.
+_Avoid_: cancel, dismiss, skip
+
 ### Web access
 
 **Search backend**:
