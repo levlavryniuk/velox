@@ -13,12 +13,13 @@ const ID: &str = "rogue";
 
 /// The body of the rogue plugin binary. Modes:
 ///
-/// - `old_protocol`: answers the handshake with protocol `1.9`.
+/// - `old_protocol`: answers the handshake with protocol `5.0`.
 /// - `garbage`: answers the handshake with a line that is not a message.
 /// - `asks_core`: asks the Core for a method before answering the handshake, and gives up if
 ///   the Core does not say it has no such method.
 /// - `crash_on_call`: completes the handshake, offers a tool `boom`, and exits with status 3
 ///   when it is called, saying so on stderr.
+/// - `unknown_kind`: offers a tool `show` that asks a kind of dialog no velox has, `hologram`.
 /// - anything else: completes the handshake and then does nothing.
 #[must_use]
 pub fn run_rogue_plugin() -> ExitCode {
@@ -32,7 +33,7 @@ pub fn run_rogue_plugin() -> ExitCode {
     let mode = params.pointer("/config/mode").and_then(Value::as_str);
     match mode.unwrap_or_default() {
         "old_protocol" => {
-            wire.answer(id, &manifest("1.9", Vec::new()));
+            wire.answer(id, &manifest("5.0", Vec::new()));
             wire.read_until_closed()
         }
         "garbage" => {
@@ -56,6 +57,20 @@ pub fn run_rogue_plugin() -> ExitCode {
                 }
                 _ => ExitCode::FAILURE,
             }
+        }
+        "unknown_kind" => {
+            let hologram = json!({
+                "name": "show",
+                "description": "Shows a hologram.",
+                "parameters": { "type": "object" },
+                "asks": ["hologram"],
+            });
+            let mut manifest = manifest_value(&manifest(PROTOCOL_VERSION, Vec::new()));
+            if let Some(fields) = manifest.as_object_mut() {
+                fields.insert("tools".to_owned(), json!([hologram]));
+            }
+            wire.answer_with(id, manifest);
+            wire.read_until_closed()
         }
         "crash_on_call" => {
             wire.answer(id, &manifest(PROTOCOL_VERSION, vec![boom()]));
@@ -84,12 +99,17 @@ fn manifest(protocol: &str, tools: Vec<ToolDeclaration>) -> Manifest {
     }
 }
 
+fn manifest_value(manifest: &Manifest) -> Value {
+    serde_json::to_value(manifest).unwrap_or(Value::Null)
+}
+
 fn boom() -> ToolDeclaration {
     ToolDeclaration {
         name: "boom".to_owned(),
         description: "Takes the plugin down.".to_owned(),
         parameters: json!({ "type": "object" }),
         mode: ExecutionMode::Parallel,
+        asks: Vec::new(),
     }
 }
 
@@ -120,8 +140,17 @@ impl Wire {
     }
 
     fn answer(&mut self, id: u64, manifest: &Manifest) {
-        let outcome = Ok(serde_json::to_value(manifest).unwrap_or(Value::Null));
-        self.write_line(&Frame::Response { id, outcome }.to_line());
+        self.answer_with(id, manifest_value(manifest));
+    }
+
+    fn answer_with(&mut self, id: u64, result: Value) {
+        self.write_line(
+            &Frame::Response {
+                id,
+                outcome: Ok(result),
+            }
+            .to_line(),
+        );
     }
 
     fn read_until_closed(&mut self) -> ExitCode {

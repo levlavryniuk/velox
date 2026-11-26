@@ -4,6 +4,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::ui::DialogKind;
+
 /// A tool a plugin offers the model, as declared in the handshake.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ToolDeclaration {
@@ -17,6 +19,10 @@ pub struct ToolDeclaration {
     /// How the Core schedules a call relative to the others in the same assistant message.
     #[serde(default)]
     pub mode: ExecutionMode,
+    /// The kinds of dialog a call may open: a tool that needs someone to answer. The Core leaves
+    /// the tool out of a turn's tool list unless the Front-end draws every one of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<DialogKind>,
 }
 
 /// How a tool's calls are scheduled within one assistant message.
@@ -203,5 +209,39 @@ mod tests {
             serde_json::json!({"type": "image", "data": "iVBORw=="})
         );
         assert_eq!(serde_json::from_value::<ContentBlock>(wire).unwrap(), image);
+    }
+
+    #[test]
+    fn a_tool_names_the_dialog_kinds_it_asks_and_asks_none_unless_it_says() {
+        let declared = serde_json::json!({
+            "name": "deploy",
+            "description": "Deploys.",
+            "parameters": { "type": "object" },
+            "asks": ["confirm", "select"],
+        });
+
+        let tool: ToolDeclaration = serde_json::from_value(declared.clone()).unwrap();
+
+        assert_eq!(tool.asks, [DialogKind::Confirm, DialogKind::Select]);
+        let mut written = serde_json::to_value(&tool).unwrap();
+        assert_eq!(written["asks"], declared["asks"]);
+        written.as_object_mut().unwrap().remove("asks");
+        let silent: ToolDeclaration = serde_json::from_value(written).unwrap();
+        assert_eq!(silent.asks, []);
+        assert!(serde_json::to_value(&silent).unwrap().get("asks").is_none());
+    }
+
+    #[test]
+    fn a_kind_the_protocol_does_not_know_is_refused() {
+        let declared = serde_json::json!({
+            "name": "show",
+            "description": "Shows.",
+            "parameters": { "type": "object" },
+            "asks": ["hologram"],
+        });
+
+        let error = serde_json::from_value::<ToolDeclaration>(declared).unwrap_err();
+
+        assert!(error.to_string().contains("hologram"), "{error}");
     }
 }

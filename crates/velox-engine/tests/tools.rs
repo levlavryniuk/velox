@@ -8,8 +8,8 @@ use serde_json::json;
 use tokio::time::Instant;
 use velox_engine::{Event, RunOutcome, ToolDisplay, UiEvent};
 use velox_protocol::{
-    AssistantBlock, ContentBlock, ExecutionMode, Message, NotifyLevel, StyledLine, ToolCall,
-    ToolOutput, ToolResult,
+    AssistantBlock, ContentBlock, DialogKind, ExecutionMode, Message, NotifyLevel, StyledLine,
+    ToolCall, ToolOutput, ToolResult,
 };
 use velox_test_fakes::{Harness, collect, describe, plain, read_plugin, silent_display};
 
@@ -497,7 +497,7 @@ async fn a_resumed_sessions_calls_are_drawn_by_default_when_the_plugin_never_ren
     collect(events).await;
     let history = harness.provider.recorded().await[1].messages.clone();
     let harness = harness.resumed().await;
-    let mut ui = harness.core().take_ui().unwrap();
+    let mut ui = harness.core().take_ui(&DialogKind::ALL).unwrap();
     let asked_at = Instant::now();
 
     let displays = harness.core().tool_displays(&history).await;

@@ -669,6 +669,7 @@ impl<T: Tool> DynTool for T {
             description: T::DESCRIPTION.to_owned(),
             parameters: schemars::schema_for!(T::Args).to_value(),
             mode: T::MODE,
+            asks: T::ASKS.to_vec(),
         }
     }
 

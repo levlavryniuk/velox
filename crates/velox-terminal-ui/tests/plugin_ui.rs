@@ -64,6 +64,31 @@ fn start_run() -> Vec<common::Step> {
 }
 
 #[tokio::test]
+async fn the_tools_that_ask_the_user_are_offered_while_the_tui_draws_their_dialogs() {
+    let mut harness = harness().await;
+    let offered = RefCell::new(Vec::new());
+    let mut steps = start_run();
+    steps.extend(quit());
+
+    play(&mut harness, options(), steps, async |provider| {
+        let request = provider.next_request().await.unwrap();
+        let names = request.request().tools.iter().map(|tool| tool.name.clone());
+        offered.borrow_mut().extend(names);
+        request.text("ok");
+        request.finish();
+    })
+    .await;
+
+    let offered = offered.borrow();
+    for asking in ["ask", "confirm", "input", "select"] {
+        assert!(
+            offered.iter().any(|name| name == asking),
+            "{asking}: {offered:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_select_takes_the_editors_place_keeps_what_was_typed_and_answers_with_the_choice() {
     let mut harness = harness().await;
     let answers = RefCell::new(Vec::new());
@@ -129,7 +154,10 @@ async fn a_confirm_starts_on_no_and_answers_to_a_key() {
     insta::assert_snapshot!("a_confirm_dialog", pictures.of("asking"));
     assert_eq!(
         *answers.borrow(),
-        ["answered Confirmed(false)", "answered Confirmed(true)"]
+        [
+            "answered Confirm { confirmed: false }",
+            "answered Confirm { confirmed: true }"
+        ]
     );
 }
 
@@ -159,7 +187,10 @@ async fn an_input_shows_its_placeholder_until_typing_and_answers_with_the_text()
     let typed = pictures.of("typed");
     assert!(typed.contains("feature/x"), "{typed}");
     assert!(!typed.contains("e.g. fix/login"), "{typed}");
-    assert_eq!(*answers.borrow(), ["answered Entered(\"feature/x\")"]);
+    assert_eq!(
+        *answers.borrow(),
+        ["answered Input { text: \"feature/x\" }"]
+    );
 }
 
 #[tokio::test]

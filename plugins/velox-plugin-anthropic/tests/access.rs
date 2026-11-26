@@ -148,6 +148,7 @@ fn read_tool() -> ToolDeclaration {
         description: "Reads a file.".to_owned(),
         parameters: json!({ "type": "object" }),
         mode: ExecutionMode::Parallel,
+        asks: Vec::new(),
     }
 }
 

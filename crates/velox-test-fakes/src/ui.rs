@@ -7,7 +7,7 @@ use std::time::Duration;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use velox_sdk::{
-    Command, CommandCx, CommandError, CoreHandle, Dialog, DialogOutcome, HookCx, Input,
+    Command, CommandCx, CommandError, CoreHandle, Dialog, DialogKind, DialogOutcome, HookCx, Input,
     InputAction, InputHook, NotifyLevel, Plugin, PluginBuilder, PluginError, Reply, StyledLine,
     Tool, ToolCx, ToolError, ToolOutput,
 };
@@ -22,8 +22,9 @@ pub const GUARDED: &str = "guarded";
 /// or an input.
 ///
 /// - the tools `select`, `confirm`, `input` and `ask` put a dialog to the user and answer with
-///   how it ended: `answered <what>`, `cancelled` or `timed_out`. `timeout_ms` limits how long
-///   the user gets.
+///   how it ended: `answered <what>`, `cancelled`, `not_shown` or `timed_out`. `timeout_ms`
+///   limits how long the user gets. Each says in its `asks` the kinds of dialog it opens: `ask`
+///   says all of them.
 /// - the tools `notify`, `status` and `widget` show something, like the commands of the same name.
 /// - the commands `/pick`, `/confirm` and `/input` do the same for the user, and notify how it
 ///   ended in the same words. A leading `timeout=<ms>` limits the dialog. `/pick a b c` offers `a`, `b` and `c`.
@@ -72,6 +73,7 @@ struct SelectTool;
 impl Tool for SelectTool {
     const NAME: &'static str = "select";
     const DESCRIPTION: &'static str = "Asks the user to choose one of the options.";
+    const ASKS: &'static [DialogKind] = &[DialogKind::Select];
     type Args = SelectArgs;
 
     async fn call(&self, args: SelectArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
@@ -94,6 +96,7 @@ struct ConfirmTool;
 impl Tool for ConfirmTool {
     const NAME: &'static str = "confirm";
     const DESCRIPTION: &'static str = "Asks the user a yes or no question.";
+    const ASKS: &'static [DialogKind] = &[DialogKind::Confirm];
     type Args = ConfirmArgs;
 
     async fn call(&self, args: ConfirmArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
@@ -116,6 +119,7 @@ struct InputTool;
 impl Tool for InputTool {
     const NAME: &'static str = "input";
     const DESCRIPTION: &'static str = "Asks the user for a line of text.";
+    const ASKS: &'static [DialogKind] = &[DialogKind::Input];
     type Args = InputArgs;
 
     async fn call(&self, args: InputArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
@@ -138,6 +142,7 @@ struct AskTool;
 impl Tool for AskTool {
     const NAME: &'static str = "ask";
     const DESCRIPTION: &'static str = "Puts any dialog to the user.";
+    const ASKS: &'static [DialogKind] = &DialogKind::ALL;
     type Args = AskArgs;
 
     async fn call(&self, args: AskArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
@@ -148,6 +153,7 @@ impl Tool for AskTool {
         let reply = match outcome {
             DialogOutcome::Answered { value } => Reply::Answered(value),
             DialogOutcome::Cancelled => Reply::Cancelled,
+            DialogOutcome::NotShown => Reply::NotShown,
             DialogOutcome::TimedOut => Reply::TimedOut,
         };
         Ok(ToolOutput::text(describe(&reply)))
@@ -220,6 +226,7 @@ fn describe<T: std::fmt::Debug>(reply: &Reply<T>) -> String {
     match reply {
         Reply::Answered(value) => format!("answered {value:?}"),
         Reply::Cancelled => "cancelled".to_owned(),
+        Reply::NotShown => "not_shown".to_owned(),
         Reply::TimedOut => "timed_out".to_owned(),
     }
 }

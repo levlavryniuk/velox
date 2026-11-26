@@ -8,7 +8,9 @@ use velox_engine::{
     Config, Core, CredentialStore, Environment, Event, Events, ModelRef, Registry, RunOutcome,
     Selection, Session, SessionStore, Submission, SubmitError,
 };
-use velox_protocol::{AssistantMessage, Credential, Message, StyledLine, ThinkingLevel};
+use velox_protocol::{
+    AssistantMessage, Credential, DialogKind, Message, StyledLine, ThinkingLevel,
+};
 use velox_sdk::Plugin;
 
 use crate::provider::{FakeProviderHandle, fake_plugin, keyed_fake_plugin};
@@ -312,8 +314,19 @@ impl Harness {
         (&self.core, &mut self.provider)
     }
 
-    /// Stands in for the user at the Core's UI points, who responds to the dialogs plugins open as
-    /// `script` says. Present the Core with this or with a Front-end, not both.
+    /// Stands in for the user at the Core's UI points, on a Front-end that draws every kind of
+    /// dialog, who responds to the dialogs plugins open as `script` says. Present the Core with
+    /// this or with a Front-end, not both.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a Front-end already took the Core's UI; this is test support.
+    pub fn script_ui(&self, script: impl IntoIterator<Item = Respond>) -> ScriptedUi {
+        self.script_ui_drawing(&DialogKind::ALL, script)
+    }
+
+    /// Like [`script_ui`](Self::script_ui), on a Front-end that draws only the dialogs of kinds
+    /// `draws`.
     ///
     /// # Panics
     ///
@@ -322,8 +335,15 @@ impl Harness {
         clippy::expect_used,
         reason = "test support: a harness used twice should fail the test loudly"
     )]
-    pub fn script_ui(&self, script: impl IntoIterator<Item = Respond>) -> ScriptedUi {
-        let ui = self.core.take_ui().expect("the Core's UI is not taken yet");
+    pub fn script_ui_drawing(
+        &self,
+        draws: &[DialogKind],
+        script: impl IntoIterator<Item = Respond>,
+    ) -> ScriptedUi {
+        let ui = self
+            .core
+            .take_ui(draws)
+            .expect("the Core's UI is not taken yet");
         ScriptedUi::new(ui, script)
     }
 

@@ -113,7 +113,7 @@ pub async fn name_endpoint<E>(
     ];
     let mut typed = Vec::new();
     for question in questions {
-        let Some(Answer::Entered(text)) = ask(question).await? else {
+        let Some(Answer::Input { text }) = ask(question).await? else {
             return Ok(None);
         };
         typed.push(text.trim().to_owned());
@@ -228,9 +228,9 @@ mod tests {
         let mut typed = ["  mine ", "http://x/v1"].into_iter();
 
         let named = name_endpoint(async |_| {
-            Ok::<_, std::convert::Infallible>(
-                typed.next().map(|text| Answer::Entered(text.to_owned())),
-            )
+            Ok::<_, std::convert::Infallible>(typed.next().map(|text| Answer::Input {
+                text: text.to_owned(),
+            }))
         })
         .await
         .unwrap()

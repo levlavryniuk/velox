@@ -304,11 +304,11 @@ async fn asked(
 async fn shift_y_and_shift_n_answer_a_confirmation_by_default() {
     let steps = vec![chord(KeyCode::Char('Y'), KeyModifiers::SHIFT), Wait(300)];
     let (_, said) = asked("", confirm(), steps).await;
-    assert_eq!(said, ["answered Confirmed(true)"]);
+    assert_eq!(said, ["answered Confirm { confirmed: true }"]);
 
     let steps = vec![chord(KeyCode::Char('N'), KeyModifiers::SHIFT), Wait(300)];
     let (_, said) = asked("", confirm(), steps).await;
-    assert_eq!(said, ["answered Confirmed(false)"]);
+    assert_eq!(said, ["answered Confirm { confirmed: false }"]);
 }
 
 #[tokio::test]
@@ -328,7 +328,7 @@ async fn a_rebound_confirm_key_answers_where_the_old_one_no_longer_does() {
         "{}",
         pictures.of("old key")
     );
-    assert_eq!(said, ["answered Confirmed(true)"]);
+    assert_eq!(said, ["answered Confirm { confirmed: true }"]);
 }
 
 #[tokio::test]
@@ -352,7 +352,7 @@ async fn a_confirmation_whose_keys_are_turned_off_leaves_them_out_of_the_hint() 
     assert!(shown.contains("Delete it?"), "still asking: {shown}");
     let hint = shown.lines().find(|row| row.contains("y yes")).unwrap();
     assert_eq!(hint, " y yes · n no · ← move");
-    assert_eq!(said, ["answered Confirmed(false)"]);
+    assert_eq!(said, ["answered Confirm { confirmed: false }"]);
 }
 
 fn input() -> Value {
@@ -386,7 +386,7 @@ async fn a_plugin_form_edits_with_the_input_keys_and_hints_only_the_keys_that_ar
     );
     let hint = shown.lines().find(|row| row.contains("submit")).unwrap();
     assert_eq!(hint, " enter submit");
-    assert_eq!(said, ["answered Entered(\"Xbca\")"]);
+    assert_eq!(said, ["answered Input { text: \"Xbca\" }"]);
 }
 
 #[tokio::test]
@@ -406,7 +406,7 @@ async fn a_plugin_picker_follows_the_pickers_keys() {
 
     let (_, said) = asked("[picker]\ndown = \"ctrl+j\"\n", select, steps).await;
 
-    assert_eq!(said, ["answered Selected(2)"]);
+    assert_eq!(said, ["answered Select { index: 2 }"]);
 }
 
 #[tokio::test]

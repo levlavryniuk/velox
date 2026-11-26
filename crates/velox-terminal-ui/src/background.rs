@@ -12,6 +12,7 @@ use velox_protocol::{AuthMethod, Completion};
 
 use crate::completion::Wanted;
 use crate::enable::{self, EnableError, Enabled};
+use crate::plugin_dialog::DIALOG_KINDS;
 
 /// How long typing must pause before completions are looked for; a keystroke inside it restarts
 /// the wait, so a plugin is not asked about every character, nor the disk searched for each.
@@ -247,7 +248,7 @@ impl<'a> Background<'a> {
         Self {
             core,
             run: None,
-            ui: core.take_ui().unwrap_or_default(),
+            ui: core.take_ui(&DIALOG_KINDS).unwrap_or_default(),
             completing: Completing::new(core),
             commands: Commands::new(core),
         }

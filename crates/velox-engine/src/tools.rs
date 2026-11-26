@@ -12,6 +12,7 @@ use velox_protocol::{
 
 use crate::event::Emitter;
 use crate::load::collision_warning;
+use crate::ui::Answerer;
 
 /// The plugin that owns some tools: where their calls go, and how long it gets to render them.
 ///
@@ -217,11 +218,14 @@ impl ToolRegistry {
             .find(|tool| tool.declaration.name == name)
     }
 
-    /// The declarations to offer the model.
-    pub(crate) fn declarations(&self) -> Vec<ToolDeclaration> {
+    /// The declarations to offer the model: those of the tools whose dialogs `answerer` draws,
+    /// so that the model never calls a tool to ask what nobody will see.
+    pub(crate) fn declarations(&self, answerer: &Answerer) -> Vec<ToolDeclaration> {
         self.tools
             .iter()
-            .map(|(_, tool)| tool.declaration.clone())
+            .map(|(_, tool)| &tool.declaration)
+            .filter(|declaration| declaration.asks.iter().all(|kind| answerer.draws(*kind)))
+            .cloned()
             .collect()
     }
 }

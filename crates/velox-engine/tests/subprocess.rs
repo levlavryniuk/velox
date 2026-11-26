@@ -198,7 +198,7 @@ async fn a_plugin_on_another_major_protocol_version_is_refused_with_a_clear_erro
         .await
         .unwrap_err();
 
-    assert!(error.message.contains("protocol 1.9"), "{error}");
+    assert!(error.message.contains("protocol 5.0"), "{error}");
     assert!(
         error.message.contains("major versions must match"),
         "{error}"
@@ -210,7 +210,7 @@ async fn a_plugin_is_refused_by_the_core_that_speaks_another_major_version() {
     let plugin = spawn("fake-plugin");
 
     let error = within(plugin.initialize(InitializeParams {
-        protocol: "1.9".to_owned(),
+        protocol: "5.0".to_owned(),
         config: json!({}),
     }))
     .await
@@ -218,6 +218,20 @@ async fn a_plugin_is_refused_by_the_core_that_speaks_another_major_version() {
 
     assert!(
         error.message.contains("major versions must match"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_tool_that_asks_a_kind_of_dialog_the_core_does_not_know_fails_to_load() {
+    let plugin = spawn("rogue-plugin");
+
+    let error = initialize(&plugin, json!({ "mode": "unknown_kind" }))
+        .await
+        .unwrap_err();
+
+    assert!(
+        error.message.contains("unknown variant `hologram`"),
         "{error}"
     );
 }

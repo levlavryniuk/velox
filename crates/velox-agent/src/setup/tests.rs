@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use velox_engine::{Config, CredentialStore, Endpoint, Preset, PresetKind, Registry, Setup};
 use velox_protocol::{Credential, Dialog, ThinkingLevel};
+use velox_terminal_ui::DIALOG_KINDS;
 use velox_test_fakes::{IDP, LOGIN_ID, login_plugin};
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -61,7 +62,7 @@ impl Machine {
             velox_plugin_openai_compat::plugin(),
         );
         let config = current_config(&self.config_path()).unwrap();
-        let (setup, mut ui) = Setup::new(registry, self.credentials());
+        let (setup, mut ui) = Setup::new(registry, self.credentials(), &DIALOG_KINDS);
         configure(
             &self.config_path(),
             &config,

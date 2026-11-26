@@ -184,7 +184,26 @@ fn with_ui_plugin(home: &Home, calls: &[(&str, serde_json::Value)]) -> std::path
 }
 
 #[test]
-fn print_mode_cancels_a_dialog_with_a_note_and_the_run_goes_on() {
+fn print_mode_offers_no_tool_that_asks_the_user() {
+    let home = Home::new();
+    home.install_fake_plugin();
+    home.install_ui_plugin();
+    let turns = "[plugin.config]\nturns = [\"echo_tools\"]\n";
+    let config = home.write_config_after(turns, UI_PLUGIN);
+
+    let output = home.velox(&config);
+
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let offered = text(&output.stdout);
+    let offered: Vec<_> = offered.trim_end().split(',').collect();
+    assert!(offered.contains(&"notify"), "{offered:?}");
+    for asks in ["ask", "confirm", "input", "select"] {
+        assert!(!offered.contains(&asks), "{asks} is offered: {offered:?}");
+    }
+}
+
+#[test]
+fn print_mode_does_not_show_a_dialog_says_so_and_the_run_goes_on() {
     let home = Home::new();
     let config = with_ui_plugin(
         &home,
@@ -200,7 +219,7 @@ fn print_mode_cancels_a_dialog_with_a_note_and_the_run_goes_on() {
     assert_eq!(text(&output.stdout), "Done\n");
     assert_eq!(
         text(&output.stderr),
-        "note: plugin `ui` asked \"Pick a branch\": cancelled, print mode cannot ask\n"
+        "note: plugin `ui` asked \"Pick a branch\": not shown, print mode cannot ask\n"
     );
 }
 

@@ -254,7 +254,7 @@ async fn request_answer(
         model: active.model.id.clone(),
         system: context.system.clone(),
         messages,
-        tools: loaded.tools.declarations(),
+        tools: loaded.tools.declarations(&inner.answerer),
         thinking: active.level,
         max_output: None,
     };

@@ -21,6 +21,8 @@ pub enum Respond {
     Secret(String),
     /// Dismisses the dialog.
     Cancel,
+    /// Never sees the dialog, as when the Front-end goes away before its turn.
+    NotShown,
     /// Answers that the dialog's timeout ran out, without waiting for the clock.
     TimeOut,
 }
@@ -81,6 +83,7 @@ pub struct ScriptedUi {
     ui: Ui,
     script: VecDeque<Respond>,
     asked: Vec<Asked>,
+    unshown: Vec<Asked>,
     shown: Vec<Shown>,
     /// How long the user takes to respond.
     delay: Duration,
@@ -94,6 +97,7 @@ impl ScriptedUi {
             ui,
             script: script.into_iter().collect(),
             asked: Vec::new(),
+            unshown: Vec::new(),
             shown: Vec::new(),
             delay: Duration::ZERO,
         }
@@ -125,6 +129,13 @@ impl ScriptedUi {
     #[must_use]
     pub fn asked(&self) -> &[Asked] {
         &self.asked
+    }
+
+    /// The dialogs of kinds this user's Front-end does not draw, which were never put to them,
+    /// in order. Their timeouts are not kept.
+    #[must_use]
+    pub fn unshown(&self) -> &[Asked] {
+        &self.unshown
     }
 
     /// What plugins showed without asking, in order.
@@ -172,6 +183,11 @@ impl ScriptedUi {
                 self.shown.push(Shown::Widget { plugin, key, lines });
             }
             UiEvent::Ask(request) => self.respond(request),
+            UiEvent::Unshown { plugin, dialog } => self.unshown.push(Asked {
+                plugin,
+                dialog,
+                timeout: None,
+            }),
         }
     }
 
@@ -211,17 +227,20 @@ impl Respond {
                 | (Dialog::Confirm { .. }, Self::Confirm(_))
                 | (Dialog::Input { .. }, Self::Input(_))
                 | (Dialog::Secret { .. }, Self::Secret(_))
-                | (_, Self::Cancel | Self::TimeOut)
+                | (_, Self::Cancel | Self::NotShown | Self::TimeOut)
         );
         assert!(fits, "{self:?} does not answer {dialog:?}");
     }
 
     fn deliver(self, request: DialogRequest) {
         match self {
-            Self::Select(index) => request.answer(Answer::Selected(index)),
-            Self::Confirm(yes) => request.answer(Answer::Confirmed(yes)),
-            Self::Input(text) | Self::Secret(text) => request.answer(Answer::Entered(text)),
+            Self::Select(index) => request.answer(Answer::Select { index }),
+            Self::Confirm(confirmed) => request.answer(Answer::Confirm { confirmed }),
+            Self::Input(text) => request.answer(Answer::Input { text }),
+            Self::Secret(text) => request.answer(Answer::Secret { text }),
             Self::Cancel => request.cancel(),
+            // A request let go before it is shown answers so itself.
+            Self::NotShown => drop(request),
             Self::TimeOut => request.time_out(),
         }
     }

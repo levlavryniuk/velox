@@ -1,15 +1,19 @@
 //! What plugins ask of the user and show them, handed to the Front-end.
 //!
 //! Plugins reach the user only through the Front-end: it takes the [`Ui`] with
-//! [`Core::take_ui`](crate::Core::take_ui) and answers each [`DialogRequest`]. Everything that
-//! needs no answer (a notification, a status, a widget) arrives as an event to show.
+//! [`Core::take_ui`](crate::Core::take_ui), saying which kinds of dialog it draws, and answers
+//! each [`DialogRequest`]. Everything that needs no answer (a notification, a status, a widget)
+//! arrives as an event to show.
 
 use std::future::Future;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::{oneshot, watch};
-use velox_protocol::{Answer, Dialog, DialogOutcome, LoginNotice, NotifyLevel, StyledLine};
+use velox_protocol::{
+    Answer, Dialog, DialogKind, DialogOutcome, LoginNotice, NotifyLevel, StyledLine,
+};
 
 /// Something a plugin wants the user to see or answer.
 #[derive(Debug)]
@@ -52,9 +56,18 @@ pub enum UiEvent {
     },
     /// A question to put to the user.
     Ask(DialogRequest),
+    /// A question of a kind the Front-end does not draw, which has been answered as never
+    /// shown; for a Front-end that tells the user what they missed.
+    Unshown {
+        /// The plugin that asked.
+        plugin: String,
+        /// The question.
+        dialog: Dialog,
+    },
 }
 
-/// A dialog a plugin is waiting on. Answer it, or let it go: dropping it cancels it.
+/// A dialog a plugin is waiting on. Answer it, or let it go: dropping it tells the plugin the
+/// dialog was never shown, or that it was cancelled once it is [on screen](Self::mark_shown).
 #[derive(Debug)]
 pub struct DialogRequest {
     /// The plugin that asks.
@@ -64,7 +77,10 @@ pub struct DialogRequest {
     /// How long the user gets once the dialog is shown, if the plugin set a limit. The
     /// Front-end ends the dialog with [`time_out`](Self::time_out) when it runs out.
     pub timeout: Option<Duration>,
-    reply: oneshot::Sender<DialogOutcome>,
+    /// Where the outcome goes; taken when the dialog ends.
+    reply: Option<oneshot::Sender<DialogOutcome>>,
+    /// Whether the user has seen the dialog, which makes letting it go a cancel.
+    shown: bool,
 }
 
 impl DialogRequest {
@@ -78,9 +94,15 @@ impl DialogRequest {
             plugin: plugin.to_owned(),
             dialog,
             timeout,
-            reply,
+            reply: Some(reply),
+            shown: false,
         };
         (request, outcome)
+    }
+
+    /// Notes that the dialog is on screen: from now on, dropping it cancels it.
+    pub fn mark_shown(&mut self) {
+        self.shown = true;
     }
 
     /// The user answered.
@@ -102,45 +124,134 @@ impl DialogRequest {
     /// is nobody left to answer.
     #[must_use]
     pub fn is_abandoned(&self) -> bool {
-        self.reply.is_closed()
+        self.reply.as_ref().is_none_or(oneshot::Sender::is_closed)
     }
 
-    fn finish(self, outcome: DialogOutcome) {
-        // A plugin that stopped waiting has no use for the outcome.
-        self.reply.send(outcome).ok();
+    fn finish(mut self, outcome: DialogOutcome) {
+        if let Some(reply) = self.reply.take() {
+            // A plugin that stopped waiting has no use for the outcome.
+            reply.send(outcome).ok();
+        }
     }
 }
 
-/// The events plugins send the user, in the order they were sent.
+impl Drop for DialogRequest {
+    fn drop(&mut self) {
+        if let Some(reply) = self.reply.take() {
+            let outcome = if self.shown {
+                DialogOutcome::Cancelled
+            } else {
+                DialogOutcome::NotShown
+            };
+            reply.send(outcome).ok();
+        }
+    }
+}
+
+/// The events plugins send the user, in the order they were sent, for a Front-end that draws
+/// some kinds of dialog.
+///
+/// A dialog of a kind the Front-end does not draw is answered
+/// [`NotShown`](DialogOutcome::NotShown) here and arrives as [`UiEvent::Unshown`] instead, so a
+/// Front-end only ever gets the dialogs it draws. Dropping the `Ui` ends the Front-end's part:
+/// the dialogs still waiting their turn are not shown either, and the tools that ask the user
+/// are no longer offered.
 #[derive(Debug)]
 pub struct Ui {
     events: UnboundedReceiver<UiEvent>,
+    /// The kinds of dialog the Front-end draws.
+    draws: Vec<DialogKind>,
+    /// Who answers for as long as this `Ui` is held.
+    answerer: Answerer,
 }
 
 impl Default for Ui {
     /// A `Ui` nothing is ever sent to, for a Front-end that did not get the Core's.
     fn default() -> Self {
-        Self::new(unbounded_channel().1)
+        Self::new(unbounded_channel().1, &[], Answerer::default())
     }
 }
 
 impl Ui {
-    pub(crate) fn new(events: UnboundedReceiver<UiEvent>) -> Self {
-        Self { events }
+    /// The `Ui` that receives `events` for a Front-end that draws the dialogs of kinds `draws`,
+    /// which `answerer` names as the one who answers until the `Ui` is dropped.
+    pub(crate) fn new(
+        events: UnboundedReceiver<UiEvent>,
+        draws: &[DialogKind],
+        answerer: Answerer,
+    ) -> Self {
+        answerer.attach(draws);
+        Self {
+            events,
+            draws: draws.to_vec(),
+            answerer,
+        }
     }
 
     /// The next thing a plugin wants shown or asked. Waits for ever once the Core is gone, so a
     /// Front-end can wait on this next to everything else without it ever ending.
     pub async fn next(&mut self) -> UiEvent {
         match self.events.recv().await {
-            Some(event) => event,
+            Some(event) => self.drawable(event),
             None => std::future::pending().await,
         }
     }
 
     /// The next thing a plugin wants shown or asked, if one is already waiting.
     pub fn try_next(&mut self) -> Option<UiEvent> {
-        self.events.try_recv().ok()
+        let event = self.events.try_recv().ok()?;
+        Some(self.drawable(event))
+    }
+
+    /// `event`, or, for a dialog of a kind the Front-end does not draw, the news that it was
+    /// not shown: dropping its request answers it so.
+    fn drawable(&self, event: UiEvent) -> UiEvent {
+        let UiEvent::Ask(request) = event else {
+            return event;
+        };
+        if self.draws.contains(&request.dialog.kind()) {
+            return UiEvent::Ask(request);
+        }
+        UiEvent::Unshown {
+            plugin: request.plugin.clone(),
+            dialog: request.dialog.clone(),
+        }
+    }
+}
+
+impl Drop for Ui {
+    fn drop(&mut self) {
+        self.answerer.detach();
+    }
+}
+
+/// Who answers dialogs right now: the kinds of dialog drawn by the Front-end that holds the
+/// [`Ui`], or nobody, before one takes it and after it lets it go.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Answerer {
+    draws: Arc<Mutex<Option<Vec<DialogKind>>>>,
+}
+
+impl Answerer {
+    /// Whether someone draws dialogs of `kind`.
+    pub(crate) fn draws(&self, kind: DialogKind) -> bool {
+        self.current()
+            .as_ref()
+            .is_some_and(|draws| draws.contains(&kind))
+    }
+
+    /// Names the Front-end that draws the dialogs of kinds `draws` as the one who answers.
+    fn attach(&self, draws: &[DialogKind]) {
+        *self.current() = Some(draws.to_vec());
+    }
+
+    /// Leaves nobody to answer.
+    fn detach(&self) {
+        *self.current() = None;
+    }
+
+    fn current(&self) -> MutexGuard<'_, Option<Vec<DialogKind>>> {
+        self.draws.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

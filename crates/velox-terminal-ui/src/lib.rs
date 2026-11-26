@@ -57,6 +57,7 @@ pub use external_editor::EditorEnv;
 pub use geometry::Size;
 pub use keymap::{DefaultBinding, Keymap, KeymapError, default_bindings};
 pub use pick::{pick_session, pick_session_with};
+pub use plugin_dialog::DIALOG_KINDS;
 pub use prompter::Prompter;
 pub use terminal::StdTerminal;
 pub use theme::{BundledTheme, PinError, Theme, ThemeError, Tone};

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use serde_json::json;
 use velox_protocol::{
-    Answer, CoreRequest, Delivery, Dialog, DialogOutcome, InputSource, ModelSelection, Role,
-    StyledLine,
+    Answer, CoreRequest, Delivery, Dialog, DialogKind, DialogOutcome, InputSource, ModelSelection,
+    Role, StyledLine,
 };
 
 #[test]
@@ -117,27 +117,31 @@ fn a_dialog_is_asked_with_its_kind_beside_its_fields_and_an_optional_timeout() {
 }
 
 #[test]
-fn an_outcome_says_how_the_dialog_ended_and_an_answer_is_a_bare_value() {
+fn an_outcome_says_how_the_dialog_ended_and_an_answer_is_tagged_by_its_kind() {
+    let answered = |value| DialogOutcome::Answered { value };
     let outcomes = [
         (
-            DialogOutcome::Answered {
-                value: Answer::Selected(2),
-            },
-            json!({ "outcome": "answered", "value": 2 }),
+            answered(Answer::Select { index: 2 }),
+            json!({ "outcome": "answered", "value": { "kind": "select", "index": 2 } }),
         ),
         (
-            DialogOutcome::Answered {
-                value: Answer::Confirmed(false),
-            },
-            json!({ "outcome": "answered", "value": false }),
+            answered(Answer::Confirm { confirmed: false }),
+            json!({ "outcome": "answered", "value": { "kind": "confirm", "confirmed": false } }),
         ),
         (
-            DialogOutcome::Answered {
-                value: Answer::Entered("main".to_owned()),
-            },
-            json!({ "outcome": "answered", "value": "main" }),
+            answered(Answer::Input {
+                text: "main".to_owned(),
+            }),
+            json!({ "outcome": "answered", "value": { "kind": "input", "text": "main" } }),
+        ),
+        (
+            answered(Answer::Secret {
+                text: "sk-1".to_owned(),
+            }),
+            json!({ "outcome": "answered", "value": { "kind": "secret", "text": "sk-1" } }),
         ),
         (DialogOutcome::Cancelled, json!({ "outcome": "cancelled" })),
+        (DialogOutcome::NotShown, json!({ "outcome": "not_shown" })),
         (DialogOutcome::TimedOut, json!({ "outcome": "timed_out" })),
     ];
 
@@ -148,6 +152,47 @@ fn an_outcome_says_how_the_dialog_ended_and_an_answer_is_a_bare_value() {
             outcome
         );
     }
+}
+
+#[test]
+fn an_answer_is_of_the_kind_of_its_dialog() {
+    let dialogs = [
+        Dialog::Select {
+            title: "t".to_owned(),
+            options: vec!["a".to_owned()],
+        },
+        Dialog::Confirm {
+            title: "t".to_owned(),
+            message: None,
+        },
+        Dialog::Input {
+            title: "t".to_owned(),
+            placeholder: None,
+        },
+        Dialog::Secret {
+            title: "t".to_owned(),
+        },
+    ];
+    let answers = [
+        Answer::Select { index: 0 },
+        Answer::Confirm { confirmed: true },
+        Answer::Input {
+            text: String::new(),
+        },
+        Answer::Secret {
+            text: String::new(),
+        },
+    ];
+
+    for (dialog, answer) in dialogs.iter().zip(&answers) {
+        let kind = serde_json::to_value(dialog.kind()).unwrap();
+        assert_eq!(serde_json::to_value(dialog).unwrap()["kind"], kind);
+        assert_eq!(serde_json::to_value(answer).unwrap()["kind"], kind);
+    }
+    assert_eq!(
+        dialogs.iter().map(Dialog::kind).collect::<Vec<_>>(),
+        DialogKind::ALL
+    );
 }
 
 #[test]

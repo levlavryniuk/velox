@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use velox_engine::{Config, ConfigError, ConfigFile, Preset, Setup, Ui};
-use velox_terminal_ui::{Keymap, Prompter};
+use velox_terminal_ui::{DIALOG_KINDS, Keymap, Prompter};
 
 use crate::ask::{Interface, Stop, on_a_terminal};
 use crate::cli::Cli;
@@ -81,7 +81,7 @@ async fn configure_on_terminal(cli: &Cli, keymap: Keymap) -> Result<PathBuf, Sto
     let path = config::path(cli.config.as_deref()).map_err(Stop::Failed)?;
     let config = current_config(&path).map_err(Stop::failed)?;
     let store = credentials::store(&config).map_err(Stop::Failed)?;
-    let (setup, mut ui) = Setup::new(plugins::registry(&config), store);
+    let (setup, mut ui) = Setup::new(plugins::registry(&config), store, &DIALOG_KINDS);
     let mut prompter = Prompter::open(keymap)?;
     let theme_file = theme::file();
     configure(

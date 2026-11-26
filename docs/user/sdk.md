@@ -20,7 +20,7 @@ Plugin ids must equal their `[[plugin]] id`; names of tools, providers and comma
 
 Implement `Tool`, with `NAME`, `DESCRIPTION`, an `Args` type deriving `serde::Deserialize` and `schemars::JsonSchema`, and `async fn call(&self, args, cx: &ToolCx)`. The SDK derives the tool's JSON Schema. The Core validates arguments before calling it; the SDK deserializes them into `Args`.
 
-Return `Ok(ToolOutput::text(...))` on success, or `Err(ToolError)` for a failure the model should see. Details in `ToolOutput` are renderer/plugin data, not model context. `ToolCx` supports cancellation, partial progress and Core calls. Observe cancellation during long-running work. Tools run in parallel groups by default; `Tool::MODE = ExecutionMode::Sequential` makes a tool a barrier that runs alone.
+Return `Ok(ToolOutput::text(...))` on success, or `Err(ToolError)` for a failure the model should see. Details in `ToolOutput` are renderer/plugin data, not model context. `ToolCx` supports cancellation, partial progress and Core calls. Observe cancellation during long-running work. Tools run in parallel groups by default; `Tool::MODE = ExecutionMode::Sequential` makes a tool a barrier that runs alone. A tool that asks the user lists the dialog kinds it opens in `Tool::ASKS` (e.g. `&[DialogKind::Confirm]`), and is then offered only on turns where the Front-end draws all of them: never in print mode.
 
 Optional `display_call` and `display_result` return semantic-role styled lines for tool cards. Keep rendering pure: it is called again when resuming a session. No terminal escape sequences or widget rendering belong in a plugin.
 
@@ -38,7 +38,7 @@ Implement `Command` and register it with `.command(...)`. Its `run` receives the
 
 A handler's context exposes a `CoreHandle`: read messages, your plugin's entries, the active model and host info; queue a message with `send_message`, optionally with the model to continue with (`send_message_with`); abort; append a plugin entry; ask a dialog; tell the user (`notify_user`) or the model (`notify_agent`); or set a status/widget. See `vx docs protocol` under `core` for exact effects and ordering. Plugin entries are private to their plugin and are truncated on amend. Use the plugin's data directory from host info for state that outlives a session. There are no cross-plugin calls.
 
-Dialogs return answered, cancelled or timed-out outcomes. Treat cancellation as refusal, especially in guard hooks. Print mode always cancels dialogs. Do not hold locks while waiting for the user.
+Dialogs return answered, cancelled, not-shown or timed-out outcomes (`Reply::Answered`, `Cancelled`, `NotShown`, `TimedOut`). Not shown means the user never saw the dialog: no Front-end draws its kind, or none is there, as in print mode. Treat everything but an answer as refusal, especially in guard hooks, but tell the model a dialog was not shown rather than that the user said no. Do not hold locks while waiting for the user.
 
 ## Providers
 

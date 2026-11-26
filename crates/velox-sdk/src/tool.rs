@@ -7,7 +7,7 @@ use std::future::Future;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use velox_plugin::ToolCx;
-use velox_protocol::{ExecutionMode, StyledLine, ToolOutput, ToolResult};
+use velox_protocol::{DialogKind, ExecutionMode, StyledLine, ToolOutput, ToolResult};
 
 /// An action a plugin offers the model.
 ///
@@ -27,6 +27,11 @@ pub trait Tool: Send + Sync + 'static {
     ///
     /// [`Parallel`]: ExecutionMode::Parallel
     const MODE: ExecutionMode = ExecutionMode::Parallel;
+
+    /// The kinds of dialog a call may open, for a tool that needs someone to answer. The Core
+    /// offers the tool to the model only on turns where the Front-end draws all of them, so a
+    /// tool that asks the user is never offered where nobody can answer.
+    const ASKS: &'static [DialogKind] = &[];
 
     /// The arguments. Their JSON Schema is what the model sees and what the Core validates a
     /// call against, so a call reaching [`call`](Self::call) is already well-formed.

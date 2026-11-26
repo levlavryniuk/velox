@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use velox_plugin::{Cancel, Plugin};
-use velox_protocol::{AuthMethod, Manifest};
+use velox_protocol::{AuthMethod, DialogKind, Manifest};
 
 use crate::auth::{self, ProviderLogin};
 use crate::calls::{self, Calls};
@@ -19,7 +19,7 @@ use crate::credentials::{CredentialError, CredentialStore, Credentials};
 use crate::error::{AuthError, StartError};
 use crate::load::{ProviderHandle, Registry, handshake, initialize, list_models};
 use crate::subprocess::{Launch, SubprocessPlugin};
-use crate::ui::Ui;
+use crate::ui::{Answerer, Ui};
 
 /// The host a plugin meets while velox is being set up.
 pub struct Setup {
@@ -56,9 +56,10 @@ impl SetupPlugin {
 impl Setup {
     /// A host that finds first-party plugins in `registry` and keeps credentials in `store`, and
     /// the [`Ui`] through which the plugins it loads show and ask the user things, to be
-    /// presented while a login runs. Must be called within a Tokio runtime.
+    /// presented while a login runs by a Front-end that draws the dialogs of kinds `draws`.
+    /// Must be called within a Tokio runtime.
     #[must_use]
-    pub fn new(registry: Registry, store: CredentialStore) -> (Self, Ui) {
+    pub fn new(registry: Registry, store: CredentialStore, draws: &[DialogKind]) -> (Self, Ui) {
         let (calls, requests) = Calls::channel();
         let (events, ui) = tokio::sync::mpsc::unbounded_channel();
         tokio::spawn(calls::serve_setup(events, requests));
@@ -67,7 +68,7 @@ impl Setup {
             credentials: Credentials::new(store),
             calls,
         };
-        (setup, Ui::new(ui))
+        (setup, Ui::new(ui, draws, Answerer::default()))
     }
 
     /// Loads the first-party plugin `id` with the config section `config`, which is `{}` for a

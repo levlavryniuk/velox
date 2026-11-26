@@ -12,7 +12,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use tokio::sync::mpsc::{self, UnboundedSender};
 use velox_engine::{AuthError, Cancel, CredentialStore, Registry, Selection, Setup, Ui};
 use velox_protocol::{Answer, AuthMethod, Dialog, ProviderErrorKind, ThinkingLevel};
-use velox_terminal_ui::{BundledTheme, Keymap, Prompter, Theme};
+use velox_terminal_ui::{BundledTheme, DIALOG_KINDS, Keymap, Prompter, Theme};
 use velox_test_fakes::{AUTH_URL, Emulator, Harness, IDP, LOGIN_ID, credential_for, login_plugin};
 
 use keys::{Keys, SIZE, calm};
@@ -97,7 +97,7 @@ async fn a_choice_is_made_with_the_arrows_and_remembered_above_the_next_question
 
     let answer = prompter.ask(&provider_dialog()).await.unwrap();
 
-    assert_eq!(answer, Some(Answer::Selected(1)));
+    assert_eq!(answer, Some(Answer::Select { index: 1 }));
     insta::assert_snapshot!(user.picture());
 }
 
@@ -176,7 +176,9 @@ async fn a_secret_is_masked_while_typed_and_never_repeated() {
 
     assert_eq!(
         answer.unwrap(),
-        Some(Answer::Entered("sk-secret".to_owned()))
+        Some(Answer::Secret {
+            text: "sk-secret".to_owned()
+        })
     );
     assert!(during.contains("•••••••••"), "{during}");
     assert!(!during.contains("sk-secret"), "{during}");
@@ -200,7 +202,7 @@ async fn a_confirm_answers_yes_on_y() {
 
     let answer = prompter.ask(&dialog).await.unwrap();
 
-    assert_eq!(answer, Some(Answer::Confirmed(true)));
+    assert_eq!(answer, Some(Answer::Confirm { confirmed: true }));
     assert!(
         user.picture().contains("Log in again?: yes"),
         "{}",
@@ -278,7 +280,7 @@ fn login_setup() -> (Setup, Ui, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let registry = Registry::new().with(LOGIN_ID, login_plugin());
     let store = CredentialStore::new(dir.path().join("credentials.json"));
-    let (setup, ui) = Setup::new(registry, store);
+    let (setup, ui) = Setup::new(registry, store, &DIALOG_KINDS);
     (setup, ui, dir)
 }
 
@@ -354,7 +356,7 @@ async fn a_prompter_follows_a_rebound_key_and_says_so_in_its_hint() {
 
     let (answer, during) = tokio::join!(asking, looking);
 
-    assert_eq!(answer.unwrap(), Some(Answer::Selected(1)));
+    assert_eq!(answer.unwrap(), Some(Answer::Select { index: 1 }));
     assert!(during.contains("ctrl+j choose"), "{during}");
     assert!(!during.contains("enter choose"), "{during}");
 }
@@ -376,7 +378,7 @@ async fn a_prompter_leaves_a_turned_off_key_out_of_its_hint_and_does_not_act_on_
 
     assert_eq!(
         answer.unwrap(),
-        Some(Answer::Selected(0)),
+        Some(Answer::Select { index: 0 }),
         "neither gave up"
     );
     assert!(!during.contains("cancel"), "{during}");
@@ -396,7 +398,7 @@ async fn a_prompter_answers_a_confirmation_with_the_keys_of_the_confirm_focus() 
 
     assert_eq!(
         answer,
-        Some(Answer::Confirmed(false)),
+        Some(Answer::Confirm { confirmed: false }),
         "y was not an answer"
     );
 }
@@ -410,7 +412,7 @@ async fn a_prompter_ignores_the_release_of_a_key() {
 
     let answer = prompter.ask(&provider_dialog()).await.unwrap();
 
-    assert_eq!(answer, Some(Answer::Selected(1)));
+    assert_eq!(answer, Some(Answer::Select { index: 1 }));
 }
 
 #[tokio::test]

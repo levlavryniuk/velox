@@ -51,11 +51,14 @@ impl User {
     fn reply(&mut self, dialog: &Dialog) -> Option<Answer> {
         self.asked.push(dialog.clone());
         match (dialog, self.next(dialog.title())) {
-            (Dialog::Select { .. }, Do::Select(index)) => Some(Answer::Selected(index)),
-            (Dialog::Confirm { .. }, Do::Confirm(yes)) => Some(Answer::Confirmed(yes)),
-            (Dialog::Input { .. }, Do::Input(text)) | (Dialog::Secret { .. }, Do::Secret(text)) => {
-                Some(Answer::Entered(text.to_owned()))
-            }
+            (Dialog::Select { .. }, Do::Select(index)) => Some(Answer::Select { index }),
+            (Dialog::Confirm { .. }, Do::Confirm(confirmed)) => Some(Answer::Confirm { confirmed }),
+            (Dialog::Input { .. }, Do::Input(text)) => Some(Answer::Input {
+                text: text.to_owned(),
+            }),
+            (Dialog::Secret { .. }, Do::Secret(text)) => Some(Answer::Secret {
+                text: text.to_owned(),
+            }),
             (_, Do::Cancel) => None,
             (dialog, other) => panic!("{other:?} does not answer {dialog:?}"),
         }
@@ -143,7 +146,7 @@ impl Interface for User {
                     },
                     UiEvent::Login { notice, .. } => self.said.push(format!("{notice:?}")),
                     UiEvent::Notify { text, .. } => self.said.push(text),
-                    UiEvent::Status { .. } | UiEvent::Widget { .. } => {}
+                    UiEvent::Status { .. } | UiEvent::Widget { .. } | UiEvent::Unshown { .. } => {}
                 },
             }
         }

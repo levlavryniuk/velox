@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 use velox_engine::{Cancel, Core, UiEvent};
-use velox_protocol::{Dialog, Message, NotifyLevel, StyledLine};
+use velox_protocol::{Dialog, DialogKind, Message, NotifyLevel, StyledLine};
 use velox_test_fakes::{
     Asked, FakeProviderHandle, GUARDED, Harness, Respond, ScriptedUi, Shown, Transport, UI_ID,
     collect, describe_all, example_binary, start_core, tool_results, ui_plugin,
@@ -99,6 +99,15 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(answers, ["cancelled"]);
     }
 
+    async fn a_dialog_the_user_never_sees_says_so_apart_from_a_cancel(transport) {
+        let mut harness = harness(transport).await;
+
+        let (answers, _) =
+            calling(&mut harness, [Respond::NotShown], &[("select", select_args())]).await;
+
+        assert_eq!(answers, ["not_shown"]);
+    }
+
     async fn a_dialog_that_runs_out_of_time_says_so_and_carries_its_limit(transport) {
         let mut harness = harness(transport).await;
         let args = json!({ "title": "Quick", "timeout_ms": 2500 });
@@ -127,7 +136,7 @@ velox_test_fakes::over_both_transports! {
         )
         .await;
 
-        assert_eq!(answers, ["answered Confirmed(true)", "answered Entered(\"\")"]);
+        assert_eq!(answers, ["answered Confirm { confirmed: true }", "answered Input { text: \"\" }"]);
         let asked: Vec<_> = ui.asked().iter().map(|asked| &asked.dialog).collect();
         assert_eq!(
             asked,
@@ -248,8 +257,11 @@ async fn core_with_hook_timeout(timeout: &str) -> (Core, FakeProviderHandle) {
 #[tokio::test(start_paused = true)]
 async fn the_time_the_user_takes_to_answer_does_not_count_against_a_hook() {
     let (core, mut provider) = core_with_hook_timeout("2s").await;
-    let mut ui = ScriptedUi::new(core.take_ui().unwrap(), [Respond::Confirm(true)])
-        .after(Duration::from_mins(1));
+    let mut ui = ScriptedUi::new(
+        core.take_ui(&DialogKind::ALL).unwrap(),
+        [Respond::Confirm(true)],
+    )
+    .after(Duration::from_mins(1));
     let started = Instant::now();
 
     let events = ui
@@ -278,7 +290,7 @@ async fn the_time_the_user_takes_to_answer_does_not_count_against_a_hook() {
 #[tokio::test(start_paused = true)]
 async fn a_dialog_the_plugin_gave_up_on_is_abandoned() {
     let (core, mut provider) = core_with_hook_timeout("2s").await;
-    let mut ui = core.take_ui().unwrap();
+    let mut ui = core.take_ui(&DialogKind::ALL).unwrap();
     let events = core.submit("go").unwrap();
     let pending = provider.next_request().await.unwrap();
     pending.tool_call("c0", "confirm", json!({ "title": "Sure?" }));

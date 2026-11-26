@@ -730,6 +730,7 @@ velox_test_fakes::over_both_transports! {
                     "required": ["path"],
                 }),
                 mode: ExecutionMode::Parallel,
+                asks: Vec::new(),
             }],
             ..request()
         };

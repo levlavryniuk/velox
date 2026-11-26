@@ -17,6 +17,7 @@ use std::process::ExitCode;
 use velox_engine::{
     Config, CredentialStore, PluginEntry, ProviderLogin, Setup, SetupPlugin, StartError, Ui,
 };
+use velox_terminal_ui::DIALOG_KINDS;
 
 use crate::ask::Stop;
 use crate::cli::Cli;
@@ -116,7 +117,7 @@ impl Loaded {
     /// the reason.
     pub(crate) async fn load(path: PathBuf, config: Config) -> Result<Self, Exit> {
         let store = credentials::store(&config).map_err(Exit::usage)?;
-        let (setup, ui) = Setup::new(plugins::registry(&config), store.clone());
+        let (setup, ui) = Setup::new(plugins::registry(&config), store.clone(), &DIALOG_KINDS);
         let mut plugins = Vec::new();
         for entry in config.plugins.iter().filter(|entry| entry.enabled) {
             plugins.push(Meeting {

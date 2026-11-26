@@ -41,6 +41,8 @@ enum Turn {
     Hang,
     /// Streams the API key of the credential it was sent, or `none`, and finishes.
     EchoKey,
+    /// Streams the names of the tools it was offered, sorted and joined with `,`, and finishes.
+    EchoTools,
 }
 
 struct Scripted {
@@ -90,7 +92,7 @@ impl Provider for Scripted {
 
     async fn stream(
         &self,
-        _request: Request,
+        request: Request,
         cx: &ProviderCx,
         sink: EventSink,
     ) -> Result<(), ProviderError> {
@@ -104,12 +106,13 @@ impl Provider for Scripted {
             Some(Turn::Error(error)) => Err(error),
             Some(Turn::EchoKey) => {
                 let key = cx.credential().and_then(Credential::as_api_key);
-                sink.push(ProviderEvent::TextDelta {
-                    text: key.unwrap_or("none").to_owned(),
-                });
-                sink.push(ProviderEvent::Done {
-                    stop_reason: StopReason::Stop,
-                });
+                answer(&sink, key.unwrap_or("none").to_owned());
+                Ok(())
+            }
+            Some(Turn::EchoTools) => {
+                let mut names: Vec<_> = request.tools.into_iter().map(|tool| tool.name).collect();
+                names.sort();
+                answer(&sink, names.join(","));
                 Ok(())
             }
             Some(Turn::Hang) => {
@@ -125,6 +128,14 @@ impl Provider for Scripted {
             )),
         }
     }
+}
+
+/// Streams `text` as the whole answer.
+fn answer(sink: &EventSink, text: String) {
+    sink.push(ProviderEvent::TextDelta { text });
+    sink.push(ProviderEvent::Done {
+        stop_reason: StopReason::Stop,
+    });
 }
 
 /// The body of the fake plugin binary: plugin `fake` with provider `fake` playing the `turns` of

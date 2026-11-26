@@ -48,23 +48,83 @@
       "type": "object"
     },
     "Answer": {
-      "anyOf": [
+      "description": "What the user answered to a [`Dialog`], tagged by the `kind` of the dialog.",
+      "oneOf": [
         {
-          "description": "The index of the option chosen in a select.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
+          "description": "The option chosen in a select.",
+          "properties": {
+            "index": {
+              "description": "Its index in the dialog's options.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "select",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
         },
         {
           "description": "The answer to a confirm.",
-          "type": "boolean"
+          "properties": {
+            "confirmed": {
+              "description": "Whether the user said yes.",
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "confirm",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "confirmed"
+          ],
+          "type": "object"
         },
         {
           "description": "The text entered in an input.",
-          "type": "string"
+          "properties": {
+            "kind": {
+              "const": "input",
+              "type": "string"
+            },
+            "text": {
+              "description": "What was typed.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The text entered in a secret.",
+          "properties": {
+            "kind": {
+              "const": "secret",
+              "type": "string"
+            },
+            "text": {
+              "description": "What was typed.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "type": "object"
         }
-      ],
-      "description": "What the user answered to a [`Dialog`]; the kind of the dialog says which variant to expect."
+      ]
     },
     "AssistantBlock": {
       "description": "One block of an assistant message.",
@@ -816,6 +876,31 @@
         }
       ]
     },
+    "DialogKind": {
+      "description": "The kinds of [`Dialog`], without what they ask: what a Front-end says it draws, and what a\ntool says it opens in its `asks`.\n\nA new kind is a minor protocol version. A Core that does not know a kind refuses a tool that\nasks for it.",
+      "oneOf": [
+        {
+          "const": "select",
+          "description": "[`Dialog::Select`].",
+          "type": "string"
+        },
+        {
+          "const": "confirm",
+          "description": "[`Dialog::Confirm`].",
+          "type": "string"
+        },
+        {
+          "const": "input",
+          "description": "[`Dialog::Input`].",
+          "type": "string"
+        },
+        {
+          "const": "secret",
+          "description": "[`Dialog::Secret`].",
+          "type": "string"
+        }
+      ]
+    },
     "DialogOutcome": {
       "description": "How a dialog ended, tagged by `outcome`.",
       "oneOf": [
@@ -838,10 +923,23 @@
           "type": "object"
         },
         {
-          "description": "The user dismissed the dialog, or nobody was there to ask. The run goes on: a plugin that\nguards something treats this as a refusal.",
+          "description": "The user dismissed the dialog, or the Front-end went away while it was on screen. The run\ngoes on: a plugin that guards something treats this as a refusal.",
           "properties": {
             "outcome": {
               "const": "cancelled",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The dialog never reached the screen: no Front-end draws its kind, or the Front-end went\naway while it was still waiting its turn. The user never saw it, so this is no refusal of\ntheirs, though a plugin that guards something still treats it as one.",
+          "properties": {
+            "outcome": {
+              "const": "not_shown",
               "type": "string"
             }
           },
@@ -2537,6 +2635,13 @@
     "ToolDeclaration": {
       "description": "A tool a plugin offers the model, as declared in the handshake.",
       "properties": {
+        "asks": {
+          "description": "The kinds of dialog a call may open: a tool that needs someone to answer. The Core leaves\nthe tool out of a turn's tool list unless the Front-end draws every one of them.",
+          "items": {
+            "$ref": "#/$defs/DialogKind"
+          },
+          "type": "array"
+        },
         "description": {
           "description": "What the tool does and when to use it, written for the model.",
           "type": "string"

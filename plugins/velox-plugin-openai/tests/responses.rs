@@ -222,6 +222,7 @@ fn read_tool() -> ToolDeclaration {
             "required": ["path"],
         }),
         mode: ExecutionMode::Parallel,
+        asks: Vec::new(),
     }
 }
 

@@ -322,19 +322,23 @@ impl Unattended {
             },
             UiEvent::Ask(request) => {
                 if matches!(request.dialog, Dialog::Confirm { .. }) {
-                    request.answer(Answer::Confirmed(true));
+                    request.answer(Answer::Confirm { confirmed: true });
                 } else {
-                    print::warn(&format!(
-                        "{} asked \"{}\", which needs a terminal",
-                        request.plugin,
-                        request.dialog.title()
-                    ));
-                    request.cancel();
-                    cancel.cancel();
+                    Self::give_up(&request.plugin, &request.dialog, cancel);
                 }
             }
+            UiEvent::Unshown { plugin, dialog } => Self::give_up(&plugin, &dialog, cancel),
             UiEvent::Status { .. } | UiEvent::Widget { .. } => {}
         }
+    }
+
+    /// Ends the login, which asked `dialog` of a terminal there is not.
+    fn give_up(plugin: &str, dialog: &Dialog, cancel: &Cancel) {
+        print::warn(&format!(
+            "{plugin} asked \"{}\", which needs a terminal",
+            dialog.title()
+        ));
+        cancel.cancel();
     }
 }
 

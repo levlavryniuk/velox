@@ -2,7 +2,7 @@
 
 What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json), also printed offline by `vx docs schema` (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
 
-Status: **draft, protocol version `5.0`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
+Status: **draft, protocol version `6.0`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
 
 ## Transport
 
@@ -32,8 +32,8 @@ Every method below is a request from the Core to the plugin, except `event`, whi
 
 | | |
 |---|---|
-| params | `InitializeParams`: `{ "protocol": "5.0", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "5.0", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
+| params | `InitializeParams`: `{ "protocol": "6.0", "config": { ... } }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "6.0", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start. For an invalid section it carries `config_schema` too, so the setup wizard can ask for what is missing |
 
 Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; a provider that declares any method makes the Core refuse to run it until it has a stored credential. A method is `{ "type": "api_key", "env_vars": ["MY_API_KEY"] }` (a static key; `env_vars` are the variables that may already hold it, which login offers) or `{ "type": "oauth" }` (the plugin runs the whole flow in `login`).
@@ -98,10 +98,12 @@ Runs one request. While it runs, the plugin sends one notification per event:
 | params | `{ "tool": "<tool name>", "args": { ... } }` |
 | result | `ToolResult`: `{ "content": [...], "details": ..., "is_error": false }` |
 
-Runs one call of one of the plugin's tools. A tool is declared in `Manifest.tools` as a `ToolDeclaration`: a `name` (unique across all loaded plugins; the first plugin in config order keeps a contested name), a `description` for the model, a JSON Schema for the arguments object in `parameters`, and a `mode`:
+Runs one call of one of the plugin's tools. A tool is declared in `Manifest.tools` as a `ToolDeclaration`: a `name` (unique across all loaded plugins; the first plugin in config order keeps a contested name), a `description` for the model, a JSON Schema for the arguments object in `parameters`, a `mode`, and the kinds of dialog it `asks`:
 
 - `parallel` (the default): consecutive parallel calls in one assistant message form a group that the Core runs concurrently.
 - `sequential`: the call is a barrier that runs alone, after everything before it has finished.
+
+`asks` (empty by default) lists the dialog kinds a call may open with `ask`, such as `["confirm"]`: a tool that needs someone to answer. Each Front-end draws some kinds of dialog (the TUI draws `select`, `confirm`, `input` and `secret`; print mode draws none), and the Core leaves the tool out of a turn's tool list unless the Front-end draws every kind in its `asks`. The list is built again for every turn, so a tool is offered from the turn after a Front-end that draws its dialogs attaches, and no longer once it goes away. A call made anyway (the model calls a tool it was not offered) still runs, and its dialogs come back `not_shown`. A kind this velox does not know fails the plugin's handshake: the plugin needs a newer velox.
 
 The Core validates `args` against `parameters` before sending the call, so a plugin may assume they are well-formed. A call that fails is still a *successful response* with `is_error: true` and the reason in `content`; the model reads it and may recover. `details` is JSON for renderers and other plugins and is never sent to the model.
 
@@ -264,13 +266,19 @@ The session's entries are how a plugin restores state: read `entries` when a `se
 
 **Talking to the user.** The UI points are plain data; how they look is up to the Front-end.
 
-- **`ask`** puts a `dialog` to the user, tagged by `kind`: `select` (`title`, `options`; answered with the index of the option chosen), `confirm` (`title`, optional `message`; answered with a boolean) `input` (`title`, optional `placeholder`; answered with the text typed) or `secret` (`title`; like `input`, but what is typed is masked and never echoed). The answer is a `DialogOutcome`, tagged by `outcome`: `{ "outcome": "answered", "value": 1 }`, `{ "outcome": "cancelled" }` when the user dismissed the dialog (the run is *not* aborted) or there was nobody to ask, or `{ "outcome": "timed_out" }` when the optional `timeout` (a `Duration`, counted from when the dialog is shown) ran out first. A plugin that guards something treats a cancel and a timeout as a refusal. Dialogs from several plugins, or from tools running in parallel, queue and are shown one at a time in the order they were asked. `ask` is the one call that is not answered at once, so a plugin should not hold a lock across it.
+- **`ask`** puts a `dialog` to the user, tagged by `kind`: `select` (`title`, `options`), `confirm` (`title`, optional `message`), `input` (`title`, optional `placeholder`) or `secret` (`title`; like `input`, but what is typed is masked and never echoed). The answer is a `DialogOutcome`, tagged by `outcome`, and it is one of four:
+  - `{ "outcome": "answered", "value": Answer }`: the user answered. The `Answer` is tagged by the `kind` of the dialog: `{ "kind": "select", "index": 1 }` (the index of the option chosen), `{ "kind": "confirm", "confirmed": true }`, `{ "kind": "input", "text": "main" }` or `{ "kind": "secret", "text": "..." }`.
+  - `{ "outcome": "cancelled" }`: the user dismissed the dialog, or the Front-end went away while it was on screen. The run is *not* aborted.
+  - `{ "outcome": "not_shown" }`: the user never saw the dialog, because the Front-end does not draw its kind, there is no Front-end (print mode), or the Front-end went away while the dialog was still waiting its turn. It is no refusal of the user's, so a tool that needed the answer says so to the model rather than reporting a refusal.
+  - `{ "outcome": "timed_out" }`: the optional `timeout` (a `Duration`, counted from when the dialog is shown) ran out first.
+
+  A plugin that guards something treats everything but an answer as a refusal. Dialogs from several plugins, or from tools running in parallel, queue and are shown one at a time in the order they were asked. `ask` is the one call that is not answered at once, so a plugin should not hold a lock across it. A tool that asks declares the kinds in its `asks`, so that it is only offered where someone can answer (see `call_tool`).
 - **`notify_user`** says something as a line in the conversation, at `level` `info`, `warning` or `error`. It is not stored in the session.
 - **`notify_login`** tells the user how a login is going, as a `notice` tagged by `type`: `auth_url` (`url`, optional `instructions`: a page to sign in at, which a Front-end that can opens in the browser), `device_code` (`url`, `code`) or `progress` (`message`). It is not stored in the session.
 - **`set_status`** shows `text` in the footer under `key`, after the Core's own information and in config order of the plugins, cut to fit. Setting the same `key` again replaces it; a missing `text` removes it. Keys are the plugin's own.
 - **`set_widget`** shows `lines` (`StyledLine[]`) as a block above the editor under `key`. An empty `lines` removes it.
 
-In print mode there is no one to ask: every dialog is answered `cancelled` (with a note on stderr), warnings and errors from `notify_user` go to stderr (all levels with `-v`), and statuses and widgets are dropped.
+In print mode there is no one to ask: tools with an `asks` are not offered, every dialog is answered `not_shown` (with a note on stderr), warnings and errors from `notify_user` go to stderr (all levels with `-v`), and statuses and widgets are dropped.
 
 ### Cancelling
 

@@ -6,10 +6,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use velox_engine::{
-    Config, Core, DialogRequest, Environment, Event, Events, HostDirs, ModelRef, RunOutcome,
-    Session, StartError, Ui, UiEvent,
+    Config, Core, Environment, Event, Events, HostDirs, ModelRef, RunOutcome, Session, StartError,
+    Ui, UiEvent,
 };
-use velox_protocol::{Message, NotifyLevel, ToolCall};
+use velox_protocol::{Dialog, Message, NotifyLevel, ToolCall};
 
 use crate::cli::{Cli, SessionChoice};
 use crate::config;
@@ -147,10 +147,11 @@ pub(crate) fn load_config(flag: Option<&Path>) -> Result<(Config, PathBuf), Stri
 /// With `verbose`, each tool call is reported on stderr as it starts. SIGINT or SIGTERM aborts
 /// the run, which is given the time it needs to stop; a second signal gives up on that.
 ///
-/// Print mode has no one to ask: a plugin's dialogs are cancelled, and what plugins show (apart
-/// from notifications, which go to stderr) is ignored.
+/// Print mode has no one to ask: it draws no dialog, so the tools that ask the user are not
+/// offered and a plugin's dialogs are never shown. What plugins show (apart from notifications,
+/// which go to stderr) is ignored.
 async fn answer(core: &Core, prompt: String, verbose: bool) -> Result<String, Stop> {
-    let mut ui = core.take_ui().unwrap_or_default();
+    let mut ui = core.take_ui(&[]).unwrap_or_default();
     let mut interrupts = Interrupts::listen()
         .map_err(|error| Stop::Failed(format!("could not listen for signals: {error}")))?;
     let mut events = core
@@ -194,9 +195,10 @@ fn show_what_is_waiting(ui: &mut Ui, verbose: bool) {
     }
 }
 
-/// Reports a plugin's notification on stderr, and cancels its dialogs. Warnings and errors are
-/// always reported, and with `verbose` every level is. Statuses and widgets have no place on a
-/// stream and are dropped, as are the notices of a login that print mode never starts.
+/// Reports a plugin's notifications and the dialogs it was not shown on stderr. Warnings and
+/// errors are always reported, and with `verbose` every level is. Statuses and widgets have no
+/// place on a stream and are dropped, as are the notices of a login that print mode never
+/// starts.
 fn show_ui(event: UiEvent, verbose: bool) {
     match event {
         UiEvent::Notify { level, text, .. } => {
@@ -204,11 +206,12 @@ fn show_ui(event: UiEvent, verbose: bool) {
                 warn(&format!("{}: {text}", level_name(level)));
             }
         }
-        UiEvent::Ask(request) => {
-            warn(&cancelled_dialog_note(&request));
-            request.cancel();
-        }
-        UiEvent::Status { .. } | UiEvent::Widget { .. } | UiEvent::Login { .. } => {}
+        UiEvent::Unshown { plugin, dialog } => warn(&unshown_dialog_note(&plugin, &dialog)),
+        // Print mode draws no dialog, so none arrives to be asked.
+        UiEvent::Ask(_)
+        | UiEvent::Status { .. }
+        | UiEvent::Widget { .. }
+        | UiEvent::Login { .. } => {}
     }
 }
 
@@ -220,13 +223,12 @@ fn level_name(level: NotifyLevel) -> &'static str {
     }
 }
 
-/// The stderr note for a dialog that print mode cancelled, so a run that behaved differently
+/// The stderr note for a dialog that print mode did not show, so a run that behaved differently
 /// than the plugin hoped can be explained.
-fn cancelled_dialog_note(request: &DialogRequest) -> String {
+fn unshown_dialog_note(plugin: &str, dialog: &Dialog) -> String {
     format!(
-        "note: plugin `{}` asked \"{}\": cancelled, print mode cannot ask",
-        request.plugin,
-        request.dialog.title()
+        "note: plugin `{plugin}` asked \"{}\": not shown, print mode cannot ask",
+        dialog.title()
     )
 }
 

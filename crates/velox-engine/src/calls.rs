@@ -302,8 +302,8 @@ async fn answer_setup(
     }
 }
 
-/// Puts `dialog` to the user and waits for the answer, which is a cancel when there is no one to
-/// ask.
+/// Puts `dialog` to the user and waits for the answer. A dialog that no Front-end is there to
+/// draw is never shown: the request it was sent as answers so when it is dropped.
 pub(crate) async fn ask_user(
     ui: &UnboundedSender<UiEvent>,
     plugin: &str,
@@ -311,10 +311,9 @@ pub(crate) async fn ask_user(
     timeout: Option<Duration>,
 ) -> DialogOutcome {
     let (request, outcome) = DialogRequest::new(plugin, dialog, timeout);
-    if ui.send(UiEvent::Ask(request)).is_err() {
-        return DialogOutcome::Cancelled;
-    }
-    outcome.await.unwrap_or(DialogOutcome::Cancelled)
+    // Once the Front-end has let the `Ui` go, sending fails and drops the request.
+    ui.send(UiEvent::Ask(request)).ok();
+    outcome.await.unwrap_or(DialogOutcome::NotShown)
 }
 
 /// The active model, waiting for its provider to list it if it has not.

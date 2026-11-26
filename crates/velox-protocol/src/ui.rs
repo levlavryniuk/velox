@@ -2,7 +2,8 @@
 //!
 //! A dialog is a question the user answers, cancels or lets time out; the rest (a notification,
 //! a status, a widget) is shown and needs no answer. How any of it looks is the Front-end's
-//! business: a Front-end with no one to ask answers every dialog as cancelled.
+//! business. Dialogs come in a closed set of kinds, and each Front-end draws some of them: a
+//! dialog no Front-end draws comes back [`NotShown`](DialogOutcome::NotShown).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -95,18 +96,66 @@ impl Dialog {
             | Self::Secret { title } => title,
         }
     }
+
+    /// Which kind of dialog this is.
+    #[must_use]
+    pub const fn kind(&self) -> DialogKind {
+        match self {
+            Self::Select { .. } => DialogKind::Select,
+            Self::Confirm { .. } => DialogKind::Confirm,
+            Self::Input { .. } => DialogKind::Input,
+            Self::Secret { .. } => DialogKind::Secret,
+        }
+    }
 }
 
-/// What the user answered to a [`Dialog`]; the kind of the dialog says which variant to expect.
+/// The kinds of [`Dialog`], without what they ask: what a Front-end says it draws, and what a
+/// tool says it opens in its `asks`.
+///
+/// A new kind is a minor protocol version. A Core that does not know a kind refuses a tool that
+/// asks for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DialogKind {
+    /// [`Dialog::Select`].
+    Select,
+    /// [`Dialog::Confirm`].
+    Confirm,
+    /// [`Dialog::Input`].
+    Input,
+    /// [`Dialog::Secret`].
+    Secret,
+}
+
+impl DialogKind {
+    /// Every kind there is.
+    pub const ALL: [Self; 4] = [Self::Select, Self::Confirm, Self::Input, Self::Secret];
+}
+
+/// What the user answered to a [`Dialog`], tagged by the `kind` of the dialog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Answer {
-    /// The index of the option chosen in a select.
-    Selected(usize),
+    /// The option chosen in a select.
+    Select {
+        /// Its index in the dialog's options.
+        index: usize,
+    },
     /// The answer to a confirm.
-    Confirmed(bool),
+    Confirm {
+        /// Whether the user said yes.
+        confirmed: bool,
+    },
     /// The text entered in an input.
-    Entered(String),
+    Input {
+        /// What was typed.
+        text: String,
+    },
+    /// The text entered in a secret.
+    Secret {
+        /// What was typed.
+        text: String,
+    },
 }
 
 /// How a dialog ended, tagged by `outcome`.
@@ -118,9 +167,13 @@ pub enum DialogOutcome {
         /// What they answered.
         value: Answer,
     },
-    /// The user dismissed the dialog, or nobody was there to ask. The run goes on: a plugin that
-    /// guards something treats this as a refusal.
+    /// The user dismissed the dialog, or the Front-end went away while it was on screen. The run
+    /// goes on: a plugin that guards something treats this as a refusal.
     Cancelled,
+    /// The dialog never reached the screen: no Front-end draws its kind, or the Front-end went
+    /// away while it was still waiting its turn. The user never saw it, so this is no refusal of
+    /// theirs, though a plugin that guards something still treats it as one.
+    NotShown,
     /// The dialog's timeout ran out first.
     TimedOut,
 }

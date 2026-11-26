@@ -214,8 +214,8 @@ impl CoreHandle {
             options: options.into_iter().map(Into::into).collect(),
         };
         self.answer_to(dialog, timeout, |answer| match answer {
-            Answer::Selected(index) => Some(index),
-            Answer::Confirmed(_) | Answer::Entered(_) => None,
+            Answer::Select { index } => Some(index),
+            Answer::Confirm { .. } | Answer::Input { .. } | Answer::Secret { .. } => None,
         })
         .await
     }
@@ -235,8 +235,8 @@ impl CoreHandle {
             message: None,
         };
         self.answer_to(dialog, timeout, |answer| match answer {
-            Answer::Confirmed(yes) => Some(yes),
-            Answer::Selected(_) | Answer::Entered(_) => None,
+            Answer::Confirm { confirmed } => Some(confirmed),
+            Answer::Select { .. } | Answer::Input { .. } | Answer::Secret { .. } => None,
         })
         .await
     }
@@ -391,6 +391,7 @@ impl CoreHandle {
                 .map(Reply::Answered)
                 .ok_or_else(|| PluginError::new("the Core answered a dialog with the wrong kind")),
             DialogOutcome::Cancelled => Ok(Reply::Cancelled),
+            DialogOutcome::NotShown => Ok(Reply::NotShown),
             DialogOutcome::TimedOut => Ok(Reply::TimedOut),
         }
     }
@@ -402,8 +403,8 @@ impl CoreHandle {
         timeout: Option<Duration>,
     ) -> Result<Reply<String>, PluginError> {
         self.answer_to(dialog, timeout, |answer| match answer {
-            Answer::Entered(text) => Some(text),
-            Answer::Selected(_) | Answer::Confirmed(_) => None,
+            Answer::Input { text } | Answer::Secret { text } => Some(text),
+            Answer::Select { .. } | Answer::Confirm { .. } => None,
         })
         .await
     }

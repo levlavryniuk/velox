@@ -703,7 +703,7 @@ impl App {
             let Some(front) = self.plugin_dialogs.front_mut() else {
                 return;
             };
-            front.start_clock(now);
+            front.show(now);
             if !front.is_timed_out(now) {
                 return;
             }
@@ -902,6 +902,8 @@ impl App {
                 self.plugin_dialogs.push_back(PluginDialog::new(request));
                 self.sync_plugin_dialogs();
             }
+            // The plugin was told the dialog was not shown, and that is all there is to it.
+            UiEvent::Unshown { .. } => {}
         }
     }
 

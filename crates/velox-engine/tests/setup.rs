@@ -5,7 +5,7 @@
 
 use serde_json::json;
 use velox_engine::{Cancel, CredentialStore, Launch, Registry, Setup, StartError, Ui};
-use velox_protocol::{AuthMethod, Credential};
+use velox_protocol::{AuthMethod, Credential, DialogKind};
 use velox_test_fakes::{
     IDP, IDP_MODEL, LOGIN_ID, Respond, ScriptedUi, example_binary, fake_plugin, login_plugin,
     plugin_requiring_config,
@@ -19,6 +19,7 @@ fn setup(dir: &tempfile::TempDir) -> (Setup, Ui) {
     Setup::new(
         registry,
         CredentialStore::new(dir.path().join("credentials.json")),
+        &DialogKind::ALL,
     )
 }
 

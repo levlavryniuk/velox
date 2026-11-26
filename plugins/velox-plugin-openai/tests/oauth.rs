@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use velox_engine::{AuthError, Cancel, Ui, UiEvent};
 use velox_plugin_openai::plugin;
 use velox_sdk::{
-    AuthMethod, Credential, InitializeParams, LoginNotice, PROTOCOL_VERSION, Plugin,
+    AuthMethod, Credential, DialogKind, InitializeParams, LoginNotice, PROTOCOL_VERSION, Plugin,
     ProviderErrorKind,
 };
 use velox_test_fakes::{Harness, Respond, ScriptedUi, Shown, Transport};
@@ -177,7 +177,8 @@ async fn browser(mut ui: Ui, visits: impl Fn(&str) -> Vec<(String, u16)>) {
             UiEvent::Login { .. }
             | UiEvent::Notify { .. }
             | UiEvent::Status { .. }
-            | UiEvent::Widget { .. } => {}
+            | UiEvent::Widget { .. }
+            | UiEvent::Unshown { .. } => {}
         }
     }
 }
@@ -193,7 +194,7 @@ velox_test_fakes::over_both_transports! {
     async fn the_browser_coming_back_completes_the_login(transport) {
         let service = sign_in_service(tokens("acct-7")).await;
         let harness = harness(transport, &service, 0).await;
-        let ui = harness.core().take_ui().unwrap();
+        let ui = harness.core().take_ui(&DialogKind::ALL).unwrap();
         let cancel = Cancel::new();
         let login = harness.core().login("openai", &AuthMethod::OAuth, &cancel);
         let browser = browser(ui, |state| vec![
@@ -292,7 +293,7 @@ velox_test_fakes::over_both_transports! {
     async fn the_sign_in_page_refusing_ends_the_login(transport) {
         let service = sign_in_service(tokens("acct-7")).await;
         let harness = harness(transport, &service, 0).await;
-        let ui = harness.core().take_ui().unwrap();
+        let ui = harness.core().take_ui(&DialogKind::ALL).unwrap();
         let cancel = Cancel::new();
         let login = harness.core().login("openai", &AuthMethod::OAuth, &cancel);
         let browser = browser(ui, |state| vec![(format!("error=access_denied&state={state}"), 400)]);

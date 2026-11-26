@@ -294,13 +294,13 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
             tokio::select! {
                 done = &mut work => {
                     while let Some(event) = ui.try_next() {
-                        self.show_or_cancel(event)?;
+                        self.show_or_let_go(event)?;
                     }
                     return Ok(done);
                 }
                 event = ui.next() => {
                     let UiEvent::Ask(request) = event else {
-                        self.show_or_cancel(event)?;
+                        self.show_or_let_go(event)?;
                         continue;
                     };
                     if let Some(done) = self.answer_while(request, &mut work).await? {
@@ -319,9 +319,10 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
     /// first, and the dialog went with it.
     async fn answer_while<R>(
         &mut self,
-        request: DialogRequest,
+        mut request: DialogRequest,
         work: &mut (impl Future<Output = R> + Unpin),
     ) -> io::Result<Option<R>> {
+        request.mark_shown();
         let dialog = request.dialog.clone();
         let answered = tokio::select! {
             done = work => {
@@ -337,17 +338,17 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
         Ok(None)
     }
 
-    /// Shows an event that is not a question; a question is cancelled, for there is nobody
-    /// waiting to answer it.
-    fn show_or_cancel(&mut self, event: UiEvent) -> io::Result<()> {
+    /// Shows an event that is not a question; a question is let go unshown, for there is nobody
+    /// waiting to answer it, and one that was never going to be shown is passed over.
+    fn show_or_let_go(&mut self, event: UiEvent) -> io::Result<()> {
         match event {
             UiEvent::Notify { level, text, .. } => self.notify(level, &text),
             UiEvent::Login { notice, .. } => self.show_login(&notice),
             UiEvent::Ask(request) => {
-                request.cancel();
+                drop(request);
                 Ok(())
             }
-            UiEvent::Status { .. } | UiEvent::Widget { .. } => Ok(()),
+            UiEvent::Status { .. } | UiEvent::Widget { .. } | UiEvent::Unshown { .. } => Ok(()),
         }
     }
 
@@ -477,11 +478,11 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
 /// The line that records what the user answered, or none for a secret.
 fn answered_line(dialog: &Dialog, answer: &Answer) -> Option<Line> {
     let said = match (dialog, answer) {
-        (Dialog::Select { options, .. }, Answer::Selected(index)) => options.get(*index)?.clone(),
-        (Dialog::Confirm { .. }, Answer::Confirmed(yes)) => {
-            if *yes { "yes" } else { "no" }.to_owned()
+        (Dialog::Select { options, .. }, Answer::Select { index }) => options.get(*index)?.clone(),
+        (Dialog::Confirm { .. }, Answer::Confirm { confirmed }) => {
+            if *confirmed { "yes" } else { "no" }.to_owned()
         }
-        (Dialog::Input { .. }, Answer::Entered(text)) => text.clone(),
+        (Dialog::Input { .. }, Answer::Input { text }) => text.clone(),
         (
             Dialog::Secret { .. }
             | Dialog::Select { .. }

@@ -9,8 +9,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, mpsc};
 use velox_plugin::Cancel;
 use velox_protocol::{
-    Answer, AuthMethod, Completion, Delivery, Dialog, DialogOutcome, Input, Message, Model,
-    PluginEvent, SessionEndReason, SessionStartReason, ThinkingLevel,
+    Answer, AuthMethod, Completion, Delivery, Dialog, DialogKind, DialogOutcome, Input, Message,
+    Model, PluginEvent, SessionEndReason, SessionStartReason, ThinkingLevel,
 };
 
 use crate::auth::{self, ProviderLogin};
@@ -34,7 +34,7 @@ use crate::prompt::Environment;
 use crate::run;
 use crate::session::{Session, SessionError, SessionInfo, SessionStore};
 use crate::submission::{Choice, Incoming, Submission};
-use crate::ui::{Ui, UiEvent};
+use crate::ui::{Answerer, Ui, UiEvent};
 
 /// How long a reload waits for the plugins it replaces to hear that the session ended, before it
 /// tells the new ones that it started.
@@ -65,8 +65,8 @@ pub struct Core {
     /// The runs the Core started on its own, which [`next_started_run`](Self::next_started_run)
     /// hands out.
     unasked_runs: Mutex<UnboundedReceiver<Events>>,
-    /// What plugins show and ask the user, until the Front-end takes it.
-    ui: StdMutex<Option<Ui>>,
+    /// What plugins show and ask the user, until a Front-end takes it as its [`Ui`].
+    ui: StdMutex<Option<UnboundedReceiver<UiEvent>>>,
     warnings: Vec<String>,
     /// Where `/new` and `/resume` find sessions; without one, sessions are not saved.
     store: Option<SessionStore>,
@@ -107,6 +107,8 @@ pub(crate) struct Inner {
     unasked_runs: UnboundedSender<Events>,
     /// Where what plugins show and ask the user goes.
     pub(crate) ui: UnboundedSender<UiEvent>,
+    /// The kinds of dialog the Front-end draws, which decide the tools a turn offers.
+    pub(crate) answerer: Answerer,
 }
 
 /// What a reload replaces and a run's adopted selection swaps.
@@ -470,12 +472,13 @@ impl Core {
             calls,
             unasked_runs,
             ui: ui_events,
+            answerer: Answerer::default(),
         });
         tokio::spawn(calls::serve(Arc::downgrade(&inner), requests));
         Ok(Self {
             inner,
             unasked_runs: Mutex::new(runs),
-            ui: StdMutex::new(Some(Ui::new(ui))),
+            ui: StdMutex::new(Some(ui)),
             warnings,
             store: None,
             config_path: None,
@@ -505,17 +508,22 @@ impl Core {
         &self.warnings
     }
 
-    /// What plugins show and ask the user, for the Front-end to present. There is one: the first
-    /// call takes it, and later calls get `None`.
+    /// What plugins show and ask the user, for a Front-end that draws the dialogs of kinds
+    /// `draws` to present. There is one: the first call takes it, and later calls get `None`.
     ///
-    /// A Front-end that never takes it leaves every dialog a plugin opens unanswered, and the
-    /// plugin waiting; one that drops it cancels them.
+    /// The Front-end that takes it answers the dialogs. A tool that asks the user is offered
+    /// from the next turn on if the Front-end draws every kind in the tool's `asks`, and no
+    /// longer once the `Ui` is dropped. A dialog of a kind the Front-end does not draw comes back
+    /// not shown. Until a Front-end takes the `Ui`, the dialogs plugins open wait for it; once it
+    /// is dropped, those still waiting and any opened later come back not shown.
     #[must_use]
-    pub fn take_ui(&self) -> Option<Ui> {
-        self.ui
+    pub fn take_ui(&self, draws: &[DialogKind]) -> Option<Ui> {
+        let events = self
+            .ui
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
+            .take()?;
+        Some(Ui::new(events, draws, self.inner.answerer.clone()))
     }
 
     /// The ids of the loaded plugins, in config order: the order their statuses are shown in.
@@ -673,12 +681,11 @@ impl Core {
     }
 
     /// Puts `dialog` to the user on the Core's own behalf, through the same [`Ui`] that plugins'
-    /// dialogs come through. `None` when the user gives up, or when no Front-end is presenting
-    /// dialogs.
+    /// dialogs come through. `None` when the user gives up or never sees it.
     pub async fn ask(&self, dialog: Dialog) -> Option<Answer> {
         match calls::ask_user(&self.inner.ui, "velox", dialog, None).await {
             DialogOutcome::Answered { value } => Some(value),
-            DialogOutcome::Cancelled | DialogOutcome::TimedOut => None,
+            DialogOutcome::Cancelled | DialogOutcome::NotShown | DialogOutcome::TimedOut => None,
         }
     }
 

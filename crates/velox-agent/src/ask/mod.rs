@@ -120,8 +120,10 @@ pub(crate) async fn select(
         options,
     };
     match interface.ask(&dialog).await? {
-        Some(Answer::Selected(index)) => Ok(index),
-        Some(Answer::Confirmed(_) | Answer::Entered(_)) | None => Err(Stop::Cancelled),
+        Some(Answer::Select { index }) => Ok(index),
+        Some(Answer::Confirm { .. } | Answer::Input { .. } | Answer::Secret { .. }) | None => {
+            Err(Stop::Cancelled)
+        }
     }
 }
 
@@ -132,8 +134,10 @@ pub(crate) async fn confirm(interface: &mut impl Interface, title: &str) -> Resu
         message: None,
     };
     match interface.ask(&dialog).await? {
-        Some(Answer::Confirmed(yes)) => Ok(yes),
-        Some(Answer::Selected(_) | Answer::Entered(_)) | None => Err(Stop::Cancelled),
+        Some(Answer::Confirm { confirmed }) => Ok(confirmed),
+        Some(Answer::Select { .. } | Answer::Input { .. } | Answer::Secret { .. }) | None => {
+            Err(Stop::Cancelled)
+        }
     }
 }
 
@@ -148,7 +152,9 @@ pub(crate) async fn text(
         placeholder,
     };
     match interface.ask(&dialog).await? {
-        Some(Answer::Entered(text)) => Ok(text),
-        Some(Answer::Selected(_) | Answer::Confirmed(_)) | None => Err(Stop::Cancelled),
+        Some(Answer::Input { text }) => Ok(text),
+        Some(Answer::Select { .. } | Answer::Confirm { .. } | Answer::Secret { .. }) | None => {
+            Err(Stop::Cancelled)
+        }
     }
 }

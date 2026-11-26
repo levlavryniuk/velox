@@ -11,7 +11,7 @@ use tempfile::TempDir;
 use tokio::time::timeout;
 use velox_engine::{Config, Core, Environment, Event, Registry, RunOutcome, Session, UiEvent};
 use velox_plugin::Plugin;
-use velox_protocol::{Model, NotifyLevel};
+use velox_protocol::{DialogKind, Model, NotifyLevel};
 use velox_test_fakes::{
     FakeProviderHandle, collect, environment, fake_plugin, gated_fake_plugin, no_credentials,
     plugin_with_unreachable_catalog,
@@ -182,7 +182,7 @@ async fn a_listing_that_fails_is_reported_and_the_cached_models_stay_offered() {
     )
     .await;
 
-    let mut ui = core.take_ui().unwrap();
+    let mut ui = core.take_ui(&DialogKind::ALL).unwrap();
     let UiEvent::Notify { level, text, .. } = timeout(PATIENCE, ui.next()).await.unwrap() else {
         panic!("expected a notice");
     };

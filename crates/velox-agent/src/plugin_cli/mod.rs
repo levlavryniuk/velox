@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use velox_engine::{Config, ConfigFile, HostDirs, Linker, PluginEntry, Registry, Setup, Ui};
-use velox_terminal_ui::Keymap;
+use velox_terminal_ui::{DIALOG_KINDS, Keymap};
 
 use crate::ask::Stop;
 use crate::cli::{Cli, PluginCommand};
@@ -101,6 +101,6 @@ impl Context {
     /// A host for meeting a plugin that is not loaded yet.
     fn setup(&self) -> Result<(Setup, Ui), Stop> {
         let store = credentials::store(&self.config).map_err(Stop::Failed)?;
-        Ok(Setup::new(Registry::new(), store))
+        Ok(Setup::new(Registry::new(), store, &DIALOG_KINDS))
     }
 }

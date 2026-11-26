@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::KeyEvent;
 use velox_engine::DialogRequest;
-use velox_protocol::{Answer, Dialog};
+use velox_protocol::{Answer, Dialog, DialogKind};
 
 use crate::editor::{Editor, Keyed};
 use crate::keymap::{Asked, ConfirmAction, DialogAction, InputAction, Key, Keymap, Reaction};
@@ -14,6 +14,14 @@ use crate::picker::{Entry, GUTTER, Pick, Picker, View, row_of, title_line};
 use crate::style::{Line, Role, Span, Style};
 use crate::theme::Part;
 use crate::wrap::wrap;
+
+/// The kinds of dialog the TUI draws: what it says it draws when it takes the Core's `Ui`.
+pub const DIALOG_KINDS: [DialogKind; 4] = [
+    DialogKind::Select,
+    DialogKind::Confirm,
+    DialogKind::Input,
+    DialogKind::Secret,
+];
 
 /// What a key did to a dialog.
 pub(crate) enum Outcome {
@@ -86,12 +94,13 @@ impl Form {
             Self::Select(picker) => match picker.handle(key, keymap) {
                 Pick::Open => Outcome::Open,
                 Pick::Cancelled => Outcome::Cancelled,
-                Pick::Chosen(index) => Outcome::Answered(Answer::Selected(index)),
+                Pick::Chosen(index) => Outcome::Answered(Answer::Select { index }),
             },
             Self::Confirm { yes, .. } => confirm_key(key, yes, keymap),
-            Self::Input { editor, .. } => match editor.on_key(key, width, keymap) {
+            Self::Input { editor, masked, .. } => match editor.on_key(key, width, keymap) {
                 Keyed::Edited => Outcome::Open,
-                Keyed::Submitted(text) => Outcome::Answered(Answer::Entered(text)),
+                Keyed::Submitted(text) if *masked => Outcome::Answered(Answer::Secret { text }),
+                Keyed::Submitted(text) => Outcome::Answered(Answer::Input { text }),
                 Keyed::Cancelled => Outcome::Cancelled,
             },
         }
@@ -152,8 +161,9 @@ impl PluginDialog {
         }
     }
 
-    /// Starts the clock of a dialog that has a limit and is now on show, once.
-    pub(crate) fn start_clock(&mut self, now: Instant) {
+    /// Notes that the dialog is now on show, and starts its clock if it has a limit, once.
+    pub(crate) fn show(&mut self, now: Instant) {
+        self.request.mark_shown();
         if self.deadline.is_none() {
             self.deadline = self.request.timeout.map(|limit| now + limit);
         }
@@ -217,7 +227,7 @@ impl PluginDialog {
 /// Keys of a confirm, as the keymap has them: answering at once, moving between the answers,
 /// and giving the one the cursor is on.
 fn confirm_key(key: KeyEvent, yes: &mut bool, keymap: &Keymap) -> Outcome {
-    let answer = |yes| Outcome::Answered(Answer::Confirmed(yes));
+    let answer = |confirmed| Outcome::Answered(Answer::Confirm { confirmed });
     let routed = keymap.route_question(Key::from_event(key), |action| {
         Reaction::Acts(match action {
             ConfirmAction::Yes => answer(true),
@@ -406,7 +416,7 @@ mod tests {
 
     fn confirmed(outcome: &Outcome) -> Option<bool> {
         match outcome {
-            Outcome::Answered(Answer::Confirmed(yes)) => Some(*yes),
+            Outcome::Answered(Answer::Confirm { confirmed }) => Some(*confirmed),
             Outcome::Open | Outcome::Cancelled | Outcome::Answered(_) => None,
         }
     }

@@ -174,6 +174,7 @@ mod tests {
 
     use velox_engine::CredentialStore;
     use velox_engine::Registry;
+    use velox_terminal_ui::DIALOG_KINDS;
 
     use super::*;
     use crate::ask::script::{Do, User};
@@ -184,7 +185,7 @@ read request
 id=$(echo "$request" | sed 's/.*"id":\([0-9]*\).*/\1/')
 case "$request" in
 *'"token":"s3cret"'*)
-    echo '{"jsonrpc":"2.0","id":'$id',"result":{"id":"guarded","protocol":"5.0","providers":[]}}' ;;
+    echo '{"jsonrpc":"2.0","id":'$id',"result":{"id":"guarded","protocol":"6.0","providers":[]}}' ;;
 *)
     schema='{"type":"object","properties":{"token":{"type":"string"}},"required":["token"]}'
     echo '{"jsonrpc":"2.0","id":'$id',"error":{"code":-32000,"message":"no token","data":{"message":"no token","config_schema":'$schema'}}}' ;;
@@ -201,7 +202,7 @@ cat > /dev/null
 
     fn setup(dir: &tempfile::TempDir) -> Setup {
         let store = CredentialStore::new(dir.path().join("credentials.json"));
-        Setup::new(Registry::new(), store).0
+        Setup::new(Registry::new(), store, &DIALOG_KINDS).0
     }
 
     #[tokio::test]
