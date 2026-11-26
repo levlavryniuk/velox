@@ -107,6 +107,12 @@ _Avoid_: middleware, interceptor, listener
 A notification that something happened in a session, which a plugin observes but can't change.
 _Avoid_: hook, callback, signal
 
+### Asking the user
+
+**Dialog**:
+A question a plugin or the Core puts to the user, of one of a fixed set of kinds (such as a confirm or a questionnaire) that the front-end draws whole and the user answers, cancels or lets time out. Each front-end says which kinds it draws.
+_Avoid_: widget, modal, prompt
+
 **Questionnaire**:
 One to four questions the model puts to the user in a single tool call, each answered by choosing from the options it offers or by typing an answer, with an optional note. The user can submit it with some questions left blank.
 _Avoid_: form, survey, dialog
