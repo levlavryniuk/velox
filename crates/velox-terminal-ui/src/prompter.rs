@@ -200,14 +200,18 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
         }
     }
 
-    /// Puts `dialog` to the user. `None` when they give up. What they answered stays above, so
-    /// the conversation reads back as questions and answers; a secret is not repeated.
+    /// Puts `dialog` to the user. `None` when they give up, or at once for a kind the TUI does
+    /// not draw. What they answered stays above, so the conversation reads back as questions and
+    /// answers; a secret is not repeated.
     ///
     /// # Errors
     ///
     /// Returns the error when the terminal fails.
     pub async fn ask(&mut self, dialog: &Dialog) -> io::Result<Option<Answer>> {
-        let answer = self.drive(Form::new(dialog)).await?;
+        let Some(form) = Form::new(dialog) else {
+            return Ok(None);
+        };
+        let answer = self.drive(form).await?;
         if let Some(answer) = &answer
             && let Some(line) = answered_line(dialog, answer)
         {
@@ -487,7 +491,8 @@ fn answered_line(dialog: &Dialog, answer: &Answer) -> Option<Line> {
             Dialog::Secret { .. }
             | Dialog::Select { .. }
             | Dialog::Confirm { .. }
-            | Dialog::Input { .. },
+            | Dialog::Input { .. }
+            | Dialog::Questionnaire { .. },
             _,
         ) => return None,
     };

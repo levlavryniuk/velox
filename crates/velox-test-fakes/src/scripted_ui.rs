@@ -6,7 +6,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use velox_engine::{DialogRequest, Ui, UiEvent};
-use velox_protocol::{Answer, Dialog, LoginNotice, NotifyLevel, StyledLine};
+use velox_protocol::{Answer, Dialog, LoginNotice, NotifyLevel, QuestionnaireAnswer, StyledLine};
 
 /// What the user does with one dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +19,8 @@ pub enum Respond {
     Input(String),
     /// Types this into a secret input.
     Secret(String),
+    /// Submits these answers to a questionnaire.
+    Questionnaire(QuestionnaireAnswer),
     /// Dismisses the dialog.
     Cancel,
     /// Never sees the dialog, as when the Front-end goes away before its turn.
@@ -227,6 +229,7 @@ impl Respond {
                 | (Dialog::Confirm { .. }, Self::Confirm(_))
                 | (Dialog::Input { .. }, Self::Input(_))
                 | (Dialog::Secret { .. }, Self::Secret(_))
+                | (Dialog::Questionnaire { .. }, Self::Questionnaire(_))
                 | (_, Self::Cancel | Self::NotShown | Self::TimeOut)
         );
         assert!(fits, "{self:?} does not answer {dialog:?}");
@@ -238,6 +241,7 @@ impl Respond {
             Self::Confirm(confirmed) => request.answer(Answer::Confirm { confirmed }),
             Self::Input(text) => request.answer(Answer::Input { text }),
             Self::Secret(text) => request.answer(Answer::Secret { text }),
+            Self::Questionnaire(answer) => request.answer(Answer::Questionnaire(answer)),
             Self::Cancel => request.cancel(),
             // A request let go before it is shown answers so itself.
             Self::NotShown => drop(request),

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use serde_json::json;
 use velox_protocol::{
-    Answer, CoreRequest, Delivery, Dialog, DialogKind, DialogOutcome, InputSource, ModelSelection,
-    Role, StyledLine,
+    Answer, Choice, CoreRequest, Delivery, Dialog, DialogKind, DialogOutcome, InputSource,
+    ModelSelection, Question, QuestionAnswer, QuestionnaireAnswer, Role, StyledLine,
 };
 
 #[test]
@@ -172,6 +172,9 @@ fn an_answer_is_of_the_kind_of_its_dialog() {
         Dialog::Secret {
             title: "t".to_owned(),
         },
+        Dialog::Questionnaire {
+            questions: Vec::new(),
+        },
     ];
     let answers = [
         Answer::Select { index: 0 },
@@ -182,6 +185,7 @@ fn an_answer_is_of_the_kind_of_its_dialog() {
         Answer::Secret {
             text: String::new(),
         },
+        Answer::Questionnaire(QuestionnaireAnswer::default()),
     ];
 
     for (dialog, answer) in dialogs.iter().zip(&answers) {
@@ -192,6 +196,97 @@ fn an_answer_is_of_the_kind_of_its_dialog() {
     assert_eq!(
         dialogs.iter().map(Dialog::kind).collect::<Vec<_>>(),
         DialogKind::ALL
+    );
+}
+
+#[test]
+fn a_questionnaire_carries_its_questions_and_leaves_out_what_they_do_not_set() {
+    let wire = json!({
+        "kind": "questionnaire",
+        "questions": [
+            {
+                "question": "Which database?",
+                "header": "Database",
+                "options": [
+                    { "label": "Postgres", "description": "Relational.", "preview": "`pg`" },
+                    { "label": "SQLite", "description": "A file." },
+                ],
+            },
+            {
+                "question": "Which features?",
+                "header": "Features",
+                "options": [
+                    { "label": "Auth", "description": "Sign-in." },
+                    { "label": "Billing", "description": "Payments." },
+                ],
+                "multi_select": true,
+            },
+        ],
+    });
+    let choice = |label: &str, description: &str, preview: Option<&str>| Choice {
+        label: label.to_owned(),
+        description: description.to_owned(),
+        preview: preview.map(str::to_owned),
+    };
+    let dialog = Dialog::Questionnaire {
+        questions: vec![
+            Question {
+                question: "Which database?".to_owned(),
+                header: "Database".to_owned(),
+                options: vec![
+                    choice("Postgres", "Relational.", Some("`pg`")),
+                    choice("SQLite", "A file.", None),
+                ],
+                multi_select: false,
+            },
+            Question {
+                question: "Which features?".to_owned(),
+                header: "Features".to_owned(),
+                options: vec![
+                    choice("Auth", "Sign-in.", None),
+                    choice("Billing", "Payments.", None),
+                ],
+                multi_select: true,
+            },
+        ],
+    };
+
+    assert_eq!(serde_json::to_value(&dialog).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<Dialog>(wire).unwrap(), dialog);
+    assert_eq!(dialog.title(), "Which database?");
+}
+
+#[test]
+fn a_questionnaire_is_answered_question_by_question_with_an_empty_object_for_a_blank_one() {
+    let wire = json!({
+        "outcome": "answered",
+        "value": {
+            "kind": "questionnaire",
+            "answers": [
+                { "selected": ["Auth", "Billing"], "typed": "audit log", "note": "small" },
+                {},
+            ],
+            "note": "by Friday",
+        },
+    });
+    let outcome = DialogOutcome::Answered {
+        value: Answer::Questionnaire(QuestionnaireAnswer {
+            answers: vec![
+                QuestionAnswer {
+                    selected: vec!["Auth".to_owned(), "Billing".to_owned()],
+                    typed: Some("audit log".to_owned()),
+                    note: Some("small".to_owned()),
+                },
+                QuestionAnswer::default(),
+            ],
+            note: Some("by Friday".to_owned()),
+        }),
+    };
+
+    assert_eq!(serde_json::to_value(&outcome).unwrap(), wire);
+    assert_eq!(
+        serde_json::from_value::<DialogOutcome>(wire).unwrap(),
+        outcome
     );
 }
 

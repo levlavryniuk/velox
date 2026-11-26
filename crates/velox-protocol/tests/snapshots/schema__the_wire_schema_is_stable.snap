@@ -127,6 +127,20 @@ expression: "velox_protocol::schema()"
             "text"
           ],
           "type": "object"
+        },
+        {
+          "$ref": "#/$defs/QuestionnaireAnswer",
+          "description": "What was answered to a questionnaire.",
+          "properties": {
+            "kind": {
+              "const": "questionnaire",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -293,6 +307,31 @@ expression: "velox_protocol::schema()"
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "Choice": {
+      "description": "One of the options a [`Question`] offers.",
+      "properties": {
+        "description": {
+          "description": "What choosing it means.",
+          "type": "string"
+        },
+        "label": {
+          "description": "What the user picks, and what the answer names it by.",
+          "type": "string"
+        },
+        "preview": {
+          "description": "Markdown to show while the option is highlighted, such as code to compare.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label",
+        "description"
       ],
       "type": "object"
     },
@@ -877,6 +916,27 @@ expression: "velox_protocol::schema()"
             "title"
           ],
           "type": "object"
+        },
+        {
+          "description": "Several questions at once, shown together: each is answered by choosing among its\noptions or by typing an answer, and may carry a note. The user can leave questions blank,\nnote something on the whole, or close it without answering. Answered with\n[`Answer::Questionnaire`].",
+          "properties": {
+            "kind": {
+              "const": "questionnaire",
+              "type": "string"
+            },
+            "questions": {
+              "description": "The questions, in the order they are shown.",
+              "items": {
+                "$ref": "#/$defs/Question"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "questions"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -901,6 +961,11 @@ expression: "velox_protocol::schema()"
         {
           "const": "secret",
           "description": "[`Dialog::Secret`].",
+          "type": "string"
+        },
+        {
+          "const": "questionnaire",
+          "description": "[`Dialog::Questionnaire`], since protocol 6.1.",
           "type": "string"
         }
       ]
@@ -2182,6 +2247,86 @@ expression: "velox_protocol::schema()"
           "type": "object"
         }
       ]
+    },
+    "Question": {
+      "description": "One question of a [`Dialog::Questionnaire`].",
+      "properties": {
+        "header": {
+          "description": "A short label that tells the question apart from the others, such as on a tab.",
+          "type": "string"
+        },
+        "multi_select": {
+          "description": "Whether the user can choose several options.",
+          "type": "boolean"
+        },
+        "options": {
+          "description": "What the user can choose. They exclude each other unless `multi_select` is set; the\nFront-end adds a way to type an answer instead.",
+          "items": {
+            "$ref": "#/$defs/Choice"
+          },
+          "type": "array"
+        },
+        "question": {
+          "description": "The full question.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "header",
+        "options"
+      ],
+      "type": "object"
+    },
+    "QuestionAnswer": {
+      "description": "The answer to one [`Question`]; nothing set (`{}` on the wire) is a question left blank.",
+      "properties": {
+        "note": {
+          "description": "The user's note on the question, which is no answer to it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selected": {
+          "description": "The labels of the options chosen. A question that is not `multi_select` has this or\n`typed`, never both.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "typed": {
+          "description": "What the user typed as their own answer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "QuestionnaireAnswer": {
+      "description": "The answers to a [`Dialog::Questionnaire`] the user submitted.",
+      "properties": {
+        "answers": {
+          "description": "One answer per question, in the order of the questions.",
+          "items": {
+            "$ref": "#/$defs/QuestionAnswer"
+          },
+          "type": "array"
+        },
+        "note": {
+          "description": "The user's note on the whole questionnaire.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "answers"
+      ],
+      "type": "object"
     },
     "Request": {
       "description": "What the Core sends a provider for one model request.",

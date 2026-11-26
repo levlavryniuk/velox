@@ -48,4 +48,7 @@ pub use styled::{Role, StyledLine, StyledSpan};
 pub use tool::{
     ContentBlock, ExecutionMode, Image, ToolCall, ToolDeclaration, ToolOutput, ToolResult,
 };
-pub use ui::{Answer, Dialog, DialogKind, DialogOutcome, LoginNotice, NotifyLevel};
+pub use ui::{
+    Answer, Choice, Dialog, DialogKind, DialogOutcome, LoginNotice, NotifyLevel, Question,
+    QuestionAnswer, QuestionnaireAnswer,
+};

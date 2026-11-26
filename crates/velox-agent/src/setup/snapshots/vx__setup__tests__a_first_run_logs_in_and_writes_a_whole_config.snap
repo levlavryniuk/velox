@@ -20,4 +20,8 @@ id = "web"
 enabled = false
 
 [[plugin]]
+id = "questionnaire"
+enabled = false
+
+[[plugin]]
 id = "login"

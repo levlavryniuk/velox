@@ -31,3 +31,7 @@ enabled = false
 [[plugin]]
 id = "web"
 enabled = false
+
+[[plugin]]
+id = "questionnaire"
+enabled = false

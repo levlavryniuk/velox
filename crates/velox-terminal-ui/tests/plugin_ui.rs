@@ -64,7 +64,7 @@ fn start_run() -> Vec<common::Step> {
 }
 
 #[tokio::test]
-async fn the_tools_that_ask_the_user_are_offered_while_the_tui_draws_their_dialogs() {
+async fn the_tools_that_ask_the_user_are_offered_only_while_the_tui_draws_their_dialogs() {
     let mut harness = harness().await;
     let offered = RefCell::new(Vec::new());
     let mut steps = start_run();
@@ -80,12 +80,14 @@ async fn the_tools_that_ask_the_user_are_offered_while_the_tui_draws_their_dialo
     .await;
 
     let offered = offered.borrow();
-    for asking in ["ask", "confirm", "input", "select"] {
+    for asking in ["confirm", "input", "select"] {
         assert!(
             offered.iter().any(|name| name == asking),
             "{asking}: {offered:?}"
         );
     }
+    // `ask` opens every kind of dialog, questionnaires too, which the TUI does not draw.
+    assert!(!offered.iter().any(|name| name == "ask"), "{offered:?}");
 }
 
 #[tokio::test]

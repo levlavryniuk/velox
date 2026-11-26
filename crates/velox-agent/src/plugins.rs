@@ -54,7 +54,7 @@ pub(crate) struct Extra {
 }
 
 /// The Extras, in the order the setup wizard offers them.
-pub(crate) const EXTRAS: [Extra; 2] = [
+pub(crate) const EXTRAS: [Extra; 3] = [
     Extra {
         id: velox_plugin_peers::ID,
         question: "Peer change notices (Extra)",
@@ -68,6 +68,12 @@ pub(crate) const EXTRAS: [Extra; 2] = [
         note: "The web Extra lets the agent search the web and read web pages. Search queries \
                and page URLs go to free third-party web services.",
     },
+    Extra {
+        id: velox_plugin_questionnaire::ID,
+        question: "Questionnaires (Extra)",
+        note: "The questionnaire Extra lets the agent put a few multiple-choice questions to you \
+               in one dialog when a decision is yours to make.",
+    },
 ];
 
 /// Every first-party plugin, by the id its `[[plugin]]` entry uses, and where `config` and the
@@ -78,6 +84,10 @@ pub(crate) fn registry(config: &Config) -> Registry {
         .with(velox_plugin_shell::ID, velox_plugin_shell::plugin())
         .with(velox_plugin_peers::ID, velox_plugin_peers::plugin())
         .with(velox_plugin_web::ID, velox_plugin_web::plugin())
+        .with(
+            velox_plugin_questionnaire::ID,
+            velox_plugin_questionnaire::plugin(),
+        )
         .with(velox_plugin_anthropic::ID, velox_plugin_anthropic::plugin())
         .with(velox_plugin_openai::ID, velox_plugin_openai::plugin())
         .with(

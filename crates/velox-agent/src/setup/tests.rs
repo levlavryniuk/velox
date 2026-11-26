@@ -98,9 +98,10 @@ const API_KEY: usize = 1;
 
 /// The Extras by id, with the question about each, in the order the wizard asks them after the
 /// model.
-const ASKED_EXTRAS: [(&str, &str); 2] = [
+const ASKED_EXTRAS: [(&str, &str); 3] = [
     ("peers", "Peer change notices (Extra)"),
     ("web", "Web access (Extra)"),
+    ("questionnaire", "Questionnaires (Extra)"),
 ];
 
 /// `answers`, then the answers that leave every Extra as it is: the first option, which is what
@@ -187,6 +188,11 @@ async fn web_is_opt_in_and_a_rerun_can_keep_or_disable_it() {
 }
 
 #[tokio::test]
+async fn questionnaire_is_opt_in_and_a_rerun_can_keep_or_disable_it() {
+    an_extra_is_opt_in_and_a_rerun_can_keep_or_disable_it("questionnaire").await;
+}
+
+#[tokio::test]
 async fn the_web_question_says_where_queries_go_without_naming_a_service() {
     let machine = Machine::new();
     let mut user = User::new(answers_up_to_the_theme());
@@ -210,8 +216,12 @@ async fn the_web_question_says_where_queries_go_without_naming_a_service() {
     for vendor in ["keenable", "exa", "parallel"] {
         assert!(!words.iter().any(|word| word == vendor), "{note}");
     }
-    let Some(Dialog::Select { options, .. }) = user.asked.last() else {
-        panic!("the web question is the last one");
+    let Some(Dialog::Select { options, .. }) = user
+        .asked
+        .iter()
+        .find(|dialog| dialog.title() == "Web access (Extra)")
+    else {
+        panic!("the web question is asked");
     };
     assert_eq!(options, &["Off (default)", "On"]);
 }

@@ -3923,6 +3923,7 @@ dependencies = [
  "velox-plugin-openai",
  "velox-plugin-openai-compat",
  "velox-plugin-peers",
+ "velox-plugin-questionnaire",
  "velox-plugin-shell",
  "velox-plugin-web",
  "velox-protocol",
@@ -4068,6 +4069,19 @@ dependencies = [
  "tokio",
  "uuid",
  "velox-plugin-files",
+ "velox-sdk",
+ "velox-test-fakes",
+]
+
+[[package]]
+name = "velox-plugin-questionnaire"
+version = "0.2.11"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "unicode-width",
  "velox-sdk",
  "velox-test-fakes",
 ]

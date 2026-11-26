@@ -53,9 +53,10 @@ pub(crate) enum Form {
 }
 
 impl Form {
-    /// The form that puts `dialog` to the user.
-    pub(crate) fn new(dialog: &Dialog) -> Self {
-        match dialog {
+    /// The form that puts `dialog` to the user; `None` for a kind the TUI does not draw, which
+    /// is never in [`DIALOG_KINDS`].
+    pub(crate) fn new(dialog: &Dialog) -> Option<Self> {
+        Some(match dialog {
             Dialog::Select { title, options } => {
                 let entries = options
                     .iter()
@@ -77,7 +78,8 @@ impl Form {
             },
             Dialog::Input { title, placeholder } => Self::input(title, placeholder.clone(), false),
             Dialog::Secret { title } => Self::input(title, None, true),
-        }
+            Dialog::Questionnaire { .. } => return None,
+        })
     }
 
     fn input(title: &str, placeholder: Option<String>, masked: bool) -> Self {
@@ -153,12 +155,13 @@ pub(crate) struct PluginDialog {
 }
 
 impl PluginDialog {
-    pub(crate) fn new(request: DialogRequest) -> Self {
-        Self {
-            form: Form::new(&request.dialog),
+    /// The dialog that puts `request` to the user; `None` for a kind the TUI does not draw.
+    pub(crate) fn new(request: DialogRequest) -> Option<Self> {
+        Some(Self {
+            form: Form::new(&request.dialog)?,
             request,
             deadline: None,
-        }
+        })
     }
 
     /// Notes that the dialog is now on show, and starts its clock if it has a limit, once.

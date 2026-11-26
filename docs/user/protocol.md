@@ -2,7 +2,7 @@
 
 What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json), also printed offline by `vx docs schema` (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
 
-Status: **draft, protocol version `6.0`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
+Status: **draft, protocol version `6.1`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
 
 ## Transport
 
@@ -32,8 +32,8 @@ Every method below is a request from the Core to the plugin, except `event`, whi
 
 | | |
 |---|---|
-| params | `InitializeParams`: `{ "protocol": "6.0", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "6.0", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
+| params | `InitializeParams`: `{ "protocol": "6.1", "config": { ... } }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "6.1", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start. For an invalid section it carries `config_schema` too, so the setup wizard can ask for what is missing |
 
 Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; a provider that declares any method makes the Core refuse to run it until it has a stored credential. A method is `{ "type": "api_key", "env_vars": ["MY_API_KEY"] }` (a static key; `env_vars` are the variables that may already hold it, which login offers) or `{ "type": "oauth" }` (the plugin runs the whole flow in `login`).
@@ -266,8 +266,8 @@ The session's entries are how a plugin restores state: read `entries` when a `se
 
 **Talking to the user.** The UI points are plain data; how they look is up to the Front-end.
 
-- **`ask`** puts a `dialog` to the user, tagged by `kind`: `select` (`title`, `options`), `confirm` (`title`, optional `message`), `input` (`title`, optional `placeholder`) or `secret` (`title`; like `input`, but what is typed is masked and never echoed). The answer is a `DialogOutcome`, tagged by `outcome`, and it is one of four:
-  - `{ "outcome": "answered", "value": Answer }`: the user answered. The `Answer` is tagged by the `kind` of the dialog: `{ "kind": "select", "index": 1 }` (the index of the option chosen), `{ "kind": "confirm", "confirmed": true }`, `{ "kind": "input", "text": "main" }` or `{ "kind": "secret", "text": "..." }`.
+- **`ask`** puts a `dialog` to the user, tagged by `kind`: `select` (`title`, `options`), `confirm` (`title`, optional `message`), `input` (`title`, optional `placeholder`), `secret` (`title`; like `input`, but what is typed is masked and never echoed) or, since 6.1, `questionnaire` (`questions`, each a `Question`: `question`, a short `header`, `options` of `{ "label", "description", "preview"? }` and an optional `multi_select`; the Front-end adds a way to type an answer to each). The answer is a `DialogOutcome`, tagged by `outcome`, and it is one of four:
+  - `{ "outcome": "answered", "value": Answer }`: the user answered. The `Answer` is tagged by the `kind` of the dialog: `{ "kind": "select", "index": 1 }` (the index of the option chosen), `{ "kind": "confirm", "confirmed": true }`, `{ "kind": "input", "text": "main" }`, `{ "kind": "secret", "text": "..." }` or `{ "kind": "questionnaire", "answers": [{ "selected": ["Auth"], "typed": "audit log", "note": "..." }, {}], "note": "..." }` (one entry per question, in order; `selected` holds labels, a question that is not `multi_select` has `selected` or `typed`, never both, and `{}` is a question left blank).
   - `{ "outcome": "cancelled" }`: the user dismissed the dialog, or the Front-end went away while it was on screen. The run is *not* aborted.
   - `{ "outcome": "not_shown" }`: the user never saw the dialog, because the Front-end does not draw its kind, there is no Front-end (print mode), or the Front-end went away while the dialog was still waiting its turn. It is no refusal of the user's, so a tool that needed the answer says so to the model rather than reporting a refusal.
   - `{ "outcome": "timed_out" }`: the optional `timeout` (a `Duration`, counted from when the dialog is shown) ran out first.

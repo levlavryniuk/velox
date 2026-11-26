@@ -13,7 +13,8 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use velox_protocol::{
     ActiveModel, Answer, CoreRequest, Delivery, Dialog, DialogOutcome, HostInfo, InputSource,
-    LoginNotice, Message, ModelSelection, NotifyLevel, PluginEntry, PluginError, StyledLine,
+    LoginNotice, Message, ModelSelection, NotifyLevel, PluginEntry, PluginError, Question,
+    QuestionnaireAnswer, StyledLine,
 };
 
 use crate::plugin::BoxFuture;
@@ -32,7 +33,8 @@ pub trait CoreLink: Send + Sync {
 /// them at the next safe boundary, so a handler that makes one cannot deadlock on the work it
 /// asked for. What shows something to the user answers at once
 /// too, except the dialogs ([`select`](Self::select), [`confirm`](Self::confirm),
-/// [`input`](Self::input), [`dialog`](Self::dialog)), which wait for the user.
+/// [`input`](Self::input), [`questionnaire`](Self::questionnaire), [`dialog`](Self::dialog)),
+/// which wait for the user.
 #[derive(Clone)]
 pub struct CoreHandle {
     link: Option<Arc<dyn CoreLink>>,
@@ -215,7 +217,10 @@ impl CoreHandle {
         };
         self.answer_to(dialog, timeout, |answer| match answer {
             Answer::Select { index } => Some(index),
-            Answer::Confirm { .. } | Answer::Input { .. } | Answer::Secret { .. } => None,
+            Answer::Confirm { .. }
+            | Answer::Input { .. }
+            | Answer::Secret { .. }
+            | Answer::Questionnaire(_) => None,
         })
         .await
     }
@@ -236,7 +241,10 @@ impl CoreHandle {
         };
         self.answer_to(dialog, timeout, |answer| match answer {
             Answer::Confirm { confirmed } => Some(confirmed),
-            Answer::Select { .. } | Answer::Input { .. } | Answer::Secret { .. } => None,
+            Answer::Select { .. }
+            | Answer::Input { .. }
+            | Answer::Secret { .. }
+            | Answer::Questionnaire(_) => None,
         })
         .await
     }
@@ -272,6 +280,29 @@ impl CoreHandle {
             title: title.into(),
         };
         self.entered(dialog, timeout).await
+    }
+
+    /// Puts `questions` to the user together, as a questionnaire, and answers what they
+    /// submitted: one answer per question, any of them blank. A tool that calls this lists
+    /// [`DialogKind::Questionnaire`](velox_protocol::DialogKind::Questionnaire) in its `asks`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the Core cannot be reached.
+    pub async fn questionnaire(
+        &self,
+        questions: Vec<Question>,
+        timeout: Option<Duration>,
+    ) -> Result<Reply<QuestionnaireAnswer>, PluginError> {
+        let dialog = Dialog::Questionnaire { questions };
+        self.answer_to(dialog, timeout, |answer| match answer {
+            Answer::Questionnaire(answer) => Some(answer),
+            Answer::Select { .. }
+            | Answer::Confirm { .. }
+            | Answer::Input { .. }
+            | Answer::Secret { .. } => None,
+        })
+        .await
     }
 
     /// Puts any `dialog` to the user, for the ones the shorthands above leave out a field of (a
@@ -404,7 +435,7 @@ impl CoreHandle {
     ) -> Result<Reply<String>, PluginError> {
         self.answer_to(dialog, timeout, |answer| match answer {
             Answer::Input { text } | Answer::Secret { text } => Some(text),
-            Answer::Select { .. } | Answer::Confirm { .. } => None,
+            Answer::Select { .. } | Answer::Confirm { .. } | Answer::Questionnaire(_) => None,
         })
         .await
     }

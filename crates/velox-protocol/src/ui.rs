@@ -83,10 +83,45 @@ pub enum Dialog {
         /// What is being asked for.
         title: String,
     },
+    /// Several questions at once, shown together: each is answered by choosing among its
+    /// options or by typing an answer, and may carry a note. The user can leave questions blank,
+    /// note something on the whole, or close it without answering. Answered with
+    /// [`Answer::Questionnaire`].
+    Questionnaire {
+        /// The questions, in the order they are shown.
+        questions: Vec<Question>,
+    },
+}
+
+/// One question of a [`Dialog::Questionnaire`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Question {
+    /// The full question.
+    pub question: String,
+    /// A short label that tells the question apart from the others, such as on a tab.
+    pub header: String,
+    /// What the user can choose. They exclude each other unless `multi_select` is set; the
+    /// Front-end adds a way to type an answer instead.
+    pub options: Vec<Choice>,
+    /// Whether the user can choose several options.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multi_select: bool,
+}
+
+/// One of the options a [`Question`] offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Choice {
+    /// What the user picks, and what the answer names it by.
+    pub label: String,
+    /// What choosing it means.
+    pub description: String,
+    /// Markdown to show while the option is highlighted, such as code to compare.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
 }
 
 impl Dialog {
-    /// The question the dialog asks, whatever its kind.
+    /// The question the dialog asks, whatever its kind: for a questionnaire, its first question.
     #[must_use]
     pub fn title(&self) -> &str {
         match self {
@@ -94,6 +129,9 @@ impl Dialog {
             | Self::Confirm { title, .. }
             | Self::Input { title, .. }
             | Self::Secret { title } => title,
+            Self::Questionnaire { questions } => questions
+                .first()
+                .map_or("", |question| question.question.as_str()),
         }
     }
 
@@ -105,6 +143,7 @@ impl Dialog {
             Self::Confirm { .. } => DialogKind::Confirm,
             Self::Input { .. } => DialogKind::Input,
             Self::Secret { .. } => DialogKind::Secret,
+            Self::Questionnaire { .. } => DialogKind::Questionnaire,
         }
     }
 }
@@ -125,11 +164,19 @@ pub enum DialogKind {
     Input,
     /// [`Dialog::Secret`].
     Secret,
+    /// [`Dialog::Questionnaire`], since protocol 6.1.
+    Questionnaire,
 }
 
 impl DialogKind {
     /// Every kind there is.
-    pub const ALL: [Self; 4] = [Self::Select, Self::Confirm, Self::Input, Self::Secret];
+    pub const ALL: [Self; 5] = [
+        Self::Select,
+        Self::Confirm,
+        Self::Input,
+        Self::Secret,
+        Self::Questionnaire,
+    ];
 }
 
 /// What the user answered to a [`Dialog`], tagged by the `kind` of the dialog.
@@ -156,6 +203,33 @@ pub enum Answer {
         /// What was typed.
         text: String,
     },
+    /// What was answered to a questionnaire.
+    Questionnaire(QuestionnaireAnswer),
+}
+
+/// The answers to a [`Dialog::Questionnaire`] the user submitted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QuestionnaireAnswer {
+    /// One answer per question, in the order of the questions.
+    pub answers: Vec<QuestionAnswer>,
+    /// The user's note on the whole questionnaire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// The answer to one [`Question`]; nothing set (`{}` on the wire) is a question left blank.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QuestionAnswer {
+    /// The labels of the options chosen. A question that is not `multi_select` has this or
+    /// `typed`, never both.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selected: Vec<String>,
+    /// What the user typed as their own answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
+    /// The user's note on the question, which is no answer to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// How a dialog ended, tagged by `outcome`.

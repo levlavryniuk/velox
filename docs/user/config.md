@@ -70,7 +70,7 @@ Only velox's own saves touch the file, and each is made to the file as it is the
 
 ## Plugin entries
 
-Entries load in file order, which also orders hooks and system-prompt sections. `id` must match the plugin's handshake id. No `source` means a compiled-in first-party plugin: `files`, `shell`, `peers`, `web`, `anthropic`, `openai` or `openai-compat`. The `peers` Extra is opt-in: add `[[plugin]]` with `id = "peers"` (no config required), or enable it in `vx setup`. It needs `files` to publish file fingerprints. The `web` Extra is opt-in too: see [Web access](#web-access).
+Entries load in file order, which also orders hooks and system-prompt sections. `id` must match the plugin's handshake id. No `source` means a compiled-in first-party plugin: `files`, `shell`, `peers`, `web`, `questionnaire`, `anthropic`, `openai` or `openai-compat`. The `peers` Extra is opt-in: add `[[plugin]]` with `id = "peers"` (no config required), or enable it in `vx setup`. It needs `files` to publish file fingerprints. The `web` Extra is opt-in too: see [Web access](#web-access). So is the `questionnaire` Extra (`id = "questionnaire"`, no config).
 
 ```toml
 [[plugin]]
