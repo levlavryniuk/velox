@@ -83,6 +83,11 @@ pub(crate) const WRITING_AN_ANSWER: [Focus; 4] = [
     Focus::Conversation,
 ];
 
+/// The Focuses a key goes through while a note on a questionnaire is written, innermost first:
+/// the text's, then the dialog's and the conversation's. A key that types text is typed before
+/// any of them sees it, and the dialog's cancel closes the note rather than declining.
+pub(crate) const WRITING_A_NOTE: [Focus; 3] = [Focus::Input, Focus::Dialog, Focus::Conversation];
+
 /// The Focus a key goes through where nothing is open to take it, as in a prompter that waits on
 /// something that has no question.
 pub(crate) const WAITING: &[Focus] = &[Focus::Dialog];

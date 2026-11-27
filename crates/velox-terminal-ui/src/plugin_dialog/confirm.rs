@@ -3,7 +3,7 @@
 use crossterm::event::KeyEvent;
 use velox_protocol::Answer;
 
-use super::{Form, Outcome, cancel_hint, hint};
+use super::{Form, Outcome, Rows, cancel_hint, hint};
 use crate::keymap::{ConfirmAction, DialogAction, Key, Keymap, Reaction};
 use crate::picker::{GUTTER, View, row_of, title_line};
 use crate::style::{Line, Role, Span, Style};
@@ -35,7 +35,7 @@ impl Form for Confirm {
     /// A confirm has no use for pasted text.
     fn paste(&mut self, _text: &str) {}
 
-    fn view(&self, width: usize, _height: usize, note: &str, keymap: &Keymap) -> View {
+    fn view(&self, width: usize, _rows: Rows, note: &str, keymap: &Keymap) -> View {
         let mut rows = vec![title_line(&self.title, &[note])];
         for line in self.message.iter().flat_map(|message| message.lines()) {
             let line = Line::new(vec![

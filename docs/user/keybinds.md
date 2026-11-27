@@ -78,11 +78,12 @@ A key is looked up in the Focuses of what is on screen, innermost first.
 | Yes or no question | `confirm`, `dialog`, `conversation` |
 | Questionnaire | `questionnaire`, `dialog`, `conversation` |
 | Questionnaire, writing an answer in Type something | typing first, then `input`, `questionnaire`, `dialog`, `conversation` |
+| Questionnaire, writing a note | typing first, then `input`, `dialog`, `conversation` |
 | Setup waiting, nothing open | `dialog` |
 
 An action that has nothing to do **declines**, and the key goes on to the next Focus out; an action that acts keeps the key. That is how Esc closes candidates, then leaves Amend, then aborts a run, how Up and Down move through candidates, then history, then rows of text, and how Ctrl+U clears a picker's filter and, once there is nothing to clear, scrolls. Declining is built into each action and is not configurable. A dialog is modal: it hides the `app` Focus, so a model key cannot fire behind a question, but the conversation behind it still scrolls. The setup prompts have no conversation, so `conversation` keys do nothing there. If no action takes a printable key, it is typed where there is text to type in.
 
-In a questionnaire, the digits `1` to `9` are fixed rather than actions: a digit acts on the row of that number as `choose` (one answer) or `toggle` (several) would, and the digit of the Type something row moves there. While you write in that row, every key that types goes into the text first, digits and `n` included, and Up on its top line or Down on its bottom line leaves it.
+In a questionnaire, the digits `1` to `9` are fixed rather than actions: a digit acts on the row of that number as `choose` (one answer) or `toggle` (several) would, and the digit of the Type something row moves there. While you write in that row, every key that types goes into the text first, digits and `n` included, and Up on its top line or Down on its bottom line leaves it. In a note, `input.submit` and `dialog.cancel` both close the note and keep what you wrote, so Esc there never starts a decline; empty the note to remove it.
 
 ## Default keys
 
@@ -142,6 +143,7 @@ This table is checked against the built-in defaults by a test. Actions marked `â
 | `questionnaire` | `prev_tab` | `shift+tab`, `left` | Go to the previous question |
 | `questionnaire` | `choose` | `enter` | Answer with the row, finish a multi-select question, or submit |
 | `questionnaire` | `toggle` | `space` | Tick the row of a multi-select question, or take the tick off |
+| `questionnaire` | `note` | `n` | Write a note on the question, or on all of them from Submit |
 | `dialog` | `cancel` | `escape`, `ctrl+c` | Give the question up |
 
 Four defaults differ from older versions, on purpose. Ctrl+E is the external editor and no longer moves to the end of the line (End does). Ctrl+Enter no longer submits, because modifiers match exactly. Alt+Backspace deletes a word. Ctrl+U scrolls the conversation up, as in vim, and no longer deletes to the start of the line; bind `delete_to_line_start` to another key if you want it back.

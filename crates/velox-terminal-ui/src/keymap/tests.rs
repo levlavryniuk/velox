@@ -561,6 +561,7 @@ fn a_questionnaire_moves_switches_tabs_chooses_and_ticks_by_default() {
         ("left", "prev_tab"),
         ("enter", "choose"),
         ("space", "toggle"),
+        ("n", "note"),
     ];
 
     for (written, id) in defaults {
@@ -581,6 +582,7 @@ fn a_questionnaire_key_can_be_rebound_and_turned_off() {
         [questionnaire]
         next_tab = "ctrl+right"
         toggle = []
+        note = "ctrl+o"
         "#,
     );
 
@@ -591,6 +593,12 @@ fn a_questionnaire_key_can_be_rebound_and_turned_off() {
     assert_eq!(bound(&keymap, Focus::Questionnaire, "tab"), None);
     assert_eq!(bound(&keymap, Focus::Questionnaire, "space"), None);
     assert_eq!(keymap.label(QuestionnaireAction::Toggle), None);
+    assert_eq!(bound(&keymap, Focus::Questionnaire, "ctrl+o"), Some("note"));
+    assert_eq!(bound(&keymap, Focus::Questionnaire, "n"), None);
+    assert_eq!(
+        keymap.label(QuestionnaireAction::Note).as_deref(),
+        Some("Ctrl+O")
+    );
 }
 
 #[test]
@@ -757,7 +765,7 @@ const WRITING_PAIRS: [SharedKey; 5] = [
 ];
 
 /// Every chain a key is routed through, each with the shared keys it designedly has.
-fn chains() -> [(Vec<Focus>, &'static [SharedKey]); 8] {
+fn chains() -> [(Vec<Focus>, &'static [SharedKey]); 9] {
     [
         (main_draft(true).to_vec(), &DECLINE_PAIRS),
         (question(Focus::Picker).to_vec(), &PICKER_PAIRS),
@@ -769,6 +777,7 @@ fn chains() -> [(Vec<Focus>, &'static [SharedKey]); 8] {
         (question(Focus::Input).to_vec(), &[]),
         (question(Focus::Questionnaire).to_vec(), &[]),
         (WRITING_AN_ANSWER.to_vec(), &WRITING_PAIRS),
+        (WRITING_A_NOTE.to_vec(), &[]),
         (WAITING.to_vec(), &[]),
     ]
 }

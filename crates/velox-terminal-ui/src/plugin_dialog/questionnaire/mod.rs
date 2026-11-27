@@ -4,18 +4,24 @@
 //!
 //! The cursor on a question is on one of its rows, the options and then "Type something.". On
 //! that last row the row is the editor, and keys go to the text first ("writing"); anywhere
-//! else they go to the questionnaire ("browsing"). Declining takes the cancel key twice in a row.
+//! else they go to the questionnaire ("browsing"). Each question can have a note, and so can the
+//! questionnaire as a whole, written in an editor of its own that the note key opens. Declining
+//! takes the cancel key twice in a row.
 
+mod preview;
+mod review;
+mod scroll;
 mod tabs;
 mod view;
 
 use crossterm::event::{KeyEvent, KeyEventKind};
 use velox_protocol::{Answer, Question, QuestionAnswer, QuestionnaireAnswer};
 
-use super::{Form, Outcome};
+use super::{Form, Outcome, Rows};
 use crate::editor::Editor;
 use crate::keymap::{
-    self, Asked, DialogAction, InputAction, Key, Keymap, Kind, QuestionnaireAction, Reaction,
+    self, Asked, DialogAction, InputAction, Key, KeyAction, Keymap, Kind, QuestionnaireAction,
+    Reaction,
 };
 use crate::picker::View;
 
@@ -25,6 +31,10 @@ pub(super) struct Questionnaire {
     tab: usize,
     /// Whether the cancel key has had its first press, so that the next one declines.
     declining: bool,
+    /// The user's note on the questionnaire as a whole.
+    note: Editor,
+    /// Whether keys go to the note of the tab on show.
+    noting: bool,
 }
 
 /// A question, and what the user has done to it so far.
@@ -36,6 +46,8 @@ struct Answering {
     ticked: Vec<bool>,
     /// The user's own answer.
     typed: Editor,
+    /// The user's note on the question, which is no answer to it.
+    note: Editor,
 }
 
 impl Questionnaire {
@@ -44,6 +56,8 @@ impl Questionnaire {
             questions: questions.into_iter().map(Answering::new).collect(),
             tab: 0,
             declining: false,
+            note: Editor::default(),
+            noting: false,
         }
     }
 
@@ -66,11 +80,25 @@ impl Questionnaire {
         self.current().is_some_and(Answering::is_writing)
     }
 
-    /// Submits what the user answered, question by question.
+    /// The note the note key opens on the tab on show: the question's, or the questionnaire's on
+    /// the Submit tab.
+    fn note(&self) -> &Editor {
+        self.current().map_or(&self.note, |question| &question.note)
+    }
+
+    /// [`note`](Self::note), to write in.
+    fn note_mut(&mut self) -> &mut Editor {
+        match self.questions.get_mut(self.tab) {
+            Some(question) => &mut question.note,
+            None => &mut self.note,
+        }
+    }
+
+    /// Submits what the user answered, question by question, and their notes.
     fn submit(&self) -> Outcome {
         Outcome::Answered(Answer::Questionnaire(QuestionnaireAnswer {
             answers: self.questions.iter().map(Answering::answer).collect(),
-            note: None,
+            note: written(&self.note),
         }))
     }
 
@@ -105,6 +133,10 @@ impl Questionnaire {
             QuestionnaireAction::PrevTab => self.switch_tab(-1),
             QuestionnaireAction::Choose => Reaction::Acts(self.choose()),
             QuestionnaireAction::Toggle => self.toggle(),
+            QuestionnaireAction::Note => {
+                self.noting = true;
+                Reaction::Acts(Outcome::Open)
+            }
         }
     }
 
@@ -206,6 +238,30 @@ impl Questionnaire {
         question.apply(action, width);
         Reaction::Acts(Asked::Acted(Outcome::Open))
     }
+
+    /// A key while a note is written: what types text is typed, then the text's own actions.
+    /// Enter and the dialog's cancel close the note; the text stays, and the note goes once it is
+    /// emptied.
+    fn write_note(&mut self, key: KeyEvent, width: usize, keymap: &Keymap) -> Asked<Outcome> {
+        if let Some(typed) = Key::typed(key) {
+            self.note_mut().type_char(typed);
+            return Asked::Acted(Outcome::Open);
+        }
+        let closes: [KeyAction; 2] = [InputAction::Submit.into(), DialogAction::Cancel.into()];
+        let routed = keymap.route(&keymap::WRITING_A_NOTE, Key::from_event(key), |action| {
+            if closes.contains(&action) {
+                self.noting = false;
+                Reaction::Acts(Asked::Acted(Outcome::Open))
+            } else if let Some(action) = InputAction::found_in(action) {
+                self.note_mut().apply(action, width);
+                Reaction::Acts(Asked::Acted(Outcome::Open))
+            } else {
+                // The chain holds no other Focus than the text's and the shared ones.
+                Asked::shared(action).map_or(Reaction::Declines, Reaction::Acts)
+            }
+        });
+        routed.unwrap_or(Asked::Acted(Outcome::Open))
+    }
 }
 
 impl Form for Questionnaire {
@@ -218,7 +274,9 @@ impl Form for Questionnaire {
         } else {
             self.declining
         };
-        let asked = if self.is_writing() {
+        let asked = if self.noting {
+            self.write_note(key, width, keymap)
+        } else if self.is_writing() {
             self.write(key, width, keymap)
         } else {
             self.browse(key, keymap)
@@ -235,13 +293,15 @@ impl Form for Questionnaire {
     }
 
     fn paste(&mut self, text: &str) {
-        if let Some(question) = self.current_mut().filter(|question| question.is_writing()) {
+        if self.noting {
+            self.note_mut().paste(text);
+        } else if let Some(question) = self.current_mut().filter(|question| question.is_writing()) {
             question.paste(text);
         }
     }
 
-    fn view(&self, width: usize, _height: usize, note: &str, keymap: &Keymap) -> View {
-        view::view(self, width, note, keymap)
+    fn view(&self, width: usize, rows: Rows, queue: &str, keymap: &Keymap) -> View {
+        view::view(self, width, rows, queue, keymap)
     }
 
     fn notice(&self, keymap: &Keymap) -> Option<String> {
@@ -261,6 +321,7 @@ impl Answering {
             question,
             cursor: 0,
             typed: Editor::default(),
+            note: Editor::default(),
         }
     }
 
@@ -273,12 +334,19 @@ impl Answering {
         self.cursor == self.typed_row()
     }
 
+    /// The preview of the option under the cursor. Only a question that is not multi-select has
+    /// previews, and "Type something." has none.
+    fn preview(&self) -> Option<&str> {
+        if self.question.multi_select {
+            return None;
+        }
+        self.question.options.get(self.cursor)?.preview.as_deref()
+    }
+
     /// What the user typed as their answer, without the blanks around it; `None` while that is
     /// nothing.
     fn typed_text(&self) -> Option<String> {
-        let text = self.typed.expanded_text();
-        let text = text.trim();
-        (!text.is_empty()).then(|| text.to_owned())
+        written(&self.typed)
     }
 
     fn is_answered(&self) -> bool {
@@ -289,7 +357,7 @@ impl Answering {
         QuestionAnswer {
             selected: self.chosen_labels().map(str::to_owned).collect(),
             typed: self.typed_text(),
-            note: None,
+            note: written(&self.note),
         }
     }
 
@@ -388,5 +456,23 @@ impl Answering {
         if !self.question.multi_select && self.typed_text().is_some() {
             self.ticked.fill(false);
         }
+    }
+}
+
+/// What is written in `editor`, without the blanks around it; `None` while that is nothing.
+fn written(editor: &Editor) -> Option<String> {
+    let text = editor.expanded_text();
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// The first line of `text`, with `…` when there is more.
+fn first_line(text: &str) -> String {
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or_default();
+    if lines.next().is_some() {
+        format!("{first}…")
+    } else {
+        first.to_owned()
     }
 }

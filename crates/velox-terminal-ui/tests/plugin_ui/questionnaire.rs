@@ -1,6 +1,6 @@
 //! Answering a questionnaire in the interactive Front-end: tabs, option rows, the "Type
-//! something." row, multi-select, the Submit review and declining, played as keys on a virtual
-//! terminal while a plugin waits for the answer.
+//! something." row, multi-select, notes, previews, the height cap, the Submit review and
+//! declining, played as keys on a virtual terminal while a plugin waits for the answer.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -9,11 +9,13 @@ use std::time::Duration;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{Value, json};
 use velox_protocol::{Answer, QuestionAnswer, QuestionnaireAnswer};
-use velox_terminal_ui::{Keymap, Options};
+use velox_terminal_ui::{Keymap, Options, Size};
 use velox_test_fakes::{FakeProviderHandle, tool_results};
 
 use super::harness;
-use crate::common::{self, Shot, Step, Type, Wait, ctrl, enter, key, options, play, quit};
+use crate::common::{
+    self, SIZE, Shot, Step, Type, Wait, ctrl, enter, key, options, play, play_on, quit,
+};
 
 /// A question as the plugin sends it: `options` are `(label, description)`.
 fn question(header: &str, text: &str, options: &[(&str, &str)], multi_select: bool) -> Value {
@@ -126,13 +128,23 @@ async fn answer_with(
     questions: Vec<Value>,
     steps: Vec<Step>,
 ) -> (Vec<String>, common::Pictures) {
+    answer_on(SIZE, options, questions, steps).await
+}
+
+/// [`answer_with`], on a terminal of `size`.
+async fn answer_on(
+    size: Size,
+    options: Options,
+    questions: Vec<Value>,
+    steps: Vec<Step>,
+) -> (Vec<String>, common::Pictures) {
     let mut harness = harness().await;
     let answers = RefCell::new(Vec::new());
     let mut all = asked();
     all.extend(steps);
     all.extend(quit());
     let calls = [ask(questions)];
-    let (_, pictures) = play(&mut harness, options, all, async |provider| {
+    let (_, pictures) = play_on(size, &mut harness, options, all, async |provider| {
         asking(provider, &calls, &answers).await;
     })
     .await;
@@ -149,11 +161,15 @@ fn tab_strip(picture: &str) -> &str {
 
 /// What the `ask` tool says when the user submitted `answers`, one per question.
 fn submitted(answers: Vec<QuestionAnswer>) -> String {
-    let answer = Answer::Questionnaire(QuestionnaireAnswer {
+    sent(QuestionnaireAnswer {
         answers,
         note: None,
-    });
-    format!("answered {answer:?}")
+    })
+}
+
+/// What the `ask` tool says when the user submitted `answer`.
+fn sent(answer: QuestionnaireAnswer) -> String {
+    format!("answered {:?}", Answer::Questionnaire(answer))
 }
 
 fn chosen(labels: &[&str]) -> QuestionAnswer {
@@ -172,6 +188,14 @@ fn typed(text: &str) -> QuestionAnswer {
 
 fn blank() -> QuestionAnswer {
     QuestionAnswer::default()
+}
+
+/// `answer`, with the note `note` on it.
+fn noted(answer: QuestionAnswer, note: &str) -> QuestionAnswer {
+    QuestionAnswer {
+        note: Some(note.to_owned()),
+        ..answer
+    }
 }
 
 #[tokio::test]
@@ -708,4 +732,260 @@ async fn a_second_questionnaire_waits_its_turn_with_the_queue_note_beside_the_ta
             submitted(vec![chosen(&["Render"])]),
         ]
     );
+}
+
+/// `question` with `previews` on its options, in order.
+fn with_previews(mut question: Value, previews: &[&str]) -> Value {
+    for (index, preview) in previews.iter().enumerate() {
+        question["options"][index]["preview"] = json!(preview);
+    }
+    question
+}
+
+/// A single-select question whose options have previews; the last is too long for any box.
+fn layout() -> Value {
+    let long: Vec<String> = (1..=30).map(|n| format!("section {n:02}")).collect();
+    with_previews(
+        question(
+            "Layout",
+            "Which layout should the settings page use?",
+            &[
+                ("Sidebar (Recommended)", "Sections in a left column."),
+                ("Tabs", "Sections as tabs along the top."),
+                ("Single page", "Everything on one scrolling page."),
+            ],
+            false,
+        ),
+        &[
+            "```\n+---------+-----------------+\n| General | Name  [_______] |\n| Theme   | Email [_______] |\n+---------+-----------------+\n```",
+            "**Tabs** along the top:\n\n- General\n- Theme",
+            &format!("```\n{}\n```", long.join("\n")),
+        ],
+    )
+}
+
+const WIDE: Size = Size {
+    width: 120,
+    height: 30,
+};
+
+const NARROW: Size = Size {
+    width: 80,
+    height: 30,
+};
+
+/// The rows of `picture` from the tab strip down, which is the questionnaire and the footer.
+fn dialog(picture: &str) -> String {
+    let lines: Vec<&str> = picture.lines().collect();
+    let strip = lines
+        .iter()
+        .position(|line| line.contains("Submit"))
+        .unwrap_or_else(|| panic!("no tab strip: {picture}"));
+    lines[strip..].join("\n")
+}
+
+#[tokio::test]
+async fn a_note_is_kept_on_enter_and_on_esc_answers_nothing_and_goes_with_the_answers() {
+    let (answers, pictures) = answer(
+        vec![database(), deploy()],
+        vec![
+            key(KeyCode::Char('n')),
+            Type("keep it small"),
+            Shot("writing"),
+            enter(),
+            Shot("saved"),
+            digit('1'),
+            key(KeyCode::Char('n')),
+            Type("ask ops"),
+            key(KeyCode::Esc),
+            Shot("saved with esc"),
+            key(KeyCode::Tab),
+            key(KeyCode::Char('n')),
+            Shot("on all"),
+            Type("ship by Friday"),
+            enter(),
+            Shot("review"),
+            enter(),
+            Wait(250),
+        ],
+    )
+    .await;
+
+    let writing = pictures.of("writing");
+    assert!(writing.contains("── note on Database ──"), "{writing}");
+    assert!(writing.contains("keep it small"), "{writing}");
+    assert!(writing.contains("enter save"), "{writing}");
+    let saved = pictures.of("saved");
+    assert!(saved.contains("note: keep it small"), "{saved}");
+    assert!(
+        !saved.contains("Database ✓"),
+        "a note is no answer: {saved}"
+    );
+    let with_esc = pictures.of("saved with esc");
+    assert!(with_esc.contains("note: ask ops"), "{with_esc}");
+    assert!(!with_esc.contains("again to decline"), "{with_esc}");
+    assert!(
+        pictures
+            .of("on all")
+            .contains("── note on all questions ──"),
+        "{}",
+        pictures.of("on all")
+    );
+    insta::assert_snapshot!(
+        "a_questionnaire_review_with_notes",
+        dialog(pictures.of("review"))
+    );
+    assert_eq!(
+        answers,
+        [sent(QuestionnaireAnswer {
+            answers: vec![
+                noted(chosen(&["Postgres (Recommended)"]), "keep it small"),
+                noted(blank(), "ask ops"),
+            ],
+            note: Some("ship by Friday".to_owned()),
+        })]
+    );
+}
+
+#[tokio::test]
+async fn emptying_a_note_removes_it() {
+    let (answers, pictures) = answer(
+        vec![deploy()],
+        vec![
+            key(KeyCode::Char('n')),
+            Type("x"),
+            enter(),
+            key(KeyCode::Char('n')),
+            key(KeyCode::Backspace),
+            enter(),
+            Shot("removed"),
+            digit('1'),
+            Wait(250),
+        ],
+    )
+    .await;
+
+    let removed = pictures.of("removed");
+    assert!(!removed.contains("note:"), "{removed}");
+    assert_eq!(answers, [submitted(vec![chosen(&["Fly"])])]);
+}
+
+#[tokio::test]
+async fn a_rebound_note_key_opens_the_note_and_the_hint_names_it() {
+    let keybinds = "[questionnaire]\nnote = \"ctrl+o\"\n";
+    let options = Options {
+        keymap: Keymap::parse(keybinds, Path::new("keybinds.toml")).unwrap(),
+        ..options()
+    };
+    let (answers, pictures) = answer_with(
+        options,
+        vec![deploy()],
+        vec![
+            Shot("asking"),
+            key(KeyCode::Char('n')),
+            Shot("n does nothing"),
+            ctrl('o'),
+            Type("later"),
+            enter(),
+            digit('2'),
+            Wait(250),
+        ],
+    )
+    .await;
+
+    let asking = pictures.of("asking");
+    assert!(asking.contains("ctrl+o note"), "{asking}");
+    assert!(
+        !pictures.of("n does nothing").contains("note on"),
+        "{}",
+        pictures.of("n does nothing")
+    );
+    assert_eq!(
+        answers,
+        [submitted(vec![noted(chosen(&["Render"]), "later")])]
+    );
+}
+
+#[tokio::test]
+async fn a_preview_sits_beside_the_options_on_a_wide_terminal_and_goes_on_type_something() {
+    let (_, pictures) = answer_on(
+        WIDE,
+        options(),
+        vec![layout(), deploy()],
+        [
+            Shot("first"),
+            key(KeyCode::Down),
+            key(KeyCode::Down),
+            Shot("cut"),
+            key(KeyCode::Down),
+            Shot("writing"),
+        ]
+        .into_iter()
+        .chain(decline())
+        .collect(),
+    )
+    .await;
+
+    insta::assert_snapshot!("a_preview_beside_the_options", dialog(pictures.of("first")));
+    let cut = dialog(pictures.of("cut"));
+    assert!(cut.contains("section 01"), "{cut}");
+    assert!(cut.contains("more lines ───┘"), "{cut}");
+    let writing = dialog(pictures.of("writing"));
+    assert!(!writing.contains('┌'), "{writing}");
+}
+
+#[tokio::test]
+async fn a_preview_stacks_under_the_options_on_a_narrow_terminal_and_is_cut_to_fit() {
+    let (_, pictures) = answer_on(
+        NARROW,
+        options(),
+        vec![layout(), deploy()],
+        [
+            Shot("first"),
+            key(KeyCode::Down),
+            key(KeyCode::Down),
+            Shot("cut"),
+        ]
+        .into_iter()
+        .chain(decline())
+        .collect(),
+    )
+    .await;
+
+    insta::assert_snapshot!("a_preview_under_the_options", dialog(pictures.of("first")));
+    insta::assert_snapshot!("a_preview_cut_to_fit", dialog(pictures.of("cut")));
+}
+
+#[tokio::test]
+async fn on_a_short_terminal_the_rows_scroll_between_the_question_and_the_keys() {
+    let short = Size {
+        width: 56,
+        height: 16,
+    };
+    let (answers, pictures) = answer_on(
+        short,
+        options(),
+        vec![features(), deploy()],
+        vec![
+            Shot("top"),
+            key(KeyCode::Down),
+            key(KeyCode::Down),
+            key(KeyCode::Down),
+            Shot("bottom"),
+            key(KeyCode::Up),
+            digit('2'),
+            enter(),
+            key(KeyCode::Tab),
+            enter(),
+            Wait(250),
+        ],
+    )
+    .await;
+
+    insta::assert_snapshot!("a_questionnaire_scrolled_to_the_top", pictures.of("top"));
+    insta::assert_snapshot!(
+        "a_questionnaire_scrolled_to_the_bottom",
+        pictures.of("bottom")
+    );
+    assert_eq!(answers, [submitted(vec![chosen(&["Billing"]), blank()])]);
 }

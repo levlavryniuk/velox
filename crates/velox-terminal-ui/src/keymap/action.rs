@@ -601,6 +601,8 @@ pub(crate) enum QuestionnaireAction {
     Choose,
     /// Ticks the row or takes the tick off, on a multi-select question; declines on any other.
     Toggle,
+    /// Opens the note on the question, or on the whole questionnaire from the Submit tab.
+    Note,
 }
 
 impl Actions for QuestionnaireAction {
@@ -631,6 +633,12 @@ impl Actions for QuestionnaireAction {
             "toggle",
             &["space"],
             "Tick the row of a multi-select question, or take the tick off",
+        ),
+        (
+            Self::Note,
+            "note",
+            &["n"],
+            "Write a note on the question, or on all of them from Submit",
         ),
     ];
 }

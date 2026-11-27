@@ -3,7 +3,7 @@
 use crossterm::event::KeyEvent;
 use velox_protocol::Answer;
 
-use super::{Form, Outcome, cancel_hint, hint};
+use super::{Form, Outcome, Rows, cancel_hint, hint};
 use crate::editor::{self, Editor, Keyed};
 use crate::keymap::{DialogAction, InputAction, Keymap};
 use crate::picker::{GUTTER, View, row_of, title_line};
@@ -64,7 +64,7 @@ impl Form for Input {
         self.editor.paste(text);
     }
 
-    fn view(&self, width: usize, _height: usize, note: &str, keymap: &Keymap) -> View {
+    fn view(&self, width: usize, _rows: Rows, note: &str, keymap: &Keymap) -> View {
         let rule = Line::rule(width);
         let mut rows = vec![title_line(&self.title, &[note]), rule.clone()];
         let mut view = self.editor_view(width);

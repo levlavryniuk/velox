@@ -19,7 +19,7 @@ use crate::geometry::{Cursor, Live, Size};
 use crate::inline::Inline;
 use crate::keymap::{self, DialogAction, Key, KeyAction, Keymap, Reaction};
 use crate::picker::View;
-use crate::plugin_dialog::{self, Form, Outcome as FormOutcome};
+use crate::plugin_dialog::{self, Form, Outcome as FormOutcome, Rows};
 use crate::style::{Line, Role, Span, Style};
 use crate::terminal::{RawMode, StdTerminal};
 use crate::theme::{BundledTheme, Theme};
@@ -62,7 +62,7 @@ impl Widget for Box<dyn Form> {
 
     /// The form, and under it what the TUI says in the footer's place, which a prompter has not.
     fn view(&self, width: usize, height: usize, keymap: &Keymap) -> View {
-        let mut view = Form::view(&**self, width, height, "", keymap);
+        let mut view = Form::view(&**self, width, Rows::whole(height), "", keymap);
         let notice = self.notice(keymap);
         view.rows
             .extend(notice.map(|notice| footer::notice(&notice, width)));

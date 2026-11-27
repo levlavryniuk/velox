@@ -15,7 +15,9 @@ use tempfile::TempDir;
 use velox_terminal_ui::{Options, Theme};
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, Paint};
 
-use common::{Shot, Type, Wait, command, enter, key, options, play, play_asking, quit, silent};
+use common::{
+    SIZE, Shot, Type, Wait, command, enter, key, options, play, play_asking_on, quit, silent,
+};
 
 /// A theme file in a directory of its own.
 struct ThemeFile {
@@ -201,7 +203,8 @@ async fn moving_the_cursor_applies_nothing_and_cancelling_changes_neither_the_fi
     steps.extend(command("go"));
     steps.extend(quit());
 
-    let (terminal, pictures) = play_asking(
+    let (terminal, pictures) = play_asking_on(
+        SIZE,
         &mut Harness::new().await,
         file.options(),
         WAIT,
@@ -233,7 +236,8 @@ async fn choosing_saves_the_theme_and_draws_the_whole_conversation_in_it() {
     steps.extend(command("second"));
     steps.extend(quit());
 
-    let (terminal, _) = play_asking(
+    let (terminal, _) = play_asking_on(
+        SIZE,
         &mut Harness::new().await,
         file.options(),
         WAIT,
@@ -275,7 +279,8 @@ async fn a_theme_chosen_while_the_agent_works_applies_at_once_and_the_run_goes_o
     steps.extend([Wait(2200)]);
     steps.extend(quit());
 
-    let (terminal, pictures) = play_asking(
+    let (terminal, pictures) = play_asking_on(
+        SIZE,
         &mut Harness::new().await,
         file.options(),
         WAIT,
@@ -306,7 +311,8 @@ async fn a_file_that_is_not_valid_any_more_is_reported_with_its_place_and_nothin
     steps.extend(command("go"));
     steps.extend(quit());
 
-    let (terminal, pictures) = play_asking(
+    let (terminal, pictures) = play_asking_on(
+        SIZE,
         &mut Harness::new().await,
         file.options(),
         WAIT,
@@ -343,7 +349,8 @@ async fn overrides_the_user_added_while_choosing_are_the_ones_applied() {
     steps.extend(command("go"));
     steps.extend(quit());
 
-    let (terminal, _) = play_asking(
+    let (terminal, _) = play_asking_on(
+        SIZE,
         &mut Harness::new().await,
         file.options(),
         WAIT,
@@ -369,7 +376,8 @@ async fn a_file_that_cannot_be_written_is_reported_and_nothing_changes() {
     steps.extend(command("go"));
     steps.extend(quit());
 
-    let (terminal, pictures) = play_asking(
+    let (terminal, pictures) = play_asking_on(
+        SIZE,
         &mut Harness::new().await,
         file.options(),
         WAIT,

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use tokio::sync::mpsc;
-use velox_terminal_ui::{EditorEnv, Keymap, Options, Theme, run_with};
+use velox_terminal_ui::{EditorEnv, Keymap, Options, Size, Theme, run_with};
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness};
 
 mod keys;
@@ -91,19 +91,31 @@ pub(crate) async fn play(
     steps: Vec<Step>,
     script: impl AsyncFnOnce(&mut FakeProviderHandle),
 ) -> (Emulator, Pictures) {
-    play_asking(harness, options, None, steps, script).await
+    play_on(SIZE, harness, options, steps, script).await
 }
 
-/// [`play`] on a terminal that can be asked for its background, and takes `background_wait` to
+/// [`play`] on a terminal of `size`.
+pub(crate) async fn play_on(
+    size: Size,
+    harness: &mut Harness,
+    options: Options,
+    steps: Vec<Step>,
+    script: impl AsyncFnOnce(&mut FakeProviderHandle),
+) -> (Emulator, Pictures) {
+    play_asking_on(size, harness, options, None, steps, script).await
+}
+
+/// [`play_on`] a terminal that can be asked for its background, and takes `background_wait` to
 /// say what it is: it never says, so the Front-end waits that long and takes it for a dark one.
-pub(crate) async fn play_asking(
+pub(crate) async fn play_asking_on(
+    size: Size,
     harness: &mut Harness,
     options: Options,
     background_wait: Option<Duration>,
     steps: Vec<Step>,
     script: impl AsyncFnOnce(&mut FakeProviderHandle),
 ) -> (Emulator, Pictures) {
-    let terminal = Emulator::new(SIZE.height, SIZE.width);
+    let terminal = Emulator::new(size.height, size.width);
     let pictures = RefCell::new(Vec::new());
     let (core, provider) = harness.parts();
     let (sender, receiver) = mpsc::unbounded_channel();
@@ -135,7 +147,7 @@ pub(crate) async fn play_asking(
     let playing = script(provider);
     let running = async {
         let (result, (), ()) = tokio::join!(
-            run_with(core, options, SIZE, keyboard, terminal.clone()),
+            run_with(core, options, size, keyboard, terminal.clone()),
             typing,
             playing,
         );

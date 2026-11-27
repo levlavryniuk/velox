@@ -52,6 +52,25 @@ impl From<Asked<Self>> for Outcome {
     }
 }
 
+/// The rows a dialog has to be drawn in.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Rows {
+    /// What is left of the screen below what sits above the dialog, the footer's row included.
+    pub(crate) spare: usize,
+    /// The whole screen's.
+    pub(crate) screen: usize,
+}
+
+impl Rows {
+    /// The whole of a screen `height` rows tall, with nothing above or below the dialog.
+    pub(crate) fn whole(height: usize) -> Self {
+        Self {
+            spare: height,
+            screen: height,
+        }
+    }
+}
+
 /// One kind of dialog while the user works on it: it holds all of what they have done so far.
 pub(crate) trait Form {
     /// Takes `key`, on a terminal `width` columns wide.
@@ -60,9 +79,9 @@ pub(crate) trait Form {
     /// Takes pasted text, where the form has somewhere to put it.
     fn paste(&mut self, text: &str);
 
-    /// The form as rows for a terminal `width` columns wide, with `height` rows to spare, and
-    /// `note` (such as the queue) beside its first line.
-    fn view(&self, width: usize, height: usize, note: &str, keymap: &Keymap) -> View;
+    /// The form as rows for a terminal `width` columns wide, in `rows`, with `note` (such as the
+    /// queue) beside its first line.
+    fn view(&self, width: usize, rows: Rows, note: &str, keymap: &Keymap) -> View;
 
     /// What goes in the footer's place while the form waits for a second press of a key.
     fn notice(&self, _keymap: &Keymap) -> Option<String> {
@@ -145,12 +164,12 @@ impl PluginDialog {
         self.form.notice(keymap)
     }
 
-    /// The dialog as rows for a terminal `width` columns wide and `height` rows tall, the
-    /// first of `queued` dialogs waiting, at time `now`.
+    /// The dialog as rows for a terminal `width` columns wide, in `rows`, the first of `queued`
+    /// dialogs waiting, at time `now`.
     pub(crate) fn view(
         &self,
         width: usize,
-        height: usize,
+        rows: Rows,
         queued: usize,
         now: Instant,
         keymap: &Keymap,
@@ -164,7 +183,7 @@ impl PluginDialog {
             .flatten()
             .collect::<Vec<_>>()
             .join(" · ");
-        self.form.view(width, height, &note, keymap)
+        self.form.view(width, rows, &note, keymap)
     }
 }
 

@@ -34,7 +34,7 @@ use crate::keymap::{
 use crate::keymap_page::Page;
 use crate::markdown::{MarkdownStream, render_all};
 use crate::paths::Roots;
-use crate::plugin_dialog::{Outcome as PluginOutcome, PluginDialog};
+use crate::plugin_dialog::{Outcome as PluginOutcome, PluginDialog, Rows};
 use crate::scroll::Way;
 use crate::shown::Shown;
 use crate::style::{Line, Role, Span, Style};
@@ -1291,7 +1291,10 @@ impl App {
             (Some(dialog), _) => Some(dialog.view(width, room, &self.keymap)),
             (None, Some(front)) => Some(front.view(
                 width,
-                room,
+                Rows {
+                    spare: room,
+                    screen: height,
+                },
                 self.plugin_dialogs.len(),
                 Instant::now(),
                 &self.keymap,

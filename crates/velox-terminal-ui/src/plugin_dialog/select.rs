@@ -3,7 +3,7 @@
 use crossterm::event::KeyEvent;
 use velox_protocol::Answer;
 
-use super::{Form, Outcome};
+use super::{Form, Outcome, Rows};
 use crate::keymap::Keymap;
 use crate::picker::{Entry, Pick, Picker, View};
 
@@ -41,7 +41,7 @@ impl Form for Select {
         self.0.paste(text);
     }
 
-    fn view(&self, width: usize, height: usize, note: &str, keymap: &Keymap) -> View {
-        self.0.view_noted(width, height, note, keymap)
+    fn view(&self, width: usize, rows: Rows, note: &str, keymap: &Keymap) -> View {
+        self.0.view_noted(width, rows.spare, note, keymap)
     }
 }

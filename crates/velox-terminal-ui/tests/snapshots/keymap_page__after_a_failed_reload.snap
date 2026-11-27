@@ -139,6 +139,8 @@ The last reload failed, so this is the last good keymap:
     Answer with the row, finish a multi-select question, or submit
   toggle                space
     Tick the row of a multi-select question, or take the tick off
+  note                  n
+    Write a note on the question, or on all of them from Submit
   1–9                   fixed
     Act on the row of that number as choose or toggle would; on Type something, move there
 
