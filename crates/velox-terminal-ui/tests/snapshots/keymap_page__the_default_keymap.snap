@@ -10,6 +10,8 @@ A key is looked up from the innermost Focus outwards:
   other pickers         picker, dialog, conversation
   a yes or no question  confirm, dialog, conversation
   a text form           input, dialog, conversation
+  a questionnaire       questionnaire, dialog, conversation
+  writing an answer     typing first, then input, questionnaire, dialog, conversation
 An action with nothing to do lets the key fall on to the next Focus out.
 
 keybinds.toml  none, so these are the defaults
@@ -121,6 +123,22 @@ keybinds.toml  none, so these are the defaults
     Move to the other answer
   choose                enter
     Give the answer under the cursor
+
+[questionnaire]  a questionnaire's tabs and rows
+  up                    up, ctrl+p
+    Move up a row
+  down                  down, ctrl+n
+    Move down a row
+  next_tab              tab, right
+    Go to the next question, then to Submit
+  prev_tab              shift+tab, left
+    Go to the previous question
+  choose                enter
+    Answer with the row, finish a multi-select question, or submit
+  toggle                space
+    Tick the row of a multi-select question, or take the tick off
+  1–9                   fixed
+    Act on the row of that number as choose or toggle would; on Type something, move there
 
 [dialog]  any question or choice on show
   cancel                escape, ctrl+c

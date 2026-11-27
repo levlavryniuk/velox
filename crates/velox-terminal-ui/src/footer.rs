@@ -193,7 +193,7 @@ pub(crate) fn tokens(count: u64) -> String {
 }
 
 /// `text` cut to `width` columns, with an ellipsis where it was cut.
-fn truncate(text: &str, width: usize) -> String {
+pub(crate) fn truncate(text: &str, width: usize) -> String {
     if text.width() <= width {
         return text.to_owned();
     }

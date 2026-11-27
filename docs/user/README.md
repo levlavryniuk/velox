@@ -14,7 +14,7 @@ Each session gets a two-word handle in the footer, restored on resume. Tracking 
 
 The `web` Extra gives the agent `web_search` and `web_read`: it searches the web and reads pages, PDFs and images, through free third-party web services where it has to. It needs `files`. Enable it with `vx setup` or a `[[plugin]]` entry with `id = "web"`; `vx docs config` says what it sends where and how to let it reach your own network.
 
-The `questionnaire` Extra gives the agent `ask_user_question`: when a decision is yours to make, it puts one to four multiple-choice questions to you in one dialog. Each question also takes a typed answer and a note, and you can leave questions blank or decline them all. The tool is offered only where the front-end draws questionnaires, so never in print mode; the terminal UI does not draw them yet. Enable it with `vx setup` or a `[[plugin]]` entry with `id = "questionnaire"`.
+The `questionnaire` Extra gives the agent `ask_user_question`: when a decision is yours to make, it puts one to four multiple-choice questions to you in one dialog. Each question also takes a typed answer and a note, and you can leave questions blank or decline them all. The terminal UI draws it in the editor's place, a tab per question: number keys answer, Type something takes your own words, and the cancel key pressed twice declines (see [Keybindings](keybinds.md)). The tool is offered only where the front-end draws questionnaires, so never in print mode. Enable it with `vx setup` or a `[[plugin]]` entry with `id = "questionnaire"`.
 
 No config yet and no terminal? Run `vx setup` in a terminal first, or write the config described by `vx docs config`. Offline documentation never needs setup:
 

@@ -492,7 +492,7 @@ amend = { }
     /home/me/.config/velox/keybinds.toml:6:1: unknown action `bogus` in [input]: the actions are submit, newline, left, right, up, down, word_left, word_right, line_start, line_end, delete_back, delete_forward, delete_word_back, delete_to_line_start, delete_to_line_end
     /home/me/.config/velox/keybinds.toml:7:10: expected a key such as "ctrl+e", or a list of keys
     /home/me/.config/velox/keybinds.toml:8:11: `ctrl+nope`: unknown key `nope`: write one character, a name such as `enter` or `pageup`, or f1 to f12
-    /home/me/.config/velox/keybinds.toml:10:2: unknown focus `nowhere`: the focuses are completion, draft, input, app, conversation, model_picker, picker, confirm, dialog
+    /home/me/.config/velox/keybinds.toml:10:2: unknown focus `nowhere`: the focuses are completion, draft, input, app, conversation, model_picker, picker, confirm, questionnaire, dialog
     /home/me/.config/velox/keybinds.toml:15:21: `alt+a` is already bound to `interrupt` in [app]
     /home/me/.config/velox/keybinds.toml:15:30: `alt+A`: `A` is an uppercase letter: write `shift+a`
     /home/me/.config/velox/keybinds.toml:18:9: expected a key such as "ctrl+e", or a list of keys
@@ -518,11 +518,14 @@ right = ["ctrl+x", "shift+tab", "ctrl+space"]
 }
 
 #[test]
-fn a_key_that_types_text_can_be_bound_in_a_confirmation_and_nowhere_else() {
+fn a_key_that_types_text_can_be_bound_in_a_confirmation_or_a_questionnaire_and_nowhere_else() {
     let keymap = keymap(
         r#"
         [confirm]
         yes = ["o", "shift+j"]
+
+        [questionnaire]
+        toggle = "x"
         "#,
     );
     let diagnostics = problems(
@@ -536,10 +539,58 @@ cancel = "q"
 
     assert_eq!(bound(&keymap, Focus::Confirm, "o"), Some("yes"));
     assert_eq!(bound(&keymap, Focus::Confirm, "shift+j"), Some("yes"));
+    assert_eq!(bound(&keymap, Focus::Questionnaire, "x"), Some("toggle"));
+    assert_eq!(bound(&keymap, Focus::Questionnaire, "space"), None);
     insta::assert_snapshot!(diagnostics, @"
     /home/me/.config/velox/keybinds.toml:2:10: `x` types text, so it cannot be bound in [picker]: add ctrl or alt
     /home/me/.config/velox/keybinds.toml:5:10: `q` types text, so it cannot be bound in [dialog]: add ctrl or alt
     ");
+}
+
+#[test]
+fn a_questionnaire_moves_switches_tabs_chooses_and_ticks_by_default() {
+    let keymap = Keymap::default();
+    let defaults = [
+        ("up", "up"),
+        ("ctrl+p", "up"),
+        ("down", "down"),
+        ("ctrl+n", "down"),
+        ("tab", "next_tab"),
+        ("right", "next_tab"),
+        ("shift+tab", "prev_tab"),
+        ("left", "prev_tab"),
+        ("enter", "choose"),
+        ("space", "toggle"),
+    ];
+
+    for (written, id) in defaults {
+        assert_eq!(
+            bound(&keymap, Focus::Questionnaire, written),
+            Some(id),
+            "{written}"
+        );
+    }
+    // The digits are fixed, and no action's.
+    assert_eq!(bound(&keymap, Focus::Questionnaire, "1"), None);
+}
+
+#[test]
+fn a_questionnaire_key_can_be_rebound_and_turned_off() {
+    let keymap = keymap(
+        r#"
+        [questionnaire]
+        next_tab = "ctrl+right"
+        toggle = []
+        "#,
+    );
+
+    assert_eq!(
+        bound(&keymap, Focus::Questionnaire, "ctrl+right"),
+        Some("next_tab")
+    );
+    assert_eq!(bound(&keymap, Focus::Questionnaire, "tab"), None);
+    assert_eq!(bound(&keymap, Focus::Questionnaire, "space"), None);
+    assert_eq!(keymap.label(QuestionnaireAction::Toggle), None);
 }
 
 #[test]
@@ -682,8 +733,31 @@ const PICKER_PAIRS: [SharedKey; 1] = [(
     ],
 )];
 
+/// The holders of a key while an answer to a questionnaire is written that the defaults
+/// designedly share: the text's actions always act, so the arrows move in the text, and Enter
+/// answers, until up and down decline at the edges of the text.
+const WRITING_PAIRS: [SharedKey; 5] = [
+    ("up", &[(Focus::Input, "up"), (Focus::Questionnaire, "up")]),
+    (
+        "down",
+        &[(Focus::Input, "down"), (Focus::Questionnaire, "down")],
+    ),
+    (
+        "left",
+        &[(Focus::Input, "left"), (Focus::Questionnaire, "prev_tab")],
+    ),
+    (
+        "right",
+        &[(Focus::Input, "right"), (Focus::Questionnaire, "next_tab")],
+    ),
+    (
+        "enter",
+        &[(Focus::Input, "submit"), (Focus::Questionnaire, "choose")],
+    ),
+];
+
 /// Every chain a key is routed through, each with the shared keys it designedly has.
-fn chains() -> [(Vec<Focus>, &'static [SharedKey]); 6] {
+fn chains() -> [(Vec<Focus>, &'static [SharedKey]); 8] {
     [
         (main_draft(true).to_vec(), &DECLINE_PAIRS),
         (question(Focus::Picker).to_vec(), &PICKER_PAIRS),
@@ -693,6 +767,8 @@ fn chains() -> [(Vec<Focus>, &'static [SharedKey]); 6] {
         ),
         (question(Focus::Confirm).to_vec(), &[]),
         (question(Focus::Input).to_vec(), &[]),
+        (question(Focus::Questionnaire).to_vec(), &[]),
+        (WRITING_AN_ANSWER.to_vec(), &WRITING_PAIRS),
         (WAITING.to_vec(), &[]),
     ]
 }

@@ -43,6 +43,12 @@ impl Page<'_> {
             lines.push(Line::blank());
             lines.push(focus_heading(*focus));
             lines.extend(listing.iter().flat_map(|listed| action(listed, id_width)));
+            lines.extend(
+                focus
+                    .fixed_keys()
+                    .into_iter()
+                    .flat_map(|(keys, description)| fixed(keys, description, id_width)),
+            );
             if *focus == Focus::App {
                 let bound = self.keymap.bound();
                 lines.extend(bound.iter().flat_map(|bound| self.target(bound, id_width)));
@@ -115,13 +121,15 @@ impl Page<'_> {
 }
 
 /// How a key is looked up, in words: the Focuses of each surface, innermost first.
-const ROUTING: [&str; 7] = [
+const ROUTING: [&str; 9] = [
     "A key is looked up from the innermost Focus outwards:",
     "  main draft            completion (while it shows), draft, input, app, conversation",
     "  model picker          model_picker, picker, dialog, conversation",
     "  other pickers         picker, dialog, conversation",
     "  a yes or no question  confirm, dialog, conversation",
     "  a text form           input, dialog, conversation",
+    "  a questionnaire       questionnaire, dialog, conversation",
+    "  writing an answer     typing first, then input, questionnaire, dialog, conversation",
     "An action with nothing to do lets the key fall on to the next Focus out.",
 ];
 
@@ -160,6 +168,19 @@ fn action(listed: &Listed, id_width: usize) -> [Line; 2] {
             &format!("    {}", listed.description),
             Style::of(Role::Muted),
         ),
+    ]
+}
+
+/// Keys that no action has and that cannot be rebound: the keys, and what they do.
+fn fixed(keys: &str, description: &str, id_width: usize) -> [Line; 2] {
+    [
+        entry(
+            keys,
+            id_width,
+            Span::new("fixed", Style::of(Role::Dim)),
+            false,
+        ),
+        Line::styled(&format!("    {description}"), Style::of(Role::Muted)),
     ]
 }
 

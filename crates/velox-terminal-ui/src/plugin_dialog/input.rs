@@ -8,7 +8,6 @@ use crate::editor::{self, Editor, Keyed};
 use crate::keymap::{DialogAction, InputAction, Keymap};
 use crate::picker::{GUTTER, View, row_of, title_line};
 use crate::style::{Line, Role, Span, Style};
-use crate::theme::Part;
 
 /// What a secret shows in place of each character typed.
 const MASK: char = '•';
@@ -66,7 +65,7 @@ impl Form for Input {
     }
 
     fn view(&self, width: usize, _height: usize, note: &str, keymap: &Keymap) -> View {
-        let rule = Line::styled(&"─".repeat(width), Style::part(Part::Border));
+        let rule = Line::rule(width);
         let mut rows = vec![title_line(&self.title, &[note]), rule.clone()];
         let mut view = self.editor_view(width);
         if let (true, Some(placeholder)) = (self.editor.text().is_empty(), &self.placeholder) {

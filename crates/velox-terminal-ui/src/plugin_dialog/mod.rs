@@ -8,6 +8,7 @@
 
 mod confirm;
 mod input;
+mod questionnaire;
 mod select;
 
 use std::time::{Duration, Instant};
@@ -23,15 +24,11 @@ use crate::style::{Line, Role, Style};
 
 use confirm::Confirm;
 use input::Input;
+use questionnaire::Questionnaire;
 use select::Select;
 
 /// The kinds of dialog the TUI draws: what it says it draws when it takes the Core's `Ui`.
-pub const DIALOG_KINDS: [DialogKind; 4] = [
-    DialogKind::Select,
-    DialogKind::Confirm,
-    DialogKind::Input,
-    DialogKind::Secret,
-];
+pub const DIALOG_KINDS: [DialogKind; 5] = DialogKind::ALL;
 
 /// What a key did to a dialog.
 pub(crate) enum Outcome {
@@ -73,16 +70,15 @@ pub(crate) trait Form {
     }
 }
 
-/// The form that puts `dialog` to the user; `None` for a kind the TUI does not draw, which is
-/// never in [`DIALOG_KINDS`].
-pub(crate) fn form(dialog: &Dialog) -> Option<Box<dyn Form>> {
-    Some(match dialog {
+/// The form that puts `dialog` to the user.
+pub(crate) fn form(dialog: &Dialog) -> Box<dyn Form> {
+    match dialog {
         Dialog::Select { title, options } => Box::new(Select::new(title, options)),
         Dialog::Confirm { title, message } => Box::new(Confirm::new(title, message.clone())),
         Dialog::Input { title, placeholder } => Box::new(Input::new(title, placeholder.clone())),
         Dialog::Secret { title } => Box::new(Input::secret(title)),
-        Dialog::Questionnaire { .. } => return None,
-    })
+        Dialog::Questionnaire { questions } => Box::new(Questionnaire::new(questions.clone())),
+    }
 }
 
 /// A question a plugin is waiting on.
@@ -95,13 +91,13 @@ pub(crate) struct PluginDialog {
 }
 
 impl PluginDialog {
-    /// The dialog that puts `request` to the user; `None` for a kind the TUI does not draw.
-    pub(crate) fn new(request: DialogRequest) -> Option<Self> {
-        Some(Self {
-            form: form(&request.dialog)?,
+    /// The dialog that puts `request` to the user.
+    pub(crate) fn new(request: DialogRequest) -> Self {
+        Self {
+            form: form(&request.dialog),
             request,
             deadline: None,
-        })
+        }
     }
 
     /// Notes that the dialog is now on show, and starts its clock if it has a limit, once.

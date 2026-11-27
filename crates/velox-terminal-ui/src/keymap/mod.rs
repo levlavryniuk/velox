@@ -17,7 +17,7 @@ use std::path::Path;
 
 pub(crate) use action::{
     Actions, AppAction, CompletionAction, ConfirmAction, DialogAction, DraftAction, Focus,
-    InputAction, KeyAction, Kind, ModelPickerAction, PickerAction,
+    InputAction, KeyAction, Kind, ModelPickerAction, PickerAction, QuestionnaireAction,
 };
 pub(crate) use key::Key;
 pub use keybinds::KeymapError;
@@ -33,6 +33,16 @@ pub(crate) enum Reaction<T> {
     Declines,
     /// It acted, which consumes the key.
     Acts(T),
+}
+
+impl<T> Reaction<T> {
+    /// The same reaction, with what the action did made into something else.
+    pub(crate) fn map<U>(self, f: impl FnOnce(T) -> U) -> Reaction<U> {
+        match self {
+            Self::Declines => Reaction::Declines,
+            Self::Acts(done) => Reaction::Acts(f(done)),
+        }
+    }
 }
 
 /// The Focuses a key goes through on the main draft, innermost first: the candidates, while
@@ -63,6 +73,16 @@ pub(crate) const fn specialised_picker(own: Focus) -> [Focus; 4] {
     [own, Focus::Picker, Focus::Dialog, Focus::Conversation]
 }
 
+/// The Focuses a key goes through while an answer to a questionnaire is being written,
+/// innermost first: the text's, then the questionnaire's, the dialog's and the conversation's. A
+/// key that types text is typed before any of them sees it.
+pub(crate) const WRITING_AN_ANSWER: [Focus; 4] = [
+    Focus::Input,
+    Focus::Questionnaire,
+    Focus::Dialog,
+    Focus::Conversation,
+];
+
 /// The Focus a key goes through where nothing is open to take it, as in a prompter that waits on
 /// something that has no question.
 pub(crate) const WAITING: &[Focus] = &[Focus::Dialog];
@@ -90,7 +110,8 @@ impl<T> Asked<T> {
             | KeyAction::Input(_)
             | KeyAction::ModelPicker(_)
             | KeyAction::Picker(_)
-            | KeyAction::Confirm(_) => None,
+            | KeyAction::Confirm(_)
+            | KeyAction::Questionnaire(_) => None,
         }
     }
 }
@@ -301,10 +322,7 @@ impl Keymap {
     ) -> Option<Asked<T>> {
         self.route(&question(A::FOCUS), key, |action| {
             if let Some(action) = A::found_in(action) {
-                match own(action) {
-                    Reaction::Acts(done) => Reaction::Acts(Asked::Acted(done)),
-                    Reaction::Declines => Reaction::Declines,
-                }
+                own(action).map(Asked::Acted)
             } else {
                 // The chain holds no other Focus than the shared ones.
                 Asked::shared(action).map_or(Reaction::Declines, Reaction::Acts)

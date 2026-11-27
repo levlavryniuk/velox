@@ -38,7 +38,7 @@ use crate::plugin_dialog::{Outcome as PluginOutcome, PluginDialog};
 use crate::scroll::Way;
 use crate::shown::Shown;
 use crate::style::{Line, Role, Span, Style};
-use crate::theme::{BundledTheme, Part};
+use crate::theme::BundledTheme;
 use crate::transcript::{Document, Transcript};
 use crate::wrap::wrap;
 
@@ -417,6 +417,7 @@ impl App {
             KeyAction::ModelPicker(_)
             | KeyAction::Picker(_)
             | KeyAction::Confirm(_)
+            | KeyAction::Questionnaire(_)
             | KeyAction::Dialog(_) => Reaction::Declines,
         }
     }
@@ -898,8 +899,7 @@ impl App {
             UiEvent::Widget { plugin, key, lines } => self.shown.set_widget(plugin, key, &lines),
             UiEvent::Login { notice, .. } => self.commit(Kind::Notice, blocks::login(&notice)),
             UiEvent::Ask(request) => {
-                // A kind the TUI does not draw never comes, and would be let go as not shown.
-                self.plugin_dialogs.extend(PluginDialog::new(request));
+                self.plugin_dialogs.push_back(PluginDialog::new(request));
                 self.sync_plugin_dialogs();
             }
             // The plugin was told the dialog was not shown, and that is all there is to it.
@@ -1306,14 +1306,14 @@ impl App {
             rows.extend(view.rows);
             return cursor;
         }
-        rows.push(rule(width));
+        rows.push(Line::rule(width));
         let editor = self.editor.view(width);
         let cursor = Cursor {
             row: rows.len() + editor.cursor_row,
             col: editor.cursor_col,
         };
         rows.extend(editor.rows);
-        rows.push(rule(width));
+        rows.push(Line::rule(width));
         if let Some(completion) = &self.completion {
             rows.extend(completion.view(width));
         }
@@ -1432,10 +1432,6 @@ impl App {
             .map_or_else(String::new, |key| format!(": {key} cancels it"));
         self.fail(&format!("a command is already running{how}"));
     }
-}
-
-fn rule(width: usize) -> Line {
-    Line::styled(&"─".repeat(width), Style::part(Part::Border))
 }
 
 #[cfg(test)]

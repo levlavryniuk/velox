@@ -1,0 +1,26 @@
+---
+source: crates/velox-terminal-ui/tests/plugin_ui/questionnaire.rs
+expression: "pictures.of(\"review\")"
+---
+
+> go
+
+
+ * ask
+   dialog={"kind":"questionnaire","questions":[{"header
+   ":"Database","multi_select":false,"options":[{"descr
+   iption":"Relatio…
+
+
+ Database ✓   Features ✓   Deploy ✓   Submit
+────────────────────────────────────────────────────────
+ Review your answers
+
+   Database   Postgres (Recommended)
+   Features   Auth, Audit log
+   Deploy     Render
+
+ ▸ Submit answers
+
+ enter submit · shift+tab back · esc decline
+/work/project · fake/fake-1 (off) · 0/100k · $0.000

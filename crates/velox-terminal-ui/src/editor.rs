@@ -14,7 +14,7 @@ use crate::scroll::Way;
 use crate::style::{Line, Span, Style, sanitize};
 
 /// Blank columns left of the text.
-const PAD: usize = 1;
+pub(crate) const PAD: usize = 1;
 /// The columns a tab takes, wherever it falls.
 const TAB_COLUMNS: usize = 4;
 /// The most rows the editor shows; beyond that it scrolls to keep the cursor in view.

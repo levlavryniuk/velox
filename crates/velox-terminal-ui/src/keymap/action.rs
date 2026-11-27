@@ -29,6 +29,8 @@ pub(crate) enum Focus {
     Picker,
     /// A yes or no question.
     Confirm,
+    /// A questionnaire: its tabs, its rows, and the answers on them.
+    Questionnaire,
     /// Whatever question or choice is on show, which every one of them can be given up on: the
     /// Focus of each after its own, and the one a prompter that has no question open has left.
     Dialog,
@@ -37,7 +39,7 @@ pub(crate) enum Focus {
 impl Focus {
     /// Every Focus, in the order the docs and `/keymap` list them: the main draft's in the order
     /// routing walks them, then the Focuses of questions.
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Completion,
         Self::Draft,
         Self::Input,
@@ -46,6 +48,7 @@ impl Focus {
         Self::ModelPicker,
         Self::Picker,
         Self::Confirm,
+        Self::Questionnaire,
         Self::Dialog,
     ];
 
@@ -60,8 +63,24 @@ impl Focus {
             Self::ModelPicker => "model_picker",
             Self::Picker => "picker",
             Self::Confirm => "confirm",
+            Self::Questionnaire => "questionnaire",
             Self::Dialog => "dialog",
         }
+    }
+
+    /// The keys of the Focus that are no key action, and cannot be rebound, written together
+    /// with what they do: the digits of a questionnaire.
+    pub(crate) fn fixed_keys(self) -> Option<(&'static str, &'static str)> {
+        (self == Self::Questionnaire).then_some((
+            "1–9",
+            "Act on the row of that number as choose or toggle would; on Type something, move there",
+        ))
+    }
+
+    /// Whether a key that types text can be bound in the Focus: only where such keys answer
+    /// rather than type, or where typing goes first.
+    pub(crate) fn binds_typing_keys(self) -> bool {
+        matches!(self, Self::Confirm | Self::Questionnaire)
     }
 }
 
@@ -77,6 +96,7 @@ impl Focus {
             Self::ModelPicker => "the model picker, besides what any picker has",
             Self::Picker => "a list to choose from, with a filter",
             Self::Confirm => "a yes or no question",
+            Self::Questionnaire => "a questionnaire's tabs and rows",
             Self::Dialog => "any question or choice on show",
         }
     }
@@ -99,6 +119,7 @@ pub(crate) enum KeyAction {
     ModelPicker(ModelPickerAction),
     Picker(PickerAction),
     Confirm(ConfirmAction),
+    Questionnaire(QuestionnaireAction),
     Dialog(DialogAction),
 }
 
@@ -114,6 +135,7 @@ impl KeyAction {
             Self::ModelPicker(_) => ModelPickerAction::FOCUS,
             Self::Picker(_) => PickerAction::FOCUS,
             Self::Confirm(_) => ConfirmAction::FOCUS,
+            Self::Questionnaire(_) => QuestionnaireAction::FOCUS,
             Self::Dialog(_) => DialogAction::FOCUS,
         }
     }
@@ -139,6 +161,7 @@ pub(crate) fn catalog() -> impl Iterator<Item = Entry> {
         .chain(entries::<ModelPickerAction>())
         .chain(entries::<PickerAction>())
         .chain(entries::<ConfirmAction>())
+        .chain(entries::<QuestionnaireAction>())
         .chain(entries::<DialogAction>())
 }
 
@@ -561,6 +584,57 @@ impl Actions for ConfirmAction {
     ];
 }
 
+/// What the key does to a questionnaire. The digits are no action of it: they are fixed, and pick
+/// the row of their number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum QuestionnaireAction {
+    /// Moves up a row, wrapping round to the last.
+    Up,
+    /// Moves down a row, wrapping round to the first.
+    Down,
+    /// Goes to the next question, then the Submit tab, wrapping round.
+    NextTab,
+    /// Goes to the previous question, wrapping round.
+    PrevTab,
+    /// Answers with the row (single-select), finishes the question (multi-select), or submits
+    /// (the Submit tab).
+    Choose,
+    /// Ticks the row or takes the tick off, on a multi-select question; declines on any other.
+    Toggle,
+}
+
+impl Actions for QuestionnaireAction {
+    const FOCUS: Focus = Focus::Questionnaire;
+    const CATALOG: &'static [Listed<Self>] = &[
+        (Self::Up, "up", &["up", "ctrl+p"], "Move up a row"),
+        (Self::Down, "down", &["down", "ctrl+n"], "Move down a row"),
+        (
+            Self::NextTab,
+            "next_tab",
+            &["tab", "right"],
+            "Go to the next question, then to Submit",
+        ),
+        (
+            Self::PrevTab,
+            "prev_tab",
+            &["shift+tab", "left"],
+            "Go to the previous question",
+        ),
+        (
+            Self::Choose,
+            "choose",
+            &["enter"],
+            "Answer with the row, finish a multi-select question, or submit",
+        ),
+        (
+            Self::Toggle,
+            "toggle",
+            &["space"],
+            "Tick the row of a multi-select question, or take the tick off",
+        ),
+    ];
+}
+
 /// What the key does to a question or choice on show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum DialogAction {
@@ -609,5 +683,6 @@ kinds_of_key_action! {
     ModelPickerAction => ModelPicker,
     PickerAction => Picker,
     ConfirmAction => Confirm,
+    QuestionnaireAction => Questionnaire,
     DialogAction => Dialog,
 }

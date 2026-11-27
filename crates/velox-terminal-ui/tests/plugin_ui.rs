@@ -4,6 +4,8 @@
 #![cfg(test)]
 
 mod common;
+#[path = "plugin_ui/questionnaire.rs"]
+mod questionnaire;
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -80,14 +82,13 @@ async fn the_tools_that_ask_the_user_are_offered_only_while_the_tui_draws_their_
     .await;
 
     let offered = offered.borrow();
-    for asking in ["confirm", "input", "select"] {
+    // `ask` opens every kind of dialog, questionnaires too.
+    for asking in ["ask", "confirm", "input", "select"] {
         assert!(
             offered.iter().any(|name| name == asking),
             "{asking}: {offered:?}"
         );
     }
-    // `ask` opens every kind of dialog, questionnaires too, which the TUI does not draw.
-    assert!(!offered.iter().any(|name| name == "ask"), "{offered:?}");
 }
 
 #[tokio::test]
@@ -311,12 +312,15 @@ async fn ctrl_u_and_ctrl_d_scroll_the_conversation_behind_a_dialog() {
     })
     .await;
 
-    let latest = pictures.of("latest");
-    assert!(latest.contains("line 40"), "{latest}");
-    let up = pictures.of("up");
-    assert!(!up.contains("line 40") && up.contains("line 3"), "{up}");
-    assert!(up.contains("Pick a branch"), "the dialog stays open: {up}");
-    assert!(pictures.of("back").contains("line 40"));
+    // Away from the latest, the conversation offers to jump back to it.
+    let scrolled = |shot: &str| pictures.of(shot).contains("Jump to latest");
+    assert!(!scrolled("latest"), "{}", pictures.of("latest"));
+    assert!(scrolled("up"), "{}", pictures.of("up"));
+    assert!(
+        pictures.of("up").contains("Pick a branch"),
+        "the dialog stays open"
+    );
+    assert!(!scrolled("back"), "{}", pictures.of("back"));
     assert_eq!(*answers.borrow(), ["answered 0"]);
 }
 

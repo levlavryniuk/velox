@@ -326,6 +326,11 @@ impl Line {
         Self::styled(text, Style::PLAIN)
     }
 
+    /// A rule across `width` columns, in the border's colour.
+    pub(crate) fn rule(width: usize) -> Self {
+        Self::styled(&"─".repeat(width), Style::part(Part::Border))
+    }
+
     #[must_use]
     pub(crate) fn with_hang(mut self, hang: Vec<Span>) -> Self {
         self.hang = hang;
