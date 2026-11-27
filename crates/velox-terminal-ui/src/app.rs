@@ -377,8 +377,7 @@ impl App {
             return self.on_dialog_key(key);
         }
         if !self.plugin_dialogs.is_empty() {
-            self.on_plugin_dialog_key(key, width);
-            return None;
+            return self.on_plugin_dialog_key(key, width);
         }
         self.on_draft_key(key, Press { fresh, armed }, width)
     }
@@ -413,6 +412,7 @@ impl App {
             KeyAction::Draft(action) => self.perform_draft(action, press, width),
             KeyAction::Input(action) => Reaction::Acts(self.edit(action, width)),
             KeyAction::App(action) => self.perform_app(action, press),
+            KeyAction::Conversation(action) => Reaction::Acts(Some(Action::Scroll(action.way()))),
             // Questions have Focuses of their own, which the main draft's chain never walks.
             KeyAction::ModelPicker(_)
             | KeyAction::Picker(_)
@@ -455,8 +455,6 @@ impl App {
                 return Reaction::Acts(Some(Action::EditDraft(self.editor.expanded_text())));
             }
             DraftAction::Amend => return self.amend_key(press),
-            DraftAction::ScrollUp => return Reaction::Acts(Some(Action::Scroll(Way::Up))),
-            DraftAction::ScrollDown => return Reaction::Acts(Some(Action::Scroll(Way::Down))),
             DraftAction::HistoryPrev => self.editor.recall_older_from_top(width),
             DraftAction::HistoryNext => self.editor.recall_newer_from_bottom(width),
         };
@@ -667,19 +665,20 @@ impl App {
         None
     }
 
-    /// Keys for the question being asked, which gets all of them.
-    fn on_plugin_dialog_key(&mut self, key: KeyEvent, width: usize) {
-        let Some(front) = self.plugin_dialogs.front_mut() else {
-            return;
-        };
+    /// Keys for the question being asked, which gets all of them; the ones it leaves to the
+    /// conversation behind it scroll that.
+    fn on_plugin_dialog_key(&mut self, key: KeyEvent, width: usize) -> Option<Action> {
+        let front = self.plugin_dialogs.front_mut()?;
         let outcome = front.handle(key, width, &self.keymap);
         match outcome {
             PluginOutcome::Open => {}
+            PluginOutcome::Scrolled(way) => return Some(Action::Scroll(way)),
             PluginOutcome::Answered(answer) => {
                 self.finish_plugin_dialog(|dialog| dialog.answer(answer));
             }
             PluginOutcome::Cancelled => self.finish_plugin_dialog(PluginDialog::cancel),
         }
+        None
     }
 
     /// Ends the question being asked with `how`, which is the next one's turn.
@@ -1382,18 +1381,7 @@ impl App {
     }
 
     fn bottom_line(&self, width: usize) -> Line {
-        let second_press = if self.armed.quit {
-            self.keymap
-                .label(AppAction::ClearOrQuit)
-                .map(|key| format!("Press {key} again to quit"))
-        } else if self.armed.amend {
-            self.keymap
-                .label(DraftAction::Amend)
-                .map(|key| format!("Press {key} again to amend an earlier message"))
-        } else {
-            None
-        };
-        if let Some(notice) = second_press {
+        if let Some(notice) = self.second_press_notice() {
             footer::notice(&notice, width)
         } else if let Some(index) = self.amending {
             self.footer.amending_line(
@@ -1404,6 +1392,36 @@ impl App {
         } else {
             self.footer.line(width)
         }
+    }
+
+    /// What a key action that has had its first press says in the footer's place: the question
+    /// on show's, or else clear-or-quit's or Amend's.
+    fn second_press_notice(&self) -> Option<String> {
+        if let Some(notice) = self.plugin_dialog_notice() {
+            return Some(notice);
+        }
+        if self.armed.quit {
+            return self
+                .keymap
+                .label(AppAction::ClearOrQuit)
+                .map(|key| format!("Press {key} again to quit"));
+        }
+        if self.armed.amend {
+            return self
+                .keymap
+                .label(DraftAction::Amend)
+                .map(|key| format!("Press {key} again to amend an earlier message"));
+        }
+        None
+    }
+
+    /// What the question on show says in the footer's place while it waits for a second press;
+    /// `None` while a choice of the TUI's own hides it.
+    fn plugin_dialog_notice(&self) -> Option<String> {
+        if self.dialog.is_some() {
+            return None;
+        }
+        self.plugin_dialogs.front()?.notice(&self.keymap)
     }
 
     /// Tells the user that a command is running already, and how to cancel it.

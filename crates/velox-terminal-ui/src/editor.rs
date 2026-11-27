@@ -10,6 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::keymap::{Asked, InputAction, Key, Keymap, Reaction};
+use crate::scroll::Way;
 use crate::style::{Line, Span, Style, sanitize};
 
 /// Blank columns left of the text.
@@ -28,6 +29,8 @@ pub(crate) enum Keyed {
     Submitted(String),
     /// The form was given up.
     Cancelled,
+    /// The conversation behind the form scrolls, this way.
+    Scrolled(Way),
 }
 
 /// The text being typed.
@@ -150,6 +153,7 @@ impl Editor {
             Some(Asked::Acted(Some(text))) => return Keyed::Submitted(text),
             Some(Asked::Acted(None)) => return Keyed::Edited,
             Some(Asked::Cancelled) => return Keyed::Cancelled,
+            Some(Asked::Scrolled(way)) => return Keyed::Scrolled(way),
             None => {}
         }
         if let Some(typed) = Key::typed(key) {
@@ -166,7 +170,7 @@ impl Editor {
     /// Recalls an older message from the history, when the cursor is on the top row of what is
     /// being typed. Whether it did.
     pub(crate) fn recall_older_from_top(&mut self, width: usize) -> bool {
-        let on_top = self.cursor_row(width).0 == 0;
+        let on_top = self.is_on_top_row(width);
         if on_top {
             self.recall_older();
         }
@@ -176,12 +180,23 @@ impl Editor {
     /// Recalls a newer message from the history, when the cursor is on the bottom row of what
     /// is being typed. Whether it did.
     pub(crate) fn recall_newer_from_bottom(&mut self, width: usize) -> bool {
-        let (row, rows) = self.cursor_row(width);
-        let on_bottom = row + 1 == rows;
+        let on_bottom = self.is_on_bottom_row(width);
         if on_bottom {
             self.recall_newer();
         }
         on_bottom
+    }
+
+    /// Whether the cursor is on the top row of what is being typed, for a terminal `width` wide.
+    pub(crate) fn is_on_top_row(&self, width: usize) -> bool {
+        self.cursor_row(width).0 == 0
+    }
+
+    /// Whether the cursor is on the bottom row of what is being typed, for a terminal `width`
+    /// wide.
+    pub(crate) fn is_on_bottom_row(&self, width: usize) -> bool {
+        let (row, rows) = self.cursor_row(width);
+        row + 1 == rows
     }
 
     /// The editor's rows for a terminal `width` columns wide.
@@ -473,7 +488,7 @@ mod tests {
     fn submitted(keyed: Keyed) -> Option<String> {
         match keyed {
             Keyed::Submitted(text) => Some(text),
-            Keyed::Edited | Keyed::Cancelled => None,
+            Keyed::Edited | Keyed::Cancelled | Keyed::Scrolled(_) => None,
         }
     }
 

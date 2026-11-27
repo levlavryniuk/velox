@@ -12,6 +12,7 @@ use velox_protocol::{Modality, Model};
 use crate::footer::tokens;
 use crate::keymap::{Keymap, ModelPickerAction, Reaction};
 use crate::picker::{Entry, Pick, Picker, View};
+use crate::scroll::Way;
 use crate::style::{Line, Role, Span, Style};
 
 /// The headings of the two groups, in the order they are listed in.
@@ -38,6 +39,8 @@ pub(crate) enum ModelPick {
     Toggled(ModelRef),
     /// The user gave up.
     Cancelled,
+    /// The user scrolled the conversation behind the list, this way.
+    Scrolled(Way),
 }
 
 pub(crate) struct ModelPicker {
@@ -103,6 +106,7 @@ impl ModelPicker {
         match (pick, toggled) {
             (_, Some(model)) => ModelPick::Toggled(model),
             (Pick::Open, None) => ModelPick::Open,
+            (Pick::Scrolled(way), None) => ModelPick::Scrolled(way),
             (Pick::Chosen(option), None) => ModelPick::Chosen(option.model),
             (Pick::Cancelled, None) => ModelPick::Cancelled,
         }

@@ -71,14 +71,14 @@ A key is looked up in the Focuses of what is on screen, innermost first.
 
 | Surface | Focuses, innermost first |
 |---|---|
-| Main draft | `completion` (only while candidates show), `draft`, `input`, `app` |
-| Plugin form, setup prompt form | `input`, `dialog` |
-| Model picker | `model_picker`, `picker`, `dialog` |
-| Other pickers (`vx -r` too) | `picker`, `dialog` |
-| Yes or no question | `confirm`, `dialog` |
+| Main draft | `completion` (only while candidates show), `draft`, `input`, `app`, `conversation` |
+| Plugin form, setup prompt form | `input`, `dialog`, `conversation` |
+| Model picker | `model_picker`, `picker`, `dialog`, `conversation` |
+| Other pickers (`vx -r` too) | `picker`, `dialog`, `conversation` |
+| Yes or no question | `confirm`, `dialog`, `conversation` |
 | Setup waiting, nothing open | `dialog` |
 
-An action that has nothing to do **declines**, and the key goes on to the next Focus out; an action that acts keeps the key. That is how Esc closes candidates, then leaves Amend, then aborts a run, and how Up and Down move through candidates, then history, then rows of text. Declining is built into each action and is not configurable. A dialog is modal: it hides the `app` Focus, so a model key cannot fire behind a question. If no action takes a printable key, it is typed where there is text to type in.
+An action that has nothing to do **declines**, and the key goes on to the next Focus out; an action that acts keeps the key. That is how Esc closes candidates, then leaves Amend, then aborts a run, how Up and Down move through candidates, then history, then rows of text, and how Ctrl+U clears a picker's filter and, once there is nothing to clear, scrolls. Declining is built into each action and is not configurable. A dialog is modal: it hides the `app` Focus, so a model key cannot fire behind a question, but the conversation behind it still scrolls. The setup prompts have no conversation, so `conversation` keys do nothing there. If no action takes a printable key, it is typed where there is text to type in.
 
 ## Default keys
 
@@ -95,8 +95,6 @@ This table is checked against the built-in defaults by a test. Actions marked `â
 | `draft` | `amend` | `escape` | Leave Amend; on an empty idle draft, pressed twice in a row, open the Amend picker |
 | `draft` | `history_prev` | `up` | Recall an older message, from the top row of the draft |
 | `draft` | `history_next` | `down` | Recall a newer message, from the bottom row of the draft |
-| `draft` | `scroll_up` | `ctrl+u` | Scroll the conversation up half a screen |
-| `draft` | `scroll_down` | `ctrl+d` | Scroll the conversation down half a screen |
 | `input` | `submit` | `enter` | Send the draft |
 | `input` | `newline` | `shift+enter`, `alt+enter`, `ctrl+j` | Start a new line |
 | `input` | `left` | `left` | Move left |
@@ -120,6 +118,8 @@ This table is checked against the built-in defaults by a test. Actions marked `â
 | `app` | `cycle_model_next` | `ctrl+p` | Stage the next favourite model |
 | `app` | `cycle_model_prev` | `ctrl+shift+p` | Stage the previous favourite model |
 | `app` | `cycle_thinking` | `shift+tab` | Stage the next thinking level |
+| `conversation` | `scroll_up` | `ctrl+u` | Scroll the conversation up half a screen |
+| `conversation` | `scroll_down` | `ctrl+d` | Scroll the conversation down half a screen |
 | `model_picker` | `toggle_favourite` | `ctrl+f` | Mark the model under the cursor as a favourite, or take the mark off |
 | `picker` | `up` | `up`, `ctrl+p` | Move up |
 | `picker` | `down` | `down`, `ctrl+n` | Move down |
@@ -138,7 +138,7 @@ Four defaults differ from older versions, on purpose. Ctrl+E is the external edi
 
 ## Scrolling and the mouse
 
-Velox draws on the terminal's alternate screen and scrolls the conversation itself, so the editor and footer stay at the bottom while you read above them. Ctrl+U and Ctrl+D scroll half a screen up and down, wherever the cursor is in the draft, and typing does not move the view. Scrolling back to the end follows the latest again, as does sending a message or clicking **â†“ Jump to latest**. The mouse wheel scrolls too, and the scrollbar can be dragged.
+Velox draws on the terminal's alternate screen and scrolls the conversation itself, so the editor and footer stay at the bottom while you read above them. Ctrl+U and Ctrl+D scroll half a screen up and down, wherever the cursor is in the draft and while a question or picker is open, and typing does not move the view. Scrolling back to the end follows the latest again, as does sending a message or clicking **â†“ Jump to latest**. The mouse wheel scrolls too, and the scrollbar can be dragged.
 
 Because the terminal no longer owns the scrollback, velox selects text itself: drag, double-click for a word, triple-click for a row. A selection is copied when you let go, through the terminal's clipboard support (OSC 52; tmux needs `set-clipboard on`). Most terminals let you hold Shift while dragging to use their own selection instead. When velox exits, the whole conversation is printed into your shell's scrollback. Images in tool output show as a one-line placeholder.
 

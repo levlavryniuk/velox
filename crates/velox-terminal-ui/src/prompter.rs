@@ -14,11 +14,12 @@ use velox_protocol::{Answer, Dialog, LoginNotice, NotifyLevel, ThinkingLevel};
 use crate::app::Action;
 use crate::blocks;
 use crate::dialog::{Dialog as ModelDialog, Outcome as ModelOutcome};
+use crate::footer;
 use crate::geometry::{Cursor, Live, Size};
 use crate::inline::Inline;
 use crate::keymap::{self, DialogAction, Key, KeyAction, Keymap, Reaction};
 use crate::picker::View;
-use crate::plugin_dialog::{Form, Outcome as FormOutcome};
+use crate::plugin_dialog::{self, Form, Outcome as FormOutcome};
 use crate::style::{Line, Role, Span, Style};
 use crate::terminal::{RawMode, StdTerminal};
 use crate::theme::{BundledTheme, Theme};
@@ -43,23 +44,29 @@ enum Step<T> {
     Cancelled,
 }
 
-impl Widget for Form {
+impl Widget for Box<dyn Form> {
     type Done = Answer;
 
     fn key(&mut self, key: KeyEvent, width: usize, keymap: &Keymap) -> Step<Answer> {
         match self.handle(key, width, keymap) {
-            FormOutcome::Open => Step::Open,
+            // There is no conversation behind a prompter to scroll.
+            FormOutcome::Open | FormOutcome::Scrolled(_) => Step::Open,
             FormOutcome::Answered(answer) => Step::Done(answer),
             FormOutcome::Cancelled => Step::Cancelled,
         }
     }
 
     fn paste(&mut self, text: &str) {
-        Form::paste(self, text);
+        Form::paste(&mut **self, text);
     }
 
+    /// The form, and under it what the TUI says in the footer's place, which a prompter has not.
     fn view(&self, width: usize, height: usize, keymap: &Keymap) -> View {
-        Form::view(self, width, height, "", keymap)
+        let mut view = Form::view(&**self, width, height, "", keymap);
+        let notice = self.notice(keymap);
+        view.rows
+            .extend(notice.map(|notice| footer::notice(&notice, width)));
+        view
     }
 }
 
@@ -208,7 +215,7 @@ impl<T: Terminal, W: Write> Prompter<T, W> {
     ///
     /// Returns the error when the terminal fails.
     pub async fn ask(&mut self, dialog: &Dialog) -> io::Result<Option<Answer>> {
-        let Some(form) = Form::new(dialog) else {
+        let Some(form) = plugin_dialog::form(dialog) else {
             return Ok(None);
         };
         let answer = self.drive(form).await?;

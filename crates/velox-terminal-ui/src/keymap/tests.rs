@@ -492,7 +492,7 @@ amend = { }
     /home/me/.config/velox/keybinds.toml:6:1: unknown action `bogus` in [input]: the actions are submit, newline, left, right, up, down, word_left, word_right, line_start, line_end, delete_back, delete_forward, delete_word_back, delete_to_line_start, delete_to_line_end
     /home/me/.config/velox/keybinds.toml:7:10: expected a key such as "ctrl+e", or a list of keys
     /home/me/.config/velox/keybinds.toml:8:11: `ctrl+nope`: unknown key `nope`: write one character, a name such as `enter` or `pageup`, or f1 to f12
-    /home/me/.config/velox/keybinds.toml:10:2: unknown focus `nowhere`: the focuses are completion, draft, input, app, model_picker, picker, confirm, dialog
+    /home/me/.config/velox/keybinds.toml:10:2: unknown focus `nowhere`: the focuses are completion, draft, input, app, conversation, model_picker, picker, confirm, dialog
     /home/me/.config/velox/keybinds.toml:15:21: `alt+a` is already bound to `interrupt` in [app]
     /home/me/.config/velox/keybinds.toml:15:30: `alt+A`: `A` is an uppercase letter: write `shift+a`
     /home/me/.config/velox/keybinds.toml:18:9: expected a key such as "ctrl+e", or a list of keys
@@ -637,8 +637,7 @@ fn an_action_given_to_two_focuses_by_one_name_is_two_actions() {
 /// A key that the defaults give to several actions of a chain, and the actions that have it.
 type SharedKey = (&'static str, &'static [(Focus, &'static str)]);
 
-/// The holders of a key on the main draft that the defaults designedly share. No other chain has
-/// any.
+/// The holders of a key on the main draft that the defaults designedly share.
 const DECLINE_PAIRS: [SharedKey; 4] = [
     (
         "escape",
@@ -673,12 +672,25 @@ const DECLINE_PAIRS: [SharedKey; 4] = [
     ),
 ];
 
+/// The holder of a key in a picker that the defaults designedly share with the conversation
+/// behind it: an empty filter has nothing to clear, so Ctrl+U scrolls.
+const PICKER_PAIRS: [SharedKey; 1] = [(
+    "ctrl+u",
+    &[
+        (Focus::Picker, "clear_filter"),
+        (Focus::Conversation, "scroll_up"),
+    ],
+)];
+
 /// Every chain a key is routed through, each with the shared keys it designedly has.
 fn chains() -> [(Vec<Focus>, &'static [SharedKey]); 6] {
     [
         (main_draft(true).to_vec(), &DECLINE_PAIRS),
-        (question(Focus::Picker).to_vec(), &[]),
-        (specialised_picker(Focus::ModelPicker).to_vec(), &[]),
+        (question(Focus::Picker).to_vec(), &PICKER_PAIRS),
+        (
+            specialised_picker(Focus::ModelPicker).to_vec(),
+            &PICKER_PAIRS,
+        ),
         (question(Focus::Confirm).to_vec(), &[]),
         (question(Focus::Input).to_vec(), &[]),
         (WAITING.to_vec(), &[]),

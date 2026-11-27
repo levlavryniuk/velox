@@ -7,6 +7,7 @@ use crate::fuzzy;
 use crate::keymap::{
     self, Actions, Asked, DialogAction, Key, KeyAction, Keymap, Kind, PickerAction, Reaction,
 };
+use crate::scroll::Way;
 use crate::style::{Line, Role, Span, Style, sanitize};
 use crate::theme::Part;
 
@@ -42,6 +43,18 @@ pub(crate) enum Pick<T> {
     Chosen(T),
     /// The user gave up.
     Cancelled,
+    /// The user scrolled the conversation behind the picker, this way.
+    Scrolled(Way),
+}
+
+impl<T> From<Asked<Self>> for Pick<T> {
+    fn from(asked: Asked<Self>) -> Self {
+        match asked {
+            Asked::Acted(pick) => pick,
+            Asked::Cancelled => Self::Cancelled,
+            Asked::Scrolled(way) => Self::Scrolled(way),
+        }
+    }
 }
 
 /// What the picker draws, and where the text cursor goes in it.
@@ -111,11 +124,9 @@ impl<T: Clone> Picker<T> {
     /// Applies `key` as the keymap's picker Focus has it: an action, or else typed into the
     /// filter.
     pub(crate) fn handle(&mut self, key: KeyEvent, keymap: &Keymap) -> Pick<T> {
-        match keymap.route_question(Key::from_event(key), |action| self.perform(action)) {
-            Some(Asked::Acted(pick)) => pick,
-            Some(Asked::Cancelled) => Pick::Cancelled,
-            None => self.type_into_filter(key),
-        }
+        keymap
+            .route_question(Key::from_event(key), |action| self.perform(action))
+            .map_or_else(|| self.type_into_filter(key), Pick::from)
     }
 
     /// Like [`handle`](Self::handle) for a picker whose own actions are of kind `A`, which come
@@ -135,11 +146,11 @@ impl<T: Clone> Picker<T> {
                     own(self, action)
                 } else if let Some(action) = PickerAction::found_in(action) {
                     self.perform(action)
-                } else if DialogAction::found_in(action).is_some() {
-                    Reaction::Acts(Pick::Cancelled)
                 } else {
-                    // The chain holds no other Focus.
-                    Reaction::Declines
+                    // The chain holds no other Focus than the ones every question shares.
+                    Asked::shared(action).map_or(Reaction::Declines, |asked| {
+                        Reaction::Acts(Pick::from(asked))
+                    })
                 }
             },
         );
@@ -171,6 +182,7 @@ impl<T: Clone> Picker<T> {
                 self.query.pop();
                 self.refilter();
             }
+            PickerAction::ClearFilter if self.query.is_empty() => return Reaction::Declines,
             PickerAction::ClearFilter => {
                 self.query.clear();
                 self.refilter();
@@ -538,6 +550,20 @@ mod tests {
 
         assert_eq!(press(&mut picker, KeyCode::Enter), Pick::Chosen(3));
         assert!(shown(&picker)[0].contains("1 of 3"), "{:?}", shown(&picker));
+    }
+
+    #[test]
+    fn ctrl_u_clears_the_filter_and_with_nothing_to_clear_scrolls_the_conversation() {
+        let mut picker = picker();
+        let ctrl_u = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        press(&mut picker, KeyCode::Char('g'));
+
+        assert_eq!(picker.handle(ctrl_u, &Keymap::default()), Pick::Open);
+        assert!(shown(&picker)[0].contains("3 of 3"), "{:?}", shown(&picker));
+        assert_eq!(
+            picker.handle(ctrl_u, &Keymap::default()),
+            Pick::Scrolled(Way::Up)
+        );
     }
 
     #[test]

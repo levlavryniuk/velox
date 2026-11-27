@@ -117,11 +117,11 @@ impl Page<'_> {
 /// How a key is looked up, in words: the Focuses of each surface, innermost first.
 const ROUTING: [&str; 7] = [
     "A key is looked up from the innermost Focus outwards:",
-    "  main draft            completion (while it shows), draft, input, app",
-    "  model picker          model_picker, picker, dialog",
-    "  other pickers         picker, dialog",
-    "  a yes or no question  confirm, dialog",
-    "  a text form           input, dialog",
+    "  main draft            completion (while it shows), draft, input, app, conversation",
+    "  model picker          model_picker, picker, dialog, conversation",
+    "  other pickers         picker, dialog, conversation",
+    "  a yes or no question  confirm, dialog, conversation",
+    "  a text form           input, dialog, conversation",
     "An action with nothing to do lets the key fall on to the next Focus out.",
 ];
 

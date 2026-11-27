@@ -5,11 +5,11 @@ expression: "pictures.of(\"pager\")"
 Keymap
 
 A key is looked up from the innermost Focus outwards:
-  main draft            completion (while it shows), draft, input, app
-  model picker          model_picker, picker, dialog
-  other pickers         picker, dialog
-  a yes or no question  confirm, dialog
-  a text form           input, dialog
+  main draft            completion (while it shows), draft, input, app, conversation
+  model picker          model_picker, picker, dialog, conversation
+  other pickers         picker, dialog, conversation
+  a yes or no question  confirm, dialog, conversation
+  a text form           input, dialog, conversation
 An action with nothing to do lets the key fall on to the next Focus out.
 
 keybinds.toml  none, so these are the defaults
@@ -26,7 +26,7 @@ keybinds.toml  none, so these are the defaults
   accept_command_name   enter
     Take a command name that is only partly typed
 
-[draft]  the main draft as a whole: Amend, its history and scrolling
+[draft]  the main draft as a whole: Amend and its history
   external_editor       ctrl+e
     Edit the draft in your own editor
   amend                 escape
@@ -35,10 +35,6 @@ keybinds.toml  none, so these are the defaults
     Recall an older message, from the top row of the draft
   history_next          down
     Recall a newer message, from the bottom row of the draft
-  scroll_up             ctrl+u
-    Scroll the conversation up half a screen
-  scroll_down           ctrl+d
-    Scroll the conversation down half a screen
 
 [input]  editing text, in the draft and in forms
   submit                enter
@@ -99,6 +95,12 @@ keybinds.toml  none, so these are the defaults
     nobody/nothing  (unavailable: no provider offers that model right now)
   set_thinking          alt+l
     thinking low
+
+[conversation]  the conversation, behind the draft and any question
+  scroll_up             ctrl+u
+    Scroll the conversation up half a screen
+  scroll_down           ctrl+d
+    Scroll the conversation down half a screen
 
 [model_picker]  the model picker, besides what any picker has
   toggle_favourite      ctrl+f

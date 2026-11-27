@@ -25,6 +25,8 @@ pub(crate) use target::{Binding, Parameterized, Target, TargetId};
 
 use keybinds::Overrides;
 
+use crate::scroll::Way;
+
 /// What a key action did when it was given a key.
 pub(crate) enum Reaction<T> {
     /// It had nothing to do, so the key is for the next Focus out.
@@ -34,25 +36,31 @@ pub(crate) enum Reaction<T> {
 }
 
 /// The Focuses a key goes through on the main draft, innermost first: the candidates, while
-/// there are some, then the draft, the text and the app.
+/// there are some, then the draft, the text, the app and the conversation.
 pub(crate) const fn main_draft(completing: bool) -> &'static [Focus] {
     if completing {
-        &[Focus::Completion, Focus::Draft, Focus::Input, Focus::App]
+        &[
+            Focus::Completion,
+            Focus::Draft,
+            Focus::Input,
+            Focus::App,
+            Focus::Conversation,
+        ]
     } else {
-        &[Focus::Draft, Focus::Input, Focus::App]
+        &[Focus::Draft, Focus::Input, Focus::App, Focus::Conversation]
     }
 }
 
 /// The Focuses a key goes through in a question whose own Focus is `own`, innermost first: that
-/// one, and then the dialog's.
-pub(crate) const fn question(own: Focus) -> [Focus; 2] {
-    [own, Focus::Dialog]
+/// one, the dialog's, and the conversation's behind it.
+pub(crate) const fn question(own: Focus) -> [Focus; 3] {
+    [own, Focus::Dialog, Focus::Conversation]
 }
 
 /// The Focuses a key goes through in a list that has actions of its own, as the model picker
-/// does, innermost first: that one, the list's, and then the dialog's.
-pub(crate) const fn specialised_picker(own: Focus) -> [Focus; 3] {
-    [own, Focus::Picker, Focus::Dialog]
+/// does, innermost first: that one, the list's, the dialog's and the conversation's.
+pub(crate) const fn specialised_picker(own: Focus) -> [Focus; 4] {
+    [own, Focus::Picker, Focus::Dialog, Focus::Conversation]
 }
 
 /// The Focus a key goes through where nothing is open to take it, as in a prompter that waits on
@@ -65,6 +73,26 @@ pub(crate) enum Asked<T> {
     Acted(T),
     /// The key gives the question up.
     Cancelled,
+    /// The key scrolls the conversation behind the question, this way.
+    Scrolled(Way),
+}
+
+impl<T> Asked<T> {
+    /// What `action` does when it is of a Focus that every question shares: it gives the question
+    /// up, or scrolls the conversation behind it. `None` for an action of any other Focus.
+    pub(crate) fn shared(action: KeyAction) -> Option<Self> {
+        match action {
+            KeyAction::Dialog(DialogAction::Cancel) => Some(Self::Cancelled),
+            KeyAction::Conversation(action) => Some(Self::Scrolled(action.way())),
+            KeyAction::App(_)
+            | KeyAction::Draft(_)
+            | KeyAction::Completion(_)
+            | KeyAction::Input(_)
+            | KeyAction::ModelPicker(_)
+            | KeyAction::Picker(_)
+            | KeyAction::Confirm(_) => None,
+        }
+    }
 }
 
 /// How an action's keys compare with the defaults.
@@ -264,8 +292,8 @@ impl Keymap {
     }
 
     /// Looks `key` up as a question of kind `A` has it, which is its own Focus and then the
-    /// dialog's, and has `own` carry out each action of the question's found until one acts.
-    /// `None` when none did: the key is then free to be typed.
+    /// ones every question shares, and has `own` carry out each action of the question's found
+    /// until one acts. `None` when none did: the key is then free to be typed.
     pub(crate) fn route_question<A: Actions, T>(
         &self,
         key: Key,
@@ -277,11 +305,9 @@ impl Keymap {
                     Reaction::Acts(done) => Reaction::Acts(Asked::Acted(done)),
                     Reaction::Declines => Reaction::Declines,
                 }
-            } else if DialogAction::found_in(action) == Some(DialogAction::Cancel) {
-                Reaction::Acts(Asked::Cancelled)
             } else {
-                // The chain holds no other Focus.
-                Reaction::Declines
+                // The chain holds no other Focus than the shared ones.
+                Asked::shared(action).map_or(Reaction::Declines, Reaction::Acts)
             }
         })
     }

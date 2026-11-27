@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use velox_terminal_ui::Options;
 use velox_test_fakes::{FakeProviderHandle, Harness, UI_ID, tool_results, ui_plugin};
 
-use common::{Shot, Type, Wait, command, enter, key, options, play, quit, silent};
+use common::{Shot, Type, Wait, command, ctrl, enter, key, options, play, quit, silent};
 
 /// Options with a short working directory, so the footer has room for what plugins add to it.
 fn roomy_footer() -> Options {
@@ -275,6 +275,49 @@ async fn dialogs_from_parallel_calls_queue_and_show_one_at_a_time() {
         "nothing is waiting behind it: {second}"
     );
     assert_eq!(*answers.borrow(), ["answered 0", "answered true"]);
+}
+
+#[tokio::test]
+async fn ctrl_u_and_ctrl_d_scroll_the_conversation_behind_a_dialog() {
+    let mut harness = harness().await;
+    let answers = RefCell::new(Vec::new());
+    let mut steps = start_run();
+    steps.extend([
+        Wait(300),
+        Shot("latest"),
+        ctrl('u'),
+        Shot("up"),
+        ctrl('d'),
+        Shot("back"),
+        enter(),
+        Wait(250),
+    ]);
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, options(), steps, async |provider| {
+        let request = provider.next_request().await.unwrap();
+        let lines: Vec<String> = (1..=40).map(|n| format!("line {n:02}\n")).collect();
+        request.text(&lines.join("\n"));
+        request.tool_call("c0", "select", select_args());
+        request.finish_tool_use();
+        let request = provider.next_request().await.unwrap();
+        answers.borrow_mut().extend(
+            tool_results(&request.request().messages)
+                .into_iter()
+                .map(|(_, _, text)| text),
+        );
+        request.text("ok");
+        request.finish();
+    })
+    .await;
+
+    let latest = pictures.of("latest");
+    assert!(latest.contains("line 40"), "{latest}");
+    let up = pictures.of("up");
+    assert!(!up.contains("line 40") && up.contains("line 3"), "{up}");
+    assert!(up.contains("Pick a branch"), "the dialog stays open: {up}");
+    assert!(pictures.of("back").contains("line 40"));
+    assert_eq!(*answers.borrow(), ["answered 0"]);
 }
 
 #[tokio::test]

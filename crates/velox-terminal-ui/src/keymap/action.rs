@@ -7,18 +7,22 @@
 use std::fmt;
 
 use super::target::TargetId;
+use crate::scroll::Way;
 
 /// What currently receives keys. A key is looked up in each Focus of a chain, innermost first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Focus {
     /// The candidates for what is being typed after a slash, while they are on show.
     Completion,
-    /// The main draft as a whole: Amend, the draft's history and scrolling the conversation.
+    /// The main draft as a whole: Amend and the draft's history.
     Draft,
     /// Editing text.
     Input,
     /// Velox as a whole: what is left once nothing nearer wanted the key.
     App,
+    /// The conversation, which stays on show behind the draft and behind any question: the
+    /// outermost Focus of every surface but a prompter's, which has no conversation.
+    Conversation,
     /// The model picker, besides what any list has: marking models as favourites.
     ModelPicker,
     /// A list to choose from, with a filter box.
@@ -26,18 +30,19 @@ pub(crate) enum Focus {
     /// A yes or no question.
     Confirm,
     /// Whatever question or choice is on show, which every one of them can be given up on: the
-    /// outermost Focus of each, and the one a prompter that has no question open has left.
+    /// Focus of each after its own, and the one a prompter that has no question open has left.
     Dialog,
 }
 
 impl Focus {
     /// Every Focus, in the order the docs and `/keymap` list them: the main draft's in the order
     /// routing walks them, then the Focuses of questions.
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::Completion,
         Self::Draft,
         Self::Input,
         Self::App,
+        Self::Conversation,
         Self::ModelPicker,
         Self::Picker,
         Self::Confirm,
@@ -51,6 +56,7 @@ impl Focus {
             Self::Draft => "draft",
             Self::Input => "input",
             Self::App => "app",
+            Self::Conversation => "conversation",
             Self::ModelPicker => "model_picker",
             Self::Picker => "picker",
             Self::Confirm => "confirm",
@@ -64,9 +70,10 @@ impl Focus {
     pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Completion => "the candidates for a command or its arguments, while they show",
-            Self::Draft => "the main draft as a whole: Amend, its history and scrolling",
+            Self::Draft => "the main draft as a whole: Amend and its history",
             Self::Input => "editing text, in the draft and in forms",
             Self::App => "velox as a whole, once nothing nearer took the key",
+            Self::Conversation => "the conversation, behind the draft and any question",
             Self::ModelPicker => "the model picker, besides what any picker has",
             Self::Picker => "a list to choose from, with a filter",
             Self::Confirm => "a yes or no question",
@@ -88,6 +95,7 @@ pub(crate) enum KeyAction {
     Draft(DraftAction),
     Completion(CompletionAction),
     Input(InputAction),
+    Conversation(ConversationAction),
     ModelPicker(ModelPickerAction),
     Picker(PickerAction),
     Confirm(ConfirmAction),
@@ -102,6 +110,7 @@ impl KeyAction {
             Self::Draft(_) => DraftAction::FOCUS,
             Self::Completion(_) => CompletionAction::FOCUS,
             Self::Input(_) => InputAction::FOCUS,
+            Self::Conversation(_) => ConversationAction::FOCUS,
             Self::ModelPicker(_) => ModelPickerAction::FOCUS,
             Self::Picker(_) => PickerAction::FOCUS,
             Self::Confirm(_) => ConfirmAction::FOCUS,
@@ -126,6 +135,7 @@ pub(crate) fn catalog() -> impl Iterator<Item = Entry> {
         .chain(entries::<DraftAction>())
         .chain(entries::<CompletionAction>())
         .chain(entries::<InputAction>())
+        .chain(entries::<ConversationAction>())
         .chain(entries::<ModelPickerAction>())
         .chain(entries::<PickerAction>())
         .chain(entries::<ConfirmAction>())
@@ -250,10 +260,6 @@ pub(crate) enum DraftAction {
     HistoryPrev,
     /// Recalls a newer message from the bottom row of the draft; declines on any other row.
     HistoryNext,
-    /// Scrolls the conversation up half a screen.
-    ScrollUp,
-    /// Scrolls the conversation down half a screen.
-    ScrollDown,
 }
 
 impl Actions for DraftAction {
@@ -282,18 +288,6 @@ impl Actions for DraftAction {
             "history_next",
             &["down"],
             "Recall a newer message, from the bottom row of the draft",
-        ),
-        (
-            Self::ScrollUp,
-            "scroll_up",
-            &["ctrl+u"],
-            "Scroll the conversation up half a screen",
-        ),
-        (
-            Self::ScrollDown,
-            "scroll_down",
-            &["ctrl+d"],
-            "Scroll the conversation down half a screen",
         ),
     ];
 }
@@ -431,6 +425,43 @@ impl Actions for InputAction {
     ];
 }
 
+/// What the key does to the conversation on show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ConversationAction {
+    /// Scrolls it up half a screen.
+    ScrollUp,
+    /// Scrolls it down half a screen.
+    ScrollDown,
+}
+
+impl ConversationAction {
+    /// Which way it scrolls.
+    pub(crate) fn way(self) -> Way {
+        match self {
+            Self::ScrollUp => Way::Up,
+            Self::ScrollDown => Way::Down,
+        }
+    }
+}
+
+impl Actions for ConversationAction {
+    const FOCUS: Focus = Focus::Conversation;
+    const CATALOG: &'static [Listed<Self>] = &[
+        (
+            Self::ScrollUp,
+            "scroll_up",
+            &["ctrl+u"],
+            "Scroll the conversation up half a screen",
+        ),
+        (
+            Self::ScrollDown,
+            "scroll_down",
+            &["ctrl+d"],
+            "Scroll the conversation down half a screen",
+        ),
+    ];
+}
+
 /// What the key does to the list of models, besides what it does to any list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ModelPickerAction {
@@ -460,6 +491,7 @@ pub(crate) enum PickerAction {
     Choose,
     /// Takes the last character off the filter.
     DeleteBack,
+    /// Empties the filter; declines while it is empty.
     ClearFilter,
 }
 
@@ -573,6 +605,7 @@ kinds_of_key_action! {
     DraftAction => Draft,
     CompletionAction => Completion,
     InputAction => Input,
+    ConversationAction => Conversation,
     ModelPickerAction => ModelPicker,
     PickerAction => Picker,
     ConfirmAction => Confirm,

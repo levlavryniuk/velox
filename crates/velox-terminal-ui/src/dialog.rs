@@ -244,49 +244,40 @@ impl Dialog {
             Self::Model(picker) => match picker.handle(key, keymap) {
                 ModelPick::Open => Outcome::Open,
                 ModelPick::Cancelled => Outcome::Closed,
+                ModelPick::Scrolled(way) => Outcome::Meanwhile(Action::Scroll(way)),
                 ModelPick::Chosen(model) => Outcome::Chose(Action::SetModel { model, level: None }),
                 ModelPick::Toggled(model) => Outcome::Meanwhile(Action::ToggleFavourite(model)),
             },
-            Self::Level { model, picker } => match picker.handle(key, keymap) {
-                Pick::Open => Outcome::Open,
-                Pick::Cancelled => Outcome::Closed,
-                Pick::Chosen(level) => Outcome::Chose(match model.take() {
+            Self::Level { model, picker } => settle(picker.handle(key, keymap), |level| {
+                Outcome::Chose(match model.take() {
                     Some(model) => Action::SetModel {
                         model,
                         level: Some(level),
                     },
                     None => Action::SetThinking(level),
-                }),
-            },
-            Self::Session(picker) => match picker.handle(key, keymap) {
-                Pick::Open => Outcome::Open,
-                Pick::Cancelled => Outcome::Closed,
-                Pick::Chosen(id) => Outcome::Chose(Action::Resume(id)),
-            },
-            Self::Amend(picker) => match picker.handle(key, keymap) {
-                Pick::Open => Outcome::Open,
-                Pick::Cancelled => Outcome::Closed,
-                Pick::Chosen((index, text)) => Outcome::Amend { index, text },
-            },
-            Self::Provider { purpose, picker } => match picker.handle(key, keymap) {
-                Pick::Open => Outcome::Open,
-                Pick::Cancelled => Outcome::Closed,
-                Pick::Chosen(Account::Provider(login)) => Self::after_provider(*purpose, login),
-                Pick::Chosen(Account::Preset(preset)) => Outcome::Chose(Action::Enable(preset)),
-            },
-            Self::Method { provider, picker } => match picker.handle(key, keymap) {
-                Pick::Open => Outcome::Open,
-                Pick::Cancelled => Outcome::Closed,
-                Pick::Chosen(method) => Outcome::Chose(Action::Login {
+                })
+            }),
+            Self::Session(picker) => settle(picker.handle(key, keymap), |id| {
+                Outcome::Chose(Action::Resume(id))
+            }),
+            Self::Amend(picker) => settle(picker.handle(key, keymap), |(index, text)| {
+                Outcome::Amend { index, text }
+            }),
+            Self::Provider { purpose, picker } => {
+                settle(picker.handle(key, keymap), |account| match account {
+                    Account::Provider(login) => Self::after_provider(*purpose, login),
+                    Account::Preset(preset) => Outcome::Chose(Action::Enable(preset)),
+                })
+            }
+            Self::Method { provider, picker } => settle(picker.handle(key, keymap), |method| {
+                Outcome::Chose(Action::Login {
                     provider: std::mem::take(provider),
                     method,
-                }),
-            },
-            Self::Theme(picker) => match picker.handle(key, keymap) {
-                Pick::Open => Outcome::Open,
-                Pick::Cancelled => Outcome::Closed,
-                Pick::Chosen(theme) => Outcome::Chose(Action::SetTheme(theme)),
-            },
+                })
+            }),
+            Self::Theme(picker) => settle(picker.handle(key, keymap), |theme| {
+                Outcome::Chose(Action::SetTheme(theme))
+            }),
         }
     }
 
@@ -333,6 +324,17 @@ impl Dialog {
             Self::Method { picker, .. } => picker.view(width, height, keymap),
             Self::Theme(picker) => picker.view(width, height, keymap),
         }
+    }
+}
+
+/// What a key did to one of the pickers, `chosen` saying what choosing its value comes to. The
+/// conversation behind it scrolls while it stays open.
+fn settle<T>(pick: Pick<T>, chosen: impl FnOnce(T) -> Outcome) -> Outcome {
+    match pick {
+        Pick::Open => Outcome::Open,
+        Pick::Cancelled => Outcome::Closed,
+        Pick::Scrolled(way) => Outcome::Meanwhile(Action::Scroll(way)),
+        Pick::Chosen(value) => chosen(value),
     }
 }
 
