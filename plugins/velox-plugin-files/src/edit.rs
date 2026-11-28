@@ -12,6 +12,7 @@ use velox_sdk::{
 use crate::change;
 use crate::io_error;
 use crate::ledger::Ledger;
+use crate::overwrite::overwrite;
 
 pub(crate) struct Edit {
     ledger: Ledger,
@@ -59,7 +60,7 @@ impl Tool for Edit {
         let original = String::from_utf8(bytes)
             .map_err(|_| ToolError::new(format!("{} is not a UTF-8 text file", path.display())))?;
         let edited = apply(&original, &args.edits).map_err(ToolError::new)?;
-        tokio::fs::write(path, &edited)
+        overwrite(path, Some(original.as_bytes()), edited.as_bytes())
             .await
             .map_err(|error| io_error("write", path, &error))?;
         let seen = self.ledger.record(path, edited.as_bytes()).await;

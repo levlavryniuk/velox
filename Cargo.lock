@@ -4012,6 +4012,7 @@ name = "velox-plugin-files"
 version = "0.2.11"
 dependencies = [
  "image",
+ "nix 0.31.3",
  "schemars",
  "serde",
  "serde_json",

@@ -10,6 +10,7 @@ use velox_sdk::{ExecutionMode, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolE
 use crate::change;
 use crate::io_error;
 use crate::ledger::Ledger;
+use crate::overwrite::overwrite;
 
 pub(crate) struct Write {
     ledger: Ledger,
@@ -63,7 +64,7 @@ impl Tool for Write {
                 .await
                 .map_err(|error| io_error("create the directory for", path, &error))?;
         }
-        tokio::fs::write(path, &args.content)
+        overwrite(path, before.as_deref(), args.content.as_bytes())
             .await
             .map_err(|error| io_error("write", path, &error))?;
         let seen = self.ledger.record(path, args.content.as_bytes()).await;

@@ -16,6 +16,7 @@ use velox_sdk::{
 use crate::change::FileChange;
 use crate::checkpoint::{Checkpoints, MAX_FILE_BYTES, MAX_SESSION_BYTES};
 use crate::ledger::sha256_hex;
+use crate::overwrite::overwrite;
 
 pub(crate) struct Revert;
 
@@ -106,7 +107,7 @@ async fn restore(history: &History, images: Option<&Checkpoints>) -> Verdict {
     };
     match load(images, hash).await {
         Ok(Some(old)) => {
-            let written = tokio::fs::write(&history.path, old).await;
+            let written = overwrite(&history.path, Some(&current), &old).await;
             Verdict::after(written, Some(hash))
         }
         Ok(None) => Verdict::NotKept,

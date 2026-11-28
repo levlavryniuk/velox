@@ -646,3 +646,100 @@ async fn the_manifest_subscribes_to_session_start() {
 
     assert_eq!(manifest.events, [EventKind::SessionStart]);
 }
+
+/// From now on, a write past `limit` bytes fails as one on a full disk does, for the rest of
+/// this test's process (nextest runs each test in a process of its own). The signal a write over
+/// the limit raises is caught, so the write fails instead of killing the process.
+fn fail_writes_past(limit: u64) -> tokio::signal::unix::Signal {
+    use nix::sys::resource::{Resource, getrlimit, setrlimit};
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let caught = signal(SignalKind::from_raw(nix::libc::SIGXFSZ)).unwrap();
+    let (_, hard) = getrlimit(Resource::RLIMIT_FSIZE).unwrap();
+    setrlimit(Resource::RLIMIT_FSIZE, limit, hard).unwrap();
+    caught
+}
+
+mod a_write_that_fails_partway {
+    use std::os::unix::fs::MetadataExt as _;
+
+    use super::*;
+
+    const OLD: &str = "old content\n";
+    /// More than the disk takes.
+    const TOO_MUCH: usize = 4096;
+
+    /// A session that has read a file holding [`OLD`], on a disk that takes no more than 1 KiB
+    /// per file.
+    struct FullDisk {
+        dir: TempDir,
+        path: String,
+        session: Session,
+        _caught: tokio::signal::unix::Signal,
+    }
+
+    impl FullDisk {
+        async fn after_a_read() -> Self {
+            let dir = TempDir::new().unwrap();
+            let path = file_with(&dir, "kept.txt", OLD);
+            let session = Session::start(Transport::InProcess).await;
+            session.read(&path).await;
+            let caught = fail_writes_past(1024);
+            Self {
+                dir,
+                path,
+                session,
+                _caught: caught,
+            }
+        }
+    }
+
+    fn inode(path: &str) -> u64 {
+        std::fs::metadata(path).unwrap().ino()
+    }
+
+    #[tokio::test]
+    async fn of_write_leaves_the_same_file_with_the_old_content_and_says_it_failed() {
+        let disk = FullDisk::after_a_read().await;
+        let before = inode(&disk.path);
+
+        let written = disk.session.write(&disk.path, &"x".repeat(TOO_MUCH)).await;
+
+        assert!(written.is_error, "{}", text(&written));
+        assert!(
+            text(&written).contains("cannot write"),
+            "{}",
+            text(&written)
+        );
+        assert_eq!(content(&disk.path), OLD);
+        assert_eq!(
+            inode(&disk.path),
+            before,
+            "the file was replaced, not written back"
+        );
+    }
+
+    #[tokio::test]
+    async fn of_edit_leaves_the_old_content_and_says_it_failed() {
+        let disk = FullDisk::after_a_read().await;
+
+        let edited = disk
+            .session
+            .replace(&disk.path, "old", &"x".repeat(TOO_MUCH))
+            .await;
+
+        assert!(edited.is_error, "{}", text(&edited));
+        assert_eq!(content(&disk.path), OLD);
+    }
+
+    #[tokio::test]
+    async fn that_creates_a_file_leaves_no_file() {
+        let disk = FullDisk::after_a_read().await;
+        let path = at(&disk.dir, "new.txt");
+
+        let written = disk.session.write(&path, &"x".repeat(TOO_MUCH)).await;
+
+        assert!(written.is_error, "{}", text(&written));
+        assert!(!Path::new(&path).exists());
+    }
+}

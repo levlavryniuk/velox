@@ -13,6 +13,7 @@ mod change;
 mod checkpoint;
 mod edit;
 mod ledger;
+mod overwrite;
 mod picture;
 mod read;
 mod revert;
