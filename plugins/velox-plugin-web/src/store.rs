@@ -21,6 +21,9 @@ const SESSION_DIR_EXTENSION: &str = "web";
 /// The start of the name of a temporary directory, which is how a stale one is recognised.
 const TEMP_PREFIX: &str = "velox-web-";
 
+/// The start of the name of a file being written: not a page yet, so eviction leaves it alone.
+const SCRATCH_PREFIX: &str = ".";
+
 /// The longest readable part of a file's name.
 const SLUG_CHARS: usize = 48;
 
@@ -126,7 +129,10 @@ fn write_private(dir: &Path, name: &str, content: &[u8]) -> io::Result<PathBuf> 
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     let unique = WRITES.fetch_add(1, Ordering::Relaxed);
-    let temporary = dir.join(format!(".{name}.{}-{unique}.tmp", std::process::id()));
+    let temporary = dir.join(format!(
+        "{SCRATCH_PREFIX}{name}.{}-{unique}.tmp",
+        std::process::id()
+    ));
     let path = dir.join(name);
     let written = File::options()
         .write(true)
@@ -141,28 +147,49 @@ fn write_private(dir: &Path, name: &str, content: &[u8]) -> io::Result<PathBuf> 
     written.map(|()| path)
 }
 
-/// Removes the oldest files of `dir` until it holds at most `budget` bytes, never `keep`.
+/// Removes the oldest pages of `dir` until it holds at most `budget` bytes, never `keep`.
+///
+/// Other calls write, replace and evict pages in `dir` meanwhile: their scratch files are left
+/// alone, and a page that is gone by the time it is looked at or removed is taken as evicted.
 fn evict_oldest(dir: &Path, keep: &Path, budget: u64) -> io::Result<()> {
-    let mut files = Vec::new();
+    let mut pages = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        let metadata = entry.metadata()?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(SCRATCH_PREFIX)
+        {
+            continue;
+        }
+        let Some(metadata) = unless_vanished(entry.metadata())? else {
+            continue;
+        };
         if metadata.is_file() {
-            files.push((metadata.modified()?, entry.path(), metadata.len()));
+            pages.push((metadata.modified()?, entry.path(), metadata.len()));
         }
     }
-    files.sort();
-    let mut total: u64 = files.iter().map(|(_, _, size)| size).sum();
-    for (_, path, size) in files {
+    pages.sort();
+    let mut total: u64 = pages.iter().map(|(_, _, size)| size).sum();
+    for (_, path, size) in pages {
         if total <= budget {
             break;
         }
         if path != keep {
-            fs::remove_file(&path)?;
+            unless_vanished(fs::remove_file(&path))?;
             total -= size;
         }
     }
     Ok(())
+}
+
+/// What `result` holds, or `None` when the file it was about is not there any more.
+fn unless_vanished<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Removes the temporary directories in `root` that nobody has written to for [`STALE_AFTER`]:
@@ -307,6 +334,44 @@ mod tests {
         let present: Vec<bool> = saved.iter().map(|path| path.exists()).collect();
         assert_eq!(present, [false, false, true]);
         assert!(newest.exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn saves_at_once_never_fail_on_what_another_one_evicts() {
+        let sessions = tempfile::tempdir().unwrap();
+        let session = sessions.path().join("s.jsonl");
+        let store = store(sessions.path(), 64);
+
+        let saves: Vec<_> = (0..400)
+            .map(|page| {
+                let store = Arc::clone(&store);
+                let session = session.clone();
+                tokio::spawn(async move {
+                    let page = url(&format!("https://example.com/{page}"));
+                    store
+                        .save(Some(&session), &page, "txt", "x".repeat(40))
+                        .await
+                })
+            })
+            .collect();
+
+        for save in saves {
+            save.await.unwrap().unwrap();
+        }
+    }
+
+    #[test]
+    fn the_scratch_file_of_a_write_under_way_is_not_evicted() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = dir.path().join("kept.txt");
+        let scratch = dir.path().join(".other.txt.1-1.tmp");
+        fs::write(&kept, "x".repeat(10)).unwrap();
+        fs::write(&scratch, "x".repeat(10)).unwrap();
+
+        evict_oldest(dir.path(), &kept, 5).unwrap();
+
+        assert!(scratch.exists());
+        assert!(kept.exists());
     }
 
     #[tokio::test]
