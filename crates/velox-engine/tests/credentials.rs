@@ -25,40 +25,40 @@ fn rejected() -> ProviderError {
 mod the_store {
     use super::*;
 
-    #[test]
-    fn is_written_readable_by_its_owner_only() {
+    #[tokio::test]
+    async fn is_written_readable_by_its_owner_only() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("data").join("credentials.json");
         let store = CredentialStore::new(&path);
 
-        store.put("openrouter", key("sk-1")).unwrap();
+        store.put("openrouter", key("sk-1")).await.unwrap();
 
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
 
-    #[test]
-    fn stays_owner_only_when_replaced() {
+    #[tokio::test]
+    async fn stays_owner_only_when_replaced() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("credentials.json");
         let store = CredentialStore::new(&path);
-        store.put("a", key("1")).unwrap();
+        store.put("a", key("1")).await.unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
 
-        store.put("b", key("2")).unwrap();
+        store.put("b", key("2")).await.unwrap();
 
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
 
-    #[test]
-    fn keeps_one_credential_per_provider() {
+    #[tokio::test]
+    async fn keeps_one_credential_per_provider() {
         let dir = tempfile::tempdir().unwrap();
         let store = CredentialStore::new(dir.path().join("credentials.json"));
 
-        store.put("a", key("1")).unwrap();
-        store.put("b", key("2")).unwrap();
-        store.put("a", key("3")).unwrap();
+        store.put("a", key("1")).await.unwrap();
+        store.put("b", key("2")).await.unwrap();
+        store.put("a", key("3")).await.unwrap();
 
         assert_eq!(store.get("a").unwrap(), Some(key("3")));
         assert_eq!(store.get("b").unwrap(), Some(key("2")));
@@ -85,6 +85,38 @@ mod the_store {
         let error = CredentialStore::new(path).get("a").unwrap_err();
 
         assert!(matches!(error, CredentialError::Corrupt { .. }), "{error}");
+    }
+
+    /// Each writer is a store of its own on the same file, so they contend for the lock as two
+    /// velox processes do.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn loses_no_credential_to_writers_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("credentials.json");
+        let writers = ["a", "b", "c", "d"].map(|writer| {
+            let store = CredentialStore::new(&path);
+            tokio::spawn(async move {
+                for n in 0..25 {
+                    let provider = format!("{writer}{n}");
+                    store.put(&provider, key(&provider)).await.unwrap();
+                    if n % 5 == 0 {
+                        store.remove(&provider).await.unwrap();
+                    }
+                }
+            })
+        });
+        for writer in writers {
+            writer.await.unwrap();
+        }
+
+        let store = CredentialStore::new(&path);
+        for writer in ["a", "b", "c", "d"] {
+            for n in 0..25 {
+                let provider = format!("{writer}{n}");
+                let expected = (n % 5 != 0).then(|| key(&provider));
+                assert_eq!(store.get(&provider).unwrap(), expected, "{provider}");
+            }
+        }
     }
 }
 
@@ -242,7 +274,7 @@ impl Gated {
         )
         .unwrap();
         let store = CredentialStore::new(dir.path().join("credentials.json"));
-        store.put("fake", stored).unwrap();
+        store.put("fake", stored).await.unwrap();
         let (plugin, provider, gate) = gated_refresh_fake_plugin();
         let core = Core::start(
             Config::load(&path).unwrap(),
@@ -292,7 +324,7 @@ mod a_renewal_on_the_run_path {
     #[tokio::test(start_paused = true)]
     async fn is_not_waited_for_when_the_run_is_aborted_before_the_first_request() {
         let mut gated = Gated::start(key("old")).await;
-        gated.store.put("fake", expired()).unwrap();
+        gated.store.put("fake", expired()).await.unwrap();
         let events = gated.core.submit("hi").unwrap();
         gated.gate.asked().await;
         let aborted_at = Instant::now();
@@ -308,7 +340,7 @@ mod a_renewal_on_the_run_path {
     #[tokio::test(start_paused = true)]
     async fn still_lands_after_the_run_it_was_made_for_was_aborted() {
         let mut gated = Gated::start(key("old")).await;
-        gated.store.put("fake", expired()).unwrap();
+        gated.store.put("fake", expired()).await.unwrap();
         let events = gated.core.submit("hi").unwrap();
         gated.gate.asked().await;
         gated.core.abort();
@@ -317,6 +349,24 @@ mod a_renewal_on_the_run_path {
         gated.gate.open();
 
         assert_eq!(gated.renewed_credential().await, Some(key(RENEWED_API_KEY)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn keeps_a_login_made_while_it_was_under_way() {
+        let mut gated = Gated::start(key("old")).await;
+        gated.store.put("fake", expired()).await.unwrap();
+        let events = gated.core.submit("hi").unwrap();
+        gated.gate.asked().await;
+        let store = gated.store.clone();
+        let login = tokio::spawn(async move { store.put("other", key("sk-other")).await });
+
+        gated.gate.open();
+        login.await.unwrap().unwrap();
+        gated.provider.next_request().await.unwrap().finish();
+        collect(events).await;
+
+        assert_eq!(gated.store.get("fake").unwrap(), Some(key(RENEWED_API_KEY)));
+        assert_eq!(gated.store.get("other").unwrap(), Some(key("sk-other")));
     }
 
     #[tokio::test(start_paused = true)]
@@ -349,7 +399,7 @@ mod a_renewal_on_the_run_path {
     #[tokio::test(start_paused = true)]
     async fn that_never_answers_is_abandoned_and_tried_again_by_the_next_request() {
         let mut gated = Gated::start(key("old")).await;
-        gated.store.put("fake", expired()).unwrap();
+        gated.store.put("fake", expired()).await.unwrap();
 
         let events = collect(gated.core.submit("hi").unwrap()).await;
 

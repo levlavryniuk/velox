@@ -136,6 +136,7 @@ impl Harness {
         let dir = TempDir::new().expect("create tempdir");
         Self::credential_store_in(&dir)
             .put("fake", stored)
+            .await
             .expect("store the credential");
         let session = Self::store_in(&dir).create(&environment().cwd);
         Self::start(dir, session, true, Vec::new()).await

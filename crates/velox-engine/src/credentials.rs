@@ -4,9 +4,8 @@
 //! expire or the provider rejected it, and passes it into every `models` and `stream` call.
 
 use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions, Permissions, TryLockError};
-use std::io::Write as _;
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::fs::{File, OpenOptions, TryLockError};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -15,6 +14,7 @@ use velox_plugin::Plugin;
 use velox_protocol::{Credential, ProviderError, ProviderErrorKind};
 
 use crate::load::ProviderHandle;
+use crate::replace::{FileMode, replace_file};
 
 /// Owner-only: a credential is as good as a password.
 const FILE_MODE: u32 = 0o600;
@@ -22,7 +22,7 @@ const FILE_MODE: u32 = 0o600;
 const RENEW_MARGIN: Duration = Duration::from_mins(1);
 /// How long a renewal gets to finish, counting the wait for another process's renewal.
 const RENEW_TIMEOUT: Duration = Duration::from_secs(30);
-/// How often a process waits for another one renewing the same credential.
+/// How often a process looks whether another one has let go of the store's lock.
 const LOCK_POLL: Duration = Duration::from_millis(50);
 
 /// Why a credential could not be read, written or renewed.
@@ -92,26 +92,41 @@ impl CredentialStore {
     /// Stores `credential` for `provider`, replacing the one it had. The file is replaced
     /// atomically and is readable by its owner only.
     ///
+    /// Waits for the store's lock, which another velox process may hold while it renews a
+    /// credential, so that neither change is lost.
+    ///
     /// # Errors
     ///
     /// Returns [`CredentialError`] when the file cannot be read or written.
-    pub fn put(&self, provider: &str, credential: Credential) -> Result<(), CredentialError> {
-        let mut all = self.read_all()?;
-        all.insert(provider.to_owned(), credential);
-        self.write_all(&all)
+    pub async fn put(&self, provider: &str, credential: Credential) -> Result<(), CredentialError> {
+        let lock = self.lock().await?;
+        self.put_locked(&lock, provider, credential)
     }
 
     /// Forgets the credential stored for `provider`; a provider with none is left as it is.
+    /// Waits for the store's lock, as [`put`](Self::put) does.
     ///
     /// # Errors
     ///
     /// Returns [`CredentialError`] when the file cannot be read or written.
-    pub fn remove(&self, provider: &str) -> Result<(), CredentialError> {
+    pub async fn remove(&self, provider: &str) -> Result<(), CredentialError> {
+        let lock = self.lock().await?;
         let mut all = self.read_all()?;
         if all.remove(provider).is_some() {
-            self.write_all(&all)?;
+            self.write_all(&lock, &all)?;
         }
         Ok(())
+    }
+
+    fn put_locked(
+        &self,
+        lock: &StoreLock,
+        provider: &str,
+        credential: Credential,
+    ) -> Result<(), CredentialError> {
+        let mut all = self.read_all()?;
+        all.insert(provider.to_owned(), credential);
+        self.write_all(lock, &all)
     }
 
     fn read_all(&self) -> Result<BTreeMap<String, Credential>, CredentialError> {
@@ -132,30 +147,24 @@ impl CredentialStore {
         }
     }
 
-    fn write_all(&self, all: &BTreeMap<String, Credential>) -> Result<(), CredentialError> {
+    /// Replaces the store with `all`. Only under the lock, which `_lock` proves is held.
+    fn write_all(
+        &self,
+        _lock: &StoreLock,
+        all: &BTreeMap<String, Credential>,
+    ) -> Result<(), CredentialError> {
         let json = serde_json::to_vec_pretty(all).map_err(|error| self.corrupt(&error))?;
-        ensure_parent_dir(&self.path)?;
-        // Written beside the store and renamed over it, so a crash never leaves half a file.
-        let scratch = self.path.with_extension("json.tmp");
-        let write = || -> std::io::Result<()> {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(FILE_MODE)
-                .open(&scratch)?;
-            // `mode` only applies to a file this call creates; a leftover scratch file is not.
-            file.set_permissions(Permissions::from_mode(FILE_MODE))?;
-            file.write_all(&json)?;
-            file.sync_all()?;
-            std::fs::rename(&scratch, &self.path)
-        };
-        write().map_err(CredentialError::io(&self.path))
+        replace_file(&self.path, &json, FileMode::Exactly(FILE_MODE))
+            .map_err(CredentialError::io(&self.path))
     }
 
-    /// Takes the lock that serialises renewals across velox processes, waiting for whoever
-    /// holds it. Dropping the returned file releases it.
-    async fn lock_renewals(&self) -> Result<File, CredentialError> {
+    /// Takes the lock that serialises every change of the store across velox processes, waiting
+    /// for whoever holds it.
+    ///
+    /// The lock belongs to the open file, not the process: taking it again in a process that
+    /// holds it waits forever, so a change made while holding it goes through the
+    /// [`StoreLock`] it already has.
+    async fn lock(&self) -> Result<StoreLock, CredentialError> {
         let path = self.path.with_extension("lock");
         ensure_parent_dir(&path)?;
         let file = OpenOptions::new()
@@ -167,12 +176,17 @@ impl CredentialStore {
             .map_err(CredentialError::io(&path))?;
         loop {
             match file.try_lock() {
-                Ok(()) => return Ok(file),
+                Ok(()) => return Ok(StoreLock { _file: file }),
                 Err(TryLockError::WouldBlock) => tokio::time::sleep(LOCK_POLL).await,
                 Err(TryLockError::Error(error)) => return Err(CredentialError::io(&path)(error)),
             }
         }
     }
+}
+
+/// The store's lock, held until it is dropped.
+struct StoreLock {
+    _file: File,
 }
 
 fn ensure_parent_dir(path: &Path) -> Result<(), CredentialError> {
@@ -220,17 +234,17 @@ impl Credentials {
     }
 
     /// Stores `credential` as the one for `provider`.
-    pub(crate) fn store(
+    pub(crate) async fn store(
         &self,
         provider: &ProviderHandle,
         credential: Credential,
     ) -> Result<(), CredentialError> {
-        self.store.put(provider.id(), credential)
+        self.store.put(provider.id(), credential).await
     }
 
     /// Forgets the credential of `provider`.
-    pub(crate) fn forget(&self, provider: &ProviderHandle) -> Result<(), CredentialError> {
-        self.store.remove(provider.id())
+    pub(crate) async fn forget(&self, provider: &ProviderHandle) -> Result<(), CredentialError> {
+        self.store.remove(provider.id()).await
     }
 
     /// Like [`current`](Self::current), but a provider that needs a credential and has none is
@@ -248,7 +262,7 @@ impl Credentials {
     }
 
     /// Replaces `stale`, a credential that is about to expire or was rejected, with a renewed
-    /// one. Under the renewal lock: if another velox process renewed it while this one waited,
+    /// one. Under the store's lock: if another velox process renewed it while this one waited,
     /// that one is used, so rotating refresh tokens are spent once.
     ///
     /// The renewal runs on a task of its own, so dropping this call (an aborted run stops
@@ -303,7 +317,7 @@ impl Renewal {
     }
 
     async fn renew_exclusively(&self, stale: Credential) -> Result<Credential, CredentialError> {
-        let _lock = self.store.lock_renewals().await?;
+        let lock = self.store.lock().await?;
         if let Some(stored) = self
             .store
             .get(&self.provider)?
@@ -316,7 +330,8 @@ impl Renewal {
             .refresh(&self.provider, stale)
             .await
             .map_err(|source| renew_failure(self.provider.clone(), source))?;
-        self.store.put(&self.provider, renewed.clone())?;
+        self.store
+            .put_locked(&lock, &self.provider, renewed.clone())?;
         Ok(renewed)
     }
 }

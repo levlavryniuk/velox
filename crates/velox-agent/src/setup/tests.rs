@@ -152,6 +152,7 @@ async fn an_extra_is_opt_in_and_a_rerun_can_keep_or_disable_it(id: &str) {
     machine
         .credentials()
         .put(IDP, Credential::api_key("sk-old"))
+        .await
         .unwrap();
     for (choice, enabled) in [(1, true), (0, true), (1, false)] {
         let mut script = vec![
@@ -479,6 +480,7 @@ models = ["local-model"]
     machine
         .credentials()
         .put("mine", Credential::api_key("sk-mine"))
+        .await
         .unwrap();
     let server = models_endpoint(&["vendor/big"], None).await;
     let router = Preset {
@@ -535,6 +537,7 @@ hook_timeout = "3s"
     machine
         .credentials()
         .put(IDP, Credential::api_key("sk-old"))
+        .await
         .unwrap();
     // The provider in use is first in the list, and logging in again is not asked for.
     let mut user = User::new(with_extras_unchanged([

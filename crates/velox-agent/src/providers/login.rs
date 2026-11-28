@@ -265,7 +265,7 @@ pub(crate) async fn log_out(cli: &Cli, provider: Option<&str>, keymap: Keymap) -
     if store.get(&provider).map_err(Exit::usage)?.is_none() {
         return Err(Exit::usage(format!("not logged in to {provider}")));
     }
-    store.remove(&provider).map_err(Exit::failure)?;
+    store.remove(&provider).await.map_err(Exit::failure)?;
     print::warn(&format!("Logged out of {provider}"));
     Ok(())
 }

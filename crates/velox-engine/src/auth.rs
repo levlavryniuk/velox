@@ -71,14 +71,14 @@ pub(crate) async fn log_in(
         .login(provider.id(), method, &cx)
         .await
         .map_err(AuthError::Failed)?;
-    credentials.store(provider, credential)?;
+    credentials.store(provider, credential).await?;
     Ok(())
 }
 
 /// Forgets the credential of `provider`.
 pub(crate) async fn logout(inner: &Inner, provider: &str) -> Result<(), AuthError> {
     let handle = find(inner, provider)?;
-    inner.credentials.forget(&handle)?;
+    inner.credentials.forget(&handle).await?;
     relist_models(inner, &handle).await;
     Ok(())
 }
