@@ -8,9 +8,10 @@ use velox_engine::{Launch, PluginSource, Setup, StartError};
 use velox_protocol::Manifest;
 use velox_terminal_ui::Prompter;
 
-use super::{Context, cargo, installs, link};
+use super::{Context, installs, link};
 use crate::ask::schema::{fill, required_fields};
 use crate::ask::{Stop, on_a_terminal};
+use crate::cargo;
 use crate::cli::{AddArgs, AddSource, Origin};
 use crate::print;
 
@@ -31,7 +32,7 @@ pub(super) async fn add(cx: &Context, args: &AddArgs) -> Result<(), Stop> {
 /// leaves no trace.
 async fn install(cx: &Context, origin: &Origin, bin: Option<&str>) -> Result<(), Stop> {
     let mut staging = cx.installs.staging()?;
-    cargo::install(origin, bin, staging.path())?;
+    cargo::install(origin, bin, Some(staging.path()))?;
     let bin = installs::choose_bin(
         &installs::executables(staging.path()),
         bin,

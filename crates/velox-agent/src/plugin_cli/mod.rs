@@ -7,7 +7,6 @@
 //! A linked plugin is not copied: velox runs it from where its source lives (see [`link`]).
 
 mod add;
-mod cargo;
 pub(crate) mod installs;
 mod link;
 pub(crate) mod list;

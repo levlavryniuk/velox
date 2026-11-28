@@ -1,6 +1,7 @@
 //! The `velox` binary: CLI arguments, first-party plugin wiring, and the Front-ends.
 
 mod ask;
+mod cargo;
 mod cli;
 mod config;
 mod credentials;
@@ -12,6 +13,7 @@ mod plugin_cli;
 mod plugins;
 mod print;
 mod providers;
+mod self_update;
 mod session;
 mod setup;
 mod table;
@@ -62,6 +64,7 @@ async fn front_end(cli: cli::Cli) -> ExitCode {
         Some(cli::Command::Setup) => {
             return with_keymap(async |keymap| setup::run(&cli, keymap).await).await;
         }
+        Some(cli::Command::Update) => return self_update::run(),
         Some(cli::Command::Plugin(command)) => {
             return with_keymap(async |keymap| plugin_cli::run(&cli, command, keymap).await).await;
         }

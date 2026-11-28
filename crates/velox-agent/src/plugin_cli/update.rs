@@ -2,8 +2,9 @@
 
 use velox_engine::{CargoSource, Launch, PluginEntry, PluginSource};
 
-use super::{Context, cargo};
+use super::Context;
 use crate::ask::Stop;
+use crate::cargo;
 use crate::cli::Origin;
 use crate::print;
 
@@ -77,7 +78,7 @@ async fn reinstall(
     };
     let before = cx.installs.version_of(id, source.crate_name.as_deref());
     let staging = cx.installs.staging()?;
-    cargo::install(&origin, Some(&source.bin), staging.path())?;
+    cargo::install(&origin, Some(&source.bin), Some(staging.path()))?;
 
     let launch = Launch::new(staging.program(&source.bin));
     let (setup, _ui) = cx.setup()?;

@@ -88,6 +88,10 @@ pub(crate) enum Command {
         topic: String,
     },
 
+    /// Install the latest release of velox with cargo, in place of this one. Installed plugins
+    /// are not touched: `vx plugin update` builds them again.
+    Update,
+
     /// Install, update, remove, turn on or off, and list plugins.
     #[command(subcommand)]
     Plugin(PluginCommand),
