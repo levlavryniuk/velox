@@ -94,8 +94,8 @@ struct Receipts {
     written: usize,
     /// Notices not yet seen delivered.
     awaiting: Vec<Awaiting>,
-    /// The baseline each file was last told or suppressed at, by the latest receipt that counts,
-    /// with that receipt's place.
+    /// The baseline each file was last told or suppressed at, by the latest receipt that
+    /// applies, with that receipt's place.
     notified: BTreeMap<PathBuf, (usize, Baseline)>,
 }
 
@@ -120,7 +120,7 @@ impl Receipts {
         receipts
     }
 
-    /// Takes in a receipt written after the others. A suppression counts at once; a notice only
+    /// Takes in a receipt written after the others. A suppression applies at once; a notice only
     /// once the history shows it was delivered, since queueing is not delivery.
     fn add(&mut self, receipt: Receipt) {
         let place = self.written;
@@ -132,7 +132,7 @@ impl Receipts {
                 after,
                 files,
             }),
-            Receipt::Suppressed { files } => self.count(place, files),
+            Receipt::Suppressed { files } => self.apply(place, files),
         }
     }
 
@@ -150,15 +150,16 @@ impl Receipts {
             .partition(|awaiting: &Awaiting| awaiting.text == *text && awaiting.after <= index);
         self.awaiting = awaiting;
         for notice in delivered {
-            self.count(notice.place, notice.files);
+            self.apply(notice.place, notice.files);
         }
     }
 
-    /// Counts the receipt at `place` for `files`, unless a later one already counts for a file.
-    fn count(&mut self, place: usize, files: BTreeMap<PathBuf, Baseline>) {
+    /// Takes `files` as told or suppressed by the receipt at `place`, except a file a later
+    /// receipt already speaks for.
+    fn apply(&mut self, place: usize, files: BTreeMap<PathBuf, Baseline>) {
         for (path, baseline) in files {
-            let counted = self.notified.get(&path).map(|(counted, _)| *counted);
-            if counted.is_none_or(|counted| counted < place) {
+            let applied = self.notified.get(&path).map(|(applied, _)| *applied);
+            if applied.is_none_or(|applied| applied < place) {
                 self.notified.insert(path, (place, baseline));
             }
         }
