@@ -870,6 +870,58 @@ fn a_copy_holds_the_inherited_history_and_the_first_message_once_written() {
     );
 }
 
+/// What a plugin keeps beside `session`: a directory named like it, as the files plugin keeps
+/// before-images, and a draft file, which is the TUI's.
+fn keep_beside(session: &Path) -> PathBuf {
+    let images = session.with_extension("checkpoints");
+    std::fs::create_dir(&images).unwrap();
+    std::fs::write(images.join("ab12"), "old content").unwrap();
+    std::fs::write(session.with_extension("draft"), "unsent").unwrap();
+    images.join("ab12")
+}
+
+#[test]
+fn a_copy_takes_what_plugins_keep_beside_the_original_once_it_is_written() {
+    let dir = TempDir::new().unwrap();
+    let held = held_open(&dir);
+    let image = keep_beside(held.file().unwrap());
+    let mut copy = store(&dir).open(held.id().unwrap()).unwrap();
+    let copied = copy
+        .file()
+        .unwrap()
+        .with_extension("checkpoints")
+        .join("ab12");
+    assert!(!copied.exists(), "opening the copy leaves nothing behind");
+
+    copy.append_message(Message::user("in the copy")).unwrap();
+
+    assert_eq!(std::fs::read_to_string(&copied).unwrap(), "old content");
+    let inode =
+        |path: &Path| std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(path).unwrap());
+    assert_eq!(inode(&copied), inode(&image), "linked, not copied");
+    assert!(
+        !copy.file().unwrap().with_extension("draft").exists(),
+        "a fork starts with its own draft"
+    );
+}
+
+#[test]
+fn a_copy_takes_what_plugins_keep_beside_the_original_before_it_amends() {
+    let dir = TempDir::new().unwrap();
+    let held = held_open(&dir);
+    keep_beside(held.file().unwrap());
+    let mut copy = store(&dir).open(held.id().unwrap()).unwrap();
+
+    copy.amend(0).unwrap();
+
+    let copied = copy
+        .file()
+        .unwrap()
+        .with_extension("checkpoints")
+        .join("ab12");
+    assert_eq!(std::fs::read_to_string(copied).unwrap(), "old content");
+}
+
 #[test]
 fn a_copy_can_amend_inherited_history_before_anything_is_written() {
     let dir = TempDir::new().unwrap();

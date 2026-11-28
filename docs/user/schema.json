@@ -1249,7 +1249,7 @@
           "type": "array"
         },
         "session_file": {
-          "description": "The file the session is stored in, which the Core creates when the first entry is\nwritten. `None` when the session is not saved. A plugin that keeps files for a session\nputs them beside it, so they go away with it.",
+          "description": "The file the session is stored in, which the Core creates when the first entry is\nwritten. `None` when the session is not saved. A plugin that keeps files for a session\nputs them beside it, so they go away with it: in a directory named like it with an\nextension of the plugin's own (`<session>.<extension>`). A fork gets hard links to the\nfiles in that directory, so a plugin writes each file once or replaces it whole, and\nnever changes one in place.",
           "type": [
             "string",
             "null"

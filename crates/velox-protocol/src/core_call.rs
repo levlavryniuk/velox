@@ -74,7 +74,10 @@ pub struct HostInfo {
     pub data_dir: Option<PathBuf>,
     /// The file the session is stored in, which the Core creates when the first entry is
     /// written. `None` when the session is not saved. A plugin that keeps files for a session
-    /// puts them beside it, so they go away with it.
+    /// puts them beside it, so they go away with it: in a directory named like it with an
+    /// extension of the plugin's own (`<session>.<extension>`). A fork gets hard links to the
+    /// files in that directory, so a plugin writes each file once or replaces it whole, and
+    /// never changes one in place.
     pub session_file: Option<PathBuf>,
 }
 

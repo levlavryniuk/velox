@@ -156,7 +156,7 @@ fn resume(path: &Path) -> Result<Session, SessionError> {
 /// A new session, next to `source`, that starts from a copy of what `source` holds now. Reading
 /// needs no lock, so this works while another process has `source` open. The copy's file is
 /// created when something is first written to it, so merely opening a session leaves no file
-/// behind.
+/// behind; it takes what plugins keep beside `source` then, or before it amends.
 fn fork(source: &Path) -> Result<Session, SessionError> {
     let bytes = fs::read(source).map_err(SessionError::io(source))?;
     let original = format::parse(source, &bytes)?;
@@ -169,7 +169,7 @@ fn fork(source: &Path) -> Result<Session, SessionError> {
     for located in &original.entries {
         copy.extend(format::encode(&located.entry)?);
     }
-    let mut forked = Session::forked(&path, copy)?;
+    let mut forked = Session::forked(&path, copy, source)?;
     forked.warnings.push(format!(
         "session {} is open in another velox process, so this continues in a copy of it: session {id}",
         original.header.id

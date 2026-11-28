@@ -8,6 +8,7 @@
 
 mod format;
 mod repair;
+mod sibling;
 mod store;
 
 use std::fs::{File, OpenOptions, TryLockError};
@@ -112,6 +113,9 @@ pub struct Session {
     /// The start of a fork's file, header included, until the file is created; empty otherwise.
     /// The file then begins with these bytes instead of a fresh header.
     copy: Vec<u8>,
+    /// The file of the session a fork copies, until the fork has taken what plugins keep beside
+    /// it: when the fork's file is created, or before it amends, whichever comes first.
+    fork_of: Option<PathBuf>,
     /// How many bytes the entries take, header included: where the next one starts. An
     /// ephemeral session counts the bytes it would write.
     len: usize,
@@ -186,13 +190,14 @@ impl Session {
         Self::new(Some(Location { header, path }), None)
     }
 
-    /// A session stored at `path` that continues a copy of another session, `copy` being the
-    /// start of its file: a header and the entries it inherits. The file is created on its first
-    /// write or when persisted.
-    fn forked(path: &Path, copy: Vec<u8>) -> Result<Self, SessionError> {
+    /// A session stored at `path` that continues a copy of the session stored at `original`,
+    /// `copy` being the start of its file: a header and the entries it inherits. The file is
+    /// created on its first write or when persisted.
+    fn forked(path: &Path, copy: Vec<u8>, original: &Path) -> Result<Self, SessionError> {
         let loaded = format::parse(path, &copy)?;
         let mut session = Self::restored(loaded, path, None);
         session.copy = copy;
+        session.fork_of = Some(original.to_owned());
         Ok(session)
     }
 
@@ -203,6 +208,7 @@ impl Session {
             location,
             file,
             copy: Vec::new(),
+            fork_of: None,
             len: 0,
             user_messages: Vec::new(),
             plugin_entries: Vec::new(),
@@ -307,19 +313,7 @@ impl Session {
     /// Returns an error if the session file cannot be created.
     pub fn persist(&mut self) -> Result<(), SessionError> {
         self.ensure_writable()?;
-        if let Some(location) = &self.location
-            && self.file.is_none()
-        {
-            let (file, len) = create_file(
-                location,
-                &self.copy,
-                #[cfg(test)]
-                &mut self.fault,
-            )?;
-            self.file = Some(file);
-            self.copy.clear();
-            self.len = len;
-        }
+        self.ensure_file()?;
         if let (Some(location), Some(file)) = (&self.location, &self.file) {
             file.sync_all().map_err(SessionError::io(&location.path))?;
             if let Some(parent) = location.path.parent() {
@@ -419,6 +413,8 @@ impl Session {
     /// after a failed write rollback; the session is then unchanged.
     pub fn amend(&mut self, n: usize) -> Result<Discarded, SessionError> {
         self.ensure_writable()?;
+        // The amend hooks put files back from what plugins kept beside the session.
+        self.take_sibling_data();
         let no_such_message = || SessionError::NoSuchMessage {
             index: n,
             count: self.user_messages.len(),
@@ -485,42 +481,59 @@ impl Session {
     fn write(&mut self, entry: &Entry) -> Result<usize, SessionError> {
         self.ensure_writable()?;
         let line = format::encode(entry)?;
-        if let Some(location) = &self.location {
-            if self.file.is_none() {
-                let (file, len) = create_file(
-                    location,
-                    &self.copy,
-                    #[cfg(test)]
-                    &mut self.fault,
-                )?;
-                self.file = Some(file);
-                self.copy = Vec::new();
-                self.len = len;
-            }
-            if let Some(file) = &mut self.file
-                && let Err(error) = write_bytes(
-                    file,
-                    &line,
-                    #[cfg(test)]
-                    &mut self.fault,
-                )
+        self.ensure_file()?;
+        if let (Some(location), Some(file)) = (&self.location, &mut self.file)
+            && let Err(error) = write_bytes(
+                file,
+                &line,
+                #[cfg(test)]
+                &mut self.fault,
+            )
+        {
+            if rollback(
+                file,
+                self.len,
+                #[cfg(test)]
+                &mut self.fault,
+            )
+            .is_err()
             {
-                if rollback(
-                    file,
-                    self.len,
-                    #[cfg(test)]
-                    &mut self.fault,
-                )
-                .is_err()
-                {
-                    self.write_poisoned = true;
-                }
-                return Err(SessionError::io(&location.path)(error));
+                self.write_poisoned = true;
             }
+            return Err(SessionError::io(&location.path)(error));
         }
         let start = self.len;
         self.len += line.len();
         Ok(start)
+    }
+
+    /// Creates the file of a stored session that has none yet; a fork takes what plugins keep
+    /// beside the session it copies first.
+    fn ensure_file(&mut self) -> Result<(), SessionError> {
+        if self.file.is_some() {
+            return Ok(());
+        }
+        self.take_sibling_data();
+        let Some(location) = &self.location else {
+            return Ok(());
+        };
+        let (file, len) = create_file(
+            location,
+            &self.copy,
+            #[cfg(test)]
+            &mut self.fault,
+        )?;
+        self.file = Some(file);
+        self.copy = Vec::new();
+        self.len = len;
+        Ok(())
+    }
+
+    /// Gives a fork what plugins keep beside the session it copies, once.
+    fn take_sibling_data(&mut self) {
+        if let (Some(original), Some(location)) = (self.fork_of.take(), &self.location) {
+            sibling::share(&original, &location.path);
+        }
     }
 
     fn ensure_writable(&self) -> Result<(), SessionError> {

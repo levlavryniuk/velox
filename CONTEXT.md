@@ -142,7 +142,7 @@ Editing an earlier user message in a session, discarding every turn after it, re
 _Avoid_: fork, branch, rewind
 
 **Fork**:
-A new session started from a copy of another session's history, when a session is resumed while another velox process has it open. The two sessions then diverge and never share a file; a session itself still never branches.
+A new session started from a copy of another session's history, when a session is resumed while another velox process has it open. It starts with what plugins kept beside the original (such as before-images for an amend), and the two sessions then diverge and never write to the same session file; a session itself still never branches.
 _Avoid_: branch, duplicate
 
 **Draft**:
