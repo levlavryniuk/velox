@@ -192,7 +192,15 @@ async fn answer(
         ControlFlow::Continue(request) => request,
     };
     match request {
-        CoreRequest::Messages => encode(&inner.session.lock().await.messages()),
+        CoreRequest::Messages { since } => encode(
+            &inner
+                .session
+                .lock()
+                .await
+                .messages()
+                .get(since..)
+                .unwrap_or_default(),
+        ),
         CoreRequest::Entries => encode(&inner.session.lock().await.plugin_entries(plugin)),
         CoreRequest::Model => encode(&active_model(inner).await?),
         CoreRequest::Info => encode(&host_info(inner, plugin).await?),
@@ -274,7 +282,7 @@ async fn answer_ui(
         CoreRequest::NotifyLogin { notice } => UiEvent::Login { plugin, notice },
         CoreRequest::SetStatus { key, text } => UiEvent::Status { plugin, key, text },
         CoreRequest::SetWidget { key, lines } => UiEvent::Widget { plugin, key, lines },
-        other @ (CoreRequest::Messages
+        other @ (CoreRequest::Messages { .. }
         | CoreRequest::Entries
         | CoreRequest::Model
         | CoreRequest::Info

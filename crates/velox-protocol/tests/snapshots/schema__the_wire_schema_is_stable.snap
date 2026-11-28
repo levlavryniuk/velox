@@ -433,11 +433,18 @@ expression: "velox_protocol::schema()"
       "description": "Params of `core`: one thing a plugin asks of the Core, tagged by `call`.\n\nThe reads answer at once. `send_message` is queued: the answer only says the Core took it, and\nthe Core delivers it in turn, so a call cannot wait on the work it asked for. `abort` takes\neffect at once but only matters at a boundary (the next checkpoint), and `append_entry`\nanswers once the entry is written. `ask` is the one call that\nwaits, for the user; the others that show something answer at once.",
       "oneOf": [
         {
-          "description": "The session's messages, oldest first. Answers `Message[]`.",
+          "description": "The session's messages from the one at index `since`, oldest first. Answers `Message[]`:\nevery message when `since` is 0, the default, and none when the session has no more.\n\nWithin one `session_generation` messages are only ever added, so a plugin that keeps up\nwith them asks for the ones after those it has, since protocol 6.2. An older Core ignores\n`since` and answers every message.",
           "properties": {
             "call": {
               "const": "messages",
               "type": "string"
+            },
+            "since": {
+              "default": 0,
+              "description": "How many messages to leave out at the start.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
@@ -1253,7 +1260,7 @@ expression: "velox_protocol::schema()"
           "type": "array"
         },
         "session_file": {
-          "description": "The file the session is stored in, which the Core creates when the first entry is\nwritten. `None` when the session is not saved. A plugin that keeps files for a session\nputs them beside it, so they go away with it.",
+          "description": "The file the session is stored in, which the Core creates when the first entry is\nwritten. `None` when the session is not saved. A plugin that keeps files for a session\nputs them beside it, so they go away with it: in a directory named like it with an\nextension of the plugin's own (`<session>.<extension>`). A fork gets hard links to the\nfiles in that directory, so a plugin writes each file once or replaces it whole, and\nnever changes one in place.",
           "type": [
             "string",
             "null"

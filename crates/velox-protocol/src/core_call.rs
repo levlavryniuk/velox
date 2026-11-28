@@ -91,8 +91,17 @@ pub struct HostInfo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "call", rename_all = "snake_case")]
 pub enum CoreRequest {
-    /// The session's messages, oldest first. Answers `Message[]`.
-    Messages,
+    /// The session's messages from the one at index `since`, oldest first. Answers `Message[]`:
+    /// every message when `since` is 0, the default, and none when the session has no more.
+    ///
+    /// Within one `session_generation` messages are only ever added, so a plugin that keeps up
+    /// with them asks for the ones after those it has, since protocol 6.2. An older Core ignores
+    /// `since` and answers every message.
+    Messages {
+        /// How many messages to leave out at the start.
+        #[serde(default)]
+        since: usize,
+    },
     /// The entries this plugin appended to the session, oldest first. Answers `PluginEntry[]`.
     /// A plugin never sees another plugin's entries.
     Entries,

@@ -58,7 +58,7 @@ impl CoreLink for StandInCore {
                     self.told().push((level, text));
                     Ok(Value::Null)
                 }
-                other @ (CoreRequest::Messages
+                other @ (CoreRequest::Messages { .. }
                 | CoreRequest::Model
                 | CoreRequest::SendMessage { .. }
                 | CoreRequest::Abort

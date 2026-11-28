@@ -23,6 +23,10 @@ struct History {
     warnings: Vec<String>,
     handle: Option<String>,
     files_loaded: bool,
+    /// How many messages the plugin has been sent, all calls together.
+    messages_served: usize,
+    /// How many times the plugin asked for its entries.
+    entries_served: usize,
 }
 
 impl History {
@@ -54,8 +58,15 @@ impl CoreLink for Host {
                     "session_generation": history.generation,
                     "plugins": if history.files_loaded { vec!["files", "peers"] } else { vec!["peers"] },
                 }),
-                CoreRequest::Messages => json!(history.messages),
-                CoreRequest::Entries => json!(history.entries),
+                CoreRequest::Messages { since } => {
+                    let added = history.messages.get(since..).unwrap_or_default().to_vec();
+                    history.messages_served += added.len();
+                    json!(added)
+                }
+                CoreRequest::Entries => {
+                    history.entries_served += 1;
+                    json!(history.entries)
+                }
                 CoreRequest::AppendEntry { kind, data } => {
                     history.entries.push(json!({"kind": kind, "data": data}));
                     Value::Null
@@ -385,7 +396,13 @@ over_both_transports! {
         assert_eq!(a.handle(), handle);
         assert_eq!(a.notices().len(), 1, "resumed history is tracked");
 
-        a.host.history.lock().unwrap().messages.truncate(cut);
+        {
+            // An amend cuts the history and starts a new session generation.
+            let mut history = a.host.history.lock().unwrap();
+            history.messages.truncate(cut);
+            history.generation += 1;
+            history.pending_notices.clear();
+        }
         std::fs::write(&kept, "external").unwrap();
         a.input("amended").await;
         let notices = a.notices();
@@ -407,6 +424,28 @@ over_both_transports! {
         let other = a.begin("bash", json!({"command": "true"}));
         a.peers.tool_result(other, ToolResult::success(velox_sdk::ToolOutput::text("done")), &HookCx::default()).await.unwrap();
         assert!(a.notices().is_empty(), "results aren't in core history until the entire turn's calls finish");
+    }
+
+    async fn each_message_is_fetched_once_per_session_generation(transport) {
+        let repo = repo();
+        let data = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = (0..10).map(|n| file(&repo, &format!("f{n}"))).collect();
+        let a = Session::new(transport, repo.path(), Some(data.path())).await;
+        a.input("inspect").await;
+        for path in &paths {
+            a.read(path).await;
+            a.write(path, "mine").await;
+        }
+        a.input("continue").await;
+
+        let history = a.host.history.lock().unwrap();
+        assert!(
+            history.messages_served <= history.messages.len(),
+            "{} messages served for a history of {}",
+            history.messages_served,
+            history.messages.len()
+        );
+        assert_eq!(history.entries_served, 1, "entries are read when the session starts");
     }
 
     async fn prompt_is_fixed_and_missing_files_disables_notices_with_one_warning(transport) {

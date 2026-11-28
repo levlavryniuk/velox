@@ -82,7 +82,18 @@ impl CoreHandle {
     ///
     /// Returns [`PluginError`] when the Core cannot be reached.
     pub async fn messages(&self) -> Result<Vec<Message>, PluginError> {
-        self.ask(CoreRequest::Messages).await
+        self.messages_since(0).await
+    }
+
+    /// The session's messages from the one at index `since`, oldest first: what was added since
+    /// a plugin last looked. Messages are only ever added until the session generation changes,
+    /// so keeping up with them needs no more than this.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the Core cannot be reached.
+    pub async fn messages_since(&self, since: usize) -> Result<Vec<Message>, PluginError> {
+        self.ask(CoreRequest::Messages { since }).await
     }
 
     /// The entries this plugin appended to the session, oldest first: how it restores its state

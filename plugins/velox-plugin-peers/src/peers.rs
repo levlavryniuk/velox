@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use velox_sdk::{
-    CoreHandle, HookCx, Input, InputAction, InputHook, Message, NotifyLevel, PluginEntry,
+    CoreHandle, HookCx, HostInfo, Input, InputAction, InputHook, Message, NotifyLevel, PluginEntry,
     PluginError, PromptSection, SystemPrompt, ToolCall, ToolResult, ToolResultHook,
 };
 
 use crate::files::{self, Stamp};
-use crate::history::{self, Pending, Seen};
+use crate::history::{self, Files, Seen};
 use crate::journal::Journal;
 
 const PROMPT: &str = "Other velox sessions may be working in this repository at the same time. If a file you read changes, you will be told; read it again before relying on it.";
@@ -37,11 +37,23 @@ impl Default for Peers {
 
 #[derive(Default)]
 struct State {
-    session: Option<(String, u64)>,
     warned_missing: bool,
-    pending: Pending,
+    /// The session generation being followed; `None` until the first check.
+    session: Option<Followed>,
+}
+
+/// One session generation, followed from its history: rebuilt from the start when the generation
+/// changes (new, resume, amend, reload), and otherwise kept up to date from the messages added
+/// since the last check.
+struct Followed {
+    generation: u64,
+    handle: String,
+    journal: Journal,
+    /// How many of the session's messages have been taken in.
+    read: usize,
+    files: Files,
+    receipts: Receipts,
     queued: BTreeMap<PathBuf, Baseline>,
-    notified: BTreeMap<PathBuf, Baseline>,
     stat_verified: BTreeMap<PathBuf, (Baseline, Stamp)>,
 }
 
@@ -75,24 +87,88 @@ enum Receipt {
     },
 }
 
-impl Receipt {
-    fn delivered(self, messages: &[Message]) -> Option<BTreeMap<PathBuf, Baseline>> {
-        match self {
-            Self::Notice { text, after, files } => messages
-                .iter()
-                .skip(after)
-                .any(|message| match message {
-                    Message::AgentNotice {
-                        plugin,
-                        text: delivered,
-                    } => plugin == crate::ID && delivered == &text,
-                    Message::Assistant(_) | Message::User { .. } | Message::ToolResult { .. } => {
-                        false
-                    }
-                })
-                .then_some(files),
-            Self::Suppressed { files } => Some(files),
+/// What the receipts say has been told, or suppressed, about which files.
+#[derive(Default)]
+struct Receipts {
+    /// How many receipts there have been: the order they were written in.
+    written: usize,
+    /// Notices not yet seen delivered.
+    awaiting: Vec<Awaiting>,
+    /// The baseline each file was last told or suppressed at, by the latest receipt that counts,
+    /// with that receipt's place.
+    notified: BTreeMap<PathBuf, (usize, Baseline)>,
+}
+
+/// A notice that was queued and is not yet seen delivered.
+struct Awaiting {
+    /// Where its receipt is in the order receipts were written in.
+    place: usize,
+    text: String,
+    /// How many messages the session had when it was queued: it is delivered after them.
+    after: usize,
+    files: BTreeMap<PathBuf, Baseline>,
+}
+
+impl Receipts {
+    fn of(entries: &[PluginEntry]) -> Self {
+        let mut receipts = Self::default();
+        entries
+            .iter()
+            .filter(|entry| entry.kind == NOTICED_ENTRY)
+            .filter_map(|entry| serde_json::from_value::<Receipt>(entry.data.clone()).ok())
+            .for_each(|receipt| receipts.add(receipt));
+        receipts
+    }
+
+    /// Takes in a receipt written after the others. A suppression counts at once; a notice only
+    /// once the history shows it was delivered, since queueing is not delivery.
+    fn add(&mut self, receipt: Receipt) {
+        let place = self.written;
+        self.written += 1;
+        match receipt {
+            Receipt::Notice { text, after, files } => self.awaiting.push(Awaiting {
+                place,
+                text,
+                after,
+                files,
+            }),
+            Receipt::Suppressed { files } => self.count(place, files),
         }
+    }
+
+    /// Takes in `message`, the one at `index` in the history. A notice of this plugin's there
+    /// proves delivered every awaiting notice with its text that was queued before it.
+    fn observe(&mut self, index: usize, message: &Message) {
+        let Message::AgentNotice { plugin, text } = message else {
+            return;
+        };
+        if plugin != crate::ID {
+            return;
+        }
+        let (delivered, awaiting) = std::mem::take(&mut self.awaiting)
+            .into_iter()
+            .partition(|awaiting: &Awaiting| awaiting.text == *text && awaiting.after <= index);
+        self.awaiting = awaiting;
+        for notice in delivered {
+            self.count(notice.place, notice.files);
+        }
+    }
+
+    /// Counts the receipt at `place` for `files`, unless a later one already counts for a file.
+    fn count(&mut self, place: usize, files: BTreeMap<PathBuf, Baseline>) {
+        for (path, baseline) in files {
+            let counted = self.notified.get(&path).map(|(counted, _)| *counted);
+            if counted.is_none_or(|counted| counted < place) {
+                self.notified.insert(path, (place, baseline));
+            }
+        }
+    }
+
+    /// Whether the file at `path` was told or suppressed at `baseline`.
+    fn covers(&self, path: &Path, baseline: &Baseline) -> bool {
+        self.notified
+            .get(path)
+            .is_some_and(|(_, notified)| notified == baseline)
     }
 }
 
@@ -124,72 +200,72 @@ impl Peers {
             }
             return Ok(());
         }
-        let journal = Journal::open(&info.cwd, info.data_dir.as_deref()).await?;
-        let entries = core.entries().await?;
-        let handle = session_handle(core, &journal, &entries).await?;
-        let session = (handle.clone(), info.session_generation);
-        if state.session.as_ref() != Some(&session) {
-            state.pending = Pending::default();
-            state.queued.clear();
-            state.stat_verified.clear();
-            core.set_status("handle", Some(handle.clone())).await?;
-            state.session = Some(session);
-        }
-        let messages = core.messages().await?;
-        // Queueing is not delivery. An input's receipt precedes its user message, so amend can
-        // keep that receipt while cutting the notice. Only surviving messages prove delivery.
-        state.notified = entries
-            .iter()
-            .filter(|entry| entry.kind == NOTICED_ENTRY)
-            .filter_map(|entry| serde_json::from_value::<Receipt>(entry.data.clone()).ok())
-            .filter_map(|receipt| receipt.delivered(&messages))
-            .flatten()
-            .collect();
+        let followed = match &mut state.session {
+            Some(followed) if followed.generation == info.session_generation => followed,
+            session => session.insert(Followed::start(core, &info).await?),
+        };
+        followed.catch_up(core).await?;
         let own_bash = completed
             .as_ref()
             .is_some_and(|(call, _)| call.name == "bash");
         if let Some((call, result)) = completed {
             if let Some(file) = history::write_result(&call.name, &result) {
-                journal
-                    .append(&handle, &history::topic(&messages, input), &file)
+                let topic = followed.files.topic(input);
+                followed
+                    .journal
+                    .append(&followed.handle, &topic, &file)
                     .await?;
             }
-            state.pending.push(call, &result, &messages);
+            followed.files.push(call, &result);
         }
-        state
-            .detect(core, &journal, &handle, &messages, own_bash)
-            .await
+        followed.detect(core, own_bash).await
     }
 }
 
-async fn session_handle(
-    core: &CoreHandle,
-    journal: &Journal,
-    entries: &[PluginEntry],
-) -> Result<String, PluginError> {
-    if let Some(handle) = entries
-        .iter()
-        .find(|entry| entry.kind == HANDLE_ENTRY)
-        .and_then(|entry| entry.data.as_str())
-    {
-        return Ok(handle.to_owned());
+impl Followed {
+    /// Starts following the session `info` describes, from the start of its history.
+    async fn start(core: &CoreHandle, info: &HostInfo) -> Result<Self, PluginError> {
+        let journal = Journal::open(&info.cwd, info.data_dir.as_deref()).await?;
+        let entries = core.entries().await?;
+        let handle = session_handle(core, &journal, &entries).await?;
+        core.set_status("handle", Some(handle.clone())).await?;
+        Ok(Self {
+            generation: info.session_generation,
+            handle,
+            journal,
+            read: 0,
+            files: Files::default(),
+            receipts: Receipts::of(&entries),
+            queued: BTreeMap::new(),
+            stat_verified: BTreeMap::new(),
+        })
     }
-    let handle = journal.new_handle().await?;
-    core.append_entry(HANDLE_ENTRY, serde_json::json!(handle))
-        .await?;
-    Ok(handle)
-}
 
-impl State {
-    async fn detect(
+    /// Takes in the messages added to the history since the last check.
+    async fn catch_up(&mut self, core: &CoreHandle) -> Result<(), PluginError> {
+        let added = core.messages_since(self.read).await?;
+        for (index, message) in (self.read..).zip(&added) {
+            self.files.observe(index, message);
+            self.receipts.observe(index, message);
+        }
+        self.read += added.len();
+        Ok(())
+    }
+
+    async fn append_receipt(
         &mut self,
         core: &CoreHandle,
-        journal: &Journal,
-        handle: &str,
-        messages: &[Message],
-        own_bash: bool,
+        receipt: Receipt,
     ) -> Result<(), PluginError> {
-        let tracked = self.pending.tracked(messages);
+        let data =
+            serde_json::to_value(&receipt).map_err(|error| PluginError::new(error.to_string()))?;
+        core.append_entry(NOTICED_ENTRY, data).await?;
+        self.receipts.add(receipt);
+        Ok(())
+    }
+
+    async fn detect(&mut self, core: &CoreHandle, own_bash: bool) -> Result<(), PluginError> {
+        let tracked = self.files.tracked();
         self.queued
             .retain(|path, baseline| still_tracked(&tracked, path, baseline));
         self.stat_verified
@@ -200,9 +276,7 @@ impl State {
         let mut suppressed = BTreeMap::new();
         for (path, seen) in tracked {
             let baseline = Baseline::from(&seen);
-            if self.notified.get(&path) == Some(&baseline)
-                || self.queued.get(&path) == Some(&baseline)
-            {
+            if self.receipts.covers(&path, &baseline) || self.queued.get(&path) == Some(&baseline) {
                 continue;
             }
             let hash = match self.inspect(&seen).await {
@@ -223,13 +297,13 @@ impl State {
             };
             let writers = match &writers {
                 Some(writers) => writers,
-                None => writers.insert(journal.writers().await),
+                None => writers.insert(self.journal.writers().await),
             };
             let writer = hash.as_deref().and_then(|hash| {
                 writers
                     .iter()
                     .rev()
-                    .find(|writer| writer.claims(&path, hash, handle))
+                    .find(|writer| writer.claims(&path, hash, &self.handle))
             });
             if own_bash && writer.is_none() {
                 suppressed.insert(path, baseline);
@@ -254,18 +328,16 @@ impl State {
             let text = changes.join("\n");
             core.notify_agent(text.clone()).await?;
             self.queued.extend(announced.clone());
-            append_receipt(
-                core,
-                Receipt::Notice {
-                    text,
-                    after: messages.len(),
-                    files: announced,
-                },
-            )
-            .await?;
+            let notice = Receipt::Notice {
+                text,
+                after: self.read,
+                files: announced,
+            };
+            self.append_receipt(core, notice).await?;
         }
         if !suppressed.is_empty() {
-            append_receipt(core, Receipt::Suppressed { files: suppressed }).await?;
+            let suppression = Receipt::Suppressed { files: suppressed };
+            self.append_receipt(core, suppression).await?;
         }
         Ok(())
     }
@@ -294,16 +366,28 @@ impl State {
     }
 }
 
+async fn session_handle(
+    core: &CoreHandle,
+    journal: &Journal,
+    entries: &[PluginEntry],
+) -> Result<String, PluginError> {
+    if let Some(handle) = entries
+        .iter()
+        .find(|entry| entry.kind == HANDLE_ENTRY)
+        .and_then(|entry| entry.data.as_str())
+    {
+        return Ok(handle.to_owned());
+    }
+    let handle = journal.new_handle().await?;
+    core.append_entry(HANDLE_ENTRY, serde_json::json!(handle))
+        .await?;
+    Ok(handle)
+}
+
 fn still_tracked(tracked: &BTreeMap<PathBuf, Seen>, path: &Path, baseline: &Baseline) -> bool {
     tracked
         .get(path)
         .is_some_and(|seen| Baseline::from(seen) == *baseline)
-}
-
-async fn append_receipt(core: &CoreHandle, receipt: Receipt) -> Result<(), PluginError> {
-    let data =
-        serde_json::to_value(receipt).map_err(|error| PluginError::new(error.to_string()))?;
-    core.append_entry(NOTICED_ENTRY, data).await
 }
 
 impl InputHook for Peers {

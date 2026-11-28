@@ -24,9 +24,16 @@ fn a_call_is_tagged_by_name_with_its_arguments_beside_the_tag() {
         json!({ "call": "send_message", "text": "go", "delivery": "next_run", "source": "command" })
     );
     assert_eq!(
-        serde_json::to_value(CoreRequest::Messages).unwrap(),
-        json!({ "call": "messages" })
+        serde_json::to_value(CoreRequest::Messages { since: 3 }).unwrap(),
+        json!({ "call": "messages", "since": 3 })
     );
+}
+
+#[test]
+fn asking_for_messages_without_since_asks_for_all_of_them() {
+    let request: CoreRequest = serde_json::from_value(json!({ "call": "messages" })).unwrap();
+
+    assert_eq!(request, CoreRequest::Messages { since: 0 });
 }
 
 #[test]
