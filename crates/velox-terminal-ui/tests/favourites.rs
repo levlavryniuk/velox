@@ -472,7 +472,8 @@ async fn a_level_that_cannot_be_remembered_still_applies_and_says_it_was_not_sav
         unsaved.contains("thinking changed, favourite preference not"),
         "{unsaved}"
     );
-    assert!(unsaved.contains("saved: "), "{unsaved}");
+    // A long temporary path wraps the warning right after the colon.
+    assert!(unsaved.contains("saved:"), "{unsaved}");
     assert_eq!(staged(unsaved), Some("fake/fake-2 (high)"));
     assert_eq!(favourites(&harness), ["fake/fake-2"]);
 }
