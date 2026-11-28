@@ -94,7 +94,8 @@ vx plugin add --git https://example.com/lint.git --tag v1 --bin lint
 vx plugin add --path /absolute/path/to/crate
 vx plugin add --command python3 /absolute/path/to/plugin.py
 vx plugin new my-tool                     # --dir overrides its source directory
-vx plugin list
+vx plugin list                            # also the first-party Extras the config does not name yet
+vx plugin enable questionnaire            # turn an Extra on, no setup or login; `disable` turns it off
 vx plugin update                          # optional id; linked plugins need no update
 vx plugin remove my-tool                  # never deletes linked source
 ```

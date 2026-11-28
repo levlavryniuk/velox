@@ -300,6 +300,54 @@ fn removing_a_first_party_plugin_turns_it_off() {
 }
 
 #[test]
+fn an_extra_the_config_does_not_name_is_listed_and_enabled_without_setup() {
+    let home = Home::new();
+
+    let listed = succeeded(&home.plugin(&["list"]));
+    assert!(listed.contains("questionnaire"), "{listed}");
+    assert!(listed.contains("vx plugin enable"), "{listed}");
+
+    let said = succeeded(&home.plugin(&["enable", "questionnaire"]));
+    assert!(said.contains("Enabled `questionnaire`"), "{said}");
+    assert_eq!(home.plugin_ids(), ["files", "questionnaire"]);
+    let relisted = succeeded(&home.plugin(&["list"]));
+    let line = relisted
+        .lines()
+        .find(|l| l.starts_with("questionnaire"))
+        .unwrap();
+    assert!(line.contains("enabled"), "{line}");
+}
+
+#[test]
+fn a_plugin_is_disabled_and_enabled_again_in_place() {
+    let home = Home::new();
+
+    succeeded(&home.plugin(&["disable", "files"]));
+    assert_eq!(
+        home.config_text(),
+        "[[plugin]]\nid = \"files\"\nenabled = false\n"
+    );
+
+    succeeded(&home.plugin(&["enable", "files"]));
+    assert_eq!(
+        home.config_text(),
+        "[[plugin]]\nid = \"files\"\nenabled = true\n"
+    );
+}
+
+#[test]
+fn a_plugin_that_is_neither_in_the_config_nor_an_extra_cannot_be_enabled_or_disabled() {
+    let home = Home::new();
+
+    let enable = failed(&home.plugin(&["enable", "ghost"]));
+    let disable = failed(&home.plugin(&["disable", "ghost"]));
+
+    assert!(enable.contains("no plugin `ghost`"), "{enable}");
+    assert!(disable.contains("no plugin `ghost`"), "{disable}");
+    assert_eq!(home.plugin_ids(), ["files"]);
+}
+
+#[test]
 fn a_plugin_the_config_does_not_have_cannot_be_removed_or_updated() {
     let home = Home::new();
 

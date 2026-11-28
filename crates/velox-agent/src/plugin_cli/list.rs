@@ -1,28 +1,51 @@
 //! `vx plugin list`: the plugins of the config and where each came from.
 
-use velox_engine::{CargoSource, PluginEntry, PluginSource};
+use velox_engine::{CargoSource, Config, PluginEntry, PluginSource};
 
 use super::Context;
 use super::installs::Installs;
+use crate::plugins::{EXTRAS, Extra};
 use crate::print;
 use crate::table::table;
 
 const HEADER: [&str; 4] = ["ID", "SOURCE", "VERSION", "STATE"];
 
-/// Prints a line for each `[[plugin]]` entry, in config order.
+/// Prints a line for each `[[plugin]]` entry, in config order, then one for each first-party
+/// Extra the config does not name: the way to learn that a newer velox brought one.
 pub(super) fn list(cx: &Context) {
-    if cx.config.plugins.is_empty() {
-        print::out("No plugins in the config.");
-        return;
-    }
-    let rows: Vec<[String; 4]> = cx.config.plugins.iter().map(|e| row(cx, e)).collect();
+    let available = unnamed_extras(&cx.config);
+    let mut rows: Vec<[String; 4]> = cx.config.plugins.iter().map(|e| row(cx, e)).collect();
+    rows.extend(available.iter().map(|extra| available_row(extra)));
     print::out(&table(HEADER, &rows));
+    if let Some(extra) = available.first() {
+        print::out(&format!(
+            "\nTurn an available Extra on with `vx plugin enable {}`.",
+            extra.id
+        ));
+    }
+}
+
+/// The Extras that no `[[plugin]]` entry of `config` is for.
+fn unnamed_extras(config: &Config) -> Vec<&'static Extra> {
+    EXTRAS
+        .iter()
+        .filter(|extra| config.plugins.iter().all(|entry| entry.id != extra.id))
+        .collect()
 }
 
 fn row(cx: &Context, entry: &PluginEntry) -> [String; 4] {
     let (source, version) = origin(Some(&cx.installs), entry);
     let state = if entry.enabled { "enabled" } else { "disabled" };
     [entry.id.clone(), source, version, state.to_owned()]
+}
+
+fn available_row(extra: &Extra) -> [String; 4] {
+    [
+        extra.id.to_owned(),
+        "first-party".to_owned(),
+        env!("CARGO_PKG_VERSION").to_owned(),
+        "available".to_owned(),
+    ]
 }
 
 /// Where the plugin of `entry` came from and its version, each as a phrase. `installs` is where

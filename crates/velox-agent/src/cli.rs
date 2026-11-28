@@ -88,7 +88,7 @@ pub(crate) enum Command {
         topic: String,
     },
 
-    /// Install, update, remove and list third-party plugins.
+    /// Install, update, remove, turn on or off, and list plugins.
     #[command(subcommand)]
     Plugin(PluginCommand),
 }
@@ -125,7 +125,21 @@ pub(crate) enum PluginCommand {
         dir: Option<PathBuf>,
     },
 
-    /// Show every plugin of the config, with where it came from, its version and whether it is on.
+    /// Turn a plugin on. A first-party Extra the config does not name yet, such as one that came
+    /// with a newer velox, is added to it; no login or setup is needed.
+    Enable {
+        /// The id of the plugin, as `vx plugin list` shows it.
+        name: String,
+    },
+
+    /// Turn a plugin off. Its entry and config stay in the config file.
+    Disable {
+        /// The id of the plugin.
+        name: String,
+    },
+
+    /// Show every plugin of the config, with where it came from, its version and whether it is on,
+    /// and the first-party Extras it does not name yet.
     List,
 }
 

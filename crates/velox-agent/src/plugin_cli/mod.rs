@@ -1,4 +1,4 @@
-//! `vx plugin`: installing, linking, updating, removing and listing third-party plugins.
+//! `vx plugin`: installing, linking, updating, removing, turning on or off, and listing plugins.
 //!
 //! An installed plugin is a Rust crate that `cargo install` builds into a root of its own, under
 //! the data directory (see [`installs`]). The config entry that names it holds the `source` it
@@ -14,6 +14,7 @@ pub(crate) mod list;
 mod new;
 mod remove;
 mod template;
+mod toggle;
 mod update;
 
 use std::path::PathBuf;
@@ -46,6 +47,8 @@ async fn dispatch(cx: &Context, command: &PluginCommand) -> Result<(), Stop> {
         PluginCommand::Update { name } => update::update(cx, name.as_deref()).await,
         PluginCommand::Remove { name } => remove::remove(cx, name),
         PluginCommand::New { name, dir } => new::new(cx, name, dir.as_deref()).await,
+        PluginCommand::Enable { name } => toggle::enable(cx, name),
+        PluginCommand::Disable { name } => toggle::disable(cx, name),
         PluginCommand::List => {
             list::list(cx);
             Ok(())

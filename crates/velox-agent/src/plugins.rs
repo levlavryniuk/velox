@@ -76,6 +76,12 @@ pub(crate) const EXTRAS: [Extra; 3] = [
     },
 ];
 
+/// Whether `id` is a base plugin or an Extra: a first-party plugin that needs no setup beyond an
+/// entry in the config.
+pub(crate) fn is_base_or_extra(id: &str) -> bool {
+    BASE_PLUGINS.contains(&id) || EXTRAS.iter().any(|extra| extra.id == id)
+}
+
 /// Every first-party plugin, by the id its `[[plugin]]` entry uses, and where `config` and the
 /// host say third-party plugins are installed.
 pub(crate) fn registry(config: &Config) -> Registry {
