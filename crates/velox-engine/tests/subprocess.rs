@@ -263,6 +263,38 @@ async fn a_plugin_that_prints_what_is_not_a_message_is_disabled() {
     assert!(later.text().contains("disabled for this session"));
 }
 
+/// The terminal's Ctrl+C goes to its whole foreground process group. A plugin in that group would
+/// die of it before it could stop what it started, such as a command in a group of its own.
+#[tokio::test]
+async fn a_plugin_leads_a_process_group_of_its_own_so_ctrl_c_does_not_reach_it() {
+    let dir = TempDir::new().unwrap();
+    let report = dir.path().join("group");
+    let script = format!(
+        "echo $$ $(ps -o pgid= -p $$) > {0}.part && mv {0}.part {0}; cat > /dev/null",
+        report.display()
+    );
+    let _plugin = SubprocessPlugin::spawn(
+        "under-test",
+        &Launch::new("sh").with_args(["-c".to_owned(), script]),
+    )
+    .unwrap();
+
+    let reported = within(async {
+        loop {
+            if let Ok(reported) = std::fs::read_to_string(&report) {
+                return reported;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+
+    let [pid, group] = reported.split_whitespace().collect::<Vec<_>>()[..] else {
+        panic!("not a pid and a group: {reported:?}");
+    };
+    assert_eq!(pid, group, "the plugin does not lead its own group");
+}
+
 #[tokio::test]
 async fn a_crash_fails_the_call_it_interrupts_and_disables_the_plugin() {
     let plugin = spawn("rogue-plugin");

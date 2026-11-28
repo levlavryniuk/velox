@@ -926,16 +926,26 @@ async fn a_failure_that_outlasts_the_retries_exits_one() {
     assert_eq!(env.bodies().await.len(), 3, "one try and two retries");
 }
 
+/// Sends the signal `name` to `target`, a pid or, negated, a process group.
+fn kill(name: &str, target: &str) {
+    let sent = std::process::Command::new("kill")
+        .args(["-s", name, "--", target])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+}
+
 /// A `vx -p` that is still running, to be sent signals.
 struct Running(std::process::Child);
 
 impl Running {
     fn signal(&self, name: &str) {
-        let sent = std::process::Command::new("kill")
-            .args(["-s", name, &self.0.id().to_string()])
-            .status()
-            .unwrap();
-        assert!(sent.success());
+        kill(name, &self.0.id().to_string());
+    }
+
+    /// Sends `name` to every process of the job, as the terminal does on Ctrl+C.
+    fn signal_job(&self, name: &str) {
+        kill(name, &format!("-{}", self.0.id()));
     }
 
     /// Waits for the process to exit; it should not take long.
@@ -949,10 +959,14 @@ impl Running {
 }
 
 impl Env {
-    /// Starts `vx -p go` on the standard config, without waiting for it.
+    /// Starts `vx -p go` on the standard config, without waiting for it. It is a job of its own,
+    /// in a process group it leads, as a shell starts a command.
     fn start(&self) -> Running {
+        use std::os::unix::process::CommandExt as _;
+
         let program = Command::cargo_bin("vx").unwrap();
         let child = std::process::Command::new(program.get_program())
+            .process_group(0)
             .args(["-p", "go", "--config", &config_arg(self)])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
@@ -1009,6 +1023,38 @@ async fn sigint_aborts_a_request_in_flight_and_exits_130() {
     assert_eq!(stdout(&output), "");
     assert!(stderr(&output).contains("aborted"), "{}", stderr(&output));
     assert_eq!(env.session_roles(), ["user", "assistant:aborted"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_c_during_bash_aborts_the_run_and_leaves_nothing_the_command_started_running() {
+    let marker_dir = TempDir::new().unwrap();
+    let pid_file = marker_dir.path().join("pid");
+    let command = format!("sleep 60 & echo $! > {} && wait", pid_file.display());
+    let env = Env::new(runs(&command, 30)).await;
+    env.write_config("local/llama3.2");
+    let running = env.start();
+    let pid = || {
+        std::fs::read_to_string(&pid_file)
+            .ok()
+            .filter(|pid| pid.ends_with('\n'))
+    };
+    eventually("the command to start", || pid().is_some()).await;
+    let sleep = pid().unwrap().trim().to_owned();
+
+    running.signal_job("INT");
+    let output = running.exit().await;
+
+    assert_eq!(output.status.code(), Some(130), "{}", stderr(&output));
+    assert!(stderr(&output).contains("aborted"), "{}", stderr(&output));
+    let is_running = || {
+        std::process::Command::new("kill")
+            .args(["-0", &sleep])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    eventually("the command's sleep to be gone", || !is_running()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

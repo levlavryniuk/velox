@@ -77,7 +77,7 @@ impl Launch {
     }
 }
 
-/// A plugin run as a child process. Dropping it kills the process.
+/// A plugin run as a child process, in a process group of its own. Dropping it kills the process.
 pub struct SubprocessPlugin {
     connection: Arc<Connection>,
     supervisor: JoinHandle<()>,
@@ -103,6 +103,10 @@ impl SubprocessPlugin {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            // A group of its own, out of reach of the terminal's Ctrl+C: that is for the Core to
+            // answer by aborting the run, which gives the plugin the chance to stop what it
+            // started. Killed by the terminal, it would leave its own children running.
+            .process_group(0)
             .kill_on_drop(true)
             .spawn()?;
         let stdin = take_pipe(child.stdin.take())?;
