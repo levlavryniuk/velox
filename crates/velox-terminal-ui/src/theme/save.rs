@@ -6,11 +6,10 @@
 
 use std::fmt;
 use std::fs;
-use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::io;
 use std::path::{Path, PathBuf};
 
-use tempfile::NamedTempFile;
+use velox_engine::{FileMode, replace_file};
 
 use super::file::{self, ThemeError};
 
@@ -114,29 +113,15 @@ impl Edit {
                 path: self.target.clone(),
             });
         }
-        self.replace_target().map_err(|source| PinError::Write {
+        replace_file(
+            &self.target,
+            self.after.as_bytes(),
+            FileMode::KeptOr(NEW_FILE_MODE),
+        )
+        .map_err(|source| PinError::Write {
             path: self.target.clone(),
             source,
         })
-    }
-
-    fn replace_target(&self) -> io::Result<()> {
-        let directory = match self.target.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent,
-            Some(_) | None => Path::new("."),
-        };
-        fs::create_dir_all(directory)?;
-        let mode = match fs::metadata(&self.target) {
-            Ok(existing) => existing.permissions().mode(),
-            Err(_) => NEW_FILE_MODE,
-        };
-        let mut scratch = NamedTempFile::new_in(directory)?;
-        scratch.write_all(self.after.as_bytes())?;
-        scratch
-            .as_file()
-            .set_permissions(fs::Permissions::from_mode(mode))?;
-        scratch.persist(&self.target).map_err(|error| error.error)?;
-        Ok(())
     }
 }
 
@@ -155,6 +140,8 @@ fn read(target: &Path, shown: &Path) -> Result<Option<String>, ThemeError> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
     use super::*;
 
     fn dir() -> tempfile::TempDir {

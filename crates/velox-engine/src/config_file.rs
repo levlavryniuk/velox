@@ -15,6 +15,10 @@ use toml_edit::{
 use velox_protocol::ThinkingLevel;
 
 use crate::config::{CargoSource, ConfigError, ModelRef, PluginSource, line_and_column};
+use crate::replace::{FileMode, replace_file};
+
+/// What a new config file is created with: the usual mode of a config file.
+const NEW_FILE_MODE: u32 = 0o644;
 
 /// The keys of the lists of tables that are kept apart from the document.
 const PLUGIN: &str = "plugin";
@@ -187,30 +191,25 @@ impl ConfigFile {
         document.to_string()
     }
 
-    /// Writes the file, and the directories above it when they do not exist yet.
+    /// Writes the file, and the directories above it when they do not exist yet. The file is
+    /// replaced whole, so another process saving at the same time never mixes its file into
+    /// this one.
     ///
     /// # Errors
     ///
     /// Returns [`ConfigError::Read`] when the file cannot be written.
     pub fn save(&self) -> Result<(), ConfigError> {
+        // A symlink into a dotfiles repo is followed, so it stays one.
+        let target = self
+            .path
+            .canonicalize()
+            .unwrap_or_else(|_| self.path.clone());
         let toml = self.to_toml();
-        let write = || -> std::io::Result<()> {
-            if let Some(parent) = self.path.parent() {
-                std::fs::create_dir_all(parent)?;
+        replace_file(&target, toml.as_bytes(), FileMode::KeptOr(NEW_FILE_MODE)).map_err(|source| {
+            ConfigError::Read {
+                path: self.path.clone(),
+                source,
             }
-            // Written beside the file and renamed over it, so a failed write never leaves half a
-            // config. A symlink into a dotfiles repo is followed, so it stays one.
-            let target = self
-                .path
-                .canonicalize()
-                .unwrap_or_else(|_| self.path.clone());
-            let scratch = target.with_extension("toml.tmp");
-            std::fs::write(&scratch, toml)?;
-            std::fs::rename(&scratch, &target)
-        };
-        write().map_err(|source| ConfigError::Read {
-            path: self.path.clone(),
-            source,
         })
     }
 

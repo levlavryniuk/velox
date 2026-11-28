@@ -1,11 +1,10 @@
 use std::fs::{self, File};
-use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tokio::time::Instant;
-use velox_engine::Core;
+use velox_engine::{Core, FileMode, replace_file};
 
 const DELAY: Duration = Duration::from_millis(400);
 
@@ -84,25 +83,18 @@ impl DraftStore {
 }
 
 fn save(path: &Path, text: &str) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::other("draft has no parent directory"))?;
-    if text.is_empty() {
-        match fs::remove_file(path) {
-            Ok(()) => File::open(parent)?.sync_all(),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
+    if !text.is_empty() {
+        return replace_file(path, text.as_bytes(), FileMode::Exactly(0o600));
+    }
+    match fs::remove_file(path) {
+        Ok(()) => {
+            let parent = path
+                .parent()
+                .ok_or_else(|| io::Error::other("draft has no parent directory"))?;
+            File::open(parent)?.sync_all()
         }
-    } else {
-        let mut file = tempfile::Builder::new()
-            .prefix(".draft-")
-            .tempfile_in(parent)?;
-        file.as_file()
-            .set_permissions(fs::Permissions::from_mode(0o600))?;
-        file.write_all(text.as_bytes())?;
-        file.as_file().sync_all()?;
-        file.persist(path).map_err(|error| error.error)?;
-        File::open(parent)?.sync_all()
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
     }
 }
 
