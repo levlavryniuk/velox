@@ -142,8 +142,12 @@ struct LineSlice {
 impl LineSlice {
     /// The lines of `text` from `offset` (1-based), at most `limit` of them and within the
     /// size caps. A line over the byte cap on its own is cut at a character boundary.
+    ///
+    /// Lines keep their endings as they are in the file, so text taken from them matches it: a
+    /// CRLF file reads with its `\r`, and a last line without an ending reads without one.
     fn of(text: &str, offset: Option<usize>, limit: Option<usize>) -> Result<Self, ToolError> {
-        let total = text.lines().count();
+        let lines = || text.split_inclusive('\n');
+        let total = lines().count();
         let start = offset.unwrap_or(1).max(1);
         if start > total.max(1) {
             return Err(ToolError::new(format!(
@@ -153,8 +157,8 @@ impl LineSlice {
         let wanted = limit.unwrap_or(MAX_LINES).clamp(1, MAX_LINES);
         let mut shown = String::new();
         let mut end = start - 1;
-        for line in text.lines().skip(start - 1).take(wanted) {
-            if shown.len() + line.len() + 1 > MAX_BYTES {
+        for line in lines().skip(start - 1).take(wanted) {
+            if shown.len() + line.len() > MAX_BYTES {
                 if end < start {
                     shown.extend(line.chars().scan(0, |size, character| {
                         *size += character.len_utf8();
@@ -166,7 +170,6 @@ impl LineSlice {
                 break;
             }
             shown.push_str(line);
-            shown.push('\n');
             end += 1;
         }
         Ok(Self {

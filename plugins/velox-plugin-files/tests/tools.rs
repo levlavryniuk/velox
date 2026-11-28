@@ -281,6 +281,29 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(read.details["truncated"], true);
     }
 
+    async fn lines_read_from_a_crlf_file_can_be_edited_as_they_were_shown(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "windows.txt");
+        std::fs::write(&path, "one\r\ntwo\r\nthree\r\n").unwrap();
+        let session = Session::start(transport).await;
+
+        let shown = text(&session.read(&path).await);
+        let old_text = shown.split_inclusive('\n').take(2).collect::<String>();
+        let edited = session.replace(&path, &old_text, "1\r\n2\r\n").await;
+
+        assert!(!edited.is_error, "{}", text(&edited));
+        assert_eq!(content(&path), "1\r\n2\r\nthree\r\n");
+    }
+
+    async fn a_last_line_without_an_ending_reads_without_one(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = file_with(&dir, "unended.txt", "one\ntwo");
+
+        let read = call(transport, "read", json!({ "path": path })).await;
+
+        assert_eq!(text(&read), "one\ntwo");
+    }
+
     async fn reading_a_missing_file_is_an_error_result_naming_the_path(transport) {
         let dir = TempDir::new().unwrap();
         let path = at(&dir, "missing.txt");
