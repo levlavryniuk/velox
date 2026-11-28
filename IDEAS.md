@@ -13,3 +13,5 @@ The ability to steer agents from a phone via remote sessions. This would let Lev
 ## 3. Structured print-mode output
 
 An opt-in machine-readable result for `vx -p` (for example a final JSON envelope with the Session identity, outcome, model and usage), so scripts can resume a Session or read results without parsing prose. Default text output stays as it is. Evidence and open questions: [velox-feature-candidates.md, section 2](https://github.com/levlavryniuk/velox/blob/fcfb08a4eb91b548da9413a707c18d5c6a2a0a71/research/velox-feature-candidates.md).
+
+## 4. Codemode
