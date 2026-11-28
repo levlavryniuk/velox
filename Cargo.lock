@@ -3906,7 +3906,7 @@ dependencies = [
 
 [[package]]
 name = "velox-agent"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -3934,7 +3934,7 @@ dependencies = [
 
 [[package]]
 name = "velox-engine"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "futures-util",
  "humantime",
@@ -3982,7 +3982,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -3993,7 +3993,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin-anthropic"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "futures-util",
  "insta",
@@ -4009,7 +4009,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin-files"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "image",
  "nix 0.31.3",
@@ -4025,7 +4025,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin-openai"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -4045,7 +4045,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin-openai-compat"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "futures-util",
  "insta",
@@ -4061,7 +4061,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin-peers"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -4076,7 +4076,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin-questionnaire"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "schemars",
  "serde",
@@ -4089,7 +4089,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin-shell"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "nix 0.31.3",
  "schemars",
@@ -4103,7 +4103,7 @@ dependencies = [
 
 [[package]]
 name = "velox-plugin-web"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "dom_query",
  "dom_smoothie",
@@ -4129,7 +4129,7 @@ dependencies = [
 
 [[package]]
 name = "velox-protocol"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "base64 0.23.1",
  "insta",
@@ -4141,7 +4141,7 @@ dependencies = [
 
 [[package]]
 name = "velox-sdk"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "schemars",
  "serde",
@@ -4153,7 +4153,7 @@ dependencies = [
 
 [[package]]
 name = "velox-terminal-ui"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "base64 0.23.1",
  "crossterm",
@@ -4180,7 +4180,7 @@ dependencies = [
 
 [[package]]
 name = "velox-test-fakes"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "schemars",
  "serde",
