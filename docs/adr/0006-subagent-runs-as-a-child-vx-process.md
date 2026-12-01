@@ -21,7 +21,7 @@ A subagent needs its own context, the user's chosen model, and it must survive i
 ## Consequences
 
 - Each call starts a Core: first-party plugins load in-process, third-party ones start again.
-- New CLI surface for print mode (`--json`, `--session-file`, `--thinking`, `--append-system-prompt`), a minor protocol bump for `HostInfo.config_path`, and the `Models` and `SetConfig` Core calls.
+- New CLI surface: `--json`, `--thinking` and `--append-system-prompt` for print mode, and a top-level `--session-file` that also opens a subagent's session in the TUI ([Decide how a subagent shows to the user](https://github.com/levlavryniuk/velox/issues/210)); a minor protocol bump for `HostInfo.config_path`, and the `Models` and `SetConfig` Core calls.
 - A subagent's usage reaches the parent only through what the plugin reads from `--json`.
 
 Research: [velox's seams for a subagent](https://github.com/levlavryniuk/velox/blob/research/subagent-seams/research/subagent-seams.md), [prior art](https://github.com/levlavryniuk/velox/blob/research/subagent-prior-art/research/subagent-prior-art.md). Map: [Subagents (scout and reviewer)](https://github.com/levlavryniuk/velox/issues/205).
