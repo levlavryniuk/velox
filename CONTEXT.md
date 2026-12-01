@@ -173,6 +173,10 @@ _Avoid_: prompt, window, transcript
 Shrinking a session's context as it nears the model's window, by substituting part of the history; supplied by a plugin, not the core.
 _Avoid_: summarization, truncation
 
+**Subagent**:
+An agent the model delegates one task to, running with its own context apart from the session's and handing back only its final answer.
+_Avoid_: worker, child agent, helper
+
 ### Instructions
 
 **Skill**:
