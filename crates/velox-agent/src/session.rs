@@ -21,6 +21,12 @@ pub(crate) fn open(choice: SessionChoice, config: &Config, cwd: &Path) -> Result
                 .map(|latest| latest.unwrap_or_else(|| store.create(cwd)))
         }
         SessionChoice::Id(id) => store(config)?.open(&id),
+        SessionChoice::File(path) => {
+            // Kept absolute, so that plugins find what they keep beside it from anywhere.
+            let path = std::path::absolute(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            Session::at(&path, cwd)
+        }
     };
     session.map_err(|error| error.to_string())
 }

@@ -1,7 +1,6 @@
 //! The Core: plugin host, working selection, and the Front-end seam.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -70,8 +69,6 @@ pub struct Core {
     warnings: Vec<String>,
     /// Where `/new` and `/resume` find sessions; without one, sessions are not saved.
     store: Option<SessionStore>,
-    /// The config file favourites are saved in; without one, they cannot be.
-    config_path: Option<PathBuf>,
     preferences: StdMutex<Preferences>,
 }
 
@@ -481,7 +478,6 @@ impl Core {
             ui: StdMutex::new(Some(ui)),
             warnings,
             store: None,
-            config_path: None,
             preferences: StdMutex::new(preferences),
         })
     }
@@ -491,14 +487,6 @@ impl Core {
     #[must_use]
     pub fn with_session_store(mut self, store: SessionStore) -> Self {
         self.store = Some(store);
-        self
-    }
-
-    /// Tells the Core which config file it was started from, which is where it saves favourites.
-    /// Without one, a favourite cannot be saved.
-    #[must_use]
-    pub fn with_config_path(mut self, path: PathBuf) -> Self {
-        self.config_path = Some(path);
         self
     }
 
@@ -664,6 +652,8 @@ impl Core {
         change: impl FnOnce(&mut ConfigFile, &ModelRef) + Send + 'static,
     ) -> Result<(), FavouriteError> {
         let path = self
+            .inner
+            .environment
             .config_path
             .clone()
             .ok_or(FavouriteError::NoConfigFile)?;

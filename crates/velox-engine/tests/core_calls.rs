@@ -152,6 +152,7 @@ velox_test_fakes::over_both_transports! {
         let session_file = std::path::PathBuf::from(info["session_file"].as_str().unwrap());
         assert_eq!(session_file.extension().unwrap(), "jsonl");
         assert!(session_file.is_file(), "the first message was written to it");
+        assert_eq!(info["config_path"], json!(harness.config_path()));
     }
 
     async fn entries_are_stored_in_the_session_and_read_back_by_their_plugin(transport) {

@@ -1,6 +1,5 @@
-//! The user's own editor on a real terminal: `vx` runs on a pseudo-terminal, and the editor is a
-//! shell script that reads one key the way a full-screen editor would. Unix only: so is the
-//! editor handoff.
+//! `vx` on a real terminal: it runs on a pseudo-terminal. The user's own editor is a shell script
+//! that reads one key the way a full-screen editor would. Unix only: so is the editor handoff.
 
 #![cfg(test)]
 #![cfg(unix)]
@@ -58,6 +57,11 @@ struct Session {
 
 impl Session {
     fn start() -> Self {
+        Self::start_with(&[])
+    }
+
+    /// `vx` with `args`.
+    fn start_with(args: &[&str]) -> Self {
         let dir = TempDir::new().unwrap();
         let editor = dir.path().join("editor");
         fs::write(&editor, editor_script(dir.path())).unwrap();
@@ -82,6 +86,7 @@ impl Session {
             .unwrap();
         let vx = Command::cargo_bin("vx").unwrap();
         let mut command = CommandBuilder::new(vx.get_program());
+        command.args(args);
         command.env_clear();
         command.env("PATH", "/usr/bin:/bin");
         command.env("TERM", "xterm-256color");
@@ -198,4 +203,29 @@ fn wait_for_exit(
         assert!(start.elapsed() < PATIENCE, "velox did not exit");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn a_session_file_opens_with_its_conversation() {
+    let elsewhere = TempDir::new().unwrap();
+    let file = elsewhere.path().join("agent.jsonl");
+    fs::write(
+        &file,
+        concat!(
+            r#"{"type":"session","version":1,"id":"s1","timestamp":"2026-12-01T00:00:00Z","cwd":"/"}"#,
+            "\n",
+            r#"{"type":"message","message":{"role":"user","text":"remember the milk"}}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+
+    let mut session = Session::start_with(&["--session-file", file.to_str().unwrap()]);
+
+    session.wait_until("the conversation", |session| {
+        session.written().contains("remember the milk")
+    });
+    session.type_bytes(&[CTRL_C]);
+    session.type_bytes(&[CTRL_C]);
+    assert!(wait_for_exit(&mut session.child).success());
 }

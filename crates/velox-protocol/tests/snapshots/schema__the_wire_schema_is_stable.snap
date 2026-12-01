@@ -1241,6 +1241,14 @@ expression: "velox_protocol::schema()"
     "HostInfo": {
       "description": "Where and what the Core is running.",
       "properties": {
+        "config_path": {
+          "default": null,
+          "description": "The config file the Core loaded, so that a plugin can start velox with the same config.\n`None` when the Core was given its config without a file, and from a Core older than\nprotocol 6.3.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cwd": {
           "description": "The working directory the agent's tools operate in.",
           "type": "string"

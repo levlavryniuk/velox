@@ -6,8 +6,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use velox_engine::{
-    Config, Core, Environment, Event, Events, HostDirs, ModelRef, RunOutcome, Session, StartError,
-    Ui, UiEvent,
+    Config, Core, Environment, Event, Events, HostDirs, ModelRef, RunOutcome, Selection, Session,
+    StartError, Submission, Ui, UiEvent,
 };
 use velox_protocol::{Dialog, Message, NotifyLevel, ToolCall};
 
@@ -40,6 +40,12 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         Err(error) => return fail(&format!("could not read stdin: {error}"), EXIT_USAGE),
     };
     let verbose = cli.verbose;
+    let output = if cli.json {
+        Output::Messages
+    } else {
+        Output::Answer
+    };
+    let thinking = cli.thinking;
     let choice = cli.session.choice();
     let started = match start_core(cli, choice).await {
         Ok(started) => started,
@@ -53,8 +59,16 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
     if let Err(error) = started.core.await_model().await {
         return fail(&error.to_string(), start_exit_code(&error));
     }
+    let submission = match thinking {
+        Some(level) => Submission::new(prompt).with_selection(Selection {
+            level,
+            ..started.core.selection()
+        }),
+        None => Submission::new(prompt),
+    };
 
-    match answer(&started.core, prompt, verbose).await {
+    match answer(&started.core, submission, verbose, output).await {
+        Ok(_) if output == Output::Messages => ExitCode::SUCCESS,
         Ok(text) => match write_answer(&text) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => fail(&format!("could not write to stdout: {error}"), EXIT_FAILURE),
@@ -62,6 +76,15 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
         Err(Stop::Aborted) => fail("aborted", EXIT_INTERRUPTED),
         Err(Stop::Failed(message)) => fail(&message, EXIT_FAILURE),
     }
+}
+
+/// What print mode writes to stdout.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Output {
+    /// The final answer, once the run has ended.
+    Answer,
+    /// One JSON line per message added to the conversation, as it is added.
+    Messages,
 }
 
 /// Why a run produced no answer.
@@ -98,6 +121,8 @@ pub(crate) async fn start_core(cli: Cli, choice: SessionChoice) -> Result<Starte
     let host = HostDirs::from_process();
     environment.data_dir = config.data_dir(&host);
     environment.cache_dir = host.cache_dir();
+    environment.config_path = Some(config_path.clone());
+    environment.appended_prompt = cli.append_system_prompt;
     let session = session::open(choice, &config, &environment.cwd)
         .map_err(|message| (message, EXIT_USAGE))?;
     config.model = chosen_model(model_flag, &session, config.model);
@@ -111,7 +136,6 @@ pub(crate) async fn start_core(cli: Cli, choice: SessionChoice) -> Result<Starte
     let core = Core::start(config, registry, environment.clone(), session, credentials)
         .await
         .map_err(|error| (error.to_string(), start_exit_code(&error)))?;
-    let core = core.with_config_path(config_path.clone());
     let core = match store {
         Some(store) => core.with_session_store(store),
         None => core,
@@ -141,7 +165,7 @@ pub(crate) fn load_config(flag: Option<&Path>) -> Result<(Config, PathBuf), Stri
     Ok((config, path))
 }
 
-/// Runs `prompt` to the end and returns the final assistant text.
+/// Runs `submission` to the end and returns the final assistant text.
 ///
 /// A run a plugin chains after it, with `NextRun`, is followed, and the answer is the last one's.
 /// With `verbose`, each tool call is reported on stderr as it starts. SIGINT or SIGTERM aborts
@@ -150,12 +174,17 @@ pub(crate) fn load_config(flag: Option<&Path>) -> Result<(Config, PathBuf), Stri
 /// Print mode has no one to ask: it draws no dialog, so the tools that ask the user are not
 /// offered and a plugin's dialogs are never shown. What plugins show (apart from notifications,
 /// which go to stderr) is ignored.
-async fn answer(core: &Core, prompt: String, verbose: bool) -> Result<String, Stop> {
+async fn answer(
+    core: &Core,
+    submission: Submission,
+    verbose: bool,
+    output: Output,
+) -> Result<String, Stop> {
     let mut ui = core.take_ui(&[]).unwrap_or_default();
     let mut interrupts = Interrupts::listen()
         .map_err(|error| Stop::Failed(format!("could not listen for signals: {error}")))?;
     let mut events = core
-        .submit(prompt)
+        .submit(submission)
         .map_err(|error| Stop::Failed(error.to_string()))?;
     let mut answer = String::new();
     let mut aborting = false;
@@ -172,7 +201,7 @@ async fn answer(core: &Core, prompt: String, verbose: bool) -> Result<String, St
                     events = next;
                     continue;
                 };
-                if let Some(stop) = present(event, &mut answer, verbose) {
+                if let Some(stop) = present(event, &mut answer, verbose, output) {
                     return Err(stop);
                 }
             }
@@ -239,11 +268,20 @@ async fn chained(core: &Core) -> Option<Events> {
         .ok()
 }
 
-/// Takes in one event of the run: keeps the answer, reports what stderr gets, and returns why
-/// the run ended when it did not complete.
-fn present(event: Event, answer: &mut String, verbose: bool) -> Option<Stop> {
+/// Takes in one event of the run: keeps the answer, writes what stdout and stderr get, and
+/// returns why the run ended when it did not complete.
+fn present(event: Event, answer: &mut String, verbose: bool, output: Output) -> Option<Stop> {
     match event {
-        Event::MessageEnd(Message::Assistant(message)) => *answer = message.text(),
+        Event::MessageEnd(message) => {
+            if output == Output::Messages
+                && let Err(error) = write_message(&message)
+            {
+                return Some(Stop::Failed(format!("could not write to stdout: {error}")));
+            }
+            if let Message::Assistant(message) = message {
+                *answer = message.text();
+            }
+        }
         Event::ToolStart { call, .. } if verbose => warn(&tool_line(&call)),
         Event::Warning { text } => warn(&format!("warning: {text}")),
         Event::RunEnd(RunOutcome::Aborted) => return Some(Stop::Aborted),
@@ -254,12 +292,17 @@ fn present(event: Event, answer: &mut String, verbose: bool) -> Option<Stop> {
         | Event::ThinkingDelta { .. }
         | Event::ToolProgress { .. }
         | Event::ToolEnd { .. }
-        | Event::MessageEnd(
-            Message::User { .. } | Message::AgentNotice { .. } | Message::ToolResult { .. },
-        )
         | Event::RunEnd(RunOutcome::Completed) => {}
     }
     None
+}
+
+/// Writes `message` to stdout as one JSON line, at once, so that a reader follows the run.
+fn write_message(message: &Message) -> std::io::Result<()> {
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, message)?;
+    stdout.write_all(b"\n")?;
+    stdout.flush()
 }
 
 /// The default verbose line for a tool call: its name and compact arguments, cut to one
@@ -359,7 +402,10 @@ mod tests {
             second.text("second");
             second.finish();
         };
-        let (printed, ()) = tokio::join!(answer(core, "go".to_owned(), false), script);
+        let (printed, ()) = tokio::join!(
+            answer(core, Submission::new("go"), false, Output::Answer),
+            script
+        );
 
         assert!(matches!(printed.as_deref(), Ok("second")));
     }

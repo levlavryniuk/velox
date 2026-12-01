@@ -356,6 +356,7 @@ async fn host_info(inner: &Inner, plugin: &str) -> Result<HostInfo, PluginError>
         session_generation: inner.session_generation(),
         data_dir,
         session_file: inner.session.lock().await.file().map(Path::to_path_buf),
+        config_path: inner.environment.config_path.clone(),
     })
 }
 

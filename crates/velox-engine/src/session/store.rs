@@ -140,6 +140,24 @@ fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+impl Session {
+    /// The session stored at `path`, wherever that is: the one the file holds when there is one
+    /// (continued in a copy beside it when another process has it open, as
+    /// [`SessionStore::open`] does), else a new session for `cwd` whose file is created on its
+    /// first write. A file outside a [`SessionStore`] is never listed by it.
+    ///
+    /// # Errors
+    ///
+    /// As [`SessionStore::open`], when the file is there but unusable.
+    pub fn at(path: &Path, cwd: &Path) -> Result<Self, SessionError> {
+        if path.exists() {
+            return resume(path);
+        }
+        let header = Header::new(new_id(), Timestamp::now(), cwd.to_owned());
+        Ok(Self::unwritten(header, path.to_owned()))
+    }
+}
+
 fn file_name(started: Timestamp, id: &str) -> String {
     format!("{}_{id}.jsonl", started.strftime("%Y-%m-%dT%H-%M-%SZ"))
 }

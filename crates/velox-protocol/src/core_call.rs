@@ -79,6 +79,11 @@ pub struct HostInfo {
     /// files in that directory, so a plugin writes each file once or replaces it whole, and
     /// never changes one in place.
     pub session_file: Option<PathBuf>,
+    /// The config file the Core loaded, so that a plugin can start velox with the same config.
+    /// `None` when the Core was given its config without a file, and from a Core older than
+    /// protocol 6.3.
+    #[serde(default)]
+    pub config_path: Option<PathBuf>,
 }
 
 /// Params of `core`: one thing a plugin asks of the Core, tagged by `call`.

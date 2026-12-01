@@ -6,7 +6,8 @@ use crate::hooks::Hooks;
 use crate::instructions::Instructions;
 use std::path::PathBuf;
 
-/// Where the Core is running: what it tells the model, and where it keeps what plugins ask it to.
+/// Where the Core is running: what it tells the model and plugins, and where it keeps what they
+/// ask it to.
 #[derive(Debug, Clone)]
 pub struct Environment {
     /// The working directory the model's tools operate in.
@@ -23,6 +24,11 @@ pub struct Environment {
     /// The directory the Core keeps what it can fetch again in, such as the models each provider
     /// last listed; `None` means nothing is kept.
     pub cache_dir: Option<PathBuf>,
+    /// The config file the Core was started from: where favourites are saved, and what plugins
+    /// are told. `None` means there is none, so a favourite cannot be saved.
+    pub config_path: Option<PathBuf>,
+    /// Text the caller adds after the rest of the system prompt.
+    pub appended_prompt: Option<String>,
 }
 
 impl Environment {
@@ -38,6 +44,8 @@ impl Environment {
             today: || jiff::Zoned::now().date().to_string(),
             data_dir: None,
             cache_dir: None,
+            config_path: None,
+            appended_prompt: None,
         })
     }
 
@@ -66,13 +74,14 @@ impl PromptPipeline {
         &self.instructions
     }
 
-    /// The base prompt, every section the `system_prompt` hooks contribute in config order, then
-    /// the skills and the context files, separated by blank lines.
+    /// The base prompt, every section the `system_prompt` hooks contribute in config order, the
+    /// skills and the context files, then the appended prompt, separated by blank lines.
     pub(crate) async fn build(&self, hooks: &Hooks, emit: &Emitter) -> String {
         let mut parts = vec![self.base()];
         let sections = hooks.system_prompt(emit).await;
         parts.extend(sections.into_iter().map(|section| section.text));
         parts.extend(self.instructions.sections());
+        parts.extend(self.environment.appended_prompt.clone());
         parts.join("\n\n")
     }
 

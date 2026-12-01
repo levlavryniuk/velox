@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Parser, Subcommand};
 use velox_engine::{CargoSource, ModelRef, PluginSource};
+use velox_protocol::ThinkingLevel;
 
 /// A pi-inspired coding agent.
 #[derive(Parser)]
@@ -19,6 +20,20 @@ pub(crate) struct Cli {
     /// Also print one line per tool call on stderr.
     #[arg(short, long)]
     pub(crate) verbose: bool,
+
+    /// Print one JSON line per message added to the conversation, in the session file's
+    /// `Message` form, instead of the answer. The exit code is still the outcome.
+    #[arg(long, requires = "print")]
+    pub(crate) json: bool,
+
+    /// Thinking level for this run: off, minimal, low, medium, high or xhigh, clamped to the
+    /// nearest one the model supports.
+    #[arg(long, value_name = "LEVEL", requires = "print")]
+    pub(crate) thinking: Option<ThinkingLevel>,
+
+    /// Text added after the usual system prompt.
+    #[arg(long, value_name = "TEXT", requires = "print")]
+    pub(crate) append_system_prompt: Option<String>,
 
     #[command(flatten)]
     pub(crate) session: SessionArgs,
@@ -258,16 +273,21 @@ impl AddArgs {
 #[derive(Args)]
 pub(crate) struct SessionArgs {
     /// Continue the latest session of this working directory.
-    #[arg(short = 'c', long = "continue", conflicts_with_all = ["session", "no_session"])]
+    #[arg(short = 'c', long = "continue", conflicts_with_all = ["session", "no_session", "session_file"])]
     continue_latest: bool,
 
     /// Choose a session of this working directory to continue.
-    #[arg(short = 'r', long = "resume", conflicts_with_all = ["continue_latest", "session", "no_session"])]
+    #[arg(short = 'r', long = "resume", conflicts_with_all = ["continue_latest", "session", "no_session", "session_file"])]
     resume: bool,
 
     /// Continue the session with this id.
-    #[arg(long, value_name = "ID", conflicts_with = "no_session")]
+    #[arg(long, value_name = "ID", conflicts_with_all = ["no_session", "session_file"])]
     session: Option<String>,
+
+    /// Use the session in this file, which is created when it does not exist. It is listed
+    /// with the others only if it lives among them.
+    #[arg(long, value_name = "PATH", conflicts_with = "no_session")]
+    session_file: Option<PathBuf>,
 
     /// Do not save this run to a session file.
     #[arg(long)]
@@ -283,6 +303,8 @@ pub(crate) enum SessionChoice {
     Latest,
     /// Continue the session with this id.
     Id(String),
+    /// Continue the session in this file, or start one there.
+    File(PathBuf),
     /// Keep the run out of any session file.
     Ephemeral,
     /// Let the user choose among the sessions of the working directory.
@@ -291,6 +313,9 @@ pub(crate) enum SessionChoice {
 
 impl SessionArgs {
     pub(crate) fn choice(&self) -> SessionChoice {
+        if let Some(path) = &self.session_file {
+            return SessionChoice::File(path.clone());
+        }
         match (
             &self.session,
             self.continue_latest,

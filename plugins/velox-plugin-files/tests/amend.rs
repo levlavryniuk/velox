@@ -47,6 +47,7 @@ impl CoreLink for StandInCore {
                     session_generation: 0,
                     data_dir: None,
                     session_file: Some(self.session_file.clone()),
+                    config_path: None,
                 })
                 .unwrap()),
                 CoreRequest::AppendEntry { kind, data } => {

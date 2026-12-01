@@ -38,11 +38,12 @@ vx --model anthropic/claude-sonnet-4-6    # override the configured model
 vx -r                                   # pick a saved session
 vx --session <id>                        # continue a specific session
 vx -p --no-session "Say hello"           # do not persist
+vx --session-file ./agent.jsonl          # use (or start) the session in this file
 ```
 
-A session is open in one velox process at a time. Resuming one that another process has open (`vx -c`, `vx --session`, `vx -r`, `/resume`) starts a **fork** instead: a new session holding a copy of what the other has so far, with a warning that names it. The two then go their own ways and never write to the same file. The picker marks such a session `in use elsewhere`. Amending a fork cannot put back files that `edit` and `write` changed before the fork; the amend warning lists them.
+`--session-file <path>` uses the session in that file, wherever it is, and starts one there when it does not exist; in the TUI it opens like any resumed session. Such a file is not listed by `vx -r` or `/resume` unless it lives in the sessions directory. A session is open in one velox process at a time. Resuming one that another process has open (`vx -c`, `vx --session`, `vx -r`, `/resume`) starts a **fork** instead: a new session holding a copy of what the other has so far, with a warning that names it. The two then go their own ways and never write to the same file. The picker marks such a session `in use elsewhere`. Amending a fork cannot put back files that `edit` and `write` changed before the fork; the amend warning lists them.
 
-In print mode stdout is the final answer only. Failure leaves stdout empty. Exit codes: 0 success, 1 run or plugin failure, 2 usage/config/missing credential, 130 interrupted. Piped stdin comes before the prompt argument. Slash-prefixed text is literal except for skill invocations; plugin commands run only in the TUI. Dialogs in print mode return `not_shown`, and tools that ask the user are not offered.
+In print mode stdout is the final answer only, and failure leaves it empty. With `--json`, stdout is instead one JSON line per message added to the conversation (user, assistant and tool result), in the session file's `Message` form, written as each is added, so a failed run leaves the lines of what it got done; the exit code is still the outcome. `--thinking <level>` sets the run's thinking level, clamped to what the model supports, and `--append-system-prompt <text>` adds text after the usual system prompt. Exit codes: 0 success, 1 run or plugin failure, 2 usage/config/missing credential, 130 interrupted. Piped stdin comes before the prompt argument. Slash-prefixed text is literal except for skill invocations; plugin commands run only in the TUI. Dialogs in print mode return `not_shown`, and tools that ask the user are not offered.
 
 ## Providers from the command line
 

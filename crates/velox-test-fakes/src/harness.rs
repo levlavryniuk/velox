@@ -201,13 +201,13 @@ impl Harness {
         let credentials = Self::credential_store_in(&dir);
         let environment = Environment {
             data_dir: Some(dir.path().join("data")),
+            config_path: Some(path),
             ..environment()
         };
         let core = Core::start(config, registry, environment, session, credentials)
             .await
             .expect("start core")
-            .with_session_store(Self::store_in(&dir))
-            .with_config_path(path);
+            .with_session_store(Self::store_in(&dir));
         core.await_model().await.expect("list the models");
         Self {
             dir,
@@ -423,6 +423,8 @@ pub fn environment() -> Environment {
         today: || "2026-10-17".to_owned(),
         data_dir: None,
         cache_dir: None,
+        config_path: None,
+        appended_prompt: None,
     }
 }
 

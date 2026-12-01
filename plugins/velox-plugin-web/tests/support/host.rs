@@ -44,6 +44,7 @@ impl CoreLink for Host {
                     session_generation: 0,
                     data_dir: None,
                     session_file: self.session_file.clone(),
+                    config_path: None,
                 })
                 .unwrap()),
                 CoreRequest::NotifyUser { level, text } => {

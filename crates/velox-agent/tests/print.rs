@@ -8,6 +8,7 @@ use std::time::Duration;
 use assert_cmd::Command;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use velox_protocol::{Message, StopReason};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1109,6 +1110,180 @@ async fn a_prompt_naming_a_skill_sends_its_instructions_and_the_rest() {
         user.ends_with("Look closely.\n</skill>\n\nsrc/lib.rs"),
         "{user}"
     );
+}
+
+/// Each line of `output`'s stdout, parsed as the session file's `Message` form.
+fn json_messages(output: &std::process::Output) -> Vec<Message> {
+    stdout(output)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {line}")))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn json_prints_one_line_per_message_appended_and_nothing_else() {
+    let notes = TempDir::new().unwrap();
+    let file = notes.path().join("notes.txt").to_str().unwrap().to_owned();
+    std::fs::write(&file, "remember the milk\n").unwrap();
+    let env = Env::scripted(vec![reads(&file), answer()]).await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(&["-p", "--json", "go", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let messages = json_messages(&output);
+    let [user, call, result, answer] = &messages[..] else {
+        panic!("four messages: {messages:?}");
+    };
+    assert_eq!(user, &Message::user("go"));
+    assert!(
+        matches!(call, Message::Assistant(message) if message.stop_reason == StopReason::ToolUse)
+    );
+    assert!(matches!(result, Message::ToolResult { .. }));
+    assert!(matches!(answer, Message::Assistant(message) if message.text() == "Hello"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn json_keeps_the_exit_code_of_a_failure() {
+    let env = Env::new(ResponseTemplate::new(400).set_body_string("boom")).await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(&["-p", "--json", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(json_messages(&output)[0], Message::user("hi"));
+    assert!(stderr(&output).contains("HTTP 400: boom"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_appended_system_prompt_comes_after_the_usual_one() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(
+            &[
+                "-p",
+                "--append-system-prompt",
+                "You are a scout.",
+                "hi",
+                "--config",
+                &config_arg(&env),
+            ],
+            "",
+        )
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let bodies = env.bodies().await;
+    let system = bodies[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(system.starts_with("You are velox"), "{system}");
+    assert!(system.ends_with("\n\nYou are a scout."), "{system}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unknown_thinking_level_is_a_usage_error() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(
+            &[
+                "-p",
+                "--thinking",
+                "lots",
+                "hi",
+                "--config",
+                &config_arg(&env),
+            ],
+            "",
+        )
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("unknown thinking level `lots`"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(env.bodies().await, Vec::<Value>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_file_is_written_where_it_says_and_resumed_from_there() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+    let config = config_arg(&env);
+    let file = env.dir.path().join("elsewhere/agent.jsonl");
+    let file_arg = file.to_str().unwrap();
+
+    let first = env
+        .velox(
+            &[
+                "-p",
+                "--session-file",
+                file_arg,
+                "first",
+                "--config",
+                &config,
+            ],
+            "",
+        )
+        .await;
+    let second = env
+        .velox(
+            &[
+                "-p",
+                "--session-file",
+                file_arg,
+                "second",
+                "--config",
+                &config,
+            ],
+            "",
+        )
+        .await;
+
+    assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
+    assert_eq!(second.status.code(), Some(0), "{}", stderr(&second));
+    assert!(file.is_file());
+    assert_eq!(
+        env.conversation(1).await,
+        ["user: first", "assistant: Hello", "user: second"]
+    );
+    assert_eq!(
+        env.session_files(),
+        Vec::<PathBuf>::new(),
+        "not in the list"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_file_excludes_the_other_session_flags() {
+    let env = Env::answering().await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(
+            &[
+                "-p",
+                "--session-file",
+                "a.jsonl",
+                "--no-session",
+                "hi",
+                "--config",
+                &config_arg(&env),
+            ],
+            "",
+        )
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("cannot be used with"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
