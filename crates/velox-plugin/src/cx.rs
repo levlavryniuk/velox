@@ -199,12 +199,14 @@ pub struct ToolCx {
     cancel: Cancel,
     progress: Arc<dyn Fn(ToolOutput) + Send + Sync>,
     core: CoreHandle,
+    call_id: String,
 }
 
 impl fmt::Debug for ToolCx {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ToolCx")
             .field("cancel", &self.cancel)
+            .field("call_id", &self.call_id)
             .finish_non_exhaustive()
     }
 }
@@ -218,6 +220,7 @@ impl ToolCx {
             cancel,
             progress: Arc::new(on_progress),
             core: CoreHandle::default(),
+            call_id: String::new(),
         }
     }
 
@@ -226,6 +229,20 @@ impl ToolCx {
     pub fn with_core(mut self, core: CoreHandle) -> Self {
         self.core = core;
         self
+    }
+
+    /// The same context, for the call with `id` in the conversation.
+    #[must_use]
+    pub fn with_call_id(mut self, id: impl Into<String>) -> Self {
+        self.call_id = id.into();
+        self
+    }
+
+    /// The id of the call in the conversation, as in its `ToolCall`: empty when the Core did not
+    /// say, as one older than protocol 6.3 does not.
+    #[must_use]
+    pub fn call_id(&self) -> &str {
+        &self.call_id
     }
 
     /// What the tool may ask of the Core.

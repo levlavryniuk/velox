@@ -313,7 +313,8 @@ impl Call {
                 method::TOOL_PROGRESS,
                 &ToolProgressParams { id, output },
             );
-        });
+        })
+        .with_call_id(params.call_id);
         let result = self.plugin.call_tool(&params.tool, params.args, &cx).await;
         encode(&result)
     }

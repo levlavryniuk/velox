@@ -284,6 +284,11 @@ expression: "velox_protocol::schema()"
         "args": {
           "description": "Its arguments, already validated against the declared schema."
         },
+        "call_id": {
+          "default": "",
+          "description": "The id of the call in the conversation, as in its `ToolCall`, for a tool that names what\nit keeps after the call. Empty from a Core older than protocol 6.3.",
+          "type": "string"
+        },
         "tool": {
           "description": "The tool to call.",
           "type": "string"

@@ -179,6 +179,23 @@ impl Tool for Fail {
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct NoArgs {}
 
+/// Returns the id the Core gave its call.
+pub(crate) struct CallId;
+
+impl Tool for CallId {
+    const NAME: &'static str = "call_id";
+    const DESCRIPTION: &'static str = "Returns the id of the call.";
+    type Args = NoArgs;
+
+    fn call(
+        &self,
+        _args: NoArgs,
+        cx: &ToolCx,
+    ) -> impl Future<Output = Result<ToolOutput, ToolError>> + Send {
+        std::future::ready(Ok(ToolOutput::text(cx.call_id())))
+    }
+}
+
 /// How long `chatty` waits between its updates: longer than the Core's progress interval, so the
 /// Core reports each one.
 const CHATTY_PACE: Duration = Duration::from_millis(150);

@@ -95,7 +95,7 @@ Runs one request. While it runs, the plugin sends one notification per event:
 
 | | |
 |---|---|
-| params | `{ "tool": "<tool name>", "args": { ... } }` |
+| params | `{ "tool": "<tool name>", "args": { ... }, "call_id": "<id>" }` |
 | result | `ToolResult`: `{ "content": [...], "details": ..., "is_error": false }` |
 
 Runs one call of one of the plugin's tools. A tool is declared in `Manifest.tools` as a `ToolDeclaration`: a `name` (unique across all loaded plugins; the first plugin in config order keeps a contested name), a `description` for the model, a JSON Schema for the arguments object in `parameters`, a `mode`, and the kinds of dialog it `asks`:
@@ -104,6 +104,8 @@ Runs one call of one of the plugin's tools. A tool is declared in `Manifest.tool
 - `sequential`: the call is a barrier that runs alone, after everything before it has finished.
 
 `asks` (empty by default) lists the dialog kinds a call may open with `ask`, such as `["confirm"]`: a tool that needs someone to answer. Each Front-end draws some kinds of dialog (the TUI draws `select`, `confirm`, `input` and `secret`; print mode draws none), and the Core leaves the tool out of a turn's tool list unless the Front-end draws every kind in its `asks`. The list is built again for every turn, so a tool is offered from the turn after a Front-end that draws its dialogs attaches, and no longer once it goes away. A call made anyway (the model calls a tool it was not offered) still runs, and its dialogs come back `not_shown`. A kind this velox does not know fails the plugin's handshake: the plugin needs a newer velox.
+
+`call_id` (since 6.3) is the id of the call in the conversation, as in its `ToolCall`, for a tool that names what it keeps after the call; it is empty from an older Core.
 
 The Core validates `args` against `parameters` before sending the call, so a plugin may assume they are well-formed. A call that fails is still a *successful response* with `is_error: true` and the reason in `content`; the model reads it and may recover. `details` is JSON for renderers and other plugins and is never sent to the model.
 

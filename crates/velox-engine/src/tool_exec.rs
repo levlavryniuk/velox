@@ -174,7 +174,8 @@ async fn call_tool(
     let (latest, progress) = watch::channel(None);
     let cx = ToolCx::new(run.cancel().clone(), move |output| {
         latest.send_replace(Some(output));
-    });
+    })
+    .with_call_id(call.id.clone());
     let running = within_grace(
         run.cancel(),
         tool.owner

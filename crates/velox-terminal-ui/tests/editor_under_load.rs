@@ -248,7 +248,7 @@ async fn the_run_goes_on_while_the_editor_has_the_terminal_and_is_shown_when_it_
         ctrl_e(),
     ];
 
-    let told = session(
+    let told = Box::pin(session(
         &mut harness,
         &shop,
         shop.editing(Some("edited")),
@@ -260,7 +260,7 @@ async fn the_run_goes_on_while_the_editor_has_the_terminal_and_is_shown_when_it_
             request.finish();
             scene.release().await;
         },
-    )
+    ))
     .await;
 
     assert!(
@@ -281,13 +281,13 @@ async fn steers_the_run_never_took_come_back_before_the_edited_draft_and_never_o
     let shop = Workshop::new();
     let mut harness = Harness::new().await;
 
-    let told = session(
+    let told = Box::pin(session(
         &mut harness,
         &shop,
         shop.editing(Some("edited")),
         steer_then_edit(),
         fails_in_the_editor,
-    )
+    ))
     .await;
 
     let after = &told.after;
@@ -303,13 +303,13 @@ async fn steers_the_run_never_took_come_back_before_the_edited_draft_and_never_o
 async fn an_unchanged_return_gets_the_steers_before_the_draft() {
     let shop = Workshop::new();
     let mut harness = Harness::new().await;
-    let told = session(
+    let told = Box::pin(session(
         &mut harness,
         &shop,
         shop.editing(None),
         steer_then_edit(),
         fails_in_the_editor,
-    )
+    ))
     .await;
 
     let after = &told.after;

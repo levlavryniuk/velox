@@ -16,7 +16,7 @@ use velox_sdk::{
 
 use crate::commands::{Echo as EchoCommand, Fail, Hang};
 use crate::provider::{ID, RENEWED_API_KEY, api_key_method, fake_model};
-use crate::tools::{Chatty, Crash, Echo, Panic, ToolLog, Wait};
+use crate::tools::{CallId, Chatty, Crash, Echo, Panic, ToolLog, Wait};
 
 /// The plugin's `[plugin.config]`: what each successive request to the provider does.
 #[derive(Deserialize, JsonSchema)]
@@ -152,6 +152,7 @@ pub fn run_fake_plugin() -> ExitCode {
                 }])
             })
             .tool(Echo)
+            .tool(CallId)
             .tool(Chatty)
             .tool(Wait)
             .tool(Crash)

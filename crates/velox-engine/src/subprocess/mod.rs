@@ -260,6 +260,7 @@ impl Plugin for SubprocessPlugin {
             let params = CallToolParams {
                 tool: tool.to_owned(),
                 args,
+                call_id: cx.call_id().to_owned(),
             };
             self.connection
                 .call(

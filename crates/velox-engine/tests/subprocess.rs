@@ -103,7 +103,10 @@ async fn the_handshake_reports_what_the_plugin_contributes() {
         .iter()
         .map(|tool| tool.name.as_str())
         .collect();
-    assert_eq!(tools, ["echo", "chatty", "wait", "crash", "panic"]);
+    assert_eq!(
+        tools,
+        ["echo", "call_id", "chatty", "wait", "crash", "panic"]
+    );
     let commands: Vec<_> = manifest
         .commands
         .iter()
@@ -318,6 +321,16 @@ async fn a_crash_fails_the_call_it_interrupts_and_disables_the_plugin() {
         "{}",
         later.text()
     );
+}
+
+#[tokio::test]
+async fn a_tool_learns_the_id_of_its_call() {
+    let plugin = fake(json!([])).await;
+    let cx = ToolCx::new(Cancel::new(), |_| {}).with_call_id("call_7");
+
+    let result = within(plugin.call_tool("call_id", json!({}), &cx)).await;
+
+    assert_eq!(result.text(), "call_7");
 }
 
 #[tokio::test]

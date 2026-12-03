@@ -111,6 +111,10 @@ pub struct CallToolParams {
     pub tool: String,
     /// Its arguments, already validated against the declared schema.
     pub args: serde_json::Value,
+    /// The id of the call in the conversation, as in its `ToolCall`, for a tool that names what
+    /// it keeps after the call. Empty from a Core older than protocol 6.3.
+    #[serde(default)]
+    pub call_id: String,
 }
 
 /// Params of `run_command`.
