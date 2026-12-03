@@ -96,7 +96,7 @@ Runs one request. While it runs, the plugin sends one notification per event:
 | | |
 |---|---|
 | params | `{ "tool": "<tool name>", "args": { ... }, "call_id": "<id>" }` |
-| result | `ToolResult`: `{ "content": [...], "details": ..., "is_error": false }` |
+| result | `ToolResult`: `{ "content": [...], "details": ..., "usage"?: { ... }, "is_error": false }` |
 
 Runs one call of one of the plugin's tools. A tool is declared in `Manifest.tools` as a `ToolDeclaration`: a `name` (unique across all loaded plugins; the first plugin in config order keeps a contested name), a `description` for the model, a JSON Schema for the arguments object in `parameters`, a `mode`, and the kinds of dialog it `asks`:
 
@@ -108,6 +108,8 @@ Runs one call of one of the plugin's tools. A tool is declared in `Manifest.tool
 `call_id` (since 6.3) is the id of the call in the conversation, as in its `ToolCall`, for a tool that names what it keeps after the call; it is empty from an older Core.
 
 The Core validates `args` against `parameters` before sending the call, so a plugin may assume they are well-formed. A call that fails is still a *successful response* with `is_error: true` and the reason in `content`; the model reads it and may recover. `details` is JSON for renderers and other plugins and is never sent to the model.
+
+`usage` (since 6.3, optional) is a `Usage`, as on an assistant message, for a tool that calls a model of its own: what that cost, on a failed call too. The Core stores it with the result, and the Front-end adds its `cost` to the session's spend when the call ends and when a saved result is shown again; it never counts toward the session's context, and the model never sees it. A `usage` on `tool/progress` output is ignored.
 
 While the call runs the plugin may send partial output:
 

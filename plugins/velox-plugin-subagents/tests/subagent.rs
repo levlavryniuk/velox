@@ -12,9 +12,9 @@ use tempfile::TempDir;
 use velox_plugin_subagents::plugin;
 use velox_sdk::{
     ActiveModel, AssistantBlock, AssistantMessage, BoxFuture, Cancel, CoreHandle, CoreLink,
-    CoreRequest, DisplayRequest, HostInfo, InitializeParams, Manifest, Message, Model, Origin,
-    PROTOCOL_VERSION, Plugin, PluginError, Role, StopReason, StyledLine, ThinkingLevel, ToolCx,
-    ToolOutput, ToolResult,
+    CoreRequest, Cost, DisplayRequest, HostInfo, InitializeParams, Manifest, Message, Model,
+    Origin, PROTOCOL_VERSION, Plugin, PluginError, Role, StopReason, StyledLine, ThinkingLevel,
+    ToolCall, ToolCx, ToolOutput, ToolResult, Usage,
 };
 use velox_test_fakes::plain;
 
@@ -149,18 +149,88 @@ fn tool_turns(count: usize) -> Vec<String> {
 }
 
 fn turn(text: &str, stop_reason: StopReason) -> String {
-    serde_json::to_string(&Message::Assistant(AssistantMessage {
-        content: vec![AssistantBlock::Text {
+    assistant(
+        vec![AssistantBlock::Text {
             text: text.to_owned(),
         }],
+        None,
+        stop_reason,
+    )
+}
+
+/// A `--json` line for an assistant message that says `text` and used `usage`.
+fn says_spending(text: &str, usage: Usage) -> String {
+    assistant(
+        vec![AssistantBlock::Text {
+            text: text.to_owned(),
+        }],
+        Some(usage),
+        StopReason::Stop,
+    )
+}
+
+/// A `--json` line for a turn that calls tools, each as `(id, name, args)`, and used `usage`.
+fn calls(calls: &[(&str, &str, Value)], usage: Usage) -> String {
+    let content = calls
+        .iter()
+        .map(|(id, name, args)| {
+            AssistantBlock::ToolCall(ToolCall {
+                id: (*id).to_owned(),
+                name: (*name).to_owned(),
+                args: args.clone(),
+            })
+        })
+        .collect();
+    assistant(content, Some(usage), StopReason::ToolUse)
+}
+
+fn assistant(
+    content: Vec<AssistantBlock>,
+    usage: Option<Usage>,
+    stop_reason: StopReason,
+) -> String {
+    serde_json::to_string(&Message::Assistant(AssistantMessage {
+        content,
         origin: Origin {
             provider: "local".to_owned(),
             model: "llama".to_owned(),
         },
-        usage: None,
+        usage,
         stop_reason,
     }))
     .unwrap()
+}
+
+/// A `--json` line for the result of call `id`: a success, or an error when not `ok`.
+fn result(id: &str, ok: bool) -> String {
+    let result = if ok {
+        ToolResult::success(ToolOutput::text("fine"))
+    } else {
+        ToolResult::error("no such file")
+    };
+    serde_json::to_string(&Message::ToolResult {
+        call_id: id.to_owned(),
+        result,
+    })
+    .unwrap()
+}
+
+/// 1000 tokens in and 100 out that cost `dollars`, or nothing when the model has no price.
+fn used(dollars: Option<f64>) -> Usage {
+    Usage {
+        input: 1000,
+        output: 100,
+        cost: dollars.map(|dollars| Cost {
+            input: dollars,
+            ..Cost::default()
+        }),
+        ..Usage::default()
+    }
+}
+
+/// What the call reports its models cost.
+fn dollars(result: &ToolResult) -> Option<f64> {
+    result.usage?.cost.map(|cost| cost.total())
 }
 
 /// The part of the Core the plugin asks: where it runs and the active model.
@@ -226,7 +296,8 @@ struct Parent {
 impl Parent {
     fn saved() -> Self {
         Self {
-            dir: TempDir::new().unwrap(),
+            // Long, so that the paths of its subagents' sessions are longer than a card's lines.
+            dir: TempDir::with_prefix("a-parent-in-a-directory-named-at-some-length-").unwrap(),
             saved: true,
             watchdog: Duration::from_secs(30),
         }
@@ -277,13 +348,17 @@ impl Parent {
         self.delegate_watching(vx, cancel).await.0
     }
 
-    /// Delegates [`TASK`] to a scout: the result, and the last progress the call reported.
-    async fn delegate_watching(&self, vx: &FakeVx, cancel: Cancel) -> (ToolResult, String) {
+    /// Delegates [`TASK`] to a scout: the result, and every progress the call reported.
+    async fn delegate_watching(
+        &self,
+        vx: &FakeVx,
+        cancel: Cancel,
+    ) -> (ToolResult, Vec<ToolOutput>) {
         let (plugin, _) = self.load(vx).await;
-        let progress = Arc::new(Mutex::new(String::new()));
+        let progress = Arc::new(Mutex::new(Vec::new()));
         let reported = Arc::clone(&progress);
         let cx = ToolCx::new(cancel, move |output: ToolOutput| {
-            *reported.lock().unwrap() = ToolResult::success(output).text();
+            reported.lock().unwrap().push(output);
         })
         .with_call_id("call_1");
         let result = plugin
@@ -320,7 +395,7 @@ async fn the_child_is_vx_on_the_task_with_the_agents_prompt_and_the_active_model
     let session = parent
         .cwd()
         .join("2026-12-03_parent.subagents/call_1.jsonl");
-    assert_eq!(result.details, json!({ "transcript": session }));
+    assert_eq!(result.details["transcript"], json!(session));
     let args = vx.args();
     let prompt = &args[7];
     assert!(prompt.starts_with("# You are a subagent"), "{prompt}");
@@ -355,7 +430,7 @@ async fn without_a_saved_session_the_child_keeps_one_only_for_the_call() {
     let result = parent.delegate(&vx, Cancel::new()).await;
 
     assert_eq!(result.text(), "Found it.");
-    assert_eq!(result.details, Value::Null);
+    assert_eq!(result.details.get("transcript"), None);
     let args = vx.args();
     assert!(!args.contains(&"--config".to_owned()), "{args:?}");
     let session = PathBuf::from(&args[3]);
@@ -391,7 +466,10 @@ async fn a_long_answer_keeps_its_head_and_says_it_was_cut() {
 async fn a_failed_child_says_why_what_it_printed_its_last_words_and_where_its_session_is() {
     let parent = Parent::saved();
     let vx = FakeVx::new(
-        &[user(TASK), says("Half way there.")],
+        &[
+            user(TASK),
+            says_spending("Half way there.", used(Some(0.25))),
+        ],
         "echo 'provider exploded' >&2\nexit 1",
     );
 
@@ -399,10 +477,12 @@ async fn a_failed_child_says_why_what_it_printed_its_last_words_and_where_its_se
 
     assert!(result.is_error);
     assert_eq!(vx.started(), 4);
-    insta::assert_snapshot!(progress, @r"
+    assert_eq!(dollars(&result), Some(1.0));
+    insta::assert_snapshot!(running(progress.last().unwrap()).await, @r"
     ⚠ restarted (1 of 3): it exited with code 1
     ⚠ restarted (2 of 3): it exited with code 1
     ⚠ restarted (3 of 3): it exited with code 1
+    turn 4 · $1.000 · _m __s · local/llama · high
     ");
     let session = parent
         .cwd()
@@ -436,7 +516,10 @@ async fn a_crashed_child_is_started_again_on_its_session_and_told_to_continue() 
         vx.stdin_of(2),
         "You were interrupted. Continue the task where you left off."
     );
-    assert_eq!(progress, "⚠ restarted (1 of 3): it exited with code 1");
+    insta::assert_snapshot!(running(progress.last().unwrap()).await, @r"
+    ⚠ restarted (1 of 3): it exited with code 1
+    turn 2 · 0 tokens · _m __s · local/llama · high
+    ");
 }
 
 #[tokio::test]
@@ -484,7 +567,16 @@ async fn a_usage_config_or_credential_error_fails_at_once() {
 async fn an_abort_after_a_restart_stops_the_child_and_starts_no_other() {
     let parent = Parent::saved();
     let vx = FakeVx::starts(&[
-        run(vec![user(TASK)], "exit 1"),
+        run(
+            vec![
+                user(TASK),
+                calls(
+                    &[("a", "read", json!({ "path": "a.rs" }))],
+                    used(Some(0.25)),
+                ),
+            ],
+            "exit 1",
+        ),
         run(vec![], "touch \"$rec/ready\"\nsleep 30"),
     ]);
     let cancel = Cancel::new();
@@ -505,6 +597,7 @@ async fn an_abort_after_a_restart_stops_the_child_and_starts_no_other() {
     );
     assert_eq!(vx.started(), 2);
     assert!(vx.has_ended(), "the child is still running");
+    assert_eq!(dollars(&result), Some(0.25));
 }
 
 #[tokio::test]
@@ -530,10 +623,10 @@ async fn at_its_turn_limit_a_child_still_asking_for_tools_is_told_once_to_answer
         "Turn limit reached. Don't call tools. Answer now with your best findings and say what \
          you couldn't check."
     );
-    assert_eq!(
-        progress,
-        "⚠ turn limit (50) reached, asked for an answer now"
-    );
+    insta::assert_snapshot!(running(progress.last().unwrap()).await, @r"
+    ⚠ turn limit (50) reached, asked for an answer now
+    turn 51 · 0 tokens · _m __s · local/llama · high
+    ");
 }
 
 #[tokio::test]
@@ -668,6 +761,46 @@ async fn rendered(request: DisplayRequest) -> Vec<StyledLine> {
     plugin.display(vec![request]).await.remove(0).unwrap()
 }
 
+/// The body of a scout's card on [`TASK`] for `result`, `partial` or finished, as plain text
+/// with the time taken written `_m __s`.
+async fn card(result: &ToolResult, partial: bool) -> String {
+    let body = rendered(DisplayRequest::Result {
+        tool: "subagent".to_owned(),
+        args: json!({ "agent": "scout", "task": TASK }),
+        result: result.clone(),
+        partial,
+    })
+    .await;
+    plain(&body)
+        .iter()
+        .map(|line| calm(line))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The body of the card while the call had reported `progress`.
+async fn running(progress: &ToolOutput) -> String {
+    card(&ToolResult::success(progress.clone()), true).await
+}
+
+/// `line` with each time taken, such as `1m 05s`, written `_m __s`.
+fn calm(line: &str) -> String {
+    line.split(" · ")
+        .map(|part| {
+            let elapsed = part
+                .strip_suffix('s')
+                .and_then(|rest| rest.split_once("m "))
+                .is_some_and(|(minutes, seconds)| {
+                    [minutes, seconds]
+                        .iter()
+                        .all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+                });
+            if elapsed { "_m __s" } else { part }
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 #[tokio::test]
 async fn the_card_header_is_the_agent_and_the_first_line_of_the_task_cut_to_80_characters() {
     let task = format!(
@@ -686,28 +819,197 @@ async fn the_card_header_is_the_agent_and_the_first_line_of_the_task_cut_to_80_c
     assert!(header[0].spans[0].bold);
 }
 
-#[tokio::test]
-async fn a_finished_card_is_the_answer_then_the_transcript() {
-    let body = rendered(DisplayRequest::Result {
-        tool: "subagent".to_owned(),
-        args: json!({ "agent": "scout", "task": TASK }),
-        result: ToolResult::success(
-            ToolOutput::text("## Answer\n- in retry.rs")
-                .with_details(json!({ "transcript": "/s/a.subagents/call_1.jsonl" })),
-        ),
-        partial: false,
-    })
-    .await;
+/// A scout that reads a file, fails to read another and searches, then answers; each turn costs
+/// `dollars`, or has no price.
+fn working_scout(parent: &Parent, dollars: Option<f64>) -> FakeVx {
+    let cwd = parent.cwd();
+    FakeVx::new(
+        &[
+            user(TASK),
+            calls(
+                &[
+                    ("a", "read", json!({ "path": cwd.join("src/retry.rs") })),
+                    ("b", "read", json!({ "path": cwd.join("src/gone.rs") })),
+                    ("c", "grep", json!({ "pattern": "retry", "path": "crates" })),
+                ],
+                used(dollars),
+            ),
+            result("a", true),
+            result("b", false),
+            result("c", true),
+            says_spending("## Answer\n- in retry.rs", used(dollars)),
+        ],
+        "",
+    )
+}
 
-    insta::assert_snapshot!(plain(&body).join("\n"), @r"
-    ## Answer
-    - in retry.rs
-    transcript /s/a.subagents/call_1.jsonl
+/// `text` with the parent's working directory written `<cwd>`.
+fn in_cwd(text: &str, parent: &Parent) -> String {
+    text.replace(parent.cwd().to_str().unwrap(), "<cwd>")
+}
+
+#[tokio::test]
+async fn a_running_card_shows_each_call_as_it_stands_and_what_was_spent() {
+    let parent = Parent::saved();
+
+    let (_, progress) = parent
+        .delegate_watching(&working_scout(&parent, Some(0.25)), Cancel::new())
+        .await;
+
+    // After the user's message, the turn that calls, and the first two results.
+    insta::assert_snapshot!(running(&progress[3]).await, @r"
+    ✓ read src/retry.rs
+    ✗ read src/gone.rs
+    · grep path=crates pattern=retry
+    turn 1 · $0.250 · _m __s · local/llama · high
     ");
 }
 
 #[tokio::test]
-async fn a_failed_card_is_left_to_the_front_end() {
+async fn a_running_card_counts_tokens_when_the_model_has_no_price() {
+    let parent = Parent::saved();
+
+    let (_, progress) = parent
+        .delegate_watching(&working_scout(&parent, None), Cancel::new())
+        .await;
+
+    insta::assert_snapshot!(running(&progress[3]).await, @r"
+    ✓ read src/retry.rs
+    ✗ read src/gone.rs
+    · grep path=crates pattern=retry
+    turn 1 · 1.1k tokens · _m __s · local/llama · high
+    ");
+}
+
+#[tokio::test]
+async fn a_finished_card_is_the_task_the_answer_the_activity_a_summary_and_the_transcript() {
+    let parent = Parent::saved();
+
+    let result = parent
+        .delegate(&working_scout(&parent, Some(0.25)), Cancel::new())
+        .await;
+
+    insta::assert_snapshot!(in_cwd(&card(&result, false).await, &parent), @r"
+    Task
+    Find where retries are decided.
+    Look in the engine first.
+
+    Answer
+    ## Answer
+    - in retry.rs
+
+    Activity
+    ✓ read src/retry.rs
+    ✗ read src/gone.rs
+    ✓ grep path=crates pattern=retry
+    2 turns · $0.500 · _m __s · local/llama · high
+    transcript <cwd>/2026-12-03_parent.subagents/call_1.jsonl
+    ");
+}
+
+#[tokio::test]
+async fn a_failed_card_is_a_finished_one_with_the_error_in_place_of_the_answer() {
+    let parent = Parent::saved();
+    let vx = FakeVx::new(
+        &[
+            user(TASK),
+            calls(
+                &[("a", "read", json!({ "path": "README.md" }))],
+                used(Some(0.25)),
+            ),
+            result("a", true),
+        ],
+        "echo 'provider exploded' >&2\nexit 1",
+    );
+
+    let result = parent.delegate(&vx, Cancel::new()).await;
+
+    insta::assert_snapshot!(in_cwd(&card(&result, false).await, &parent), @r"
+    Task
+    Find where retries are decided.
+    Look in the engine first.
+
+    Activity
+    ✓ read README.md
+    ⚠ restarted (1 of 3): it exited with code 1
+    ✓ read README.md
+    ⚠ restarted (2 of 3): it exited with code 1
+    ✓ read README.md
+    ⚠ restarted (3 of 3): it exited with code 1
+    ✓ read README.md
+    4 turns · $1.000 · _m __s · local/llama · high
+
+    The subagent failed: it exited with code 1, after 3 restarts.
+
+    The end of its stderr:
+    provider exploded
+
+    Its session: <cwd>/2026-12-03_parent.subagents/call_1.jsonl
+    ");
+}
+
+#[tokio::test]
+async fn a_long_call_keeps_its_tool_and_its_file_and_the_transcript_is_never_cut() {
+    let parent = Parent::saved();
+    let far = format!("/usr/share/{}/the_file.rs", "deeply/nested".repeat(8));
+    let vx = FakeVx::new(
+        &[
+            user(TASK),
+            calls(&[("a", "read", json!({ "path": far }))], used(None)),
+            result("a", true),
+            says("Found it."),
+        ],
+        "",
+    );
+
+    let result = parent.delegate(&vx, Cancel::new()).await;
+
+    let body = card(&result, false).await;
+    let call = body
+        .lines()
+        .find(|line| line.starts_with("✓ read"))
+        .unwrap();
+    assert_eq!(call.chars().count(), 80, "{call}");
+    assert!(
+        call.contains('…') && call.ends_with("/the_file.rs"),
+        "{call}"
+    );
+    let transcript = parent
+        .cwd()
+        .join("2026-12-03_parent.subagents/call_1.jsonl");
+    assert!(transcript.to_str().unwrap().chars().count() > 80);
+    assert_eq!(
+        body.lines().last().unwrap(),
+        format!("transcript {}", transcript.display())
+    );
+}
+
+#[tokio::test]
+async fn usage_is_summed_across_restarts() {
+    let parent = Parent::saved();
+    let vx = FakeVx::starts(&[
+        run(
+            vec![
+                user(TASK),
+                calls(
+                    &[("a", "read", json!({ "path": "a.rs" }))],
+                    used(Some(0.25)),
+                ),
+            ],
+            "exit 1",
+        ),
+        run(vec![says_spending("Found it.", used(Some(0.5)))], ""),
+    ]);
+
+    let result = parent.delegate(&vx, Cancel::new()).await;
+
+    assert_eq!(result.text(), "Found it.");
+    assert_eq!(dollars(&result), Some(0.75));
+    assert_eq!(result.usage.unwrap().input, 2000);
+}
+
+#[tokio::test]
+async fn a_call_that_failed_before_any_subagent_ran_is_left_to_the_front_end() {
     let (plugin, _) = Parent::saved().load(&FakeVx::answering("")).await;
 
     let body = plugin

@@ -7,11 +7,12 @@ use std::time::Duration;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
-use serde_json::json;
 use tempfile::TempDir;
-use velox_sdk::{Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput, ToolResult};
+use velox_sdk::{StyledLine, Tool, ToolCx, ToolError, ToolOutput, ToolResult};
 
+use crate::activity::Activity;
 use crate::agents::{AGENTS, Agent};
+use crate::card;
 use crate::child::{Launch, Limits};
 use crate::supervise::{Outcome, Supervised, supervise};
 
@@ -22,8 +23,6 @@ const MAX_BYTES: usize = 50 * 1024;
 /// What starts an answer given at the turn limit.
 const OUT_OF_TURNS: &str = "[The subagent reached its turn limit and was told to answer, so this \
                             answer may be incomplete.]";
-/// How many characters of the task the card's header shows.
-const HEADER_WIDTH: usize = 80;
 
 pub(crate) struct Subagent {
     /// The velox binary each subagent runs as.
@@ -79,53 +78,30 @@ impl Tool for Subagent {
             watchdog: self.watchdog,
             max_turns: agent.max_turns,
         };
-        let mut warnings = Vec::new();
-        let on_warning = |warning: String| {
-            warnings.push(format!("⚠ {warning}"));
-            cx.progress(ToolOutput::text(warnings.join("\n")));
-        };
-        let supervised = supervise(&launch, &args.task, limits, cx.cancel(), on_warning)
-            .await
-            .map_err(|error| {
-                ToolError::new(format!(
+        let mut activity = Activity::new(cx, &launch);
+        match supervise(&launch, &args.task, limits, cx.cancel(), &mut activity).await {
+            Ok(supervised) => outcome(&supervised, &activity, &transcript),
+            Err(error) => Err(failed(
+                format!(
                     "cannot start the subagent with {}: {error}",
                     self.vx.display()
-                ))
-            })?;
-        outcome(&supervised, &transcript)
+                ),
+                &activity,
+            )),
+        }
     }
 
     fn display_call(&self, args: &SubagentArgs) -> Option<Vec<StyledLine>> {
-        let first = args.task.lines().next().unwrap_or_default();
-        Some(vec![StyledLine::from(vec![
-            StyledSpan::new(args.agent.clone())
-                .role(Role::Accent)
-                .bold(),
-            StyledSpan::new(format!(" {}", shortened(first, HEADER_WIDTH))),
-        ])])
+        Some(card::header(&args.agent, &args.task))
     }
 
     fn display_result(
         &self,
-        _args: &SubagentArgs,
+        args: &SubagentArgs,
         result: &ToolResult,
-        _partial: bool,
+        partial: bool,
     ) -> Option<Vec<StyledLine>> {
-        if result.is_error {
-            return None;
-        }
-        let text = result.text();
-        let transcript = result
-            .details
-            .get("transcript")
-            .and_then(serde_json::Value::as_str)
-            .map(|path| StyledLine::with_role(Role::Muted, format!("transcript {path}")));
-        Some(
-            text.lines()
-                .map(StyledLine::plain)
-                .chain(transcript)
-                .collect(),
-        )
+        card::body(&args.task, result, partial)
     }
 }
 
@@ -179,20 +155,35 @@ fn file_stem(call_id: &str) -> String {
     }
 }
 
-fn outcome(supervised: &Supervised, transcript: &Transcript) -> Result<ToolOutput, ToolError> {
+fn outcome(
+    supervised: &Supervised,
+    activity: &Activity<'_>,
+    transcript: &Transcript,
+) -> Result<ToolOutput, ToolError> {
     match &supervised.outcome {
-        Outcome::Answered { out_of_turns } => Ok(answer(
-            supervised.answer.as_deref(),
-            *out_of_turns,
-            transcript,
+        Outcome::Answered { out_of_turns } => {
+            let text = answer(activity.answer(), *out_of_turns, transcript);
+            Ok(ToolOutput::text(text)
+                .with_details(activity.finished(transcript.kept()))
+                .with_usage(activity.usage()))
+        }
+        Outcome::Failed(why) => Err(failed(
+            failure(why, supervised, activity, transcript),
+            activity,
         )),
-        Outcome::Failed(why) => Err(failure(why, supervised, transcript)),
     }
+}
+
+/// A failed call that says `message`, keeping what the subagent did and spent.
+fn failed(message: String, activity: &Activity<'_>) -> ToolError {
+    ToolError::new(message)
+        .with_details(activity.finished(None))
+        .with_usage(activity.usage())
 }
 
 /// The answer the model gets, cut to its head when long, and with a note when it was given only
 /// because the subagent ran `out_of_turns`.
-fn answer(text: Option<&str>, out_of_turns: bool, transcript: &Transcript) -> ToolOutput {
+fn answer(text: Option<&str>, out_of_turns: bool, transcript: &Transcript) -> String {
     let text = text.map(str::trim).unwrap_or_default();
     let text = match (text.is_empty(), head(text)) {
         (true, _) => "The subagent finished without an answer.".to_owned(),
@@ -213,14 +204,10 @@ fn answer(text: Option<&str>, out_of_turns: bool, transcript: &Transcript) -> To
             )
         }
     };
-    let output = ToolOutput::text(if out_of_turns {
+    if out_of_turns {
         format!("{OUT_OF_TURNS}\n\n{text}")
     } else {
         text
-    });
-    match transcript.kept() {
-        Some(path) => output.with_details(json!({ "transcript": path })),
-        None => output,
     }
 }
 
@@ -237,13 +224,18 @@ fn head(text: &str) -> Option<&str> {
     (end < text.len()).then(|| text.get(..end)).flatten()
 }
 
-/// A failed call: why, the end of the child's stderr, its last message, and where its session is.
-fn failure(why: &str, supervised: &Supervised, transcript: &Transcript) -> ToolError {
+/// What a failed call says: why, the end of the child's stderr, its last message, and where its
+/// session is.
+fn failure(
+    why: &str,
+    supervised: &Supervised,
+    activity: &Activity<'_>,
+    transcript: &Transcript,
+) -> String {
     let stderr = (!supervised.stderr.is_empty())
         .then(|| format!("The end of its stderr:\n{}", supervised.stderr));
-    let last = supervised
-        .answer
-        .as_deref()
+    let last = activity
+        .answer()
         .map(str::trim)
         .filter(|last| !last.is_empty())
         .map(|last| format!("Its last message:\n{last}"));
@@ -255,18 +247,7 @@ fn failure(why: &str, supervised: &Supervised, transcript: &Transcript) -> ToolE
         .chain(last)
         .chain(session)
         .collect();
-    ToolError::new(sections.join("\n\n"))
-}
-
-/// `text` within `width` characters, ending in `…` when cut.
-fn shortened(text: &str, width: usize) -> String {
-    match text.char_indices().nth(width) {
-        Some(_) => {
-            let kept: String = text.chars().take(width - 1).collect();
-            format!("{kept}…")
-        }
-        None => text.to_owned(),
-    }
+    sections.join("\n\n")
 }
 
 #[cfg(test)]

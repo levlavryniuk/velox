@@ -48,6 +48,6 @@ pub use rogue::run_rogue_plugin;
 pub use scripted::run_fake_plugin;
 pub use scripted_ui::{Asked, Respond, ScriptedUi, Shown};
 pub use silent_display::silent_display;
-pub use tools::{ToolLog, bash_plugin, read_plugin, tools_plugin};
+pub use tools::{SPENT, ToolLog, bash_plugin, read_plugin, tools_plugin};
 pub use transport::{Transport, example_binary};
 pub use ui::{GUARDED, UI_ID, run_ui_plugin, ui_plugin};

@@ -113,6 +113,7 @@ async fn look_at(ledger: &Ledger, path: &str, bytes: Vec<u8>) -> Result<ToolOutp
             ("width", picture.width.into()),
             ("height", picture.height.into()),
         ]),
+        usage: None,
     })
 }
 

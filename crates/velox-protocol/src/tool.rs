@@ -4,6 +4,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::message::Usage;
 use crate::ui::DialogKind;
 
 /// A tool a plugin offers the model, as declared in the handshake.
@@ -120,13 +121,17 @@ mod base64_data {
 }
 
 /// What a tool produced: progress while it runs, or the success value when it ends.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ToolOutput {
     /// What the model reads.
     pub content: Vec<ContentBlock>,
     /// Structured data for renderers and plugins; never sent to the model.
     #[serde(default)]
     pub details: serde_json::Value,
+    /// What the models the call used cost, for a tool that calls one; counted in the session's
+    /// spend when the call ends, never in its context, and never sent to the model. Since 6.3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
 }
 
 impl ToolOutput {
@@ -135,7 +140,7 @@ impl ToolOutput {
     pub fn text(text: impl Into<String>) -> Self {
         Self {
             content: vec![ContentBlock::text(text)],
-            details: serde_json::Value::Null,
+            ..Self::default()
         }
     }
 
@@ -145,16 +150,27 @@ impl ToolOutput {
         self.details = details;
         self
     }
+
+    /// Sets what the models the call used cost; the model never sees it.
+    #[must_use]
+    pub fn with_usage(mut self, usage: Usage) -> Self {
+        self.usage = Some(usage);
+        self
+    }
 }
 
 /// The final result of a tool call, success or failure, as the model gets it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ToolResult {
     /// What the model reads.
     pub content: Vec<ContentBlock>,
     /// Structured data for renderers and plugins; never sent to the model.
     #[serde(default)]
     pub details: serde_json::Value,
+    /// What the models the call used cost, for a tool that calls one, failed or not; counted in
+    /// the session's spend, never in its context, and never sent to the model. Since 6.3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
     /// Whether the call failed. The content then says why.
     pub is_error: bool,
 }
@@ -166,6 +182,7 @@ impl ToolResult {
         Self {
             content: output.content,
             details: output.details,
+            usage: output.usage,
             is_error: false,
         }
     }
@@ -176,6 +193,7 @@ impl ToolResult {
         Self {
             content: vec![ContentBlock::text(message)],
             details: serde_json::Value::Null,
+            usage: None,
             is_error: true,
         }
     }

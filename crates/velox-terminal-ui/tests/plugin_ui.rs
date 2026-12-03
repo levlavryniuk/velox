@@ -25,6 +25,15 @@ fn roomy_footer() -> Options {
     }
 }
 
+/// The footer: the last line of `picture` with anything on it.
+fn footer(picture: &str) -> &str {
+    picture
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap()
+}
+
 async fn harness() -> Harness {
     Harness::with_plugins(vec![(UI_ID, ui_plugin())]).await
 }
@@ -360,17 +369,50 @@ async fn statuses_follow_the_footer_and_are_cut_to_fit() {
         removed.contains("plan") && !removed.contains("main"),
         "{removed}"
     );
-    let footer = pictures
-        .of("cut")
-        .lines()
-        .rev()
-        .find(|line| !line.is_empty())
-        .unwrap()
-        .to_owned();
+    let footer = footer(pictures.of("cut"));
     assert!(footer.contains('…'), "{footer}");
     assert!(
         footer.chars().count() <= usize::from(common::SIZE.width),
         "{footer}"
+    );
+}
+
+#[tokio::test]
+async fn what_a_tool_spent_joins_the_session_cost_live_and_after_a_resume_but_not_the_context() {
+    let mut harness = Harness::new().await;
+    let mut steps = vec![Type("spend"), enter(), Wait(400), Shot("live")];
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, roomy_footer(), steps, async |provider| {
+        let request = provider.next_request().await.unwrap();
+        request.tool_call("s", "spend", json!({}));
+        request.finish_tool_use();
+        let request = provider.next_request().await.unwrap();
+        request.text("spent it");
+        request.finish();
+    })
+    .await;
+
+    assert_eq!(
+        footer(pictures.of("live")),
+        "/p · fake/fake-1 (off) · 0/100k · $0.250"
+    );
+
+    let history = harness.session_messages();
+    let displays = harness.core().tool_displays(&history).await;
+    let resumed = Options {
+        history,
+        displays,
+        ..roomy_footer()
+    };
+    let mut steps = vec![Wait(200), Shot("resumed")];
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, resumed, steps, silent).await;
+
+    assert_eq!(
+        footer(pictures.of("resumed")),
+        "/p · fake/fake-1 (off) · 0/100k · $0.250"
     );
 }
 

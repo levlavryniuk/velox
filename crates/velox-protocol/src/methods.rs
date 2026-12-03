@@ -152,7 +152,7 @@ pub struct StreamEventParams {
 }
 
 /// Params of `tool/progress`: partial output of the tool call of request `id`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ToolProgressParams {
     /// The id of the `call_tool` request.
     pub id: u64,
@@ -163,14 +163,14 @@ pub struct ToolProgressParams {
 /// Params of `display`: tool calls and results to render, answered in the same order.
 ///
 /// Batched so that replaying a long session costs one round trip, not one per call.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct DisplayParams {
     /// What to render.
     pub requests: Vec<DisplayRequest>,
 }
 
 /// One thing a tool is asked to render.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DisplayRequest {
     /// The header of a call, from its arguments.

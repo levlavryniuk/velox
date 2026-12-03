@@ -11,8 +11,8 @@ use std::time::Duration;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use velox_sdk::{
-    ExecutionMode, Plugin, PluginBuilder, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError,
-    ToolOutput, ToolResult,
+    Cost, ExecutionMode, Plugin, PluginBuilder, Role, StyledLine, StyledSpan, Tool, ToolCx,
+    ToolError, ToolOutput, ToolResult, Usage,
 };
 
 /// The order in which the timed fake tools started and ended.
@@ -50,8 +50,8 @@ pub fn bash_plugin(plugin_id: &str) -> Arc<dyn Plugin> {
     PluginBuilder::new(plugin_id).tool(Bash).build()
 }
 
-/// A plugin offering `echo`, `slow`, `barrier`, `deaf`, `fail`, `chatty` and `flood`, and the log
-/// the timed tools write to.
+/// A plugin offering `echo`, `slow`, `barrier`, `deaf`, `fail`, `chatty`, `flood` and `spend`,
+/// and the log the timed tools write to.
 #[must_use]
 pub fn tools_plugin(plugin_id: &str) -> (Arc<dyn Plugin>, ToolLog) {
     let log = ToolLog::default();
@@ -63,8 +63,42 @@ pub fn tools_plugin(plugin_id: &str) -> (Arc<dyn Plugin>, ToolLog) {
         .tool(Fail)
         .tool(Chatty)
         .tool(Flood)
+        .tool(Spend)
         .build();
     (plugin, log)
+}
+
+/// What a `spend` call reports its models used: $0.25.
+pub const SPENT: Usage = Usage {
+    input: 1_000,
+    output: 200,
+    cache_read: 0,
+    cache_write: 0,
+    cache_write_1h: None,
+    reasoning: None,
+    cost: Some(Cost {
+        input: 0.2,
+        output: 0.05,
+        cache_read: 0.0,
+        cache_write: 0.0,
+    }),
+};
+
+/// Returns `spent`, with [`SPENT`] as the usage of the models it called.
+struct Spend;
+
+impl Tool for Spend {
+    const NAME: &'static str = "spend";
+    const DESCRIPTION: &'static str = "Calls a model of its own, and says so.";
+    type Args = NoArgs;
+
+    fn call(
+        &self,
+        _args: NoArgs,
+        _cx: &ToolCx,
+    ) -> impl Future<Output = Result<ToolOutput, ToolError>> + Send {
+        std::future::ready(Ok(ToolOutput::text("spent").with_usage(SPENT)))
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]

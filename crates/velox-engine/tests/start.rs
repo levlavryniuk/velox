@@ -173,7 +173,7 @@ async fn a_tool_name_offered_twice_keeps_the_first_plugin_and_warns() {
     let core = start(&source, registry).await.unwrap();
 
     let warnings = core.warnings();
-    assert_eq!(warnings.len(), 7, "{warnings:?}");
+    assert_eq!(warnings.len(), 8, "{warnings:?}");
     assert_eq!(
         warnings.first().map(String::as_str),
         Some("plugin `second`: tool `echo` dropped, plugin `first` already contributes it")

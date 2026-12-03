@@ -121,7 +121,7 @@ pub enum ToolCallAction {
 
 /// Params of the `tool_result` hook: a finished call and what it returned. The answer is the
 /// result to give the model instead.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ToolResultParams {
     /// The call, with the arguments it ran with.
     pub call: ToolCall,

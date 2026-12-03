@@ -87,6 +87,11 @@ impl Footer {
     /// Counts what a request used.
     pub(crate) fn record(&mut self, usage: &Usage) {
         self.context_used = usage.total_input() + usage.output;
+        self.spend(usage);
+    }
+
+    /// Counts what a tool spent on models of its own: their contexts are not this session's.
+    pub(crate) fn spend(&mut self, usage: &Usage) {
         if let Some(cost) = &usage.cost {
             self.cost += cost.total();
         }

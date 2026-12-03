@@ -7,6 +7,7 @@ use std::process::ExitStatus;
 
 use velox_sdk::Cancel;
 
+use crate::activity::Activity;
 use crate::child::{self, End, Launch, Limits};
 
 /// How many times a subagent that crashed or went quiet is started again before the call fails.
@@ -25,8 +26,6 @@ const CANCELLED: &str = "it was cancelled";
 /// How a subagent's runs, together, ended.
 pub(crate) struct Supervised {
     pub(crate) outcome: Outcome,
-    /// The text of the last assistant message any of its runs added.
-    pub(crate) answer: Option<String>,
     /// The end of what its last run wrote to stderr.
     pub(crate) stderr: String,
 }
@@ -41,7 +40,8 @@ pub(crate) enum Outcome {
 
 /// Runs the subagent `launch` describes on `task` to its answer, starting it again on its own
 /// session when it ends abnormally or goes quiet, at most [`MAX_RESTARTS`] times, and once more
-/// to answer when it runs out of turns. Each restart and the turn limit are told to `on_warning`.
+/// to answer when it runs out of turns. What its runs do, each restart and the turn limit go into
+/// `activity`.
 ///
 /// # Errors
 ///
@@ -51,26 +51,21 @@ pub(crate) async fn supervise(
     task: &str,
     limits: Limits,
     cancel: &Cancel,
-    mut on_warning: impl FnMut(String),
+    activity: &mut Activity<'_>,
 ) -> io::Result<Supervised> {
     let mut input = task;
-    let mut turns = 0;
     let mut restarts = 0;
     let mut out_of_turns = false;
-    let mut answer = None;
     loop {
         if cancel.is_cancelled() {
             return Ok(Supervised {
                 outcome: Outcome::Failed(CANCELLED.to_owned()),
-                answer,
                 stderr: String::new(),
             });
         }
-        let finished = child::run(launch, input, limits, &mut turns, cancel).await?;
-        answer = finished.answer.or(answer);
+        let finished = child::run(launch, input, limits, activity, cancel).await?;
         let ended = |outcome| Supervised {
             outcome,
-            answer: answer.clone(),
             stderr: finished.stderr.clone(),
         };
         let why = match finished.end {
@@ -94,7 +89,7 @@ pub(crate) async fn supervise(
                 // Not a restart for trouble, so it doesn't count toward them.
                 out_of_turns = true;
                 input = ANSWER_NOW;
-                on_warning(format!(
+                activity.warn(&format!(
                     "turn limit ({}) reached, asked for an answer now",
                     limits.max_turns
                 ));
@@ -114,7 +109,7 @@ pub(crate) async fn supervise(
         }
         restarts += 1;
         input = CONTINUE;
-        on_warning(format!("restarted ({restarts} of {MAX_RESTARTS}): {why}"));
+        activity.warn(&format!("restarted ({restarts} of {MAX_RESTARTS}): {why}"));
     }
 }
 

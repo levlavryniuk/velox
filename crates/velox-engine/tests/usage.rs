@@ -104,3 +104,23 @@ async fn usage_with_its_cost_is_replayed_after_a_resume() {
         })
     );
 }
+
+#[tokio::test]
+async fn a_tool_results_usage_is_stored_and_survives_a_resume() {
+    let mut harness = Harness::new().await;
+    let events = harness.submit("spend").unwrap();
+    let pending = harness.provider.next_request().await.unwrap();
+    pending.tool_call("s", "spend", json!({}));
+    pending.finish_tool_use();
+    harness.provider.next_request().await.unwrap().finish();
+    collect(events).await;
+
+    let mut harness = harness.resumed().await;
+    harness.submit("again").unwrap();
+    let pending = harness.provider.next_request().await.unwrap();
+
+    let Some(Message::ToolResult { result, .. }) = pending.request().messages.get(2) else {
+        panic!("the tool result was not replayed");
+    };
+    assert_eq!(result.usage, Some(velox_test_fakes::SPENT));
+}

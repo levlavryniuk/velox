@@ -1,5 +1,6 @@
 ---
 source: crates/velox-protocol/tests/schema.rs
+assertion_line: 10
 expression: "velox_protocol::schema()"
 ---
 {
@@ -1636,6 +1637,17 @@ expression: "velox_protocol::schema()"
             "role": {
               "const": "tool_result",
               "type": "string"
+            },
+            "usage": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Usage"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the models the call used cost, for a tool that calls one, failed or not; counted in\nthe session's spend, never in its context, and never sent to the model. Since 6.3."
             }
           },
           "required": [
@@ -2848,6 +2860,17 @@ expression: "velox_protocol::schema()"
         "details": {
           "default": null,
           "description": "Structured data for renderers and plugins; never sent to the model."
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Usage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the models the call used cost, for a tool that calls one; counted in the session's\nspend when the call ends, never in its context, and never sent to the model. Since 6.3."
         }
       },
       "required": [
@@ -2892,6 +2915,17 @@ expression: "velox_protocol::schema()"
         "is_error": {
           "description": "Whether the call failed. The content then says why.",
           "type": "boolean"
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Usage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the models the call used cost, for a tool that calls one, failed or not; counted in\nthe session's spend, never in its context, and never sent to the model. Since 6.3."
         }
       },
       "required": [

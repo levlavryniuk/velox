@@ -116,6 +116,7 @@ async fn the_model_is_offered_every_loaded_tool() {
             ("fail", ExecutionMode::Parallel),
             ("chatty", ExecutionMode::Parallel),
             ("flood", ExecutionMode::Parallel),
+            ("spend", ExecutionMode::Parallel),
         ]
     );
 }

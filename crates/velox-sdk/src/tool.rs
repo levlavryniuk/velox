@@ -7,7 +7,7 @@ use std::future::Future;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use velox_plugin::ToolCx;
-use velox_protocol::{DialogKind, ExecutionMode, StyledLine, ToolOutput, ToolResult};
+use velox_protocol::{DialogKind, ExecutionMode, StyledLine, ToolOutput, ToolResult, Usage};
 
 /// An action a plugin offers the model.
 ///
@@ -74,10 +74,15 @@ pub trait Tool: Send + Sync + 'static {
 /// A tool call that failed; the model sees the message and may try something else.
 ///
 /// Any [`std::error::Error`] converts into one, so `?` works. The conversion keeps only the
-/// message, so wrap errors that need context with [`ToolError::new`] and `format!`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// message, so wrap errors that need context with [`ToolError::new`] and `format!`. A failure
+/// can still carry details for its display and the usage of the models it called, as a
+/// [`ToolOutput`] does.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ToolError {
     message: String,
+    details: serde_json::Value,
+    // Boxed: most errors have none, and every `Result` that holds one would pay for it.
+    usage: Option<Box<Usage>>,
 }
 
 impl ToolError {
@@ -86,13 +91,39 @@ impl ToolError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            details: serde_json::Value::Null,
+            usage: None,
         }
+    }
+
+    /// Sets the structured details that renderers and plugins see; the model never does.
+    #[must_use]
+    pub fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.details = details;
+        self
+    }
+
+    /// Sets what the models the call used cost before it failed; the model never sees it.
+    #[must_use]
+    pub fn with_usage(mut self, usage: Usage) -> Self {
+        self.usage = Some(Box::new(usage));
+        self
     }
 
     /// What the model will read.
     #[must_use]
     pub fn message(&self) -> &str {
         &self.message
+    }
+}
+
+impl From<ToolError> for ToolResult {
+    fn from(error: ToolError) -> Self {
+        Self {
+            details: error.details,
+            usage: error.usage.map(|usage| *usage),
+            ..Self::error(error.message)
+        }
     }
 }
 

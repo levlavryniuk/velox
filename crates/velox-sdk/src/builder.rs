@@ -681,7 +681,7 @@ impl<T: Tool> DynTool for T {
             };
             match Tool::call(self, args, cx).await {
                 Ok(output) => ToolResult::success(output),
-                Err(error) => ToolResult::error(error.message()),
+                Err(error) => error.into(),
             }
         })
     }

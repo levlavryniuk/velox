@@ -4,7 +4,9 @@
 //! `vx -p --json` with its own session, beside the parent's, and hands back only the child's final
 //! answer (ADR 0006). Read-only is a rule of the subagent's prompt, not enforced.
 
+mod activity;
 mod agents;
+mod card;
 mod child;
 mod supervise;
 mod tool;

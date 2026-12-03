@@ -1019,6 +1019,9 @@ impl App {
                 result,
                 display,
             } => {
+                if let Some(usage) = &result.usage {
+                    self.footer.spend(usage);
+                }
                 if let Some(card) = self.card(&id) {
                     card.finish(&result, &display);
                 }
@@ -1161,6 +1164,9 @@ impl App {
             }
             Message::AgentNotice { plugin, .. } => self.agent_noticed(plugin),
             Message::ToolResult { call_id, result } => {
+                if let Some(usage) = &result.usage {
+                    self.footer.spend(usage);
+                }
                 let Some(call) = calls.remove(call_id) else {
                     return;
                 };

@@ -11,9 +11,10 @@ use nix::unistd::Pid;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::time::Instant;
-use velox_sdk::{Cancel, Message, StopReason, ThinkingLevel};
+use velox_sdk::{Cancel, Message, ThinkingLevel};
 
 use crate::NESTED;
+use crate::activity::Activity;
 
 /// How long a cancelled child has between SIGTERM and SIGKILL: well inside the 5 seconds the
 /// Core gives a cancelled call.
@@ -45,11 +46,9 @@ pub(crate) struct Limits {
     pub(crate) max_turns: usize,
 }
 
-/// How a child ended, and what it said on the way.
+/// How a child ended.
 pub(crate) struct Finished {
     pub(crate) end: End,
-    /// The text of the last assistant message it added, if it added one.
-    pub(crate) answer: Option<String>,
     /// The end of what it wrote to stderr.
     pub(crate) stderr: String,
 }
@@ -66,7 +65,7 @@ pub(crate) enum End {
 }
 
 /// Runs the subagent `launch` describes on `input` until it exits, breaks `limits` or `cancel`
-/// fires. `turns` counts its assistant messages, and goes on from the count of earlier runs.
+/// fires. What it adds to its conversation goes into `activity`, which goes on from earlier runs.
 ///
 /// # Errors
 ///
@@ -75,7 +74,7 @@ pub(crate) async fn run(
     launch: &Launch<'_>,
     input: &str,
     limits: Limits,
-    turns: &mut usize,
+    activity: &mut Activity<'_>,
     cancel: &Cancel,
 ) -> io::Result<Finished> {
     let mut child = command(launch).spawn()?;
@@ -90,7 +89,6 @@ pub(crate) async fn run(
     drop(stdin);
 
     let mut lines = BufReader::new(stdout).lines();
-    let mut answer = None;
     let mut errors = Vec::new();
     let mut chunk = Vec::with_capacity(1024);
     let (mut stdout_open, mut stderr_open) = (true, true);
@@ -116,8 +114,8 @@ pub(crate) async fn run(
             line = lines.next_line(), if stdout_open => match line {
                 Ok(Some(line)) => {
                     watchdog.as_mut().reset(Instant::now() + limits.watchdog);
-                    let asked_for_tools = take_line(&line, &mut answer, turns);
-                    if asked_for_tools && *turns >= limits.max_turns {
+                    let asked_for_tools = take_line(&line, activity);
+                    if asked_for_tools && activity.turns() >= limits.max_turns {
                         stop(&mut child).await;
                         break End::OutOfTurns;
                     }
@@ -135,7 +133,7 @@ pub(crate) async fn run(
     let drain = async {
         while stdout_open && let Ok(Some(line)) = lines.next_line().await {
             // Too late to stop it for its turns: it has ended.
-            take_line(&line, &mut answer, turns);
+            take_line(&line, activity);
         }
         while stderr_open && matches!(stderr.read_buf(&mut chunk).await, Ok(n) if n > 0) {
             keep_end(&mut errors, &mut chunk);
@@ -144,7 +142,6 @@ pub(crate) async fn run(
     tokio::time::timeout(DRAIN_GRACE, drain).await.ok();
     Ok(Finished {
         end,
-        answer,
         stderr: String::from_utf8_lossy(&errors).trim().to_owned(),
     })
 }
@@ -175,13 +172,8 @@ fn command(launch: &Launch<'_>) -> Command {
 
 /// Takes in one `--json` line, a message the child added to its conversation, and returns
 /// whether it was a turn that asked for tools.
-fn take_line(line: &str, answer: &mut Option<String>, turns: &mut usize) -> bool {
-    let Ok(Message::Assistant(message)) = serde_json::from_str(line) else {
-        return false;
-    };
-    *turns += 1;
-    *answer = Some(message.text());
-    message.stop_reason == StopReason::ToolUse
+fn take_line(line: &str, activity: &mut Activity<'_>) -> bool {
+    serde_json::from_str::<Message>(line).is_ok_and(|message| activity.take(&message))
 }
 
 /// Moves `chunk` onto the end of `kept`, of which only the last [`STDERR_LIMIT`] bytes stay.
