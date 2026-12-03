@@ -965,7 +965,7 @@ mod budget {
     }
 
     fn a_minute(took: Duration) -> bool {
-        (Duration::from_secs(60)..Duration::from_secs(61)).contains(&took)
+        (Duration::from_mins(1)..Duration::from_secs(61)).contains(&took)
     }
 
     #[tokio::test]

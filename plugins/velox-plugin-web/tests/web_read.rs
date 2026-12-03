@@ -577,7 +577,7 @@ mod fetching {
         serve(
             &server,
             "/page",
-            ResponseTemplate::new(200).set_delay(Duration::from_secs(3600)),
+            ResponseTemplate::new(200).set_delay(Duration::from_hours(1)),
         )
         .await;
         let web = Web::start(Transport::InProcess, &Host::saved_at(&file), loopback()).await;

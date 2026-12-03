@@ -424,8 +424,8 @@ mod tests {
         for dir in [&stale, &fresh, &unrelated] {
             fs::create_dir(dir).unwrap();
         }
-        age(&stale, STALE_AFTER + Duration::from_secs(60));
-        age(&unrelated, STALE_AFTER + Duration::from_secs(60));
+        age(&stale, STALE_AFTER + Duration::from_mins(1));
+        age(&unrelated, STALE_AFTER + Duration::from_mins(1));
 
         store(root.path(), SESSION_BUDGET)
             .save(
