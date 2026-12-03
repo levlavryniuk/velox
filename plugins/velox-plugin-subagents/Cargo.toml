@@ -1,0 +1,24 @@
+[package]
+name = "velox-plugin-subagents"
+description = "First-party Extra: the subagent tool, which delegates a task to a scout or a reviewer running as a child vx."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nix = { version = "0.31.3", default-features = false, features = ["signal"] }
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tempfile = "3.27.0"
+tokio = { version = "1.53.3", features = ["io-util", "macros", "process", "time"] }
+velox-sdk = { version = "0.2.13", path = "../../crates/velox-sdk" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+insta = "1.49.0"
+velox-test-fakes = { path = "../../crates/velox-test-fakes" }
+tokio = { version = "1.53.3", features = ["rt", "macros", "time"] }

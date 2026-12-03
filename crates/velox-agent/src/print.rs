@@ -14,7 +14,7 @@ use velox_protocol::{Dialog, Message, NotifyLevel, ToolCall};
 use crate::cli::{Cli, SessionChoice};
 use crate::config;
 use crate::credentials;
-use crate::interrupt::Interrupts;
+use crate::interrupt::{self, Interrupts};
 use crate::plugins;
 use crate::session;
 
@@ -169,7 +169,8 @@ pub(crate) fn load_config(flag: Option<&Path>) -> Result<(Config, PathBuf), Stri
 ///
 /// A run a plugin chains after it, with `NextRun`, is followed, and the answer is the last one's.
 /// With `verbose`, each tool call is reported on stderr as it starts. SIGINT or SIGTERM aborts
-/// the run, which is given the time it needs to stop; a second signal gives up on that.
+/// the run, which is given the time it needs to stop; a second signal gives up on that. A
+/// subagent's run is aborted the same way once the velox that started it is gone.
 ///
 /// Print mode has no one to ask: it draws no dialog, so the tools that ask the user are not
 /// offered and a plugin's dialogs are never shown. What plugins show (apart from notifications,
@@ -188,6 +189,8 @@ async fn answer(
         .map_err(|error| Stop::Failed(error.to_string()))?;
     let mut answer = String::new();
     let mut aborting = false;
+    let orphaned = interrupt::orphaned();
+    tokio::pin!(orphaned);
     loop {
         tokio::select! {
             next = events.recv() => {
@@ -210,6 +213,10 @@ async fn answer(
                 if aborting {
                     return Err(Stop::Aborted);
                 }
+                aborting = true;
+                core.abort();
+            }
+            () = &mut orphaned, if !aborting => {
                 aborting = true;
                 core.abort();
             }

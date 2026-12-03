@@ -25,12 +25,24 @@ struct Env {
 
 /// A model turn that calls `read` on `path`.
 fn reads(path: &str) -> ResponseTemplate {
-    let arguments = json!({ "path": path }).to_string();
+    calls("read", &json!({ "path": path }))
+}
+
+/// A model turn that calls `bash` with `command`.
+fn runs(command: &str, timeout_seconds: u32) -> ResponseTemplate {
+    calls(
+        "bash",
+        &json!({ "command": command, "timeout_seconds": timeout_seconds }),
+    )
+}
+
+/// A model turn that calls the tool `name` with `args`, as the call `call_1`.
+fn calls(name: &str, args: &Value) -> ResponseTemplate {
     let call = json!({
         "choices": [{ "delta": { "tool_calls": [{
             "index": 0,
             "id": "call_1",
-            "function": { "name": "read", "arguments": arguments },
+            "function": { "name": name, "arguments": args.to_string() },
         }]}}]
     });
     let body = format!(
@@ -39,20 +51,13 @@ fn reads(path: &str) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
 }
 
-/// A model turn that calls `bash` with `command`.
-fn runs(command: &str, timeout_seconds: u32) -> ResponseTemplate {
-    let arguments = json!({ "command": command, "timeout_seconds": timeout_seconds }).to_string();
-    let call = json!({
-        "choices": [{ "delta": { "tool_calls": [{
-            "index": 0,
-            "id": "call_1",
-            "function": { "name": "bash", "arguments": arguments },
-        }]}}]
-    });
-    let body = format!(
-        "data: {call}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
-    );
-    ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
+/// A model turn that answers `text`.
+fn says(text: &str) -> ResponseTemplate {
+    let delta = json!({ "choices": [{ "delta": { "content": text }, "finish_reason": "stop" }] });
+    ResponseTemplate::new(200).set_body_raw(
+        format!("data: {delta}\n\ndata: [DONE]\n\n"),
+        "text/event-stream",
+    )
 }
 
 fn answer() -> ResponseTemplate {
@@ -1301,4 +1306,117 @@ async fn choosing_a_session_needs_the_interactive_mode() {
         "{}",
         stderr(&output)
     );
+}
+
+/// The names of the tools a request offered the model.
+fn offered(body: &Value) -> Vec<&str> {
+    body["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_model_delegates_to_a_scout_that_answers_through_a_child_vx() {
+    let task = "Find where retries are decided.";
+    let env = Env::scripted(vec![
+        calls("subagent", &json!({ "agent": "scout", "task": task })),
+        says("Retries are decided in retry.rs."),
+        says("The scout found it."),
+    ])
+    .await;
+    env.write_config_with("local/llama3.2", "[[plugin]]\nid = \"subagents\"\n", "");
+    let session = env.dir.path().join("parent.jsonl");
+
+    let output = env
+        .velox(
+            &[
+                "-p",
+                "--session-file",
+                session.to_str().unwrap(),
+                "where are retries decided?",
+                "--config",
+                &config_arg(&env),
+            ],
+            "",
+        )
+        .await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "The scout found it.\n");
+    let bodies = env.bodies().await;
+    assert_eq!(bodies.len(), 3, "the parent, the scout, the parent again");
+    assert!(offered(&bodies[0]).contains(&"subagent"));
+    let scout = &bodies[1];
+    assert!(
+        !offered(scout).contains(&"subagent"),
+        "a subagent can't start subagents"
+    );
+    let system = scout["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("# You are a subagent"), "{system}");
+    assert!(system.contains("# Scout"), "{system}");
+    assert_eq!(
+        scout["messages"][1],
+        json!({ "role": "user", "content": task })
+    );
+    let returned = bodies[2]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .unwrap();
+    assert_eq!(returned["content"], "Retries are decided in retry.rs.");
+    let transcript =
+        std::fs::read_to_string(env.dir.path().join("parent.subagents/call_1.jsonl")).unwrap();
+    assert!(
+        transcript.contains("Retries are decided in retry.rs."),
+        "{transcript}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subagent_stops_once_the_velox_that_started_it_is_gone() {
+    use std::io::BufRead as _;
+
+    let env = Env::new(answer().set_delay(Duration::from_mins(1))).await;
+    env.write_config("local/llama3.2");
+    let vx = Command::cargo_bin("vx").unwrap().get_program().to_owned();
+    // A stand-in for the velox that starts it: a shell that says the subagent's pid.
+    let mut parent = std::process::Command::new("/bin/bash")
+        .arg("-c")
+        .arg(
+            r#""$0" -p go --no-session --config "$1" < /dev/null > /dev/null 2>&1 & echo $!; wait"#,
+        )
+        .arg(vx)
+        .arg(config_arg(&env))
+        .stdout(std::process::Stdio::piped())
+        .env_clear()
+        .env("HOME", env.dir.path())
+        .env("VELOX_DATA_DIR", env.dir.path().join("data"))
+        .env("VELOX_SUBAGENT", "1")
+        .spawn()
+        .unwrap();
+    let mut pid = String::new();
+    std::io::BufReader::new(parent.stdout.take().unwrap())
+        .read_line(&mut pid)
+        .unwrap();
+    let pid = pid.trim().to_owned();
+    while env.bodies().await.is_empty() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    parent.kill().unwrap();
+    parent.wait().unwrap();
+
+    eventually("the subagent to stop", || {
+        !std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    })
+    .await;
 }

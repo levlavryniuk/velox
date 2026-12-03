@@ -70,7 +70,7 @@ Only velox's own saves touch the file, and each is made to the file as it is the
 
 ## Plugin entries
 
-Entries load in file order, which also orders hooks and system-prompt sections. `id` must match the plugin's handshake id. No `source` means a compiled-in first-party plugin: `files`, `shell`, `peers`, `web`, `questionnaire`, `anthropic`, `openai` or `openai-compat`. The `peers` Extra is opt-in: add `[[plugin]]` with `id = "peers"` (no config required), or enable it in `vx setup`. It needs `files` to publish file fingerprints. The `web` Extra is opt-in too: see [Web access](#web-access). So is the `questionnaire` Extra (`id = "questionnaire"`, no config).
+Entries load in file order, which also orders hooks and system-prompt sections. `id` must match the plugin's handshake id. No `source` means a compiled-in first-party plugin: `files`, `shell`, `peers`, `web`, `questionnaire`, `subagents`, `anthropic`, `openai` or `openai-compat`. The `peers` Extra is opt-in: add `[[plugin]]` with `id = "peers"` (no config required), or enable it in `vx setup`. It needs `files` to publish file fingerprints. The `web` Extra is opt-in too: see [Web access](#web-access). So is the `questionnaire` Extra (`id = "questionnaire"`, no config), and the `subagents` Extra: see [Subagents](#subagents).
 
 ```toml
 [[plugin]]
@@ -121,6 +121,21 @@ models = ["my-model", { id = "my-large-model", context_window = 131072, max_outp
 ```
 
 Without `models`, velox calls `GET <base_url>/models`. Explicit model tables accept `id`, optional `name`, `context_window` (default 128000) and `max_output` (default 16384); they are text-only and declare no thinking levels or cost rates. `requires_api_key` defaults to false; when true, log in to that provider id with `/login` and the stored key is sent as a bearer token. There is no environment credential fallback at run time. See `vx docs providers` for the other provider configs and auth.
+
+## Subagents
+
+The `subagents` Extra gives the model one Tool, `subagent`, which hands a task to a scout or a reviewer and gets back only its final answer. The **scout** gathers evidence from the code, and from the web when the `web` Extra is on, and answers with every claim cited and what it could not find. The **reviewer** reviews a change (uncommitted changes unless the task names a commit range or a branch) against the spec, issue or task it was meant to do, and answers with a verdict and findings. A subagent only reads: that is a rule of its prompt, not enforced.
+
+Each call starts another `vx -p` in the session's working directory, with this config and the session's model and thinking level, so it has the same plugins, context files and skills, and spends on your model too. It has its own context: the reads it takes stay out of the session's. Several calls in one message run at once. Aborting the run stops every subagent, and a subagent stops when the velox that started it is gone. A subagent can't start subagents.
+
+Its session is saved beside the session file, in a directory named like it with the extension `.subagents`, one file per call, and is never listed by `/resume`. `vx --session-file <path>` opens one to carry on talking to it. An unsaved session keeps a subagent's session only for the call.
+
+It is off until you turn it on in `vx setup`, with `vx plugin enable subagents` or with an entry. It has no config.
+
+```toml
+[[plugin]]
+id = "subagents"
+```
 
 ## Web access
 

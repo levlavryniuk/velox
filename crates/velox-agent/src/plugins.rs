@@ -1,6 +1,8 @@
 //! The plugins this binary can load: the first-party ones compiled in, and the directory the
 //! third-party ones are installed in.
 
+use std::path::PathBuf;
+
 use velox_engine::{Config, Endpoint, HostDirs, Preset, PresetKind, Registry};
 
 /// The providers velox offers to set up, in the order they are listed: the setup wizard, `velox
@@ -54,7 +56,7 @@ pub(crate) struct Extra {
 }
 
 /// The Extras, in the order the setup wizard offers them.
-pub(crate) const EXTRAS: [Extra; 3] = [
+pub(crate) const EXTRAS: [Extra; 4] = [
     Extra {
         id: velox_plugin_peers::ID,
         question: "Peer change notices (Extra)",
@@ -73,6 +75,12 @@ pub(crate) const EXTRAS: [Extra; 3] = [
         question: "Questionnaires (Extra)",
         note: "The questionnaire Extra lets the agent put a few multiple-choice questions to you \
                in one dialog when a decision is yours to make.",
+    },
+    Extra {
+        id: velox_plugin_subagents::ID,
+        question: "Subagents (Extra)",
+        note: "The subagents Extra lets the agent hand a search or a review to a scout or a \
+               reviewer: another velox with its own context, which spends on your model too.",
     },
 ];
 
@@ -94,6 +102,10 @@ pub(crate) fn registry(config: &Config) -> Registry {
             velox_plugin_questionnaire::ID,
             velox_plugin_questionnaire::plugin(),
         )
+        .with(
+            velox_plugin_subagents::ID,
+            velox_plugin_subagents::plugin(vx_binary()),
+        )
         .with(velox_plugin_anthropic::ID, velox_plugin_anthropic::plugin())
         .with(velox_plugin_openai::ID, velox_plugin_openai::plugin())
         .with(
@@ -104,4 +116,13 @@ pub(crate) fn registry(config: &Config) -> Registry {
         Some(dir) => registry.installed_in(dir),
         None => registry,
     }
+}
+
+/// The velox a subagent runs as: this binary, or `vx` on the `PATH` once `vx update` has replaced
+/// it (Linux then names the running one `… (deleted)`).
+fn vx_binary() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .filter(|path| path.exists())
+        .unwrap_or_else(|| "vx".into())
 }

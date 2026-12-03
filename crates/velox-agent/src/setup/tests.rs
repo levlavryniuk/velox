@@ -98,10 +98,11 @@ const API_KEY: usize = 1;
 
 /// The Extras by id, with the question about each, in the order the wizard asks them after the
 /// model.
-const ASKED_EXTRAS: [(&str, &str); 3] = [
+const ASKED_EXTRAS: [(&str, &str); 4] = [
     ("peers", "Peer change notices (Extra)"),
     ("web", "Web access (Extra)"),
     ("questionnaire", "Questionnaires (Extra)"),
+    ("subagents", "Subagents (Extra)"),
 ];
 
 /// `answers`, then the answers that leave every Extra as it is: the first option, which is what
@@ -191,6 +192,11 @@ async fn web_is_opt_in_and_a_rerun_can_keep_or_disable_it() {
 #[tokio::test]
 async fn questionnaire_is_opt_in_and_a_rerun_can_keep_or_disable_it() {
     an_extra_is_opt_in_and_a_rerun_can_keep_or_disable_it("questionnaire").await;
+}
+
+#[tokio::test]
+async fn subagents_is_opt_in_and_a_rerun_can_keep_or_disable_it() {
+    an_extra_is_opt_in_and_a_rerun_can_keep_or_disable_it("subagents").await;
 }
 
 #[tokio::test]

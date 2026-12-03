@@ -35,3 +35,7 @@ enabled = false
 [[plugin]]
 id = "questionnaire"
 enabled = false
+
+[[plugin]]
+id = "subagents"
+enabled = false
