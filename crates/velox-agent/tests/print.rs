@@ -60,6 +60,17 @@ fn says(text: &str) -> ResponseTemplate {
     )
 }
 
+/// A model turn that answers `text` and reports spending `input` and `output` tokens.
+fn says_spending(text: &str, input: u64, output: u64) -> ResponseTemplate {
+    let delta = json!({ "choices": [{ "delta": { "content": text }, "finish_reason": "stop" }] });
+    let usage =
+        json!({ "choices": [], "usage": { "prompt_tokens": input, "completion_tokens": output } });
+    ResponseTemplate::new(200).set_body_raw(
+        format!("data: {delta}\n\ndata: {usage}\n\ndata: [DONE]\n\n"),
+        "text/event-stream",
+    )
+}
+
 fn answer() -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_raw(ANSWER, "text/event-stream")
 }
@@ -1325,6 +1336,19 @@ async fn choosing_a_session_needs_the_interactive_mode() {
     );
 }
 
+/// The messages saved in the session file at `path`.
+fn saved_messages(path: &std::path::Path) -> Vec<Message> {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter_map(|line| {
+            let entry: Value = serde_json::from_str(line).unwrap();
+            let message = entry.get("message")?;
+            Some(serde_json::from_value(message.clone()).unwrap())
+        })
+        .collect()
+}
+
 /// The names of the tools a request offered the model.
 fn offered(body: &Value) -> Vec<&str> {
     body["tools"]
@@ -1340,7 +1364,7 @@ async fn the_model_delegates_to_a_scout_that_answers_through_a_child_vx() {
     let task = "Find where retries are decided.";
     let env = Env::scripted(vec![
         calls("subagent", &json!({ "agent": "scout", "task": task })),
-        says("Retries are decided in retry.rs."),
+        says_spending("Retries are decided in retry.rs.", 10, 5),
         says("The scout found it."),
     ])
     .await;
@@ -1385,6 +1409,19 @@ async fn the_model_delegates_to_a_scout_that_answers_through_a_child_vx() {
         .find(|message| message["role"] == "tool")
         .unwrap();
     assert_eq!(returned["content"], "Retries are decided in retry.rs.");
+    let saved = saved_messages(&session)
+        .into_iter()
+        .find_map(|message| {
+            let Message::ToolResult { result, .. } = message else {
+                return None;
+            };
+            Some(result)
+        })
+        .unwrap();
+    let usage = saved
+        .usage
+        .expect("the scout's spend is saved with its result");
+    assert_eq!((usage.input, usage.output), (10, 5));
     let transcript =
         std::fs::read_to_string(env.dir.path().join("parent.subagents/call_1.jsonl")).unwrap();
     assert!(
