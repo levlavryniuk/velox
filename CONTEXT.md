@@ -177,6 +177,14 @@ _Avoid_: summarization, truncation
 An agent the model delegates one task to, running with its own context apart from the session's and handing back only its final answer.
 _Avoid_: worker, child agent, helper
 
+**Scout**:
+The subagent that gathers evidence from the codebase or the web and hands back a short digest with its sources cited.
+_Avoid_: researcher, explorer, finder
+
+**Reviewer**:
+The subagent that reviews a change against what it was meant to do and hands back findings and a verdict.
+_Avoid_: critic, oracle, review agent
+
 ### Instructions
 
 **Skill**:
