@@ -1,10 +1,10 @@
 //! The `subagent` tool through the `Plugin` trait, against a fake `vx`: a bash script that records
-//! how it was started and plays a scripted run.
+//! how it was started and plays a scripted run for each start.
 
 #![cfg(test)]
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -20,33 +20,63 @@ use velox_test_fakes::plain;
 
 const TASK: &str = "Find where retries are decided.\nLook in the engine first.";
 
-/// A `vx` that records its arguments, stdin, working directory and `VELOX_SUBAGENT`, then
-/// prints the lines given to it and runs `then`.
+/// What one start of a fake `vx` does: prints `lines`, then runs the bash in `then`.
+struct Run<'a> {
+    lines: Vec<String>,
+    then: &'a str,
+}
+
+/// A run that prints `lines` and then runs `then`.
+fn run(lines: Vec<String>, then: &str) -> Run<'_> {
+    Run { lines, then }
+}
+
+/// A `vx` that records its arguments and stdin for each start, and its working directory,
+/// `VELOX_SUBAGENT` and pid, then plays the run of that start: the last run plays for every start
+/// after it.
 struct FakeVx {
     dir: TempDir,
 }
 
 impl FakeVx {
-    fn new(lines: &[String], then: &str) -> Self {
+    fn starts(runs: &[Run<'_>]) -> Self {
         let dir = TempDir::new().unwrap();
-        std::fs::write(dir.path().join("out"), lines.join("\n") + "\n").unwrap();
+        for (index, run) in runs.iter().enumerate() {
+            let start = index + 1;
+            let out: String = run
+                .lines
+                .iter()
+                .flat_map(|line| [line.as_str(), "\n"])
+                .collect();
+            std::fs::write(dir.path().join(format!("out.{start}")), out).unwrap();
+            std::fs::write(dir.path().join(format!("then.{start}")), run.then).unwrap();
+        }
         let script = format!(
             r#"#!/bin/bash
 rec='{}'
-printf '%s\0' "$@" > "$rec/args"
-cat > "$rec/stdin"
+n=1
+while [ -e "$rec/args.$n" ]; do n=$((n + 1)); done
+printf '%s\0' "$@" > "$rec/args.$n"
+cat > "$rec/stdin.$n"
 pwd -P > "$rec/cwd"
 printf '%s' "$VELOX_SUBAGENT" > "$rec/nested"
 echo $$ > "$rec/pid"
-cat "$rec/out"
-{then}
+r=$(( n < {runs} ? n : {runs} ))
+cat "$rec/out.$r"
+. "$rec/then.$r"
 "#,
-            dir.path().display()
+            dir.path().display(),
+            runs = runs.len(),
         );
         let vx = dir.path().join("vx");
         std::fs::write(&vx, script).unwrap();
         std::fs::set_permissions(&vx, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         Self { dir }
+    }
+
+    /// A `vx` that prints `lines` and runs `then` on every start.
+    fn new(lines: &[String], then: &str) -> Self {
+        Self::starts(&[run(lines.to_vec(), then)])
     }
 
     /// A `vx` that answers `text` and exits 0.
@@ -62,11 +92,37 @@ cat "$rec/out"
         std::fs::read_to_string(self.dir.path().join(name)).unwrap()
     }
 
+    /// The arguments of the first start.
     fn args(&self) -> Vec<String> {
-        self.recorded("args")
+        self.args_of(1)
+    }
+
+    fn args_of(&self, start: usize) -> Vec<String> {
+        self.recorded(&format!("args.{start}"))
             .split_terminator('\0')
             .map(str::to_owned)
             .collect()
+    }
+
+    fn stdin_of(&self, start: usize) -> String {
+        self.recorded(&format!("stdin.{start}"))
+    }
+
+    /// How many times it was started.
+    fn started(&self) -> usize {
+        std::fs::read_dir(self.dir.path())
+            .unwrap()
+            .filter(|entry| {
+                let name = entry.as_ref().unwrap().file_name();
+                name.to_string_lossy().starts_with("args.")
+            })
+            .count()
+    }
+
+    /// Whether the process of its last start has ended.
+    fn has_ended(&self) -> bool {
+        let pid: i32 = self.recorded("pid").trim().parse().unwrap();
+        nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_err()
     }
 }
 
@@ -77,6 +133,22 @@ fn user(text: &str) -> String {
 
 /// A `--json` line for an assistant message that says `text`.
 fn says(text: &str) -> String {
+    turn(text, StopReason::Stop)
+}
+
+/// A `--json` line for an assistant message that says `text` and asks for tools.
+fn asks_for_tools(text: &str) -> String {
+    turn(text, StopReason::ToolUse)
+}
+
+/// `count` turns that ask for tools.
+fn tool_turns(count: usize) -> Vec<String> {
+    (1..=count)
+        .map(|turn| asks_for_tools(&format!("turn {turn}")))
+        .collect()
+}
+
+fn turn(text: &str, stop_reason: StopReason) -> String {
     serde_json::to_string(&Message::Assistant(AssistantMessage {
         content: vec![AssistantBlock::Text {
             text: text.to_owned(),
@@ -86,7 +158,7 @@ fn says(text: &str) -> String {
             model: "llama".to_owned(),
         },
         usage: None,
-        stop_reason: StopReason::Stop,
+        stop_reason,
     }))
     .unwrap()
 }
@@ -148,6 +220,7 @@ impl CoreLink for Host {
 struct Parent {
     dir: TempDir,
     saved: bool,
+    watchdog: Duration,
 }
 
 impl Parent {
@@ -155,14 +228,20 @@ impl Parent {
         Self {
             dir: TempDir::new().unwrap(),
             saved: true,
+            watchdog: Duration::from_secs(30),
         }
     }
 
     fn ephemeral() -> Self {
         Self {
-            dir: TempDir::new().unwrap(),
             saved: false,
+            ..Self::saved()
         }
+    }
+
+    /// The same parent, whose subagents may go quiet for `watchdog`.
+    fn with_watchdog(self, watchdog: Duration) -> Self {
+        Self { watchdog, ..self }
     }
 
     fn cwd(&self) -> PathBuf {
@@ -178,7 +257,7 @@ impl Parent {
     }
 
     async fn load(&self, vx: &FakeVx) -> (Arc<dyn Plugin>, Manifest) {
-        let plugin = plugin(vx.path());
+        let plugin = plugin(vx.path(), self.watchdog);
         plugin.connect(CoreHandle::new(Arc::new(Host {
             cwd: self.cwd(),
             session_file: self.saved.then(|| self.session_file()),
@@ -195,11 +274,23 @@ impl Parent {
     }
 
     async fn delegate(&self, vx: &FakeVx, cancel: Cancel) -> ToolResult {
+        self.delegate_watching(vx, cancel).await.0
+    }
+
+    /// Delegates [`TASK`] to a scout: the result, and the last progress the call reported.
+    async fn delegate_watching(&self, vx: &FakeVx, cancel: Cancel) -> (ToolResult, String) {
         let (plugin, _) = self.load(vx).await;
-        let cx = ToolCx::new(cancel, |_| {}).with_call_id("call_1");
-        plugin
+        let progress = Arc::new(Mutex::new(String::new()));
+        let reported = Arc::clone(&progress);
+        let cx = ToolCx::new(cancel, move |output: ToolOutput| {
+            *reported.lock().unwrap() = ToolResult::success(output).text();
+        })
+        .with_call_id("call_1");
+        let result = plugin
             .call_tool("subagent", json!({ "agent": "scout", "task": TASK }), &cx)
-            .await
+            .await;
+        let progress = progress.lock().unwrap().clone();
+        (result, progress)
     }
 }
 
@@ -251,7 +342,7 @@ async fn the_child_is_vx_on_the_task_with_the_agents_prompt_and_the_active_model
             "high",
         ]
     );
-    assert_eq!(vx.recorded("stdin"), TASK);
+    assert_eq!(vx.stdin_of(1), TASK);
     assert_eq!(vx.recorded("cwd").trim(), parent.cwd().to_str().unwrap());
     assert_eq!(vx.recorded("nested"), "1");
 }
@@ -304,22 +395,191 @@ async fn a_failed_child_says_why_what_it_printed_its_last_words_and_where_its_se
         "echo 'provider exploded' >&2\nexit 1",
     );
 
-    let result = parent.delegate(&vx, Cancel::new()).await;
+    let (result, progress) = parent.delegate_watching(&vx, Cancel::new()).await;
 
     assert!(result.is_error);
+    assert_eq!(vx.started(), 4);
+    insta::assert_snapshot!(progress, @r"
+    ⚠ restarted (1 of 3): it exited with code 1
+    ⚠ restarted (2 of 3): it exited with code 1
+    ⚠ restarted (3 of 3): it exited with code 1
+    ");
     let session = parent
         .cwd()
         .join("2026-12-03_parent.subagents/call_1.jsonl");
     assert_eq!(
         result.text(),
         format!(
-            "The subagent failed: it exited with code 1.\n\n\
+            "The subagent failed: it exited with code 1, after 3 restarts.\n\n\
              The end of its stderr:\nprovider exploded\n\n\
              Its last message:\nHalf way there.\n\n\
              Its session: {}",
             session.display()
         )
     );
+}
+
+#[tokio::test]
+async fn a_crashed_child_is_started_again_on_its_session_and_told_to_continue() {
+    let parent = Parent::saved();
+    let vx = FakeVx::starts(&[
+        run(vec![user(TASK), asks_for_tools("Reading.")], "exit 1"),
+        run(vec![says("Retries are decided in retry.rs.")], ""),
+    ]);
+
+    let (result, progress) = parent.delegate_watching(&vx, Cancel::new()).await;
+
+    assert_eq!(result.text(), "Retries are decided in retry.rs.");
+    assert_eq!(vx.started(), 2);
+    assert_eq!(vx.args_of(2), vx.args_of(1));
+    assert_eq!(
+        vx.stdin_of(2),
+        "You were interrupted. Continue the task where you left off."
+    );
+    assert_eq!(progress, "⚠ restarted (1 of 3): it exited with code 1");
+}
+
+#[tokio::test]
+async fn a_child_that_goes_quiet_is_stopped_and_started_again_until_the_restarts_run_out() {
+    let parent = Parent::saved().with_watchdog(Duration::from_millis(200));
+    let vx = FakeVx::new(&[user(TASK), asks_for_tools("Reading.")], "sleep 30");
+
+    let result = parent.delegate(&vx, Cancel::new()).await;
+
+    assert!(result.is_error);
+    assert!(
+        result.text().starts_with(
+            "The subagent failed: it added nothing to its conversation for 200ms, after 3 restarts."
+        ),
+        "{}",
+        result.text()
+    );
+    assert_eq!(vx.started(), 4);
+    assert!(vx.has_ended(), "the last child is still running");
+}
+
+#[tokio::test]
+async fn a_usage_config_or_credential_error_fails_at_once() {
+    let parent = Parent::saved();
+    let vx = FakeVx::new(
+        &[],
+        "echo 'vx: provider error: HTTP 401; log in again with `vx login local`' >&2\nexit 2",
+    );
+
+    let result = parent.delegate(&vx, Cancel::new()).await;
+
+    assert!(result.is_error);
+    assert!(
+        result.text().starts_with(
+            "The subagent failed: it exited with code 2, a usage, config or credential error \
+             that a restart can't fix.\n\nThe end of its stderr:\nvx: provider error: HTTP 401"
+        ),
+        "{}",
+        result.text()
+    );
+    assert_eq!(vx.started(), 1);
+}
+
+#[tokio::test]
+async fn an_abort_after_a_restart_stops_the_child_and_starts_no_other() {
+    let parent = Parent::saved();
+    let vx = FakeVx::starts(&[
+        run(vec![user(TASK)], "exit 1"),
+        run(vec![], "touch \"$rec/ready\"\nsleep 30"),
+    ]);
+    let cancel = Cancel::new();
+
+    let (result, ()) = tokio::join!(parent.delegate(&vx, cancel.clone()), async {
+        while !vx.dir.path().join("ready").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        cancel.cancel();
+    });
+
+    assert!(
+        result
+            .text()
+            .starts_with("The subagent failed: it was cancelled."),
+        "{}",
+        result.text()
+    );
+    assert_eq!(vx.started(), 2);
+    assert!(vx.has_ended(), "the child is still running");
+}
+
+#[tokio::test]
+async fn at_its_turn_limit_a_child_still_asking_for_tools_is_told_once_to_answer() {
+    let parent = Parent::saved();
+    let mut first = vec![user(TASK)];
+    first.extend(tool_turns(50));
+    let vx = FakeVx::starts(&[
+        run(first, "sleep 30"),
+        run(vec![says("Best effort: retry.rs, probably.")], ""),
+    ]);
+
+    let (result, progress) = parent.delegate_watching(&vx, Cancel::new()).await;
+
+    assert_eq!(
+        result.text(),
+        "[The subagent reached its turn limit and was told to answer, so this answer may be \
+         incomplete.]\n\nBest effort: retry.rs, probably."
+    );
+    assert_eq!(vx.started(), 2);
+    assert_eq!(
+        vx.stdin_of(2),
+        "Turn limit reached. Don't call tools. Answer now with your best findings and say what \
+         you couldn't check."
+    );
+    assert_eq!(
+        progress,
+        "⚠ turn limit (50) reached, asked for an answer now"
+    );
+}
+
+#[tokio::test]
+async fn the_answer_now_restart_does_not_count_toward_the_three() {
+    let parent = Parent::saved();
+    let mut first = vec![user(TASK)];
+    first.extend(tool_turns(50));
+    let vx = FakeVx::starts(&[
+        run(first, "sleep 30"),
+        run(vec![], "exit 1"),
+        run(vec![], "exit 1"),
+        run(vec![], "exit 1"),
+        run(vec![says("Found it.")], ""),
+    ]);
+
+    let result = parent.delegate(&vx, Cancel::new()).await;
+
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().ends_with("Found it."), "{}", result.text());
+    assert_eq!(vx.started(), 5);
+}
+
+#[tokio::test]
+async fn turns_count_across_restarts_and_asking_for_tools_after_the_limit_fails() {
+    let parent = Parent::saved();
+    let mut first = vec![user(TASK)];
+    first.extend(tool_turns(49));
+    let vx = FakeVx::starts(&[
+        run(first, "exit 1"),
+        run(vec![asks_for_tools("turn 50")], "sleep 30"),
+        run(vec![asks_for_tools("Still looking.")], "sleep 30"),
+    ]);
+
+    let result = parent.delegate(&vx, Cancel::new()).await;
+
+    assert!(result.is_error);
+    assert!(
+        result.text().starts_with(
+            "The subagent failed: it still asked for tools after its turn limit (50).\n\n\
+             Its last message:\nStill looking."
+        ),
+        "{}",
+        result.text()
+    );
+    assert_eq!(vx.started(), 3);
+    assert!(vx.has_ended(), "the child is still running");
 }
 
 #[tokio::test]
@@ -365,11 +625,7 @@ async fn an_abort_kills_a_child_that_ignores_sigterm_within_the_cancel_grace() {
         "{}",
         result.text()
     );
-    let pid: i32 = vx.recorded("pid").trim().parse().unwrap();
-    assert!(
-        nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_err(),
-        "the child is still running"
-    );
+    assert!(vx.has_ended(), "the child is still running");
 }
 
 #[tokio::test]

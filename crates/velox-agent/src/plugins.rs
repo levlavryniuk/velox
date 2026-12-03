@@ -2,6 +2,7 @@
 //! third-party ones are installed in.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use velox_engine::{Config, Endpoint, HostDirs, Preset, PresetKind, Registry};
 
@@ -104,7 +105,7 @@ pub(crate) fn registry(config: &Config) -> Registry {
         )
         .with(
             velox_plugin_subagents::ID,
-            velox_plugin_subagents::plugin(vx_binary()),
+            velox_plugin_subagents::plugin(vx_binary(), SUBAGENT_WATCHDOG),
         )
         .with(velox_plugin_anthropic::ID, velox_plugin_anthropic::plugin())
         .with(velox_plugin_openai::ID, velox_plugin_openai::plugin())
@@ -117,6 +118,9 @@ pub(crate) fn registry(config: &Config) -> Registry {
         None => registry,
     }
 }
+
+/// How long a subagent may add nothing to its conversation before it is started again.
+const SUBAGENT_WATCHDOG: Duration = Duration::from_mins(10);
 
 /// The velox a subagent runs as: this binary, or `vx` on the `PATH` once `vx update` has replaced
 /// it (Linux then names the running one `… (deleted)`).

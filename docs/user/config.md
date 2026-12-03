@@ -128,6 +128,8 @@ The `subagents` Extra gives the model one Tool, `subagent`, which hands a task t
 
 Each call starts another `vx -p` in the session's working directory, with this config and the session's model and thinking level, so it has the same plugins, context files and skills, and spends on your model too. It has its own context: the reads it takes stay out of the session's. Several calls in one message run at once. Aborting the run stops every subagent, and a subagent stops when the velox that started it is gone. A subagent can't start subagents.
 
+A subagent that crashes, or adds nothing to its conversation for 10 minutes, is stopped and started again on its own session, told to continue, at most 3 times. A usage, config or credential error (exit code 2) fails the call at once. A subagent that still asks for tools at its 50th turn is stopped and told once to answer with what it has; that answer comes with a note that it may be incomplete, and asking for tools again fails the call. Restarts and the turn limit show as ⚠ lines while it runs.
+
 Its session is saved beside the session file, in a directory named like it with the extension `.subagents`, one file per call, and is never listed by `/resume`. `vx --session-file <path>` opens one to carry on talking to it. An unsaved session keeps a subagent's session only for the call.
 
 It is off until you turn it on in `vx setup`, with `vx plugin enable subagents` or with an entry. It has no config.

@@ -6,10 +6,12 @@
 
 mod agents;
 mod child;
+mod supervise;
 mod tool;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use velox_sdk::{Plugin, PluginBuilder};
 
@@ -22,15 +24,16 @@ pub const ID: &str = "subagents";
 /// start subagents, and `vx` there dies with the velox that started it.
 pub const NESTED: &str = "VELOX_SUBAGENT";
 
-/// The `subagent` tool, which starts each subagent as `vx`, the velox binary at that path; no tool
-/// at all inside a subagent.
+/// The `subagent` tool, which starts each subagent as `vx`, the velox binary at that path, and
+/// starts one again that adds nothing to its conversation for `watchdog`; no tool at all inside a
+/// subagent.
 #[must_use]
-pub fn plugin(vx: PathBuf) -> Arc<dyn Plugin> {
+pub fn plugin(vx: PathBuf, watchdog: Duration) -> Arc<dyn Plugin> {
     let builder = PluginBuilder::new(ID);
     if is_nested() {
         return builder.build();
     }
-    builder.tool(Subagent::new(vx)).build()
+    builder.tool(Subagent::new(vx, watchdog)).build()
 }
 
 /// Whether this process is a subagent.

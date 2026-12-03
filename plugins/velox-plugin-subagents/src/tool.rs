@@ -2,9 +2,8 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::ExitStatus;
+use std::time::Duration;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
@@ -13,23 +12,29 @@ use tempfile::TempDir;
 use velox_sdk::{Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput, ToolResult};
 
 use crate::agents::{AGENTS, Agent};
-use crate::child::{self, End, Finished, Launch};
+use crate::child::{Launch, Limits};
+use crate::supervise::{Outcome, Supervised, supervise};
 
 /// The most lines of an answer the model is given.
 const MAX_LINES: usize = 2000;
 /// The most bytes of an answer the model is given.
 const MAX_BYTES: usize = 50 * 1024;
+/// What starts an answer given at the turn limit.
+const OUT_OF_TURNS: &str = "[The subagent reached its turn limit and was told to answer, so this \
+                            answer may be incomplete.]";
 /// How many characters of the task the card's header shows.
 const HEADER_WIDTH: usize = 80;
 
 pub(crate) struct Subagent {
     /// The velox binary each subagent runs as.
     vx: PathBuf,
+    /// How long a subagent may add nothing to its conversation before it is started again.
+    watchdog: Duration,
 }
 
 impl Subagent {
-    pub(crate) fn new(vx: PathBuf) -> Self {
-        Self { vx }
+    pub(crate) fn new(vx: PathBuf, watchdog: Duration) -> Self {
+        Self { vx, watchdog }
     }
 }
 
@@ -70,7 +75,16 @@ impl Tool for Subagent {
             model: &format!("{}/{}", active.provider, active.model.id),
             thinking: active.thinking,
         };
-        let finished = child::run(&launch, &args.task, cx.cancel())
+        let limits = Limits {
+            watchdog: self.watchdog,
+            max_turns: agent.max_turns,
+        };
+        let mut warnings = Vec::new();
+        let on_warning = |warning: String| {
+            warnings.push(format!("⚠ {warning}"));
+            cx.progress(ToolOutput::text(warnings.join("\n")));
+        };
+        let supervised = supervise(&launch, &args.task, limits, cx.cancel(), on_warning)
             .await
             .map_err(|error| {
                 ToolError::new(format!(
@@ -78,7 +92,7 @@ impl Tool for Subagent {
                     self.vx.display()
                 ))
             })?;
-        outcome(&finished, &transcript)
+        outcome(&supervised, &transcript)
     }
 
     fn display_call(&self, args: &SubagentArgs) -> Option<Vec<StyledLine>> {
@@ -165,20 +179,20 @@ fn file_stem(call_id: &str) -> String {
     }
 }
 
-fn outcome(finished: &Finished, transcript: &Transcript) -> Result<ToolOutput, ToolError> {
-    let why = match &finished.end {
-        End::Exited(status) if status.success() => {
-            return Ok(answer(finished.answer.as_deref(), transcript));
-        }
-        End::Exited(status) => describe_exit(*status),
-        End::Cancelled => "it was cancelled".to_owned(),
-        End::Lost(error) => format!("waiting for it failed ({error}), so it was stopped"),
-    };
-    Err(failure(&why, finished, transcript))
+fn outcome(supervised: &Supervised, transcript: &Transcript) -> Result<ToolOutput, ToolError> {
+    match &supervised.outcome {
+        Outcome::Answered { out_of_turns } => Ok(answer(
+            supervised.answer.as_deref(),
+            *out_of_turns,
+            transcript,
+        )),
+        Outcome::Failed(why) => Err(failure(why, supervised, transcript)),
+    }
 }
 
-/// The answer the model gets, cut to its head when long.
-fn answer(text: Option<&str>, transcript: &Transcript) -> ToolOutput {
+/// The answer the model gets, cut to its head when long, and with a note when it was given only
+/// because the subagent ran `out_of_turns`.
+fn answer(text: Option<&str>, out_of_turns: bool, transcript: &Transcript) -> ToolOutput {
     let text = text.map(str::trim).unwrap_or_default();
     let text = match (text.is_empty(), head(text)) {
         (true, _) => "The subagent finished without an answer.".to_owned(),
@@ -199,7 +213,11 @@ fn answer(text: Option<&str>, transcript: &Transcript) -> ToolOutput {
             )
         }
     };
-    let output = ToolOutput::text(text);
+    let output = ToolOutput::text(if out_of_turns {
+        format!("{OUT_OF_TURNS}\n\n{text}")
+    } else {
+        text
+    });
     match transcript.kept() {
         Some(path) => output.with_details(json!({ "transcript": path })),
         None => output,
@@ -220,10 +238,10 @@ fn head(text: &str) -> Option<&str> {
 }
 
 /// A failed call: why, the end of the child's stderr, its last message, and where its session is.
-fn failure(why: &str, finished: &Finished, transcript: &Transcript) -> ToolError {
-    let stderr = (!finished.stderr.is_empty())
-        .then(|| format!("The end of its stderr:\n{}", finished.stderr));
-    let last = finished
+fn failure(why: &str, supervised: &Supervised, transcript: &Transcript) -> ToolError {
+    let stderr = (!supervised.stderr.is_empty())
+        .then(|| format!("The end of its stderr:\n{}", supervised.stderr));
+    let last = supervised
         .answer
         .as_deref()
         .map(str::trim)
@@ -238,14 +256,6 @@ fn failure(why: &str, finished: &Finished, transcript: &Transcript) -> ToolError
         .chain(session)
         .collect();
     ToolError::new(sections.join("\n\n"))
-}
-
-fn describe_exit(status: ExitStatus) -> String {
-    match (status.code(), status.signal()) {
-        (Some(code), _) => format!("it exited with code {code}"),
-        (None, Some(signal)) => format!("it was killed by signal {signal}"),
-        (None, None) => "it ended abnormally".to_owned(),
-    }
 }
 
 /// `text` within `width` characters, ending in `…` when cut.

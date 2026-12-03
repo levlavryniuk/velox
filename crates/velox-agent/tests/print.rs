@@ -406,6 +406,23 @@ async fn a_provider_failure_exits_one_with_empty_stdout() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_credential_the_provider_rejects_exits_two() {
+    let env = Env::new(ResponseTemplate::new(401).set_body_string("bad key")).await;
+    env.write_config("local/llama3.2");
+
+    let output = env
+        .velox(&["-p", "hi", "--config", &config_arg(&env)], "")
+        .await;
+
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("vx login local"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_that_fails_to_load_exits_one() {
     let env = Env::answering().await;
     std::fs::write(

@@ -6,8 +6,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use velox_engine::{
-    Config, Core, Environment, Event, Events, HostDirs, ModelRef, RunOutcome, Selection, Session,
-    StartError, Submission, Ui, UiEvent,
+    Config, Core, Environment, Event, Events, HostDirs, ModelRef, RunError, RunOutcome, Selection,
+    Session, StartError, Submission, Ui, UiEvent,
 };
 use velox_protocol::{Dialog, Message, NotifyLevel, ToolCall};
 
@@ -20,7 +20,7 @@ use crate::session;
 
 /// The run or a plugin failed.
 pub(crate) const EXIT_FAILURE: u8 = 1;
-/// Usage, config or credential error, before any run.
+/// Usage, config or credential error: before any run, or a credential the provider rejected.
 pub(crate) const EXIT_USAGE: u8 = 2;
 /// The run was aborted by SIGINT or SIGTERM; the status a shell reports for a command killed by
 /// Ctrl+C.
@@ -74,6 +74,7 @@ pub(crate) async fn run(cli: Cli) -> ExitCode {
             Err(error) => fail(&format!("could not write to stdout: {error}"), EXIT_FAILURE),
         },
         Err(Stop::Aborted) => fail("aborted", EXIT_INTERRUPTED),
+        Err(Stop::Run(error)) => fail(&error.to_string(), run_exit_code(&error)),
         Err(Stop::Failed(message)) => fail(&message, EXIT_FAILURE),
     }
 }
@@ -91,6 +92,8 @@ enum Output {
 enum Stop {
     /// A signal aborted it.
     Aborted,
+    /// The run itself failed.
+    Run(RunError),
     /// It failed, for this reason.
     Failed(String),
 }
@@ -292,7 +295,7 @@ fn present(event: Event, answer: &mut String, verbose: bool, output: Output) -> 
         Event::ToolStart { call, .. } if verbose => warn(&tool_line(&call)),
         Event::Warning { text } => warn(&format!("warning: {text}")),
         Event::RunEnd(RunOutcome::Aborted) => return Some(Stop::Aborted),
-        Event::RunEnd(RunOutcome::Failed(error)) => return Some(Stop::Failed(error.to_string())),
+        Event::RunEnd(RunOutcome::Failed(error)) => return Some(Stop::Run(error)),
         Event::ToolStart { .. }
         | Event::RunStart
         | Event::TextDelta { .. }
@@ -351,6 +354,19 @@ fn start_exit_code(error: &StartError) -> u8 {
         | StartError::PluginBuild { .. }
         | StartError::PluginLoad { .. }
         | StartError::PluginIdMismatch { .. } => EXIT_FAILURE,
+    }
+}
+
+/// A credential that fails part-way is a credential error like one missing at the start, so that
+/// whoever runs `vx` knows retrying cannot help.
+fn run_exit_code(error: &RunError) -> u8 {
+    match error {
+        RunError::Credential(_) => EXIT_USAGE,
+        RunError::Provider(_)
+        | RunError::ContextOverflow(_)
+        | RunError::Model(_)
+        | RunError::IncompleteStream
+        | RunError::Session(_) => EXIT_FAILURE,
     }
 }
 
