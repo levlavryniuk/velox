@@ -8,6 +8,8 @@ mod activity;
 mod agents;
 mod card;
 mod child;
+mod command;
+mod settings;
 mod supervise;
 mod tool;
 
@@ -17,6 +19,8 @@ use std::time::Duration;
 
 use velox_sdk::{Plugin, PluginBuilder};
 
+use crate::command::Configure;
+use crate::settings::{Chosen, Settings};
 use crate::tool::Subagent;
 
 /// The plugin id, as used in `[[plugin]] id = "subagents"`.
@@ -27,15 +31,26 @@ pub const ID: &str = "subagents";
 pub const NESTED: &str = "VELOX_SUBAGENT";
 
 /// The `subagent` tool, which starts each subagent as `vx`, the velox binary at that path, and
-/// starts one again that adds nothing to its conversation for `watchdog`; no tool at all inside a
-/// subagent.
+/// starts one again that adds nothing to its conversation for `watchdog`, and the `/subagents`
+/// command, which chooses each agent's model and level; neither inside a subagent.
 #[must_use]
 pub fn plugin(vx: PathBuf, watchdog: Duration) -> Arc<dyn Plugin> {
-    let builder = PluginBuilder::new(ID);
+    // A subagent shares its parent's config, so it takes the same section, and ignores it.
+    let builder = PluginBuilder::<Settings>::with_config(ID);
     if is_nested() {
         return builder.build();
     }
-    builder.tool(Subagent::new(vx, watchdog)).build()
+    let chosen = Chosen::default();
+    let in_force = chosen.clone();
+    builder
+        .tools(move |settings: &Settings| {
+            settings.check()?;
+            // Each handshake (a reload too) puts the config's settings in force.
+            in_force.set(settings.clone());
+            Ok(vec![Subagent::new(vx.clone(), watchdog, in_force.clone())])
+        })
+        .command(Configure::new(chosen))
+        .build()
 }
 
 /// Whether this process is a subagent.

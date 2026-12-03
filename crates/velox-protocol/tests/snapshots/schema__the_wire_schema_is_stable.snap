@@ -279,6 +279,24 @@ expression: "velox_protocol::schema()"
         }
       ]
     },
+    "AvailableModel": {
+      "description": "A model a loaded provider offers.",
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/Model",
+          "description": "What the provider says about it."
+        },
+        "provider": {
+          "description": "The id of the provider that serves it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ],
+      "type": "object"
+    },
     "CallToolParams": {
       "description": "Params of `call_tool`.",
       "properties": {
@@ -494,6 +512,36 @@ expression: "velox_protocol::schema()"
           },
           "required": [
             "call"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The models the loaded providers offer, in config order. Answers `AvailableModel[]`.\nProviders list their models in the background, so one that has not answered yet offers\nwhat it offered last time, or nothing. Since protocol 6.3.",
+          "properties": {
+            "call": {
+              "const": "models",
+              "type": "string"
+            }
+          },
+          "required": [
+            "call"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Replaces this plugin's own `[plugin.config]` in the config file the Core loaded with\n`config`, keeping the comments and formatting of what stays. It never writes another\nplugin's entry or another file, and the plugin is not initialized again: it takes the new\nconfig itself. Answers `null`; fails when there is no config file or it cannot be written.\nSince protocol 6.3.",
+          "properties": {
+            "call": {
+              "const": "set_config",
+              "type": "string"
+            },
+            "config": {
+              "description": "The whole new section, a JSON object."
+            }
+          },
+          "required": [
+            "call",
+            "config"
           ],
           "type": "object"
         },

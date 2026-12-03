@@ -28,10 +28,11 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use velox_plugin::{BoxFuture, CoreHandle, CoreLink};
 use velox_protocol::{
-    ActiveModel, CoreRequest, Delivery, Dialog, DialogOutcome, HostInfo, Input, InputSource,
-    PluginError,
+    ActiveModel, AvailableModel, CoreRequest, Delivery, Dialog, DialogOutcome, HostInfo, Input,
+    InputSource, PluginError,
 };
 
+use crate::config_file;
 use crate::core::Inner;
 use crate::submission::{Choice, Incoming};
 use crate::ui::{DialogRequest, OpenDialogs, UiEvent};
@@ -204,6 +205,11 @@ async fn answer(
         CoreRequest::Entries => encode(&inner.session.lock().await.plugin_entries(plugin)),
         CoreRequest::Model => encode(&active_model(inner).await?),
         CoreRequest::Info => encode(&host_info(inner, plugin).await?),
+        CoreRequest::Models => encode(&available_models(inner)),
+        CoreRequest::SetConfig { config } => {
+            set_config(inner, plugin, config).await?;
+            Ok(Value::Null)
+        }
         CoreRequest::SendMessage {
             text,
             delivery,
@@ -286,6 +292,8 @@ async fn answer_ui(
         | CoreRequest::Entries
         | CoreRequest::Model
         | CoreRequest::Info
+        | CoreRequest::Models
+        | CoreRequest::SetConfig { .. }
         | CoreRequest::SendMessage { .. }
         | CoreRequest::Abort
         | CoreRequest::NotifyAgent { .. }
@@ -335,6 +343,35 @@ async fn active_model(inner: &Inner) -> Result<ActiveModel, PluginError> {
         model: active.model.clone(),
         thinking: active.level,
     })
+}
+
+/// Every model the loaded providers offer, in config order.
+fn available_models(inner: &Inner) -> Vec<AvailableModel> {
+    inner
+        .loaded()
+        .offered()
+        .map(|offered| AvailableModel {
+            provider: offered.provider.id().to_owned(),
+            model: offered.model,
+        })
+        .collect()
+}
+
+/// Makes `config` the whole `[plugin.config]` of `plugin`, and of no other plugin, in the config
+/// file the Core loaded.
+async fn set_config(inner: &Inner, plugin: &str, config: Value) -> Result<(), PluginError> {
+    if !config.is_object() {
+        return Err(PluginError::new("a plugin's config is a JSON object"));
+    }
+    let path =
+        inner.environment.config_path.clone().ok_or_else(|| {
+            PluginError::new("velox was started without a config file to save to")
+        })?;
+    let plugin = plugin.to_owned();
+    config_file::edit(path, move |file| file.set_plugin_config(&plugin, &config))
+        .await
+        .map_err(|error| PluginError::new(error.to_string()))?;
+    Ok(())
 }
 
 /// Where the Core runs, with the data directory of `plugin` created.

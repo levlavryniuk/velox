@@ -17,7 +17,7 @@ use crate::calls::{self, Calls};
 
 use crate::commands::{CommandError, CommandInfo, CommandKind, split_command};
 use crate::config::{Config, Favourite, ModelRef, Selection};
-use crate::config_file::ConfigFile;
+use crate::config_file::{self, ConfigFile};
 use crate::control::{Control, RunHandle};
 use crate::credentials::{CredentialError, CredentialStore, Credentials};
 use crate::display::{self, ToolDisplay};
@@ -26,7 +26,6 @@ use crate::error::{
     SteerError, SubmitError, SwitchError,
 };
 use crate::event::{Emitter, Events};
-use crate::favourites;
 use crate::load::{Loaded, Located, Offered, ProviderHandle, Registry};
 use crate::notices::Notices;
 use crate::prompt::Environment;
@@ -658,7 +657,9 @@ impl Core {
             .clone()
             .ok_or(FavouriteError::NoConfigFile)?;
         let model = model.clone();
-        let saved = favourites::edit(path, move |file| change(file, &model)).await?;
+        let saved = config_file::edit(path, move |file| change(file, &model))
+            .await?
+            .favourites;
         self.preferences().favourites = saved;
         Ok(())
     }

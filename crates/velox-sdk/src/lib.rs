@@ -69,8 +69,8 @@ pub use velox_plugin::{
     LoginCx, Plugin, ProviderCx, Reply, ToolCx,
 };
 pub use velox_protocol::{
-    ActiveModel, AmendParams, Answer, AssistantBlock, AssistantMessage, AuthMethod, Choice,
-    CommandDeclaration, Completion, ContentBlock, CoreRequest, Cost, CostRates, CostTier,
+    ActiveModel, AmendParams, Answer, AssistantBlock, AssistantMessage, AuthMethod, AvailableModel,
+    Choice, CommandDeclaration, Completion, ContentBlock, CoreRequest, Cost, CostRates, CostTier,
     Credential, Delivery, Dialog, DialogKind, DialogOutcome, DisplayLines, DisplayRequest,
     EventKind, ExecutionMode, Hook, HostInfo, InitializeParams, Input, InputAction, InputSource,
     LoginNotice, Manifest, Message, Modality, Model, ModelCost, ModelSelection, NotifyLevel,

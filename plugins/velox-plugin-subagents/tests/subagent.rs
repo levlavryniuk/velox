@@ -11,10 +11,11 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use velox_plugin_subagents::plugin;
 use velox_sdk::{
-    ActiveModel, AssistantBlock, AssistantMessage, BoxFuture, Cancel, CoreHandle, CoreLink,
-    CoreRequest, Cost, DisplayRequest, HostInfo, InitializeParams, Manifest, Message, Model,
-    Origin, PROTOCOL_VERSION, Plugin, PluginError, Role, StopReason, StyledLine, ThinkingLevel,
-    ToolCall, ToolCx, ToolOutput, ToolResult, Usage,
+    ActiveModel, Answer, AssistantBlock, AssistantMessage, AvailableModel, BoxFuture, Cancel,
+    CommandCx, CoreHandle, CoreLink, CoreRequest, Cost, Dialog, DialogOutcome, DisplayRequest,
+    HostInfo, InitializeParams, Manifest, Message, Model, Origin, PROTOCOL_VERSION, Plugin,
+    PluginError, Role, StopReason, StyledLine, ThinkingLevel, ToolCall, ToolCx, ToolOutput,
+    ToolResult, Usage,
 };
 use velox_test_fakes::plain;
 
@@ -233,11 +234,55 @@ fn dollars(result: &ToolResult) -> Option<f64> {
     result.usage?.cost.map(|cost| cost.total())
 }
 
-/// The part of the Core the plugin asks: where it runs and the active model.
+/// The part of the Core the plugin asks: where it runs, the active model and the models on
+/// offer, and the user, who answers each select with the next of their answers.
 struct Host {
     cwd: PathBuf,
     session_file: Option<PathBuf>,
     config_path: Option<PathBuf>,
+    user: Arc<User>,
+}
+
+/// The user of a parent, and what the plugin saved as its config.
+#[derive(Default)]
+struct User {
+    /// The index each select is answered with, in turn; a select with none left is cancelled.
+    answers: Mutex<Vec<usize>>,
+    /// Each select asked, as its title and options.
+    asked: Mutex<Vec<(String, Vec<String>)>>,
+    /// Each config the plugin saved.
+    saved: Mutex<Vec<Value>>,
+}
+
+/// A model of the `local` provider, at the thinking levels `levels`.
+fn local(id: &str, levels: &[ThinkingLevel]) -> Model {
+    Model {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        context_window: 8000,
+        max_output: 1000,
+        input: Vec::new(),
+        thinking_levels: levels.to_vec(),
+        cost: None,
+    }
+}
+
+/// The session's model.
+fn llama() -> Model {
+    local("llama", &[ThinkingLevel::Off, ThinkingLevel::High])
+}
+
+/// What the providers offer: the session's `local/llama`, and `local/qwen`.
+fn offered() -> Vec<AvailableModel> {
+    [
+        llama(),
+        local("qwen", &[ThinkingLevel::Off, ThinkingLevel::Low]),
+    ]
+    .map(|model| AvailableModel {
+        provider: "local".to_owned(),
+        model,
+    })
+    .to_vec()
 }
 
 impl CoreLink for Host {
@@ -256,18 +301,32 @@ impl CoreLink for Host {
                 .unwrap()),
                 CoreRequest::Model => Ok(serde_json::to_value(ActiveModel {
                     provider: "local".to_owned(),
-                    model: Model {
-                        id: "llama".to_owned(),
-                        name: "Llama".to_owned(),
-                        context_window: 8000,
-                        max_output: 1000,
-                        input: Vec::new(),
-                        thinking_levels: vec![ThinkingLevel::Off, ThinkingLevel::High],
-                        cost: None,
-                    },
+                    model: llama(),
                     thinking: ThinkingLevel::High,
                 })
                 .unwrap()),
+                CoreRequest::Models => Ok(serde_json::to_value(offered()).unwrap()),
+                CoreRequest::Ask {
+                    dialog: Dialog::Select { title, options },
+                    ..
+                } => {
+                    self.user.asked.lock().unwrap().push((title, options));
+                    let mut answers = self.user.answers.lock().unwrap();
+                    let outcome = if answers.is_empty() {
+                        DialogOutcome::Cancelled
+                    } else {
+                        DialogOutcome::Answered {
+                            value: Answer::Select {
+                                index: answers.remove(0),
+                            },
+                        }
+                    };
+                    Ok(serde_json::to_value(outcome).unwrap())
+                }
+                CoreRequest::SetConfig { config } => {
+                    self.user.saved.lock().unwrap().push(config);
+                    Ok(Value::Null)
+                }
                 other @ (CoreRequest::Messages { .. }
                 | CoreRequest::Entries
                 | CoreRequest::SendMessage { .. }
@@ -291,6 +350,9 @@ struct Parent {
     dir: TempDir,
     saved: bool,
     watchdog: Duration,
+    /// The plugin's `[plugin.config]`.
+    config: Value,
+    user: Arc<User>,
 }
 
 impl Parent {
@@ -300,6 +362,8 @@ impl Parent {
             dir: TempDir::with_prefix("a-parent-in-a-directory-named-at-some-length-").unwrap(),
             saved: true,
             watchdog: Duration::from_secs(30),
+            config: json!({}),
+            user: Arc::default(),
         }
     }
 
@@ -313,6 +377,17 @@ impl Parent {
     /// The same parent, whose subagents may go quiet for `watchdog`.
     fn with_watchdog(self, watchdog: Duration) -> Self {
         Self { watchdog, ..self }
+    }
+
+    /// The same parent, with `config` as the plugin's `[plugin.config]`.
+    fn configured(self, config: Value) -> Self {
+        Self { config, ..self }
+    }
+
+    /// The same parent, whose user answers each select with the next of `answers`.
+    fn answering(self, answers: &[usize]) -> Self {
+        *self.user.answers.lock().unwrap() = answers.to_vec();
+        self
     }
 
     fn cwd(&self) -> PathBuf {
@@ -333,11 +408,12 @@ impl Parent {
             cwd: self.cwd(),
             session_file: self.saved.then(|| self.session_file()),
             config_path: self.saved.then(|| self.config_path()),
+            user: Arc::clone(&self.user),
         })));
         let manifest = plugin
             .initialize(InitializeParams {
                 protocol: PROTOCOL_VERSION.to_owned(),
-                config: json!({}),
+                config: self.config.clone(),
             })
             .await
             .unwrap();
@@ -345,7 +421,8 @@ impl Parent {
     }
 
     async fn delegate(&self, vx: &FakeVx, cancel: Cancel) -> ToolResult {
-        self.delegate_watching(vx, cancel).await.0
+        let (plugin, _) = self.load(vx).await;
+        delegate_to(&plugin, cancel, |_| {}).await
     }
 
     /// Delegates [`TASK`] to a scout: the result, and every progress the call reported.
@@ -357,16 +434,25 @@ impl Parent {
         let (plugin, _) = self.load(vx).await;
         let progress = Arc::new(Mutex::new(Vec::new()));
         let reported = Arc::clone(&progress);
-        let cx = ToolCx::new(cancel, move |output: ToolOutput| {
+        let result = delegate_to(&plugin, cancel, move |output: ToolOutput| {
             reported.lock().unwrap().push(output);
         })
-        .with_call_id("call_1");
-        let result = plugin
-            .call_tool("subagent", json!({ "agent": "scout", "task": TASK }), &cx)
-            .await;
+        .await;
         let progress = progress.lock().unwrap().clone();
         (result, progress)
     }
+}
+
+/// Delegates [`TASK`] to `plugin`'s scout, reporting progress to `on_progress`.
+async fn delegate_to(
+    plugin: &Arc<dyn Plugin>,
+    cancel: Cancel,
+    on_progress: impl Fn(ToolOutput) + Send + Sync + 'static,
+) -> ToolResult {
+    let cx = ToolCx::new(cancel, on_progress).with_call_id("call_1");
+    plugin
+        .call_tool("subagent", json!({ "agent": "scout", "task": TASK }), &cx)
+        .await
 }
 
 #[tokio::test]
@@ -439,6 +525,179 @@ async fn without_a_saved_session_the_child_keeps_one_only_for_the_call() {
         "{} outlived the call",
         session.display()
     );
+}
+
+/// The `--model` and `--thinking` the first start of `vx` was given.
+fn model_and_level(vx: &FakeVx) -> (String, String) {
+    let args = vx.args();
+    let after = |flag: &str| {
+        let at = args.iter().position(|arg| arg == flag).unwrap();
+        args[at + 1].clone()
+    };
+    (after("--model"), after("--thinking"))
+}
+
+#[tokio::test]
+async fn an_agents_own_model_and_level_reach_the_child() {
+    let parent = Parent::saved().configured(json!({
+        "scout": { "model": "local/qwen", "thinking": "low" },
+        "reviewer": { "model": "local/llama" },
+    }));
+    let vx = FakeVx::answering("Found it.");
+
+    let result = parent.delegate(&vx, Cancel::new()).await;
+
+    assert_eq!(result.text(), "Found it.");
+    assert_eq!(
+        model_and_level(&vx),
+        ("local/qwen".to_owned(), "low".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn what_an_agent_leaves_unset_is_the_sessions() {
+    let only_the_level = Parent::saved().configured(json!({ "scout": { "thinking": "off" } }));
+    let only_the_model = Parent::saved().configured(json!({ "scout": { "model": "local/qwen" } }));
+    let (first, second) = (FakeVx::answering("a"), FakeVx::answering("b"));
+
+    only_the_level.delegate(&first, Cancel::new()).await;
+    only_the_model.delegate(&second, Cancel::new()).await;
+
+    assert_eq!(
+        model_and_level(&first),
+        ("local/llama".to_owned(), "off".to_owned())
+    );
+    assert_eq!(
+        model_and_level(&second),
+        ("local/qwen".to_owned(), "high".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_model_that_is_not_available_fails_the_call_and_starts_no_child() {
+    let parent = Parent::saved().configured(json!({ "scout": { "model": "gone/model" } }));
+    let vx = FakeVx::answering("Found it.");
+
+    let result = parent.delegate(&vx, Cancel::new()).await;
+
+    assert!(result.is_error);
+    assert_eq!(
+        result.text(),
+        "gone/model is not available. scout's model is set in [plugin.config.scout]; \
+         /subagents changes it."
+    );
+    assert_eq!(vx.started(), 0);
+}
+
+#[tokio::test]
+async fn config_for_an_agent_there_is_none_of_fails_the_handshake() {
+    let parent = Parent::saved();
+    let plugin = plugin(FakeVx::answering("").path(), parent.watchdog);
+
+    let error = plugin
+        .initialize(InitializeParams {
+            protocol: PROTOCOL_VERSION.to_owned(),
+            config: json!({ "scuot": { "model": "local/qwen" } }),
+        })
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.message,
+        "there is no agent `scuot`; the agents are scout and reviewer"
+    );
+}
+
+/// Runs `/subagents` on `plugin`.
+async fn choose(plugin: &Arc<dyn Plugin>) {
+    plugin
+        .run_command("subagents", "", &CommandCx::new(Cancel::new()))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_command_saves_an_agents_model_and_level_and_the_next_call_uses_them() {
+    // The scout, then local/qwen, then low.
+    let parent = Parent::saved()
+        .configured(json!({ "reviewer": { "thinking": "off" } }))
+        .answering(&[0, 2, 2]);
+    let vx = FakeVx::answering("Found it.");
+    let (plugin, manifest) = parent.load(&vx).await;
+
+    choose(&plugin).await;
+    delegate_to(&plugin, Cancel::new(), |_| {}).await;
+
+    assert_eq!(manifest.commands[0].name, "subagents");
+    assert_eq!(
+        *parent.user.asked.lock().unwrap(),
+        [
+            (
+                "Which subagent?".to_owned(),
+                vec![
+                    "scout: the session's model and level".to_owned(),
+                    "reviewer: the session's model, thinking off".to_owned(),
+                ]
+            ),
+            (
+                "Which model should the scout run on?".to_owned(),
+                vec![
+                    "Same as the session".to_owned(),
+                    "local/llama".to_owned(),
+                    "local/qwen".to_owned(),
+                ]
+            ),
+            (
+                "Which thinking level should the scout use?".to_owned(),
+                vec![
+                    "Same as the session".to_owned(),
+                    "off".to_owned(),
+                    "low".to_owned(),
+                ]
+            ),
+        ]
+    );
+    assert_eq!(
+        *parent.user.saved.lock().unwrap(),
+        [json!({
+            "scout": { "model": "local/qwen", "thinking": "low" },
+            "reviewer": { "thinking": "off" },
+        })]
+    );
+    assert_eq!(
+        model_and_level(&vx),
+        ("local/qwen".to_owned(), "low".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn same_as_the_session_clears_the_setting() {
+    let parent = Parent::saved()
+        .configured(json!({ "scout": { "model": "local/qwen", "thinking": "low" } }))
+        .answering(&[0, 0, 0]);
+    let vx = FakeVx::answering("Found it.");
+    let (plugin, _) = parent.load(&vx).await;
+
+    choose(&plugin).await;
+    delegate_to(&plugin, Cancel::new(), |_| {}).await;
+
+    assert_eq!(*parent.user.saved.lock().unwrap(), [json!({})]);
+    assert_eq!(
+        model_and_level(&vx),
+        ("local/llama".to_owned(), "high".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_command_given_up_on_saves_nothing() {
+    // The scout, then no model.
+    let parent = Parent::saved().answering(&[0]);
+    let (plugin, _) = parent.load(&FakeVx::answering("")).await;
+
+    choose(&plugin).await;
+
+    assert_eq!(parent.user.asked.lock().unwrap().len(), 2);
+    assert!(parent.user.saved.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

@@ -89,6 +89,8 @@ impl CoreLink for Host {
                 | CoreRequest::Abort
                 | CoreRequest::Ask { .. }
                 | CoreRequest::NotifyLogin { .. }
+                | CoreRequest::Models
+                | CoreRequest::SetConfig { .. }
                 | CoreRequest::SetWidget { .. } => {
                     return Err(PluginError::new(format!("unexpected request: {request:?}")));
                 }

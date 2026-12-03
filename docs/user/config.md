@@ -126,17 +126,21 @@ Without `models`, velox calls `GET <base_url>/models`. Explicit model tables acc
 
 The `subagents` Extra gives the model one Tool, `subagent`, which hands a task to a scout or a reviewer and gets back only its final answer. The **scout** gathers evidence from the code, and from the web when the `web` Extra is on, and answers with every claim cited and what it could not find. The **reviewer** reviews a change (uncommitted changes unless the task names a commit range or a branch) against the spec, issue or task it was meant to do, and answers with a verdict and findings. A subagent only reads: that is a rule of its prompt, not enforced.
 
-Each call starts another `vx -p` in the session's working directory, with this config and the session's model and thinking level, so it has the same plugins, context files and skills, and spends on your model too. It has its own context: the reads it takes stay out of the session's. Several calls in one message run at once. Aborting the run stops every subagent, and a subagent stops when the velox that started it is gone. A subagent can't start subagents.
+Each call starts another `vx -p` in the session's working directory, with this config and, unless you chose otherwise for its agent, the session's model and thinking level, so it has the same plugins, context files and skills, and spends on your model too. It has its own context: the reads it takes stay out of the session's. Several calls in one message run at once. Aborting the run stops every subagent, and a subagent stops when the velox that started it is gone. A subagent can't start subagents.
 
 A subagent that crashes, or adds nothing to its conversation for 10 minutes, is stopped and started again on its own session, told to continue, at most 3 times. A usage, config or credential error (exit code 2) fails the call at once. A subagent that still asks for tools at its 50th turn is stopped and told once to answer with what it has; that answer comes with a note that it may be incomplete, and asking for tools again fails the call. Restarts and the turn limit show as ⚠ lines while it runs.
 
 Its session is saved beside the session file, in a directory named like it with the extension `.subagents`, one file per call, and is never listed by `/resume`. `vx --session-file <path>` opens one to carry on talking to it. An unsaved session keeps a subagent's session only for the call.
 
-It is off until you turn it on in `vx setup`, with `vx plugin enable subagents` or with an entry. It has no config.
+It is off until you turn it on in `vx setup`, with `vx plugin enable subagents` or with an entry. Each agent can have its own model and thinking level, for example a cheap fast model for the scout, in `[plugin.config.<agent>]`: `model` (`provider/model`, as `vx models` lists it) and `thinking` (`off`, `minimal`, `low`, `medium`, `high` or `xhigh`). Both are optional; what is unset is the session's. A model that isn't available fails the call, naming the setting; it never falls back to another model. The `/subagents` Command chooses an agent, then a model (or "Same as the session"), then a level, and saves them in this entry of the config file, keeping the rest of the file as it is; the next call uses them.
 
 ```toml
 [[plugin]]
 id = "subagents"
+
+[plugin.config.scout]
+model = "anthropic/claude-haiku-4-5"
+thinking = "low"
 ```
 
 ## Web access

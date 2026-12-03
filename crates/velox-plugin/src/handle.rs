@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use velox_protocol::{
-    ActiveModel, Answer, CoreRequest, Delivery, Dialog, DialogOutcome, HostInfo, InputSource,
-    LoginNotice, Message, ModelSelection, NotifyLevel, PluginEntry, PluginError, Question,
-    QuestionnaireAnswer, StyledLine,
+    ActiveModel, Answer, AvailableModel, CoreRequest, Delivery, Dialog, DialogOutcome, HostInfo,
+    InputSource, LoginNotice, Message, ModelSelection, NotifyLevel, PluginEntry, PluginError,
+    Question, QuestionnaireAnswer, StyledLine,
 };
 
 use crate::plugin::BoxFuture;
@@ -131,6 +131,27 @@ impl CoreHandle {
     /// Returns [`PluginError`] when the Core cannot be reached.
     pub async fn cwd(&self) -> Result<PathBuf, PluginError> {
         Ok(self.info().await?.cwd)
+    }
+
+    /// The models the loaded providers offer, in config order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the Core cannot be reached.
+    pub async fn models(&self) -> Result<Vec<AvailableModel>, PluginError> {
+        self.ask(CoreRequest::Models).await
+    }
+
+    /// Saves `config`, a JSON object, as this plugin's whole `[plugin.config]` in the config
+    /// file, keeping the comments and formatting of what stays. The plugin is not initialized
+    /// again, so it starts using `config` itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when there is no config file, it cannot be written, or the Core
+    /// cannot be reached.
+    pub async fn set_config(&self, config: serde_json::Value) -> Result<(), PluginError> {
+        self.ask(CoreRequest::SetConfig { config }).await
     }
 
     /// Sends `text` as a user message, which goes through the `input` hook first: as a steer of

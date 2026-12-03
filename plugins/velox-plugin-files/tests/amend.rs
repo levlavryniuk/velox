@@ -67,6 +67,8 @@ impl CoreLink for StandInCore {
                 | CoreRequest::NotifyAgent { .. }
                 | CoreRequest::NotifyLogin { .. }
                 | CoreRequest::SetStatus { .. }
+                | CoreRequest::Models
+                | CoreRequest::SetConfig { .. }
                 | CoreRequest::SetWidget { .. }) => Err(PluginError::new(format!(
                     "not a call of this test: {other:?}"
                 ))),

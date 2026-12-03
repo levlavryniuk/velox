@@ -367,6 +367,88 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(harness.core().model().unwrap().id, "fake-1");
     }
 
+    async fn a_plugin_lists_the_models_the_providers_offer(transport) {
+        let mut harness = harness(transport).await;
+
+        let models = json_of(&call(&mut harness, json!({ "call": "models" })).await);
+
+        let names: Vec<String> = models
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|offered| format!("{}/{}", offered["provider"].as_str().unwrap(), offered["model"]["id"].as_str().unwrap()))
+            .collect();
+        assert_eq!(names, ["fake/fake-1", "fake/fake-2"]);
+    }
+
+    async fn a_plugin_replaces_its_own_config_and_nothing_else_in_the_file(transport) {
+        let mut harness = harness(transport).await;
+        // Written after the Core started: the change is made to the file as it is now.
+        std::fs::write(
+            harness.config_path(),
+            r#"model = "fake/fake-1"   # the default
+
+[[plugin]]
+id = "fake"
+
+[[plugin]]
+id = "tools"
+[plugin.config]
+keep   = true   # the tools' own
+
+# Configured by the plugin itself.
+[[plugin]]
+id = "calls"
+[plugin.config.old]
+model = "fake/fake-2"
+"#,
+        )
+        .unwrap();
+        let first = json!({ "scout": { "model": "fake/fake-2", "thinking": "high" }, "reviewer": { "model": "fake/fake-1" } });
+        let second = json!({ "reviewer": { "model": "fake/fake-1" } });
+
+        let answers = calling(
+            &mut harness,
+            "go",
+            &[
+                json!({ "call": "set_config", "config": first }),
+                // Naming another plugin changes nothing: a plugin only ever writes its own entry.
+                json!({ "call": "set_config", "id": "tools", "plugin": "tools", "config": second }),
+            ],
+        )
+        .await;
+
+        assert_eq!(answers, [(false, "null".to_owned()), (false, "null".to_owned())]);
+        insta::assert_snapshot!(std::fs::read_to_string(harness.config_path()).unwrap(), @r#"
+        model = "fake/fake-1"   # the default
+
+        [[plugin]]
+        id = "fake"
+
+        [[plugin]]
+        id = "tools"
+        [plugin.config]
+        keep   = true   # the tools' own
+
+        # Configured by the plugin itself.
+        [[plugin]]
+        id = "calls"
+
+        [plugin.config.reviewer]
+        model = "fake/fake-1"
+        "#);
+    }
+
+    async fn a_config_that_is_not_an_object_is_refused(transport) {
+        let mut harness = harness(transport).await;
+        let before = std::fs::read_to_string(harness.config_path()).unwrap();
+
+        let (failed, _) = call(&mut harness, json!({ "call": "set_config", "config": 3 })).await;
+
+        assert!(failed);
+        assert_eq!(std::fs::read_to_string(harness.config_path()).unwrap(), before);
+    }
+
     async fn an_event_handler_can_call_the_core_too(transport) {
         let mut harness = harness(transport).await;
         calling(&mut harness, "one", &[]).await;

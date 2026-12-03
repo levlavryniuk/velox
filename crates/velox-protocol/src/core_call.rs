@@ -43,6 +43,15 @@ pub struct ActiveModel {
     pub thinking: ThinkingLevel,
 }
 
+/// A model a loaded provider offers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AvailableModel {
+    /// The id of the provider that serves it.
+    pub provider: String,
+    /// What the provider says about it.
+    pub model: Model,
+}
+
 /// The model, and optionally the level, a message asks the run to continue with once it takes
 /// that message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -114,6 +123,19 @@ pub enum CoreRequest {
     Model,
     /// Where and what the Core is running. Answers [`HostInfo`].
     Info,
+    /// The models the loaded providers offer, in config order. Answers `AvailableModel[]`.
+    /// Providers list their models in the background, so one that has not answered yet offers
+    /// what it offered last time, or nothing. Since protocol 6.3.
+    Models,
+    /// Replaces this plugin's own `[plugin.config]` in the config file the Core loaded with
+    /// `config`, keeping the comments and formatting of what stays. It never writes another
+    /// plugin's entry or another file, and the plugin is not initialized again: it takes the new
+    /// config itself. Answers `null`; fails when there is no config file or it cannot be written.
+    /// Since protocol 6.3.
+    SetConfig {
+        /// The whole new section, a JSON object.
+        config: serde_json::Value,
+    },
     /// Sends `text` as a user message. Answers `null`.
     SendMessage {
         /// The message.

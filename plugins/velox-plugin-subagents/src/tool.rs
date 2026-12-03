@@ -8,12 +8,13 @@ use std::time::Duration;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use tempfile::TempDir;
-use velox_sdk::{StyledLine, Tool, ToolCx, ToolError, ToolOutput, ToolResult};
+use velox_sdk::{StyledLine, ThinkingLevel, Tool, ToolCx, ToolError, ToolOutput, ToolResult};
 
 use crate::activity::Activity;
 use crate::agents::{AGENTS, Agent};
 use crate::card;
 use crate::child::{Launch, Limits};
+use crate::settings::{Choice, Chosen, reference};
 use crate::supervise::{Outcome, Supervised, supervise};
 
 /// The most lines of an answer the model is given.
@@ -29,11 +30,17 @@ pub(crate) struct Subagent {
     vx: PathBuf,
     /// How long a subagent may add nothing to its conversation before it is started again.
     watchdog: Duration,
+    /// The model and level each agent runs with.
+    chosen: Chosen,
 }
 
 impl Subagent {
-    pub(crate) fn new(vx: PathBuf, watchdog: Duration) -> Self {
-        Self { vx, watchdog }
+    pub(crate) fn new(vx: PathBuf, watchdog: Duration, chosen: Chosen) -> Self {
+        Self {
+            vx,
+            watchdog,
+            chosen,
+        }
     }
 }
 
@@ -60,7 +67,7 @@ impl Tool for Subagent {
         let agent = Agent::named(&args.agent)
             .ok_or_else(|| ToolError::new(format!("there is no agent `{}`", args.agent)))?;
         let info = cx.core().info().await?;
-        let active = cx.core().model().await?;
+        let (model, thinking) = model_for(agent, &self.chosen.get().of(agent.name), cx).await?;
         let transcript =
             Transcript::for_call(info.session_file.as_deref(), cx.call_id()).map_err(|error| {
                 ToolError::new(format!("cannot make the subagent's session: {error}"))
@@ -71,8 +78,8 @@ impl Tool for Subagent {
             config: info.config_path.as_deref(),
             session: &transcript.path,
             system_prompt: &agent.system_prompt(),
-            model: &format!("{}/{}", active.provider, active.model.id),
-            thinking: active.thinking,
+            model: &model,
+            thinking,
         };
         let limits = Limits {
             watchdog: self.watchdog,
@@ -103,6 +110,30 @@ impl Tool for Subagent {
     ) -> Option<Vec<StyledLine>> {
         card::body(&args.task, result, partial)
     }
+}
+
+/// The model, as `provider/model`, and the level `agent` runs at: those of its `choice`, and the
+/// session's for what that leaves unset. A model of its own that is not available fails rather
+/// than falling back to another.
+async fn model_for(
+    agent: &Agent,
+    choice: &Choice,
+    cx: &ToolCx,
+) -> Result<(String, ThinkingLevel), ToolError> {
+    let active = cx.core().model().await?;
+    let thinking = choice.thinking.unwrap_or(active.thinking);
+    let Some(model) = &choice.model else {
+        return Ok((format!("{}/{}", active.provider, active.model.id), thinking));
+    };
+    let models = cx.core().models().await?;
+    if !models.iter().any(|offered| reference(offered) == *model) {
+        let name = agent.name;
+        return Err(ToolError::new(format!(
+            "{model} is not available. {name}'s model is set in [plugin.config.{name}]; \
+             /subagents changes it."
+        )));
+    }
+    Ok((model.clone(), thinking))
 }
 
 /// Where a subagent's session is kept: beside the parent's, or, when the parent's session is not

@@ -17,7 +17,6 @@ mod credentials;
 mod display;
 mod error;
 mod event;
-mod favourites;
 mod hooks;
 mod instructions;
 mod linked;

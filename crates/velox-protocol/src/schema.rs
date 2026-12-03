@@ -5,10 +5,10 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
 
 use crate::{
-    ActiveModel, AmendParams, CallToolParams, CancelParams, CompleteParams, ContextParams,
-    CoreRequest, DialogOutcome, DisplayParams, HostInfo, InitializeParams, Input, InputAction,
-    LoginParams, Manifest, Message, Model, ModelsParams, PluginEntry, PluginError, PluginEvent,
-    PromptSection, ProviderError, ProviderEvent, Request, RpcError, RunCommandParams,
+    ActiveModel, AmendParams, AvailableModel, CallToolParams, CancelParams, CompleteParams,
+    ContextParams, CoreRequest, DialogOutcome, DisplayParams, HostInfo, InitializeParams, Input,
+    InputAction, LoginParams, Manifest, Message, Model, ModelsParams, PluginEntry, PluginError,
+    PluginEvent, PromptSection, ProviderError, ProviderEvent, Request, RpcError, RunCommandParams,
     StreamEventParams, StreamParams, StyledLine, ToolCall, ToolCallAction, ToolOutput,
     ToolProgressParams, ToolResult, ToolResultParams,
 };
@@ -54,6 +54,7 @@ pub fn schema() -> Value {
     generator.subschema_for::<CoreRequest>();
     generator.subschema_for::<PluginEntry>();
     generator.subschema_for::<ActiveModel>();
+    generator.subschema_for::<AvailableModel>();
     generator.subschema_for::<HostInfo>();
     generator.subschema_for::<DialogOutcome>();
     json!({
