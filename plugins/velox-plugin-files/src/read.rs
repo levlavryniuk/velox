@@ -4,11 +4,11 @@ use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::Deserialize;
+use velox_picture::Picture;
 use velox_sdk::{ContentBlock, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput};
 
 use crate::io_error;
 use crate::ledger::Ledger;
-use crate::picture::Picture;
 
 /// The most lines one call returns.
 const MAX_LINES: usize = 2000;

@@ -1,0 +1,13 @@
+[package]
+name = "velox-picture"
+description = "Images as velox hands them to a model: PNG, scaled to a bounded size."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
+[lints]
+workspace = true

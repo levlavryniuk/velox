@@ -3982,6 +3982,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "velox-picture"
+version = "0.2.14"
+dependencies = [
+ "image",
+]
+
+[[package]]
 name = "velox-plugin"
 version = "0.2.14"
 dependencies = [
@@ -4020,6 +4027,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "tokio",
+ "velox-picture",
  "velox-sdk",
  "velox-test-fakes",
 ]
