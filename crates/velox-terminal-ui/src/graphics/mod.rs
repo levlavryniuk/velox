@@ -56,6 +56,8 @@ pub(crate) struct Graphics {
     // exit), boxes of earlier widths included; prune by what the transcript still shows if a
     // long session's memory matters.
     thumbnails: HashMap<u64, Thumbnail>,
+    /// Whether each image decodes, by the hash of its bytes.
+    decodable: HashMap<u64, bool>,
     /// The images that hold an id: the one at index `n` holds the low byte `n + 1`.
     ids: Vec<Holder>,
     /// The images the terminal has been sent since the record was last cleared.
@@ -94,6 +96,7 @@ impl Graphics {
             high: u8::try_from(random % 255).unwrap_or(0) + 1,
             cell: ASSUMED_CELL,
             thumbnails: HashMap::new(),
+            decodable: HashMap::new(),
             ids: Vec::new(),
             sent: HashSet::new(),
             clock: 0,
@@ -117,34 +120,49 @@ impl Graphics {
     /// holds, or the line that stands in for the image when the terminal cannot draw it.
     pub(crate) fn rows(&mut self, image: &Image, line: &Line, width: usize) -> Vec<Line> {
         let lead = line.width().max(line.hang.iter().map(Span::width).sum());
+        let data = hash_of(&image.data);
         let shape = match (self.support, image::dimensions(image)) {
             (GraphicsSupport::None, _) | (_, None) => None,
-            (GraphicsSupport::Direct | GraphicsSupport::Tmux, Some(pixels)) => {
-                fit(pixels, width.saturating_sub(lead), self.cell)
-            }
+            (GraphicsSupport::Direct | GraphicsSupport::Tmux, Some(pixels)) => self
+                .decodes(data, image)
+                .then(|| fit(pixels, width.saturating_sub(lead), self.cell))
+                .flatten(),
         };
         let Some((columns, rows)) = shape else {
             return wrap(&image::placeholder(image, line), width);
         };
-        let key = key_of(image, columns, rows);
+        let key = hash_of(&(data, columns, rows));
         self.thumbnails.entry(key).or_insert_with(|| Thumbnail {
             image: image.clone(),
             columns,
             rows,
             png: None,
         });
-        // What a selection copies of the Thumbnail: what would stand in for it.
-        let caption: String = image::caption(image).chars().take(columns).collect();
+        let blank = " ".repeat(columns);
         (0..rows)
             .map(|row| {
-                let (lead, text) = if row == 0 {
-                    (&line.spans, format!("{caption:columns$}"))
+                let lead = if row == 0 { &line.spans } else { &line.hang };
+                let mut drawn =
+                    thumbnail_row(lead, &blank, Style::thumbnail(key, row), line.fill, width);
+                // A copy of the Thumbnail is what stands in for it, once.
+                drawn.copied = Some(if row == 0 {
+                    image::caption(image)
                 } else {
-                    (&line.hang, " ".repeat(columns))
-                };
-                thumbnail_row(lead, &text, Style::thumbnail(key, row), line.fill, width)
+                    String::new()
+                });
+                drawn
             })
             .collect()
+    }
+
+    /// Whether `image`, whose bytes hash to `data`, decodes: one that does not is the line that
+    /// stands in for it rather than a box the terminal is never sent anything for. Each image is
+    /// decoded once to find out.
+    fn decodes(&mut self, data: u64, image: &Image) -> bool {
+        *self
+            .decodable
+            .entry(data)
+            .or_insert_with(|| Picture::from_file(&image.data).is_ok())
     }
 
     /// Makes the Thumbnail cells of `rows`, which are on screen, into placeholder cells, and
@@ -188,6 +206,7 @@ impl Graphics {
         self.ids.clear();
         self.sent.clear();
         self.thumbnails.clear();
+        self.decodable.clear();
         deletes
     }
 
@@ -287,10 +306,11 @@ fn fit(pixels: (usize, usize), room: usize, cell: (u16, u16)) -> Option<(usize, 
     ))
 }
 
-/// The key rows name the Thumbnail of `image` in a box of `columns` × `rows` by.
-fn key_of(image: &Image, columns: usize, rows: usize) -> u64 {
+/// What rows name a Thumbnail by, and what tells images apart: a hash of the image's bytes,
+/// with the box it is drawn in for a Thumbnail.
+fn hash_of(value: &impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
-    (&image.data, columns, rows).hash(&mut hasher);
+    value.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -372,14 +392,25 @@ mod tests {
     }
 
     #[test]
-    fn its_rows_read_as_what_stands_in_for_it_until_they_are_drawn() {
-        let rows = graphics(GraphicsSupport::Direct).rows(&png(300, 40), &Line::default(), 40);
+    fn a_thumbnail_narrower_than_its_caption_copies_as_the_whole_caption_once() {
+        let rows = graphics(GraphicsSupport::Direct).rows(&png(20, 40), &Line::default(), 40);
 
         let texts: Vec<String> = rows.iter().map(Line::text).collect();
-        assert_eq!(
-            texts,
-            [format!("{:30}", "[image png 300×40]"), " ".repeat(30)]
-        );
+        assert_eq!(texts, ["  ", "  "]);
+        let copied: Vec<Option<&str>> = rows.iter().map(|row| row.copied.as_deref()).collect();
+        assert_eq!(copied, [Some("[image png 20×40]"), Some("")]);
+    }
+
+    #[test]
+    fn an_image_that_does_not_decode_is_the_line_that_stands_in_for_it() {
+        let mut broken = png(30, 20).data;
+        broken.truncate(broken.len() / 2);
+
+        let rows =
+            graphics(GraphicsSupport::Direct).rows(&Image { data: broken }, &Line::default(), 40);
+
+        let texts: Vec<String> = rows.iter().map(Line::text).collect();
+        assert_eq!(texts, ["[image png 30×20]"]);
     }
 
     #[test]

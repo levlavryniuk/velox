@@ -279,6 +279,10 @@ pub(crate) struct Line {
     pub(crate) fill: bool,
     /// Shown after the spans, its rows after the first starting with the hang.
     pub(crate) figure: Option<Figure>,
+    /// What a copy of the row takes in place of the text of its cells; empty when the row
+    /// copies as nothing. A Thumbnail's first row copies as what stands in for its image, and
+    /// its other rows as nothing.
+    pub(crate) copied: Option<String>,
 }
 
 impl Line {
@@ -288,6 +292,7 @@ impl Line {
             hang: Vec::new(),
             fill: false,
             figure: None,
+            copied: None,
         }
     }
 

@@ -297,6 +297,7 @@ fn mouse(kind: MouseEventKind, column: u16, row: u16) -> Step {
 
 #[tokio::test]
 async fn the_pager_a_copy_and_the_conversation_left_on_exit_show_the_line_that_stands_in() {
+    // Two cells wide: narrower than the line that stands in for it.
     let mut steps = vec![
         Wait(200),
         ctrl('o'),
@@ -309,9 +310,9 @@ async fn the_pager_a_copy_and_the_conversation_left_on_exit_show_the_line_that_s
     steps.extend(quit());
 
     let (terminal, pictures) =
-        shown(drawing(GraphicsSupport::Direct, one_read(400, 100)), steps).await;
+        shown(drawing(GraphicsSupport::Direct, one_read(16, 16)), steps).await;
 
-    let caption = "[image png 400×100]";
+    let caption = "[image png 16×16]";
     assert!(
         pictures.of("pager").contains(caption),
         "{}",
@@ -353,4 +354,17 @@ async fn a_thumbnail_is_one_line_of_a_collapsed_card_and_a_plugins_display_repla
     assert!(picture.contains("… 1 earlier lines"), "{picture}");
     assert!(picture.contains("drawn by its plugin"), "{picture}");
     assert_eq!(thumbnail_rows(picture), [2], "{picture}");
+}
+
+#[tokio::test]
+async fn an_image_that_does_not_decode_is_the_line_that_says_what_it_is() {
+    let mut broken = png(400, 100, 1);
+    broken.truncate(broken.len() / 2);
+    let history = read_results(vec![vec![ContentBlock::image(broken)]]);
+
+    let (terminal, pictures) = shown(drawing(GraphicsSupport::Direct, history), look()).await;
+
+    assert!(pictures.of("shown").contains("[image png 400×100]"));
+    assert!(!terminal.written().contains(PLACEHOLDER));
+    assert!(!terminal.written().contains("\x1b_G"));
 }

@@ -95,13 +95,16 @@ impl Selection {
         })
     }
 
-    /// What is selected, as text, a row to a line.
+    /// What is selected, as text, a row to a line; a row that says what it copies as gives that.
     pub(crate) fn text(&self, document: &Document<'_>) -> String {
         let span = self.span();
         (span.start.row..=span.end.row)
-            .map(|row| {
+            .filter_map(|row| {
                 let line = document.row(row).cloned().unwrap_or_default();
-                text_in(&line, &columns_of(&span, row, &line))
+                match line.copied {
+                    Some(copied) => (!copied.is_empty()).then_some(copied),
+                    None => Some(text_in(&line, &columns_of(&span, row, &line))),
+                }
             })
             .collect::<Vec<_>>()
             .join("\n")
