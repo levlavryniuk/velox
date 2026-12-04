@@ -4,7 +4,8 @@
 //! only those that changed are written, each at its own place. Every update is one write inside
 //! synchronized output, so the terminal never shows half of it. Nothing here depends on where
 //! anything was drawn before except those rows, so a new size or a terminal that another
-//! program drew on is [`resize`](Canvas::resize)d and drawn again from blank.
+//! program drew on is [`resize`](Canvas::resize)d and drawn again from blank. The images a frame
+//! shows go out before its rows, and are sent again whenever it is drawn from blank.
 
 use std::fmt::Write as _;
 use std::io::{self, Write};
@@ -13,6 +14,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
 use crate::geometry::{Live, Size};
+use crate::graphics::Graphics;
 use crate::inline::fit_row;
 use crate::style::Line;
 use crate::theme::Theme;
@@ -27,17 +29,30 @@ pub(crate) struct Canvas<W> {
     drawn: Vec<String>,
     /// Nothing of what is drawn can be trusted, so the next frame is drawn from blank.
     stale: bool,
+    graphics: Graphics,
 }
 
 impl<W: Write> Canvas<W> {
-    pub(crate) fn new(out: W, size: Size, theme: Theme) -> Self {
+    pub(crate) fn new(out: W, size: Size, theme: Theme, graphics: Graphics) -> Self {
         Self {
             out,
             size,
             theme,
             drawn: Vec::new(),
             stale: true,
+            graphics,
         }
+    }
+
+    /// How images are drawn.
+    pub(crate) fn graphics(&mut self) -> &mut Graphics {
+        &mut self.graphics
+    }
+
+    /// Frees every image the terminal was sent: the conversation that showed them is gone.
+    pub(crate) fn delete_images(&mut self) -> io::Result<()> {
+        let deletes = self.graphics.deletes();
+        self.write_raw(deletes.as_bytes())
     }
 
     /// The theme lines are coloured by.
@@ -74,19 +89,21 @@ impl<W: Write> Canvas<W> {
     }
 
     /// Forgets what the terminal shows, which another program had and drew on: the next frame
-    /// is drawn from blank.
+    /// is drawn from blank, and sends its images again.
     pub(crate) fn forget(&mut self) {
         self.stale = true;
+        self.graphics.forget_sent();
     }
 
     /// Draws `frame`, whose rows are the screen's from the top, and puts the cursor where it
     /// says, or hides it.
     pub(crate) fn present(&mut self, frame: &Live) -> io::Result<()> {
-        let width = usize::from(self.size.width);
-        let rows: Vec<String> = (0..usize::from(self.size.height))
+        let (width, height) = (usize::from(self.size.width), usize::from(self.size.height));
+        let mut shown: Vec<Line> = frame.rows.iter().take(height).cloned().collect();
+        let images = self.graphics.draw(&mut shown);
+        let rows: Vec<String> = (0..height)
             .map(|row| {
-                frame
-                    .rows
+                shown
                     .get(row)
                     .map(|line| fit_row(line, width, &self.theme))
                     .unwrap_or_default()
@@ -97,6 +114,9 @@ impl<W: Write> Canvas<W> {
             update.push_str("\x1b[2J");
             self.drawn.clear();
         }
+        // After the screen is cleared, which may take images with it, and before the rows that
+        // draw them.
+        update.push_str(&images);
         for (index, row) in rows.iter().enumerate() {
             if self.drawn.get(index) != Some(row) {
                 write!(update, "\x1b[{};1H\x1b[2K{row}", index + 1).ok();
@@ -150,7 +170,10 @@ mod tests {
 
     fn canvas() -> (Canvas<Emulator>, Emulator) {
         let emulator = Emulator::new(SIZE.height, SIZE.width);
-        (Canvas::new(emulator.clone(), SIZE, plain_text()), emulator)
+        (
+            Canvas::new(emulator.clone(), SIZE, plain_text(), Graphics::default()),
+            emulator,
+        )
     }
 
     fn frame(rows: &[&str]) -> Live {

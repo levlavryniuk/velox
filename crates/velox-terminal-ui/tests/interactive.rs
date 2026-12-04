@@ -16,7 +16,7 @@ use futures_util::stream::Stream;
 use serde_json::json;
 use tokio::sync::mpsc;
 use velox_terminal_ui::{
-    EditorEnv, Keymap, Options, Size, SystemClipboard, Terminal, Theme, run_with,
+    EditorEnv, GraphicsSupport, Keymap, Options, Size, SystemClipboard, Terminal, Theme, run_with,
 };
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, Paint, PendingRequest};
 
@@ -128,6 +128,7 @@ fn options() -> Options {
         theme_path: None,
         editor: EditorEnv::default(),
         clipboard: Arc::new(SystemClipboard),
+        graphics: GraphicsSupport::None,
     }
 }
 

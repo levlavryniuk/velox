@@ -1,8 +1,5 @@
-//! Tool-output images, as the line that stands in for them.
-//!
-//! The TUI scrolls its conversation itself, redrawing every row it moves, and a graphics-protocol
-//! image cannot be redrawn that way without sending it again: so an image is a line that says
-//! what it is.
+//! Tool-output images, as the line that stands in for them: in every text view, and on a
+//! terminal that cannot draw a Thumbnail.
 
 use velox_protocol::Image;
 
@@ -10,17 +7,21 @@ use crate::style::{Line, Role, Span, Style};
 
 /// The line that shows `image` after what `lead` holds, on a card's surface if `lead` is.
 pub(crate) fn placeholder(image: &Image, lead: &Line) -> Line {
-    let (width, height) = dimensions(image).unwrap_or((800, 600));
     let mut line = lead.clone();
     line.figure = None;
-    line.spans.push(Span::new(
-        &format!("[image png {width}×{height}]"),
-        Style::of(Role::Muted),
-    ));
+    line.spans
+        .push(Span::new(&caption(image), Style::of(Role::Muted)));
     line
 }
 
-fn dimensions(image: &Image) -> Option<(usize, usize)> {
+/// What stands in for `image`: its kind and its size in pixels.
+pub(crate) fn caption(image: &Image) -> String {
+    let (width, height) = dimensions(image).unwrap_or((800, 600));
+    format!("[image png {width}×{height}]")
+}
+
+/// The width and height of `image` in pixels, when its header says.
+pub(crate) fn dimensions(image: &Image) -> Option<(usize, usize)> {
     let size = imagesize::blob_size(&image.data).ok()?;
     (size.width > 0 && size.height > 0).then_some((size.width as usize, size.height as usize))
 }

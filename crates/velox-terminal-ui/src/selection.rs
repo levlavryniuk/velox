@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use crate::cells::{restyled, text_in, word_at};
-use crate::style::{Line, Style};
+use crate::style::{Ink, Line};
 use crate::transcript::Document;
 
 /// A cell of the conversation.
@@ -85,7 +85,14 @@ impl Selection {
         if row < span.start.row || row > span.end.row {
             return line.clone();
         }
-        restyled(line, &columns_of(&span, row, line), Style::reverse)
+        // A Thumbnail's colour names its image, so reversing it would draw another one.
+        restyled(line, &columns_of(&span, row, line), |style| {
+            if matches!(style.ink, Ink::Thumbnail { .. }) {
+                style
+            } else {
+                style.reverse()
+            }
+        })
     }
 
     /// What is selected, as text, a row to a line.
@@ -161,6 +168,7 @@ impl Clicks {
 
 #[cfg(test)]
 mod tests {
+    use crate::graphics::Graphics;
     use crate::transcript::Transcript;
 
     use super::*;
@@ -172,7 +180,7 @@ mod tests {
     fn conversation(rows: &[&str]) -> Transcript {
         let mut transcript = Transcript::default();
         transcript.push(rows.iter().map(|row| Line::plain(row)));
-        transcript.fit(40);
+        transcript.fit(40, &mut Graphics::default());
         transcript
     }
 
@@ -236,7 +244,7 @@ mod tests {
     fn the_padding_of_a_row_is_not_copied() {
         let mut transcript = Transcript::default();
         transcript.push([Line::plain("card").on_surface()]);
-        transcript.fit(12);
+        transcript.fit(12, &mut Graphics::default());
         let document = transcript.document(Vec::new());
 
         let selection = Selection::begin(at(0, 0), 3, &document);

@@ -29,6 +29,7 @@ use crate::dialog::{Dialog, Outcome};
 use crate::editor::Editor;
 use crate::footer::{self, Footer};
 use crate::geometry::{Cursor, Live};
+use crate::graphics::Graphics;
 use crate::keymap::{
     self, AppAction, CompletionAction, DraftAction, InputAction, Key, KeyAction, Keymap, Reaction,
     Target, TargetId,
@@ -42,7 +43,7 @@ use crate::shown::Shown;
 use crate::style::{Line, Role, Span, Style};
 use crate::theme::BundledTheme;
 use crate::transcript::{Document, Transcript};
-use crate::wrap::wrap;
+use crate::wrap::{wrap, wrap_drawn};
 
 /// What the user asked for that the TUI cannot do itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,9 +293,10 @@ impl App {
         }
     }
 
-    /// Wraps the conversation to `width`, which [`document`](Self::document) is then at.
-    pub(crate) fn fit_transcript(&mut self, width: usize) {
-        self.transcript.fit(width);
+    /// Wraps the conversation to `width`, which [`document`](Self::document) is then at, with
+    /// images as `graphics` draws them.
+    pub(crate) fn fit_transcript(&mut self, width: usize, graphics: &mut Graphics) {
+        self.transcript.fit(width, graphics);
     }
 
     /// The finished lines of the conversation, as the blocks made them.
@@ -1259,8 +1261,8 @@ impl App {
 
     /// The conversation as rows at the width of the last [`fit_transcript`](Self::fit_transcript):
     /// what is finished, then what is still going on: the line being streamed and the running
-    /// tool calls.
-    pub(crate) fn document(&self, width: usize) -> Document<'_> {
+    /// tool calls, with images as `graphics` draws them.
+    pub(crate) fn document(&self, width: usize, graphics: &mut Graphics) -> Document<'_> {
         let mut tail = self.tail(width);
         let pager_key = self.pager_key();
         for card in &self.cards {
@@ -1268,7 +1270,7 @@ impl App {
             tail.extend(
                 card.preview(self.spinner, pager_key.as_deref())
                     .iter()
-                    .flat_map(|line| wrap(line, width)),
+                    .flat_map(|line| wrap_drawn(line, width, graphics)),
             );
         }
         self.transcript.document(tail)

@@ -188,6 +188,8 @@ impl Theme {
             Ink::Role(role) => self.colour(Key::Role(role)),
             Ink::Part(part) => self.colour(Key::Part(part)),
             Ink::Fixed(colour) => colour,
+            // The graphics module colours a Thumbnail's cells when they are drawn.
+            Ink::Thumbnail { .. } => return None,
         };
         self.paint(colour, Ground::Foreground)
     }

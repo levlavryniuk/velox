@@ -5,8 +5,9 @@
 //! The unfinished tail of the conversation changes every frame and is not kept: it is a
 //! [`Document`]'s second part.
 
+use crate::graphics::Graphics;
 use crate::style::Line;
-use crate::wrap::wrap;
+use crate::wrap::wrap_drawn;
 
 /// The finished lines of the conversation.
 #[derive(Default)]
@@ -34,16 +35,19 @@ impl Transcript {
     }
 
     /// Wraps what is not yet wrapped to `width`, all of it again if that is not the width it
-    /// was wrapped to.
-    pub(crate) fn fit(&mut self, width: usize) {
+    /// was wrapped to, with images as `graphics` draws them.
+    pub(crate) fn fit(&mut self, width: usize, graphics: &mut Graphics) {
         if width != self.width {
             self.rows.clear();
             self.wrapped = 0;
             self.width = width;
         }
         let fresh = self.lines.get(self.wrapped..).unwrap_or_default();
-        self.rows
-            .extend(fresh.iter().flat_map(|line| wrap(line, width)));
+        self.rows.extend(
+            fresh
+                .iter()
+                .flat_map(|line| wrap_drawn(line, width, graphics)),
+        );
         self.wrapped = self.lines.len();
     }
 
@@ -95,7 +99,7 @@ mod tests {
         let mut transcript = Transcript::default();
         transcript.push(lines(&["the quick brown fox"]));
 
-        transcript.fit(10);
+        transcript.fit(10, &mut Graphics::default());
 
         assert_eq!(
             texts(&transcript.document(Vec::new())),
@@ -107,13 +111,13 @@ mod tests {
     fn a_new_width_wraps_everything_again_and_the_same_width_wraps_only_what_is_new() {
         let mut transcript = Transcript::default();
         transcript.push(lines(&["the quick brown fox"]));
-        transcript.fit(10);
+        transcript.fit(10, &mut Graphics::default());
 
         transcript.push(lines(&["jumps"]));
-        transcript.fit(10);
+        transcript.fit(10, &mut Graphics::default());
         assert_eq!(transcript.document(Vec::new()).len(), 3);
 
-        transcript.fit(30);
+        transcript.fit(30, &mut Graphics::default());
         assert_eq!(
             texts(&transcript.document(Vec::new())),
             ["the quick brown fox", "jumps"]
@@ -124,7 +128,7 @@ mod tests {
     fn the_tail_follows_the_finished_rows() {
         let mut transcript = Transcript::default();
         transcript.push(lines(&["done"]));
-        transcript.fit(10);
+        transcript.fit(10, &mut Graphics::default());
 
         let document = transcript.document(lines(&["still going"]));
 
@@ -136,11 +140,11 @@ mod tests {
     fn clearing_forgets_the_lines_and_the_width() {
         let mut transcript = Transcript::default();
         transcript.push(lines(&["old"]));
-        transcript.fit(10);
+        transcript.fit(10, &mut Graphics::default());
 
         transcript.clear();
         transcript.push(lines(&["new"]));
-        transcript.fit(10);
+        transcript.fit(10, &mut Graphics::default());
 
         assert_eq!(texts(&transcript.document(Vec::new())), ["new"]);
         assert_eq!(transcript.lines().len(), 1);

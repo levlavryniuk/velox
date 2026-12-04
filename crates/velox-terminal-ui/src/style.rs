@@ -19,6 +19,12 @@ pub(crate) enum Ink {
     Part(Part),
     /// A colour that is the same whichever theme is in effect.
     Fixed(Colour),
+    /// Row `row` of the Thumbnail of the image the graphics module knows as `image`. Its cells
+    /// become placeholders in the colour that names the image when they are drawn.
+    Thumbnail {
+        image: u64,
+        row: usize,
+    },
 }
 
 impl Default for Ink {
@@ -58,6 +64,11 @@ impl Style {
     /// Text in `colour`, whatever theme is in effect.
     pub(crate) const fn fixed(colour: Colour) -> Self {
         Self::with_ink(Ink::Fixed(colour))
+    }
+
+    /// Row `row` of the Thumbnail of `image`.
+    pub(crate) const fn thumbnail(image: u64, row: usize) -> Self {
+        Self::with_ink(Ink::Thumbnail { image, row })
     }
 
     const fn with_ink(ink: Ink) -> Self {
@@ -206,6 +217,7 @@ impl Span {
             Ink::Role(role) => tags.push(format!("{role:?}").to_lowercase()),
             Ink::Part(part) => tags.push(part.name().to_owned()),
             Ink::Fixed(colour) => tags.push(format!("{colour:?}")),
+            Ink::Thumbnail { image, row } => tags.push(format!("thumbnail {image:x} row {row}")),
         }
         if let Some(colour) = style.behind {
             tags.push(format!("on {colour:?}"));
@@ -251,7 +263,7 @@ pub(crate) fn sanitize(text: &str) -> String {
 /// wrapped to is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Figure {
-    /// A tool-output image, which wrapping turns into a line that says what it is.
+    /// A tool-output image, which wrapping turns into a Thumbnail or a line that says what it is.
     Image(Image),
     /// A markdown table, which wrapping lays out to fit.
     Table(Table),

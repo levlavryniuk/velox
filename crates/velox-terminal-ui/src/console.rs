@@ -158,6 +158,10 @@ impl<T: Terminal> Terminal for Console<T> {
         self.terminal.poll_signal(cx)
     }
 
+    fn cell_pixels(&self) -> Option<(u16, u16)> {
+        self.terminal.cell_pixels()
+    }
+
     fn open(&mut self, url: &str) -> io::Result<()> {
         self.terminal.open(url)
     }

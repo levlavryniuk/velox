@@ -8,7 +8,7 @@ use std::time::Duration;
 use crossterm::event::Event;
 use futures_util::stream::Stream;
 use tokio::sync::mpsc;
-use velox_terminal_ui::{Size, Terminal};
+use velox_terminal_ui::{Signal, Size, Terminal};
 use velox_test_fakes::Emulator;
 
 pub(crate) const SIZE: Size = Size {
@@ -32,6 +32,8 @@ pub(crate) struct Keys {
     /// terminal leaves the alternate screen when it is handed to another program and goes back
     /// to it when it is taken back, so this one does too.
     pub(crate) screen: Option<Emulator>,
+    /// What the process is told besides keys, when a scenario tells it anything.
+    pub(crate) signals: Option<mpsc::UnboundedReceiver<Signal>>,
 }
 
 /// What puts a terminal on its alternate screen, and what takes it off.
@@ -47,6 +49,7 @@ impl Keys {
             restore_fails: Arc::default(),
             background_wait: None,
             screen: None,
+            signals: None,
         }
     }
 
@@ -83,6 +86,15 @@ impl Terminal for Keys {
 
     fn background_wait(&self) -> Option<Duration> {
         self.background_wait
+    }
+
+    fn poll_signal(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<Signal> {
+        match self.signals.as_mut().map(|signals| signals.poll_recv(cx)) {
+            Some(std::task::Poll::Ready(Some(signal))) => std::task::Poll::Ready(signal),
+            Some(std::task::Poll::Ready(None) | std::task::Poll::Pending) | None => {
+                std::task::Poll::Pending
+            }
+        }
     }
 
     fn open(&mut self, url: &str) -> io::Result<()> {

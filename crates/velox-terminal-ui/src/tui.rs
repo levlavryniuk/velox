@@ -30,9 +30,11 @@ use crate::enable::{EnableError, Enabled};
 use crate::external_editor::EditorEnv;
 use crate::footer::Footer;
 use crate::geometry::Size;
+use crate::graphics::{Graphics, GraphicsSupport};
+use crate::image;
 use crate::keymap::Keymap;
 use crate::paths::Roots;
-use crate::style::Line;
+use crate::style::{Figure, Line};
 use crate::terminal::{self, StdTerminal};
 use crate::terminal_background::Rgb;
 use crate::theme::Theme;
@@ -69,6 +71,8 @@ pub struct Options {
     pub editor: EditorEnv,
     /// Where an image to attach to the draft is read from.
     pub clipboard: Arc<dyn Clipboard>,
+    /// Whether the terminal draws tool-output images as Thumbnails, and how it is reached.
+    pub graphics: GraphicsSupport,
 }
 
 /// What the process is told from outside the terminal, besides the request to stop.
@@ -159,6 +163,12 @@ pub trait Terminal: Stream<Item = io::Result<Input>> + Unpin {
         Poll::Pending
     }
 
+    /// The width and height of a cell in pixels, which Thumbnails are shaped by; `None`, as it is
+    /// unless a terminal says otherwise, when the terminal does not say.
+    fn cell_pixels(&self) -> Option<(u16, u16)> {
+        None
+    }
+
     /// Opens `url` in the user's browser, without waiting for it.
     ///
     /// # Errors
@@ -181,12 +191,14 @@ pub(crate) struct Tui<W> {
 
 impl<W: Write> Tui<W> {
     /// The TUI, not yet drawn: it is for the caller to set the terminal's background first.
+    /// `cell` is the pixel size of a cell, when the terminal says it.
     fn start(
         out: W,
         size: Size,
         core: &Core,
         options: &Options,
         backdrop: Option<Backdrop>,
+        cell: Option<(u16, u16)>,
     ) -> Self {
         let footer = Footer::new(
             &options.cwd,
@@ -202,20 +214,23 @@ impl<W: Write> Tui<W> {
             core.plugins(),
         );
         app.restart(&options.history, &options.displays);
+        let mut graphics = Graphics::new(options.graphics);
+        graphics.set_cell(cell);
         for warning in core.warnings() {
             app.warn(warning);
         }
         Self {
             app,
-            canvas: Canvas::new(out, size, options.theme.clone()),
+            canvas: Canvas::new(out, size, options.theme.clone(), graphics),
             view: View::default(),
             staged: None,
             backdrop,
         }
     }
 
-    /// Applies an input, and returns what the user asked for that the TUI cannot do itself.
-    fn input(&mut self, input: Input) -> Option<Action> {
+    /// Applies an input from `terminal`, and returns what the user asked for that the TUI cannot
+    /// do itself.
+    fn input(&mut self, input: Input, terminal: &impl Terminal) -> Option<Action> {
         let width = usize::from(self.canvas.size().width);
         match input {
             Input::Key(key) => self.app.on_key(key, width),
@@ -225,29 +240,37 @@ impl<W: Write> Tui<W> {
             }
             Input::Resize(width, height) => {
                 self.canvas.resize(Size { width, height });
+                self.canvas.graphics().set_cell(terminal.cell_pixels());
                 None
             }
             Input::Mouse(mouse) => self.mouse(mouse),
-            Input::FocusGained | Input::FocusLost => None,
+            // The terminal may have dropped images while it showed something else: a tmux window
+            // that was hidden, or a client that was detached.
+            Input::FocusGained => {
+                self.canvas.graphics().forget_sent();
+                None
+            }
+            Input::FocusLost => None,
         }
     }
 
     /// The mouse scrolls the conversation and selects in it; what it selects is to be copied.
     fn mouse(&mut self, mouse: MouseEvent) -> Option<Action> {
-        let layout = Self::layout(&mut self.app, self.canvas.size());
+        let layout = Self::layout(&mut self.app, &mut self.canvas);
         self.view
             .mouse(mouse, &layout, Instant::now())
             .map(Action::Copy)
     }
 
-    /// What is to be on the screen of `size` now: the conversation, and the dock below it.
-    fn layout(app: &mut App, size: Size) -> Layout<'_> {
+    /// What is to be on the screen of `canvas` now: the conversation, and the dock below it.
+    fn layout<'a>(app: &'a mut App, canvas: &mut Canvas<W>) -> Layout<'a> {
+        let size = canvas.size();
         let (width, height) = (usize::from(size.width), usize::from(size.height));
         let dock = app.dock(width, height);
         // The scrollbar has a column of its own.
         let wrapped = width.saturating_sub(1);
-        app.fit_transcript(wrapped);
-        Layout::new(size, app.document(wrapped), dock)
+        app.fit_transcript(wrapped, canvas.graphics());
+        Layout::new(size, app.document(wrapped, canvas.graphics()), dock)
     }
 
     fn event(&mut self, core: &Core, event: Event) {
@@ -399,7 +422,13 @@ impl<W: Write> Tui<W> {
     ) -> io::Result<()> {
         self.restore_background(terminal)?;
         let theme = self.canvas.theme();
-        let text: Vec<String> = lines.iter().map(|line| line.to_ansi(theme)).collect();
+        let text: Vec<String> = lines
+            .iter()
+            .map(|line| match &line.figure {
+                Some(Figure::Image(picture)) => image::placeholder(picture, line).to_ansi(theme),
+                Some(Figure::Table(_)) | None => line.to_ansi(theme),
+            })
+            .collect();
         if let Err(error) = terminal.page(&text.join("\n")).await {
             self.app.warn(&format!("could not open the pager: {error}"));
         }
@@ -410,7 +439,7 @@ impl<W: Write> Tui<W> {
 
     /// Draws the screen as it is now.
     pub(crate) fn present(&mut self) -> io::Result<()> {
-        let layout = Self::layout(&mut self.app, self.canvas.size());
+        let layout = Self::layout(&mut self.app, &mut self.canvas);
         let frame = self.view.compose(&layout);
         self.canvas.present(&frame)
     }
@@ -468,7 +497,7 @@ impl<W: Write> Tui<W> {
         match action {
             Action::Quit => return Ok(Flow::Quit),
             Action::Scroll(way) => {
-                let layout = Self::layout(&mut self.app, self.canvas.size());
+                let layout = Self::layout(&mut self.app, &mut self.canvas);
                 self.view.scroll_half_page(way, &layout);
             }
             Action::Copy(text) => self.canvas.copy(&text)?,
@@ -548,12 +577,14 @@ impl<W: Write> Tui<W> {
         let size = terminal.take_back()?;
         self.retake_background(terminal).await?;
         self.canvas.resize(size);
+        self.canvas.graphics().set_cell(terminal.cell_pixels());
         self.present()
     }
 
     /// Gives the terminal and its background back to the shell, which has its own screen as it
     /// was, and leaves the conversation on it: the alternate screen it was on is gone.
     fn finish(mut self, terminal: &mut impl Terminal) -> io::Result<()> {
+        self.canvas.delete_images()?;
         self.restore_background(terminal)?;
         terminal.release()?;
         self.canvas.print(self.app.transcript())
@@ -601,7 +632,8 @@ where
     let original = terminal.background(&mut out).await?;
     options.theme = options.theme.for_tone(Rgb::tone_of(original));
     let backdrop = terminal.background_wait().map(|_| Backdrop::new(original));
-    let mut tui = Tui::start(out, size, core, &options, backdrop);
+    let cell = terminal.cell_pixels();
+    let mut tui = Tui::start(out, size, core, &options, backdrop, cell);
     let mut drafts = open_draft(core, &mut tui.app).await;
     tui.show_background(&mut terminal)?;
     tui.present()?;
@@ -624,7 +656,7 @@ where
                     }
                     Heard::Signal(Signal::Terminate) => break,
                 };
-                let action = tui.input(next);
+                let action = tui.input(next, &terminal);
                 if let Some(store) = &mut drafts {
                     store.observe(tui.app.draft());
                     if matches!(action, Some(Action::EditDraft(_)))

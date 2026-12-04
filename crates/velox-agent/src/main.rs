@@ -6,6 +6,7 @@ mod cli;
 mod config;
 mod credentials;
 mod docs;
+mod graphics;
 mod interactive;
 mod interrupt;
 mod keybinds;

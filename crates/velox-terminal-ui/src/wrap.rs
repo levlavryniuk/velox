@@ -6,6 +6,7 @@
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use crate::graphics::Graphics;
 use crate::image;
 use crate::style::{Figure, Line, Span, Style};
 use crate::table::Table;
@@ -66,12 +67,21 @@ impl Row {
 }
 
 /// `line` as rows no wider than `width`. A line that holds an image is wrapped as what stands
-/// in for it, and one that holds a table is the table laid out to fit.
+/// in for it, as every text view shows it, and one that holds a table is the table laid out to
+/// fit.
 pub(crate) fn wrap(line: &Line, width: usize) -> Vec<Line> {
     match &line.figure {
         Some(Figure::Image(picture)) => wrap(&image::placeholder(picture, line), width),
         Some(Figure::Table(table)) => wrap_table(table, line, width),
         None => wrap_text(line, width),
+    }
+}
+
+/// `line` as [`wrap`] has it, but for the screen: an image is what `graphics` draws it as.
+pub(crate) fn wrap_drawn(line: &Line, width: usize, graphics: &mut Graphics) -> Vec<Line> {
+    match &line.figure {
+        Some(Figure::Image(image)) => graphics.rows(image, line, width),
+        Some(Figure::Table(_)) | None => wrap(line, width),
     }
 }
 

@@ -20,7 +20,9 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 use tempfile::TempDir;
 use tokio::sync::mpsc;
-use velox_terminal_ui::{EditorEnv, Keymap, Options, SystemClipboard, Theme, run_with};
+use velox_terminal_ui::{
+    EditorEnv, GraphicsSupport, Keymap, Options, SystemClipboard, Theme, run_with,
+};
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, UI_ID, tool_results, ui_plugin};
 
 use keys::{Keys, SIZE, calm};
@@ -67,6 +69,7 @@ fn options() -> Options {
         theme_path: None,
         editor: EditorEnv::default(),
         clipboard: Arc::new(SystemClipboard),
+        graphics: GraphicsSupport::None,
     }
 }
 

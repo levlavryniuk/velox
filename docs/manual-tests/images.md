@@ -18,3 +18,19 @@ and the multiplexer if any.
 - [ ] Resume a session saved before images were supported: it opens.
 - [ ] Under tmux, after a detach and reattach (a stale `WAYLAND_DISPLAY`): Ctrl+V does nothing and
       nothing hangs.
+
+## Thumbnails
+
+- [ ] Have the agent `read` an image: a Thumbnail appears in its card (the
+      `[image png W×H]` line on a terminal without graphics).
+- [ ] The third id diacritic draws right in Ghostty: the Thumbnail is the image, not another one
+      or blank cells.
+- [ ] Scroll a Thumbnail partly off the top: the rest of it stays in place.
+- [ ] Resize the window in Ghostty: Thumbnails come back at the new size.
+- [ ] Under tmux, detach and reattach with `focus-events` off: note whether the Thumbnails come
+      back, and whether scrolling brings them back.
+- [ ] Under tmux, let an image arrive while its window is hidden, then switch to it.
+- [ ] Two velox panes, each with a Thumbnail: neither overwrites the other.
+- [ ] Ctrl+O pager, a copy, and the conversation printed on exit all show `[image png W×H]`.
+- [ ] `/new` and exit: the Thumbnails are freed (kitty: `kitten icat --clear` has nothing left to
+      clear; Ghostty: memory does not keep growing across `/new`).

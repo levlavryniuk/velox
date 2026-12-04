@@ -153,7 +153,11 @@ Four defaults differ from older versions, on purpose. Ctrl+E is the external edi
 
 Velox draws on the terminal's alternate screen and scrolls the conversation itself, so the editor and footer stay at the bottom while you read above them. Ctrl+U and Ctrl+D scroll half a screen up and down, wherever the cursor is in the draft and while a question or picker is open, and typing does not move the view. Scrolling back to the end follows the latest again, as does sending a message or clicking **↓ Jump to latest**. The mouse wheel scrolls too, and the scrollbar can be dragged.
 
-Because the terminal no longer owns the scrollback, velox selects text itself: drag, double-click for a word, triple-click for a row. A selection is copied when you let go, through the terminal's clipboard support (OSC 52; tmux needs `set-clipboard on`). Most terminals let you hold Shift while dragging to use their own selection instead. When velox exits, the whole conversation is printed into your shell's scrollback. Images in tool output show as a one-line placeholder.
+Because the terminal no longer owns the scrollback, velox selects text itself: drag, double-click for a word, triple-click for a row. A selection is copied when you let go, through the terminal's clipboard support (OSC 52; tmux needs `set-clipboard on`). Most terminals let you hold Shift while dragging to use their own selection instead. When velox exits, the whole conversation is printed into your shell's scrollback.
+
+## Images in tool output
+
+In Ghostty and kitty, an image in a tool result (a picture the agent `read`s, including one `web_read` downloaded) is drawn small inside its tool card: at most 12 rows tall and no wider than the card, in the image's own shape and never larger than its pixels. It is made of Kitty Unicode placeholders, so it scrolls and redraws like text. Velox works out support from the environment (`TERM_PROGRAM=ghostty`, `TERM=xterm-kitty` or `KITTY_WINDOW_ID`); there is no setting. Under tmux it asks tmux for the outer terminal and needs `allow-passthrough on` (or `all`); set `focus-events on` too, so that images that arrived while the window was hidden come back when you return to it. Every other terminal, the Ctrl+O pager, copied text and the conversation printed on exit show `[image png W×H]` instead.
 
 ## The external editor
 
@@ -175,7 +179,7 @@ Velox reports what it is told; it cannot detect what a terminal or a multiplexer
 - **`alt+`** keys need your terminal to send Option as Meta (macOS Terminal and iTerm2 have a setting for it) before they arrive.
 - **Legacy aliases:** without enhanced reporting a terminal sends Tab, Enter, Escape and Backspace as the same bytes as Ctrl+I, Ctrl+M, Ctrl+[ and Ctrl+H, so those pairs cannot be told apart.
 - **Multiplexers** take their prefix key first (Ctrl+B in tmux, Ctrl+A in screen) and may take others; velox never sees them. Defaults avoid prefixes except `line_start`'s Ctrl+A, which also has `home`.
-- Setting `tmux`'s `extended-keys` option on makes it forward the enhanced reports above.
+- Setting `tmux`'s `extended-keys` option on makes it forward the enhanced reports above, `allow-passthrough on` lets images in tool output through, and `focus-events on` brings them back after you switch windows or reattach.
 
 ### What is promised
 

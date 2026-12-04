@@ -19,8 +19,8 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use futures_util::stream::Stream;
 use tokio::sync::mpsc;
 use velox_terminal_ui::{
-    EditorEnv, Keymap, Options, Signal, Size, SystemClipboard, Terminal, Theme, pick_session_with,
-    run_with,
+    EditorEnv, GraphicsSupport, Keymap, Options, Signal, Size, SystemClipboard, Terminal, Theme,
+    pick_session_with, run_with,
 };
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, Paint, collect};
 
@@ -221,6 +221,7 @@ fn options(theme: Theme) -> Options {
         theme_path: None,
         editor: EditorEnv::default(),
         clipboard: Arc::new(SystemClipboard),
+        graphics: GraphicsSupport::None,
     }
 }
 

@@ -49,11 +49,13 @@ const NO_MODIFY_OTHER_KEYS: &[u8] = b"\x1b[>4;0m";
 
 /// Moves to the alternate screen, which a program has to itself and which leaves the shell's
 /// screen as it was, and has the mouse reported: buttons and drags, as SGR sequences. Motion
-/// without a button is not asked for, which multiplexers are slow to pass on.
-const ENTER_FULLSCREEN: &[u8] = b"\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1006h";
+/// without a button is not asked for, which multiplexers are slow to pass on. Focus is reported
+/// too, since a terminal that had something else on show may have dropped the images it was
+/// sent.
+const ENTER_FULLSCREEN: &[u8] = b"\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?1004h";
 
 /// Undoes [`ENTER_FULLSCREEN`].
-const LEAVE_FULLSCREEN: &[u8] = b"\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1049l";
+const LEAVE_FULLSCREEN: &[u8] = b"\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1049l";
 
 /// Whether the terminal is on the alternate screen, so that leaving it once is all it takes:
 /// leaving the alternate screen twice would put the cursor back where it was when it was
@@ -347,6 +349,13 @@ impl Terminal for StdTerminal {
 
     fn guard_background(&mut self, restore: Option<&[u8]>) {
         guard_restore(restore);
+    }
+
+    fn cell_pixels(&self) -> Option<(u16, u16)> {
+        let size = crossterm::terminal::window_size().ok()?;
+        let width = size.width.checked_div(size.columns)?;
+        let height = size.height.checked_div(size.rows)?;
+        (width > 0 && height > 0).then_some((width, height))
     }
 
     fn open(&mut self, url: &str) -> io::Result<()> {

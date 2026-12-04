@@ -150,6 +150,7 @@ impl<W: Write> Tui<W> {
                 return Ok(());
             }
         };
+        self.canvas.delete_images()?;
         let history = core.history().await;
         let displays = core.tool_displays(&history).await;
         self.view.follow();

@@ -7,6 +7,7 @@ use velox_terminal_ui::{EditorEnv, Keymap, Options, SystemClipboard, Theme};
 
 use crate::ask;
 use crate::cli::{Cli, SessionChoice};
+use crate::graphics;
 use crate::keybinds::Keybinds;
 use crate::plugins;
 use crate::print;
@@ -53,6 +54,7 @@ pub(crate) async fn run(cli: Cli, keybinds: Keybinds, theme: UserTheme) -> ExitC
         theme_path: theme.path,
         editor: EditorEnv::from_process(),
         clipboard: Arc::new(SystemClipboard),
+        graphics: graphics::support(),
     };
     match velox_terminal_ui::run(&started.core, options).await {
         Ok(()) => ExitCode::SUCCESS,

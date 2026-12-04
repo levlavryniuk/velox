@@ -264,6 +264,7 @@ mod tests {
     use crossterm::event::KeyModifiers;
 
     use super::*;
+    use crate::graphics::Graphics;
     use crate::transcript::Transcript;
 
     const SIZE: Size = Size {
@@ -280,7 +281,7 @@ mod tests {
         fn of(rows: usize) -> Self {
             let mut transcript = Transcript::default();
             transcript.push((1..=rows).map(|row| Line::plain(&format!("row {row}"))));
-            transcript.fit(usize::from(SIZE.width) - 1);
+            transcript.fit(usize::from(SIZE.width) - 1, &mut Graphics::default());
             Self { transcript }
         }
 
@@ -399,7 +400,9 @@ mod tests {
         let before = texts(&view.compose(&scene.layout()));
 
         scene.transcript.push([Line::plain("row 21")]);
-        scene.transcript.fit(usize::from(SIZE.width) - 1);
+        scene
+            .transcript
+            .fit(usize::from(SIZE.width) - 1, &mut Graphics::default());
 
         // The thumb moves as the conversation grows; the text beside it does not.
         let text = |rows: &[String]| -> Vec<String> {

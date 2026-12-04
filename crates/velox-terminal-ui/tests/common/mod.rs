@@ -10,7 +10,9 @@ use std::time::Duration;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use tokio::sync::mpsc;
 use velox_picture::Picture;
-use velox_terminal_ui::{Clipboard, EditorEnv, Keymap, Options, Size, Theme, run_with};
+use velox_terminal_ui::{
+    Clipboard, EditorEnv, GraphicsSupport, Keymap, Options, Signal, Size, Theme, run_with,
+};
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness};
 
 mod keys;
@@ -26,9 +28,19 @@ pub(crate) enum Step {
     Wait(u64),
     /// Takes a picture of everything on the terminal, under `name`.
     Shot(&'static str),
+    /// The process is told `Signal` from outside the terminal.
+    Told(Signal),
 }
 
 pub(crate) use Step::{Shot, Type, Wait};
+
+/// The process is told `signal`; a conversion rather than a constructor of its own, so that a
+/// scenario binary that never signals does not leave it unused.
+impl From<Signal> for Step {
+    fn from(signal: Signal) -> Self {
+        Self::Told(signal)
+    }
+}
 
 /// The key `code`, pressed.
 pub(crate) fn key(code: KeyCode) -> Step {
@@ -82,6 +94,7 @@ pub(crate) fn options() -> Options {
         theme_path: None,
         editor: EditorEnv::default(),
         clipboard: clipboard([]),
+        graphics: GraphicsSupport::None,
     }
 }
 
@@ -155,8 +168,10 @@ pub(crate) async fn play_asking_on(
     let (core, provider) = harness.parts();
     let (sender, receiver) = mpsc::unbounded_channel();
     terminal.feed(keys::ENTER_ALT_SCREEN);
+    let (told, signals) = mpsc::unbounded_channel();
     let mut keyboard = Keys::new(receiver);
     keyboard.screen = Some(terminal.clone());
+    keyboard.signals = Some(signals);
     keyboard.background_wait = background_wait;
     let opened = Arc::clone(&keyboard.opened);
     let shown_in_pager = Arc::clone(&keyboard.paged);
@@ -172,6 +187,10 @@ pub(crate) async fn play_asking_on(
                     tokio::time::sleep(Duration::from_millis(60)).await;
                 }
                 Wait(millis) => tokio::time::sleep(Duration::from_millis(millis)).await,
+                Step::Told(signal) => {
+                    told.send(signal).unwrap();
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                }
                 Shot(name) => pictures
                     .borrow_mut()
                     .push((name, calm(&terminal.transcript()))),
