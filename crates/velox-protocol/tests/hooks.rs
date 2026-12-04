@@ -126,7 +126,7 @@ fn an_event_is_tagged_by_type_and_knows_its_kind() {
             PluginEvent::MessageEnd {
                 message: Message::user("hi"),
             },
-            json!({ "type": "message_end", "message": { "role": "user", "text": "hi" } }),
+            json!({ "type": "message_end", "message": { "role": "user", "content": [{ "type": "text", "text": "hi" }] } }),
             EventKind::MessageEnd,
         ),
         (

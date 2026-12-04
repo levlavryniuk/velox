@@ -36,7 +36,9 @@ pub use hook::{
     AmendParams, ContextParams, Hook, Input, InputAction, InputSource, PromptSection,
     ToolCallAction, ToolResultParams,
 };
-pub use message::{AssistantBlock, AssistantMessage, Message, Origin, StopReason, Usage};
+pub use message::{
+    AssistantBlock, AssistantMessage, Message, Origin, StopReason, TextWithImages, Usage,
+};
 pub use methods::{
     CallToolParams, CancelParams, CompleteParams, DisplayLines, DisplayParams, DisplayRequest,
     LoginParams, ModelsParams, RefreshParams, RunCommandParams, StreamEventParams, StreamParams,

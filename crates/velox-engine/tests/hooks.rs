@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use serde_json::json;
 use tokio::time::Instant;
-use velox_engine::{Core, Event};
+use velox_engine::{Core, Event, Submission};
 use velox_plugin::Plugin;
 use velox_protocol::{
-    Hook, InputAction, InputSource, Message, PluginError, ToolCallAction, ToolResult,
+    ContentBlock, Hook, Image, InputAction, InputSource, Message, PluginError, TextWithImages,
+    ToolCallAction, ToolResult,
 };
 use velox_test_fakes::{
     FakeProviderHandle, collect, context_plugin, describe_all, failing_hooks_plugin,
@@ -209,6 +210,40 @@ mod input {
             sent.len(),
             3,
             "the user message, the answer, one steer: {sent:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_hook_sees_only_the_text_and_an_image_whose_token_it_deletes_is_dropped() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let spy = Arc::clone(&seen);
+        let plugin = input_plugin("trim", move |input| {
+            spy.lock().unwrap().push(input.text.clone());
+            Ok(InputAction::Continue {
+                text: input.text.replace(" and [image 1]", ""),
+            })
+        });
+        let (core, mut provider) = start_with(vec![("trim", plugin)]).await;
+        let image = |byte| Image { data: vec![byte] };
+        let prompt = TextWithImages::new("[image 2] and [image 1]")
+            .with_image(1, image(1))
+            .with_image(2, image(2));
+
+        let events = core.submit(Submission::new(prompt)).unwrap();
+        let pending = provider.next_request().await.unwrap();
+        let sent = pending.request().messages.clone();
+        pending.finish();
+        collect(events).await;
+
+        assert_eq!(*seen.lock().unwrap(), ["[image 2] and [image 1]"]);
+        assert_eq!(
+            sent,
+            [Message::User {
+                content: vec![
+                    ContentBlock::text("[image 2]"),
+                    ContentBlock::Image(image(2))
+                ],
+            }]
         );
     }
 

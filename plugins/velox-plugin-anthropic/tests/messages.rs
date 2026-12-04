@@ -15,9 +15,9 @@ use velox_plugin_anthropic::plugin;
 use velox_sdk::ThinkingLevel::{High, Low, Medium, Minimal, Off, Xhigh};
 use velox_sdk::{
     AssistantBlock, AssistantMessage, AuthMethod, Cancel, Credential, EventSink, ExecutionMode,
-    InitializeParams, Message, Modality, Origin, PROTOCOL_VERSION, Plugin, ProviderCx,
-    ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolCall,
-    ToolDeclaration, ToolOutput, ToolResult, Usage,
+    Image, InitializeParams, Message, Modality, Origin, PROTOCOL_VERSION, Plugin, ProviderCx,
+    ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason, TextWithImages,
+    ThinkingLevel, ToolCall, ToolDeclaration, ToolOutput, ToolResult, Usage,
 };
 use velox_test_fakes::Transport;
 use wiremock::matchers::{header, method, path, query_param};
@@ -304,7 +304,11 @@ velox_test_fakes::over_both_transports! {
                 Message::user("hi"),
                 theirs,
                 result("call|9.x", "c"),
-                Message::user("now the others"),
+                Message::user(
+                TextWithImages::new("compare [image 1] with [image 2], then the others")
+                    .with_image(1, Image { data: b"one".to_vec() })
+                    .with_image(2, Image { data: b"two".to_vec() }),
+            ),
                 ours,
                 result("toolu_01A", "a"),
                 Message::ToolResult {

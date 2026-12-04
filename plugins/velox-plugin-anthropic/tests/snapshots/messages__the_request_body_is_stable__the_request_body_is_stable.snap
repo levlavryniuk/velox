@@ -47,7 +47,31 @@ expression: sent_body(&endpoint).await
           "type": "tool_result"
         },
         {
-          "text": "now the others",
+          "text": "compare [image 1]",
+          "type": "text"
+        },
+        {
+          "source": {
+            "data": "b25l",
+            "media_type": "image/png",
+            "type": "base64"
+          },
+          "type": "image"
+        },
+        {
+          "text": " with [image 2]",
+          "type": "text"
+        },
+        {
+          "source": {
+            "data": "dHdv",
+            "media_type": "image/png",
+            "type": "base64"
+          },
+          "type": "image"
+        },
+        {
+          "text": ", then the others",
           "type": "text"
         }
       ],

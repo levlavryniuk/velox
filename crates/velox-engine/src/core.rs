@@ -8,8 +8,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, mpsc};
 use velox_plugin::Cancel;
 use velox_protocol::{
-    Answer, AuthMethod, Completion, Delivery, Dialog, DialogKind, DialogOutcome, Input, Message,
-    Model, PluginEvent, SessionEndReason, SessionStartReason, ThinkingLevel,
+    Answer, AuthMethod, Completion, Delivery, Dialog, DialogKind, DialogOutcome, InputSource,
+    Message, Model, PluginEvent, SessionEndReason, SessionStartReason, TextWithImages,
+    ThinkingLevel,
 };
 
 use crate::auth::{self, ProviderLogin};
@@ -310,7 +311,11 @@ impl Inner {
     /// Steers the run in progress with `input`, once the `input` hooks have seen it. The run
     /// continues with `choice`, if there is one, from the turn that takes the steer.
     pub(crate) async fn steer(&self, incoming: Incoming) -> Result<(), SteerError> {
-        let Incoming { input, choice } = incoming;
+        let Incoming {
+            message,
+            source,
+            choice,
+        } = incoming;
         let run = self.control.current().ok_or(SteerError::NotRunning)?;
         // A run an amend is still setting up has nowhere to report to yet; it is not running.
         let emit = run.emitter().ok_or(SteerError::NotRunning)?;
@@ -319,8 +324,8 @@ impl Inner {
             return Err(SteerError::NotRunning);
         }
         let loaded = self.loaded();
-        match loaded.hooks.input(input.text, input.source, emit).await {
-            Some(text) => run.steer(text, choice),
+        match loaded.hooks.input(message, source, emit).await {
+            Some(message) => run.steer(message, choice),
             None => Ok(()),
         }
     }
@@ -1022,9 +1027,16 @@ impl Core {
     /// when it is `/skill-name arguments`, and the text itself otherwise. Expanding the result
     /// changes nothing.
     fn expand(&self, submission: Submission) -> Result<Incoming, ExpandError> {
-        let Submission { text, selection } = submission;
+        let Submission {
+            message: TextWithImages { text, images },
+            selection,
+        } = submission;
         Ok(Incoming {
-            input: Input::user(self.expand_text(text)?),
+            message: TextWithImages {
+                text: self.expand_text(text)?,
+                images,
+            },
+            source: InputSource::User,
             choice: selection.map(Choice::from),
         })
     }

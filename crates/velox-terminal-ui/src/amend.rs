@@ -19,17 +19,12 @@ pub(crate) struct Candidate {
 pub(crate) fn candidates(history: &[Message], show: impl Fn(&str) -> String) -> Vec<Candidate> {
     let mut found: Vec<Candidate> = history
         .iter()
-        .filter_map(|message| match message {
-            Message::User { text } => Some(text),
-            Message::Assistant(_) | Message::AgentNotice { .. } | Message::ToolResult { .. } => {
-                None
-            }
-        })
+        .filter_map(Message::user_text)
         .enumerate()
         .map(|(index, text)| Candidate {
             index,
-            stored: text.clone(),
-            shown: show(text),
+            shown: show(&text),
+            stored: text,
         })
         .collect();
     found.reverse();

@@ -16,7 +16,7 @@ The model and thinking level a run uses change only when the run takes a message
 
 ## Consequences
 
-- **The plugin protocol breaks.** `set_model` is removed and `send_message` gains `selection`; the protocol major is 5. There is no shim for the old semantics (velox has no users to keep compatible with yet).
+- **The plugin protocol breaks.** `set_model` is removed and `send_message` gains `selection`, which took the protocol to major 5 (it has moved on since). There is no shim for the old semantics (velox has no users to keep compatible with yet).
 - **A selection that cannot be adopted fails the run that takes the message** (a model no provider offers, a missing credential), rather than silently substituting another model. The Front-end checks a model when it is staged, so this only happens when the world changed in between, such as a reload.
 - **A message with no selection has no opinion.** In a batch, it leaves an earlier message's selection standing; alone, it continues on the working selection. Messages a plugin sends without a `selection`, agent notices and tool results never change it.
 - **Session history records the selections actually used.** Choosing and exiting without sending leaves the session's last-used selection alone; resume restores it, and `/new` keeps the current one.

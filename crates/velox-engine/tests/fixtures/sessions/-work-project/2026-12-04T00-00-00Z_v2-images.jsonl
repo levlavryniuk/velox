@@ -1,0 +1,4 @@
+{"type":"session","version":2,"id":"v2-images","timestamp":"2026-12-04T00:00:00Z","cwd":"/work/project"}
+{"type":"model_change","provider":"anthropic","model":"claude-sonnet-4-6","level":"off"}
+{"type":"message","message":{"role":"user","content":[{"type":"text","text":"compare [image 1]"},{"type":"image","data":"iVBORw=="},{"type":"text","text":" with this"}]}}
+{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"This v2 session is a compatibility fixture."}],"origin":{"provider":"anthropic","model":"claude-sonnet-4-6"},"usage":{"input":12,"output":9,"cache_read":0,"cache_write":0},"stop_reason":"stop"}}

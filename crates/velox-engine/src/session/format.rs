@@ -2,6 +2,10 @@
 //!
 //! Reading is tolerant in exactly one way: a last line that is not valid JSON is a write that was
 //! cut short, so it is dropped. Anything else that does not parse is corruption.
+//!
+//! A file of an older version is upgraded as it is read, and goes on in the current version: what
+//! is appended to it is written in the current shape, and its header keeps the version it was
+//! created with, which is how a later read knows to upgrade its older entries again.
 
 use std::path::{Path, PathBuf};
 
@@ -11,8 +15,11 @@ use velox_protocol::{Message, ThinkingLevel};
 
 use super::SessionError;
 
-/// The format version this build writes and reads.
-pub(super) const VERSION: u32 = 1;
+/// The format version this build writes, and the newest it reads.
+///
+/// - 1: a user message is `{"role":"user","text":...}`.
+/// - 2: a user message holds content blocks, text and images, like a tool result.
+pub(super) const VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 enum HeaderKind {
@@ -203,6 +210,7 @@ pub(super) fn parse(path: &Path, bytes: &[u8]) -> Result<Loaded, SessionError> {
         tail: tail_of(&first),
         intact_len: first.end,
     };
+    let from_v1 = loaded.header.version == 1;
     for line in raw_lines {
         match serde_json::from_slice::<serde_json::Value>(line.text) {
             // A cut-short write never reaches its newline, so a terminated line is not torn.
@@ -211,16 +219,42 @@ pub(super) fn parse(path: &Path, bytes: &[u8]) -> Result<Loaded, SessionError> {
                 break;
             }
             Err(error) => return Err(corrupt(path, line.number, &error)),
-            Ok(value) => loaded.entries.push(Located {
-                start: line.start,
-                entry: serde_json::from_value(value)
-                    .map_err(|error| corrupt(path, line.number, &error))?,
-            }),
+            Ok(mut value) => {
+                if from_v1 {
+                    upgrade_from_v1(&mut value);
+                }
+                loaded.entries.push(Located {
+                    start: line.start,
+                    entry: serde_json::from_value(value)
+                        .map_err(|error| corrupt(path, line.number, &error))?,
+                });
+            }
         }
         loaded.tail = tail_of(&line);
         loaded.intact_len = line.end;
     }
     Ok(loaded)
+}
+
+/// Gives an entry of a version 1 file its version 2 shape: a user message's `text` becomes its
+/// one text block. An entry in the version 2 shape already, as one appended since the upgrade, is
+/// left as it is.
+fn upgrade_from_v1(entry: &mut serde_json::Value) {
+    let Some(message) = entry
+        .get_mut("message")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    if message.get("role").and_then(serde_json::Value::as_str) != Some("user") {
+        return;
+    }
+    if let Some(text) = message.remove("text") {
+        message.insert(
+            "content".to_owned(),
+            serde_json::json!([{ "type": "text", "text": text }]),
+        );
+    }
 }
 
 fn tail_of(line: &RawLine<'_>) -> Tail {

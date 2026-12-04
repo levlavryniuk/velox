@@ -13,7 +13,7 @@ use std::time::Duration;
 use velox_plugin::{BoxFuture, HookCx, Plugin};
 use velox_protocol::{
     AmendParams, Hook, Input, InputAction, InputSource, Message, PluginError, PromptSection,
-    ToolCall, ToolCallAction, ToolResult,
+    TextWithImages, ToolCall, ToolCallAction, ToolResult,
 };
 
 use crate::event::Emitter;
@@ -132,27 +132,28 @@ impl Hooks {
         sections
     }
 
-    /// What `text` becomes, or `None` when a plugin consumed it.
+    /// What `message` becomes, or `None` when a plugin consumed it. The plugins see its text
+    /// only; its images stay with it, and go with the tokens the text keeps.
     pub(crate) async fn input(
         &self,
-        mut text: String,
+        mut message: TextWithImages,
         source: InputSource,
         emit: &Emitter,
-    ) -> Option<String> {
+    ) -> Option<TextWithImages> {
         for subscriber in &self.input {
             let input = Input {
-                text: text.clone(),
+                text: message.text.clone(),
                 source,
             };
             match subscriber.call(|plugin, cx| plugin.input(input, cx)).await {
-                Ok(InputAction::Continue { text: next }) => text = next,
+                Ok(InputAction::Continue { text }) => message.text = text,
                 Ok(InputAction::Consume) => return None,
                 Err(failure) => {
                     subscriber.warn("input", "it is skipped for this input", &failure, emit);
                 }
             }
         }
-        Some(text)
+        Some(message)
     }
 
     /// The messages to send with one request.

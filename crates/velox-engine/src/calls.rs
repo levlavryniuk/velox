@@ -28,8 +28,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use velox_plugin::{BoxFuture, CoreHandle, CoreLink};
 use velox_protocol::{
-    ActiveModel, AvailableModel, CoreRequest, Delivery, Dialog, DialogOutcome, HostInfo, Input,
-    InputSource, PluginError,
+    ActiveModel, AvailableModel, CoreRequest, Delivery, Dialog, DialogOutcome, HostInfo,
+    InputSource, PluginError, TextWithImages,
 };
 
 use crate::config_file;
@@ -223,7 +223,8 @@ async fn answer(
                 InputSource::Plugin
             };
             let incoming = Incoming {
-                input: Input { text, source },
+                message: TextWithImages::new(text),
+                source,
                 choice: selection.map(Choice::from),
             };
             let epoch = inner.control.epoch();

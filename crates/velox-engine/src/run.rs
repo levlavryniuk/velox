@@ -7,7 +7,8 @@ use tokio::sync::Mutex;
 use velox_plugin::{EventSink, ProviderCx};
 use velox_protocol::{
     AssistantBlock, AssistantMessage, Credential, Message, Origin, PluginEvent, ProviderError,
-    ProviderErrorKind, ProviderEvent, Request, StopReason, ToolCall, ToolResult, Usage,
+    ProviderErrorKind, ProviderEvent, Request, StopReason, TextWithImages, ToolCall, ToolResult,
+    Usage,
 };
 
 use crate::control::{RunHandle, Skip, within_grace};
@@ -50,14 +51,20 @@ pub(crate) async fn run(
     busy: BusyGuard,
 ) {
     // A plugin may consume the input, which then starts no run and has no events but its end.
-    let Incoming { input, choice } = incoming;
-    let accepted = loaded.hooks.input(input.text, input.source, &events).await;
+    let Incoming {
+        message,
+        source,
+        choice,
+    } = incoming;
+    let accepted = loaded.hooks.input(message, source, &events).await;
     let outcome = match accepted {
-        Some(text) => match run_turns(&inner, &loaded, &handle, text, choice, &events).await {
-            Ok(()) => Some(RunOutcome::Completed),
-            Err(Halt::Aborted) => Some(RunOutcome::Aborted),
-            Err(Halt::Failed(error)) => Some(RunOutcome::Failed(error)),
-        },
+        Some(message) => {
+            match run_turns(&inner, &loaded, &handle, message, choice, &events).await {
+                Ok(()) => Some(RunOutcome::Completed),
+                Err(Halt::Aborted) => Some(RunOutcome::Aborted),
+                Err(Halt::Failed(error)) => Some(RunOutcome::Failed(error)),
+            }
+        }
         None => None,
     };
     // Free the Core before announcing the end, so a Front-end that submits on `RunEnd` is not
@@ -135,7 +142,7 @@ async fn run_turns(
     inner: &Inner,
     loaded: &Loaded,
     run: &RunHandle,
-    text: String,
+    message: TextWithImages,
     choice: Option<Choice>,
     events: &Emitter,
 ) -> Result<(), Halt> {
@@ -149,7 +156,7 @@ async fn run_turns(
         events,
     };
     adopt(inner, run, choice).await?;
-    context.push(Message::user(text)).await?;
+    context.push(Message::user(message)).await?;
     context.push_notices().await?;
     loop {
         checkpoint(run)?;
@@ -171,7 +178,7 @@ async fn run_turns(
         }
         context.push_notices().await?;
         adopt(inner, run, steers.choice).await?;
-        for steer in steers.texts {
+        for steer in steers.messages {
             context.push(Message::user(steer)).await?;
         }
     }

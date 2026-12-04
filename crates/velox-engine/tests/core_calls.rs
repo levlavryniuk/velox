@@ -137,7 +137,7 @@ velox_test_fakes::over_both_transports! {
         .await;
 
         let messages = json_of(&answers[0]);
-        assert_eq!(messages[0], json!({ "role": "user", "text": "go" }));
+        assert_eq!(messages[0], json!({ "role": "user", "content": [{ "type": "text", "text": "go" }] }));
         assert_eq!(messages[1]["role"], "assistant");
         let model = json_of(&answers[1]);
         assert_eq!((&model["provider"], &model["model"]["id"], &model["thinking"]), (&json!("fake"), &json!("fake-1"), &json!("off")));

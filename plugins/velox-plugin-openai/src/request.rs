@@ -108,9 +108,9 @@ fn wire_input(messages: &[Message]) -> Vec<Value> {
     messages
         .iter()
         .flat_map(|message| match message {
-            Message::User { text } => vec![json!({
+            Message::User { content } => vec![json!({
                 "role": "user",
-                "content": [{ "type": "input_text", "text": text }],
+                "content": content.iter().map(wire_block).collect::<Vec<_>>(),
             })],
             Message::AgentNotice { plugin, text } => vec![json!({
                 "role": "user",
@@ -130,20 +130,21 @@ fn wire_input(messages: &[Message]) -> Vec<Value> {
 }
 
 fn tool_output(result: &ToolResult) -> Value {
-    let blocks: Vec<Value> = result
-        .content
-        .iter()
-        .map(|block| match block {
-            ContentBlock::Text { text } => json!({ "type": "input_text", "text": text }),
-            ContentBlock::Image(image) => json!({
-                "type": "input_image",
-                "image_url": format!("data:{};base64,{}", image.media_type(), image.base64()),
-            }),
-        })
-        .collect();
+    let blocks: Vec<Value> = result.content.iter().map(wire_block).collect();
     match blocks.as_slice() {
         [text] if text["type"] == "input_text" => text["text"].clone(),
         _ => Value::Array(blocks),
+    }
+}
+
+/// A text or image block, as user messages and tool results both carry them.
+fn wire_block(block: &ContentBlock) -> Value {
+    match block {
+        ContentBlock::Text { text } => json!({ "type": "input_text", "text": text }),
+        ContentBlock::Image(image) => json!({
+            "type": "input_image",
+            "image_url": format!("data:{};base64,{}", image.media_type(), image.base64()),
+        }),
     }
 }
 

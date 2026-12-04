@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use velox_sdk::{
     AssistantMessage, AuthMethod, ContentBlock, Credential, EventSink, Message, Model, Provider,
     ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent, Request, SseParser, StopReason,
-    ToolCall, ToolDeclaration, ToolResult, Usage, cost, replay,
+    TextWithImages, ToolCall, ToolDeclaration, ToolResult, Usage, cost, replay,
 };
 
 use crate::config::ProviderConfig;
@@ -226,7 +226,7 @@ fn wire_tools(tools: &[ToolDeclaration]) -> Value {
 
 fn wire_message(message: &Message) -> Value {
     match message {
-        Message::User { text } => json!({ "role": "user", "content": text }),
+        Message::User { content } => json!({ "role": "user", "content": user_content(content) }),
         Message::AgentNotice { plugin, text } => {
             json!({ "role": "user", "content": replay::agent_notice_text(plugin, text) })
         }
@@ -237,21 +237,34 @@ fn wire_message(message: &Message) -> Value {
     }
 }
 
-fn tool_content(result: &ToolResult) -> Value {
-    let blocks: Vec<Value> = result
-        .content
+/// What the user wrote: a plain string when it has no images, which servers that only take
+/// strings need, and the parts in order when it has.
+fn user_content(content: &[ContentBlock]) -> Value {
+    if content
         .iter()
-        .map(|block| match block {
-            ContentBlock::Text { text } => json!({ "type": "text", "text": text }),
-            ContentBlock::Image(image) => json!({
-                "type": "image_url",
-                "image_url": { "url": format!("data:{};base64,{}", image.media_type(), image.base64()) },
-            }),
-        })
-        .collect();
+        .any(|block| matches!(block, ContentBlock::Image(_)))
+    {
+        return content.iter().map(wire_part).collect();
+    }
+    json!(TextWithImages::from_blocks(content).text)
+}
+
+fn tool_content(result: &ToolResult) -> Value {
+    let blocks: Vec<Value> = result.content.iter().map(wire_part).collect();
     match blocks.as_slice() {
         [text] if text["type"] == "text" => text["text"].clone(),
         _ => Value::Array(blocks),
+    }
+}
+
+/// A text or image part, as user messages and tool results both carry them.
+fn wire_part(block: &ContentBlock) -> Value {
+    match block {
+        ContentBlock::Text { text } => json!({ "type": "text", "text": text }),
+        ContentBlock::Image(image) => json!({
+            "type": "image_url",
+            "image_url": { "url": format!("data:{};base64,{}", image.media_type(), image.base64()) },
+        }),
     }
 }
 

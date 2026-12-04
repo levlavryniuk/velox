@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use velox_sdk::{Message, ToolCall, ToolResult};
+use velox_sdk::{Message, TextWithImages, ToolCall, ToolResult};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Fingerprint {
@@ -82,8 +82,9 @@ impl Files {
                     self.persisted.insert(seen.file.path.clone(), seen);
                 }
             }
-            Message::User { text } => {
-                self.first_input.get_or_insert_with(|| text.clone());
+            Message::User { content } => {
+                self.first_input
+                    .get_or_insert_with(|| TextWithImages::from_blocks(content).text);
             }
             Message::AgentNotice { .. } => {}
         }

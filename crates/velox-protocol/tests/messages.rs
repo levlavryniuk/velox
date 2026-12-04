@@ -1,12 +1,139 @@
-//! How the tool-related messages look on the wire.
+//! How messages look on the wire, and how a user message carries its images.
 
 #![cfg(test)]
 
 use serde_json::json;
 use velox_protocol::{
-    AssistantBlock, CostRates, CostTier, Message, Modality, Model, ModelCost, ProviderEvent,
-    ToolCall, ToolOutput, ToolResult, Usage,
+    AssistantBlock, ContentBlock, CostRates, CostTier, Image, Message, Modality, Model, ModelCost,
+    ProviderEvent, TextWithImages, ToolCall, ToolOutput, ToolResult, Usage,
 };
+
+fn image(byte: u8) -> Image {
+    Image { data: vec![byte] }
+}
+
+fn text(text: &str) -> ContentBlock {
+    ContentBlock::text(text)
+}
+
+#[test]
+fn a_user_message_holds_content_blocks_like_a_tool_result() {
+    let wire = serde_json::to_value(Message::user("hi")).unwrap();
+
+    assert_eq!(
+        wire,
+        json!({ "role": "user", "content": [{ "type": "text", "text": "hi" }] })
+    );
+    assert_eq!(
+        serde_json::from_value::<Message>(wire).unwrap(),
+        Message::user("hi")
+    );
+}
+
+#[test]
+fn each_image_follows_its_token_and_comes_back_under_the_same_number() {
+    let written = TextWithImages::new("compare [image 1] with [image 2]")
+        .with_image(1, image(1))
+        .with_image(2, image(2));
+
+    let blocks = written.to_blocks();
+
+    assert_eq!(
+        blocks,
+        [
+            text("compare [image 1]"),
+            ContentBlock::Image(image(1)),
+            text(" with [image 2]"),
+            ContentBlock::Image(image(2)),
+        ]
+    );
+    assert_eq!(TextWithImages::from_blocks(&blocks), written);
+}
+
+#[test]
+fn images_go_in_the_order_their_tokens_are_written() {
+    let written = TextWithImages::new("[image 2] before [image 1].")
+        .with_image(1, image(1))
+        .with_image(2, image(2));
+
+    let blocks = written.to_blocks();
+
+    assert_eq!(
+        blocks,
+        [
+            text("[image 2]"),
+            ContentBlock::Image(image(2)),
+            text(" before [image 1]"),
+            ContentBlock::Image(image(1)),
+            text("."),
+        ]
+    );
+    assert_eq!(TextWithImages::from_blocks(&blocks), written);
+}
+
+#[test]
+fn a_repeated_token_sends_its_image_once_after_the_first() {
+    let written = TextWithImages::new("[image 1] and [image 1] again").with_image(1, image(1));
+
+    let blocks = written.to_blocks();
+
+    assert_eq!(
+        blocks,
+        [
+            text("[image 1]"),
+            ContentBlock::Image(image(1)),
+            text(" and [image 1] again"),
+        ]
+    );
+    assert_eq!(TextWithImages::from_blocks(&blocks), written);
+}
+
+#[test]
+fn a_token_with_no_image_is_plain_text_and_an_image_with_no_token_is_dropped() {
+    let written = TextWithImages::new("see [image 5], [image ], [image x], [image +2], [image 2")
+        .with_image(2, image(2));
+
+    let blocks = written.to_blocks();
+
+    assert_eq!(
+        blocks,
+        [text(
+            "see [image 5], [image ], [image x], [image +2], [image 2"
+        )]
+    );
+    assert_eq!(
+        TextWithImages::from_blocks(&blocks),
+        TextWithImages::new("see [image 5], [image ], [image x], [image +2], [image 2")
+    );
+}
+
+#[test]
+fn text_without_images_is_one_text_block_even_when_empty() {
+    assert_eq!(TextWithImages::new("").to_blocks(), [text("")]);
+    assert_eq!(
+        Message::user("hi"),
+        Message::User {
+            content: vec![text("hi")]
+        }
+    );
+}
+
+#[test]
+fn an_image_that_no_token_introduces_gets_a_fresh_one() {
+    let blocks = [
+        text("[image 3]"),
+        ContentBlock::Image(image(3)),
+        ContentBlock::Image(image(9)),
+        text(" end"),
+    ];
+
+    assert_eq!(
+        TextWithImages::from_blocks(&blocks),
+        TextWithImages::new("[image 3][image 4] end")
+            .with_image(3, image(3))
+            .with_image(4, image(9))
+    );
+}
 
 #[test]
 fn a_tool_result_message_is_flat_and_round_trips() {

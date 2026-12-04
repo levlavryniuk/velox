@@ -80,7 +80,7 @@ over_both_transports! {
         let events = harness.submit("continue").unwrap();
         let request = harness.provider.next_request().await.unwrap();
         let messages = &request.request().messages;
-        assert!(matches!(messages.get(messages.len() - 2), Some(Message::User {text}) if text == "continue"));
+        assert_eq!(messages[messages.len() - 2], Message::user("continue"));
         assert!(matches!(messages.last(), Some(Message::AgentNotice {plugin, text}) if plugin == "peers" && text.contains("tracked")));
         request.tool_call("read-2", "read", json!({"path": path}));
         request.finish_tool_use();

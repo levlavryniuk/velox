@@ -4,28 +4,29 @@
 //! when a run takes a message that asks for one. That is how a choice made while a run streams
 //! cannot change the model halfway through the run.
 
-use velox_protocol::{Input, ModelSelection, ThinkingLevel};
+use velox_protocol::{InputSource, ModelSelection, TextWithImages, ThinkingLevel};
 
 use crate::config::{ModelRef, Selection};
 
-/// What the user submits: the text, and the selection they had staged for it, if any.
+/// What the user submits: the message, and the selection they had staged for it, if any.
 ///
 /// A run adopts the selection as its working selection when it takes the message. Without one the
 /// message continues with the working selection, whatever it is by then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Submission {
-    /// The message, before a `/skill-name` is expanded.
-    pub text: String,
+    /// The message, before a `/skill-name` is expanded: its text and the images its tokens
+    /// stand for.
+    pub message: TextWithImages,
     /// The user's staged selection, as it was when they submitted.
     pub selection: Option<Selection>,
 }
 
 impl Submission {
-    /// `text`, continuing with the working selection.
+    /// `message`, continuing with the working selection.
     #[must_use]
-    pub fn new(text: impl Into<String>) -> Self {
+    pub fn new(message: impl Into<TextWithImages>) -> Self {
         Self {
-            text: text.into(),
+            message: message.into(),
             selection: None,
         }
     }
@@ -79,9 +80,10 @@ impl From<ModelSelection> for Choice {
     }
 }
 
-/// An input with the choice it carries: what a run starts from.
+/// A message on its way in, who produced it, and the choice it carries: what a run starts from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Incoming {
-    pub(crate) input: Input,
+    pub(crate) message: TextWithImages,
+    pub(crate) source: InputSource,
     pub(crate) choice: Option<Choice>,
 }

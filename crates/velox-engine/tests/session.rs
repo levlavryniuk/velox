@@ -10,8 +10,8 @@ use serde_json::json;
 use tempfile::TempDir;
 use velox_engine::{ModelRef, Selection, Session, SessionError, SessionStore};
 use velox_protocol::{
-    AssistantBlock, AssistantMessage, Cost, Message, Origin, PluginEntry, StopReason,
-    ThinkingLevel, ToolCall, ToolResult, Usage,
+    AssistantBlock, AssistantMessage, ContentBlock, Cost, Image, Message, Origin, PluginEntry,
+    StopReason, TextWithImages, ThinkingLevel, ToolCall, ToolResult, Usage,
 };
 
 const CWD: &str = "/work/project";
@@ -98,6 +98,17 @@ fn call(id: &str) -> ToolCall {
     }
 }
 
+fn png(bytes: &[u8]) -> Image {
+    Image {
+        data: bytes.to_vec(),
+    }
+}
+
+/// A user message of `text` whose `[image 1]` token stands for an image of `bytes`.
+fn with_image(text: &str, bytes: &[u8]) -> Message {
+    Message::user(TextWithImages::new(text).with_image(1, png(bytes)))
+}
+
 fn append_all(session: &mut Session, messages: &[Message]) {
     for message in messages {
         session.append_message(message.clone()).unwrap();
@@ -119,11 +130,57 @@ fn nothing_is_written_until_the_first_entry() {
         .collect();
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0]["type"], "session");
-    assert_eq!(lines[0]["version"], 1);
+    assert_eq!(lines[0]["version"], 2);
     assert_eq!(lines[0]["id"], session.id().unwrap());
     assert_eq!(lines[0]["cwd"], CWD);
     assert_eq!(lines[1]["type"], "message");
     assert_eq!(lines[1]["message"]["role"], "user");
+}
+
+#[test]
+fn a_user_message_with_images_is_stored_inline_and_reloads_equal() {
+    let dir = TempDir::new().unwrap();
+    let mut session = store(&dir).create(&cwd());
+    let id = session.id().unwrap().to_owned();
+    let message = with_image("look at [image 1] closely", b"pixels");
+
+    session.append_message(message.clone()).unwrap();
+    drop(session);
+
+    let text = std::fs::read_to_string(session_file(&dir)).unwrap();
+    let line: serde_json::Value = serde_json::from_str(text.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(
+        line["message"]["content"][1],
+        json!({ "type": "image", "data": "cGl4ZWxz" })
+    );
+    assert_eq!(store(&dir).open(&id).unwrap().messages(), [message]);
+}
+
+#[test]
+fn amending_drops_the_images_of_the_discarded_turns() {
+    let dir = TempDir::new().unwrap();
+    let mut session = store(&dir).create(&cwd());
+    let kept = with_image("one [image 1]", b"kept");
+    append_all(
+        &mut session,
+        &[
+            kept.clone(),
+            answer("ok"),
+            with_image("two [image 1]", b"discarded"),
+        ],
+    );
+
+    session.amend(1).unwrap();
+    drop(session);
+
+    let text = std::fs::read_to_string(session_file(&dir)).unwrap();
+    assert!(text.contains("a2VwdA=="), "the kept image stays: {text}");
+    assert!(
+        !text.contains("ZGlzY2FyZGVk"),
+        "the discarded image is gone: {text}"
+    );
+    let reopened = store(&dir).open_latest(&cwd()).unwrap().unwrap();
+    assert_eq!(reopened.messages(), [kept, answer("ok")]);
 }
 
 #[test]
@@ -273,15 +330,7 @@ fn converse(dir: &TempDir, turns: Vec<(Vec<Message>, Option<String>)>) -> Sessio
 }
 
 fn user_texts(messages: &[Message]) -> Vec<String> {
-    messages
-        .iter()
-        .filter_map(|message| match message {
-            Message::User { text } => Some(text.clone()),
-            Message::Assistant(_) | Message::AgentNotice { .. } | Message::ToolResult { .. } => {
-                None
-            }
-        })
-        .collect()
+    messages.iter().filter_map(Message::user_text).collect()
 }
 
 /// The position of the `n`th user message of `messages`.
@@ -741,6 +790,68 @@ fn version_1_golden_session_stays_loadable() {
     );
 }
 
+#[test]
+fn version_2_golden_session_stays_loadable() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sessions");
+    let session = SessionStore::new(root).open("v2-images").unwrap();
+
+    assert_eq!(
+        session.messages()[0],
+        Message::user(
+            TextWithImages::new("compare [image 1] with this")
+                .with_image(1, png(&[0x89, b'P', b'N', b'G']))
+        )
+    );
+    assert_eq!(
+        session.messages()[1],
+        Message::Assistant(AssistantMessage {
+            content: vec![AssistantBlock::Text {
+                text: "This v2 session is a compatibility fixture.".to_owned(),
+            }],
+            origin: Origin {
+                provider: "anthropic".to_owned(),
+                model: "claude-sonnet-4-6".to_owned(),
+            },
+            usage: Some(Usage {
+                input: 12,
+                output: 9,
+                ..Usage::default()
+            }),
+            stop_reason: StopReason::Stop,
+        })
+    );
+}
+
+#[test]
+fn a_version_1_session_goes_on_as_version_2() {
+    let dir = TempDir::new().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/sessions/-work-project/2026-10-25T00-00-00Z_v1-release.jsonl");
+    let cwd_dir = dir.path().join("-work-project");
+    std::fs::create_dir_all(&cwd_dir).unwrap();
+    std::fs::copy(
+        &fixture,
+        cwd_dir.join("2026-10-25T00-00-00Z_v1-release.jsonl"),
+    )
+    .unwrap();
+    let with_image = Message::user(TextWithImages::new("now [image 1]").with_image(1, png(b"new")));
+
+    let mut session = store(&dir).open("v1-release").unwrap();
+    session.append_message(with_image.clone()).unwrap();
+    drop(session);
+    let reopened = store(&dir).open("v1-release").unwrap();
+
+    assert_eq!(
+        reopened.messages()[0],
+        Message::User {
+            content: vec![ContentBlock::text(
+                "Keep this session readable after upgrades."
+            )],
+        }
+    );
+    assert_eq!(reopened.messages()[2], with_image);
+}
+
 fn write_header(dir: &TempDir, header: &str) -> PathBuf {
     let cwd_dir = dir.path().join("-work-project");
     std::fs::create_dir_all(&cwd_dir).unwrap();
@@ -764,7 +875,7 @@ fn a_session_from_a_newer_velox_is_refused_with_a_clear_message() {
             error,
             SessionError::TooNew {
                 found: 99,
-                supported: 1,
+                supported: 2,
                 ..
             }
         ),
@@ -836,6 +947,22 @@ fn opening_a_session_another_process_has_open_creates_no_file_until_something_is
     copy.append_message(Message::user("first words in the copy"))
         .unwrap();
     assert_eq!(session_files(&dir).len(), 2, "the copy's file now exists");
+}
+
+#[test]
+fn a_copy_carries_the_images_of_the_history_it_inherits() {
+    let dir = TempDir::new().unwrap();
+    let mut held = store(&dir).create(&cwd());
+    let inherited = with_image("see [image 1]", b"inherited");
+    held.append_message(inherited.clone()).unwrap();
+    let mut copy = store(&dir).open(held.id().unwrap()).unwrap();
+    let copy_id = copy.id().unwrap().to_owned();
+
+    copy.append_message(Message::user("more")).unwrap();
+    drop(copy);
+
+    let reopened = store(&dir).open(&copy_id).unwrap();
+    assert_eq!(reopened.messages(), [inherited, Message::user("more")]);
 }
 
 #[test]

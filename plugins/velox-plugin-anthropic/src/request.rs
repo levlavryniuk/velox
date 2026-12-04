@@ -117,7 +117,16 @@ fn wire_messages(messages: &[Message], tool_name: ToolNameMapping<'_>) -> Vec<Va
     let mut wire: Vec<WireMessage> = Vec::new();
     for message in messages {
         let (role, blocks) = match message {
-            Message::User { text } => ("user", text_block(text).into_iter().collect()),
+            Message::User { content } => (
+                "user",
+                content
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => text_block(text),
+                        ContentBlock::Image(_) => Some(wire_block(block)),
+                    })
+                    .collect(),
+            ),
             Message::AgentNotice { plugin, text } => (
                 "user",
                 vec![json!({
@@ -160,24 +169,25 @@ fn wire_message(message: WireMessage) -> Value {
 /// The contents of a tool result. Anthropic accepts a bare string for text-only output, which
 /// preserves existing request bodies; an image needs its structured content blocks.
 fn tool_content(result: &ToolResult) -> Value {
-    let blocks: Vec<Value> = result
-        .content
-        .iter()
-        .map(|block| match block {
-            ContentBlock::Text { text } => json!({ "type": "text", "text": text }),
-            ContentBlock::Image(image) => json!({
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": image.media_type(),
-                    "data": image.base64(),
-                },
-            }),
-        })
-        .collect();
+    let blocks: Vec<Value> = result.content.iter().map(wire_block).collect();
     match blocks.as_slice() {
         [text] if text["type"] == "text" => text["text"].clone(),
         _ => Value::Array(blocks),
+    }
+}
+
+/// A text or image block, as user messages and tool results both carry them.
+fn wire_block(block: &ContentBlock) -> Value {
+    match block {
+        ContentBlock::Text { text } => json!({ "type": "text", "text": text }),
+        ContentBlock::Image(image) => json!({
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": image.media_type(),
+                "data": image.base64(),
+            },
+        }),
     }
 }
 

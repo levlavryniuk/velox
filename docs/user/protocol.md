@@ -2,7 +2,7 @@
 
 What a plugin in any language needs to talk to the velox Core. The data shapes are in [`schema.json`](schema.json), also printed offline by `vx docs schema` (JSON Schema, draft 2020-12, generated from the Rust types in `crates/velox-protocol`). This page is the rest: transport, methods, and ordering.
 
-Status: **draft, protocol version `6.3`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
+Status: **draft, protocol version `7.0`**. Both adapters exist: first-party plugins are called in-process, and any plugin can run as a subprocess speaking what is described here (`velox_sdk::run` is the Rust side of it). `schema.json` holds the data shapes, including the params of every method below.
 
 ## Transport
 
@@ -32,8 +32,8 @@ Every method below is a request from the Core to the plugin, except `event`, whi
 
 | | |
 |---|---|
-| params | `InitializeParams`: `{ "protocol": "6.3", "config": { ... } }` |
-| result | `Manifest`: `{ "id": "my-plugin", "protocol": "6.3", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
+| params | `InitializeParams`: `{ "protocol": "7.0", "config": { ... } }` |
+| result | `Manifest`: `{ "id": "my-plugin", "protocol": "7.0", "providers": [{ "id": "my-provider", "auth": [] }], "tools": [], "commands": [], "hooks": ["system_prompt"], "events": [], "config_schema": null }` |
 | error | `PluginError`: the plugin's `[plugin.config]` section is invalid, or it cannot start. For an invalid section it carries `config_schema` too, so the setup wizard can ask for what is missing |
 
 Each entry of `providers` is a `ProviderDeclaration`: its `id` and `auth`, the ways to log in. `auth` is empty for a provider that needs no credential; a provider that declares any method makes the Core refuse to run it until it has a stored credential. A method is `{ "type": "api_key", "env_vars": ["MY_API_KEY"] }` (a static key; `env_vars` are the variables that may already hold it, which login offers) or `{ "type": "oauth" }` (the plugin runs the whole flow in `login`).
@@ -180,7 +180,7 @@ A hook is a request the Core sends to a plugin whose manifest lists the hook in 
 | params | `Input`: `{ "text": "...", "source": "user" }`; `source` is `user`, `command` or `plugin` |
 | result | `InputAction`: `{ "action": "continue", "text": "..." }` or `{ "action": "consume" }` |
 
-Text on its way to becoming a user message: what the user submits, steers or amends, after a `/skill-name` was expanded. `continue` goes on with the given text, which a plugin may rewrite; `consume` means the plugin handled the input itself, so no message is made and no later plugin sees it. Input that is consumed starts no run. A hook that only means to catch what the user typed returns `continue` with the text unchanged for any other `source`.
+Text on its way to becoming a user message: what the user submits, steers or amends, after a `/skill-name` was expanded. `continue` goes on with the given text, which a plugin may rewrite; `consume` means the plugin handled the input itself, so no message is made and no later plugin sees it. Input that is consumed starts no run. The hook sees the text only: the images the user attached stay with the Core, each going with its `[image N]` token, so one whose token the rewritten text no longer has is dropped (see [User messages and their images](#user-messages-and-their-images)). A hook that only means to catch what the user typed returns `continue` with the text unchanged for any other `source`.
 
 #### `context`
 
@@ -309,6 +309,16 @@ A `usage` event reports raw counts: `input` (tokens neither read from nor writte
 ## Tool calls in a stream
 
 A provider reports a tool call as one complete `tool_call` event, `{"type":"tool_call","id":"call_1","name":"read","args":{...}}`, once the model has finished producing its arguments; the Core never sees argument fragments. If the model's arguments are not valid JSON, the provider sends the raw text as a JSON string in `args`; it fails schema validation and the model gets an error result. The stream then ends with `done` and `stop_reason: "tool_use"`. The Core replays the call to the provider on the next request as a `tool_call` block of the assistant message, followed by a `Message` with `role: "tool_result"` for it.
+
+## User messages and their images
+
+A user message (`role: "user"`) holds `content`, a list of `ContentBlock`s as a tool result does: `text` blocks and PNG `image` blocks. The user refers to each image they attach by an `[image N]` token in the text, and its image block comes right after the first such token:
+
+```json
+{"role":"user","content":[{"type":"text","text":"compare [image 1]"},{"type":"image","data":"iVBORw0..."},{"type":"text","text":" with [image 2]"},{"type":"image","data":"iVBORw0..."}]}
+```
+
+A message without images is a single `text` block. A provider sends the blocks in this order and adds none of its own; one whose API takes only a string for a user message joins the text blocks when there are no images.
 
 ## Replaying failed and aborted answers
 

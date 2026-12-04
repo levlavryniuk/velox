@@ -50,7 +50,10 @@ async fn a_run_writes_the_model_then_each_message_as_it_completes() {
         lines[1],
         json!({"type": "model_change", "provider": "fake", "model": "fake-1", "level": "off"})
     );
-    assert_eq!(lines[2]["message"], json!({"role": "user", "text": "hi"}));
+    assert_eq!(
+        lines[2]["message"],
+        json!({"role": "user", "content": [{"type": "text", "text": "hi"}]})
+    );
 }
 
 #[tokio::test]

@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use velox_plugin_openai_compat::plugin;
 use velox_sdk::{
     AssistantBlock, AssistantMessage, AuthMethod, Cancel, Credential, EventSink, ExecutionMode,
-    InitializeParams, Message, Origin, PROTOCOL_VERSION, Plugin, ProviderCx, ProviderError,
-    ProviderErrorKind, ProviderEvent, Request, StopReason, ThinkingLevel, ToolCall,
+    Image, InitializeParams, Message, Origin, PROTOCOL_VERSION, Plugin, ProviderCx, ProviderError,
+    ProviderErrorKind, ProviderEvent, Request, StopReason, TextWithImages, ThinkingLevel, ToolCall,
     ToolDeclaration, ToolOutput, ToolResult, Usage,
 };
 use velox_test_fakes::Transport;
@@ -153,7 +153,11 @@ velox_test_fakes::over_both_transports! {
             messages: vec![
                 Message::user("hi"),
                 Message::Assistant(assistant),
-                Message::user("again"),
+                Message::user(
+                    TextWithImages::new("again with [image 1] and [image 2] in order")
+                        .with_image(1, Image { data: b"one".to_vec() })
+                        .with_image(2, Image { data: b"two".to_vec() }),
+                ),
             ],
             thinking: ThinkingLevel::High,
             max_output: Some(256),

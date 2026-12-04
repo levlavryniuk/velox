@@ -3,8 +3,8 @@
 #![cfg(test)]
 
 use serde_json::json;
-use velox_engine::SteerError;
-use velox_protocol::Message;
+use velox_engine::{SteerError, Submission};
+use velox_protocol::{ContentBlock, Image, Message, TextWithImages};
 use velox_test_fakes::{Harness, check_transcript, collect, describe_all, tool_results, until};
 
 fn user(text: &str) -> Message {
@@ -196,4 +196,62 @@ async fn a_steer_with_no_run_is_refused() {
         .iter()
         .any(|message| message == &user("too late"));
     assert!(!steered);
+}
+
+fn png(byte: u8) -> Image {
+    Image { data: vec![byte] }
+}
+
+#[tokio::test]
+async fn images_reach_the_provider_after_their_tokens_in_a_submission_and_in_each_steer() {
+    let mut harness = Harness::new().await;
+    let prompt = TextWithImages::new("compare [image 2] with [image 1]")
+        .with_image(1, png(1))
+        .with_image(2, png(2));
+    let events = harness.core().submit(Submission::new(prompt)).unwrap();
+    let first = harness.provider.next_request().await.unwrap();
+
+    let one = TextWithImages::new("[image 1] too").with_image(1, png(3));
+    let two = TextWithImages::new("and [image 4]").with_image(4, png(4));
+    harness.core().steer(Submission::new(one)).await.unwrap();
+    harness.core().steer(Submission::new(two)).await.unwrap();
+    first.finish();
+    let second = harness.provider.next_request().await.unwrap();
+    let sent = second.request().messages.clone();
+    second.finish();
+    collect(events).await;
+
+    let [prompt, _answer, one, two] = &sent[..] else {
+        panic!("the prompt, the answer and each steer: {sent:?}");
+    };
+    let image = |byte| ContentBlock::Image(png(byte));
+    let text = ContentBlock::text;
+    assert_eq!(
+        prompt,
+        &Message::User {
+            content: vec![
+                text("compare [image 2]"),
+                image(2),
+                text(" with [image 1]"),
+                image(1),
+            ],
+        }
+    );
+    assert_eq!(
+        one,
+        &Message::User {
+            content: vec![text("[image 1]"), image(3), text(" too")],
+        }
+    );
+    assert_eq!(
+        two,
+        &Message::User {
+            content: vec![text("and [image 4]"), image(4)],
+        }
+    );
+    assert_eq!(
+        harness.session_messages()[..4],
+        sent,
+        "the session keeps the images"
+    );
 }

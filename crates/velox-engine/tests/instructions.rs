@@ -668,7 +668,9 @@ async fn the_bundled_skill_is_listed_and_expands_from_embedded_source() {
     assert_eq!(bundled.kind, CommandKind::Skill);
     assert!(bundled.description.contains("plugins"));
 
-    let Message::User { text } = last_message_sent(&core, &mut provider, "/velox add a tool").await
+    let Some(text) = last_message_sent(&core, &mut provider, "/velox add a tool")
+        .await
+        .user_text()
     else {
         panic!("a user message");
     };
@@ -692,7 +694,10 @@ async fn a_file_backed_velox_skill_overrides_the_bundled_one() {
     );
     let (core, mut provider) = core_on(&tree).await;
 
-    let Message::User { text } = last_message_sent(&core, &mut provider, "/velox").await else {
+    let Some(text) = last_message_sent(&core, &mut provider, "/velox")
+        .await
+        .user_text()
+    else {
         panic!("a user message");
     };
     assert!(text.ends_with("# velox\n</skill>"), "{text}");
@@ -736,7 +741,10 @@ async fn a_skill_typed_alone_sends_only_its_instructions() {
     tree.skill("project/.agents/skills/review/SKILL.md", "review", "x");
     let (core, mut provider) = core_on(&tree).await;
 
-    let Message::User { text } = last_message_sent(&core, &mut provider, "/review").await else {
+    let Some(text) = last_message_sent(&core, &mut provider, "/review")
+        .await
+        .user_text()
+    else {
         panic!("a user message");
     };
 
@@ -752,7 +760,10 @@ async fn a_skill_reserved_for_the_user_can_still_be_typed() {
     );
     let (core, mut provider) = core_on(&tree).await;
 
-    let Message::User { text } = last_message_sent(&core, &mut provider, "/manual").await else {
+    let Some(text) = last_message_sent(&core, &mut provider, "/manual")
+        .await
+        .user_text()
+    else {
         panic!("a user message");
     };
 
@@ -820,7 +831,12 @@ async fn a_steer_that_names_a_skill_is_expanded_too() {
     core.steer("/review now").await.unwrap();
     first.finish();
     let second = provider.next_request().await.unwrap();
-    let Some(Message::User { text }) = second.request().messages.last().cloned() else {
+    let Some(text) = second
+        .request()
+        .messages
+        .last()
+        .and_then(Message::user_text)
+    else {
         panic!("the steer is the last message");
     };
     second.finish();

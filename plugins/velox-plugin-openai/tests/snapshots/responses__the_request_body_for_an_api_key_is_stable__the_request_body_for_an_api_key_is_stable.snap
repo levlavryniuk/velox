@@ -50,7 +50,23 @@ expression: sent_body(&endpoint).await
     {
       "content": [
         {
-          "text": "now the others",
+          "text": "compare [image 1]",
+          "type": "input_text"
+        },
+        {
+          "image_url": "data:image/png;base64,b25l",
+          "type": "input_image"
+        },
+        {
+          "text": " with [image 2]",
+          "type": "input_text"
+        },
+        {
+          "image_url": "data:image/png;base64,dHdv",
+          "type": "input_image"
+        },
+        {
+          "text": ", then the others",
           "type": "input_text"
         }
       ],

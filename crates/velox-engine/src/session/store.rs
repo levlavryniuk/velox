@@ -255,12 +255,10 @@ fn is_locked(path: &Path) -> bool {
 
 fn preview<'a>(mut messages: impl Iterator<Item = &'a Message>) -> String {
     messages
-        .find_map(|message| match message {
-            Message::User { text } => text.lines().find(|line| !line.trim().is_empty()),
-            Message::Assistant(_) | Message::AgentNotice { .. } | Message::ToolResult { .. } => {
-                None
-            }
+        .find_map(|message| {
+            let text = message.user_text()?;
+            let line = text.lines().find(|line| !line.trim().is_empty())?;
+            Some(line.trim().chars().take(PREVIEW_CHARS).collect())
         })
-        .map(|line| line.trim().chars().take(PREVIEW_CHARS).collect())
         .unwrap_or_default()
 }

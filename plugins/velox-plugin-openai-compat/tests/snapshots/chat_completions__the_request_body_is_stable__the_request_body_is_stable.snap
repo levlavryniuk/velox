@@ -18,7 +18,32 @@ expression: body
       "role": "assistant"
     },
     {
-      "content": "again",
+      "content": [
+        {
+          "text": "again with [image 1]",
+          "type": "text"
+        },
+        {
+          "image_url": {
+            "url": "data:image/png;base64,b25l"
+          },
+          "type": "image_url"
+        },
+        {
+          "text": " and [image 2]",
+          "type": "text"
+        },
+        {
+          "image_url": {
+            "url": "data:image/png;base64,dHdv"
+          },
+          "type": "image_url"
+        },
+        {
+          "text": " in order",
+          "type": "text"
+        }
+      ],
       "role": "user"
     }
   ],

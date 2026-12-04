@@ -4,9 +4,7 @@
 #![cfg(test)]
 
 use serde_json::json;
-use velox_protocol::{
-    EventKind, Message, PluginEvent, RunStatus, SessionEndReason, SessionStartReason,
-};
+use velox_protocol::{EventKind, PluginEvent, RunStatus, SessionEndReason, SessionStartReason};
 use velox_test_fakes::{
     EventLog, Harness, collect, fragile_observer_plugin, observer_plugin, run_observer_plugin,
     stuck_observer_plugin,
@@ -185,7 +183,7 @@ async fn an_amend_starts_a_session_again_after_the_cut() {
 
     let told = log
         .until(|event| {
-            matches!(event, PluginEvent::MessageEnd { message: Message::User { text } } if text == "second")
+            matches!(event, PluginEvent::MessageEnd { message } if message.user_text().as_deref() == Some("second"))
         })
         .await;
     assert_eq!(

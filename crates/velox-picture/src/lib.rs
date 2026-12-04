@@ -74,8 +74,9 @@ impl Picture {
         Self::encoded(&DynamicImage::ImageRgba8(pixels), MAX_SIDE, MAX_SIDE)
     }
 
-    /// The image scaled down to fit a `width` × `height` box, keeping its shape. One that fits
-    /// already is returned as it is: an image is never scaled up.
+    /// The image scaled down to fit a `width` × `height` box, keeping its shape and the size of
+    /// the image it was made from. One that fits already is returned as it is: an image is never
+    /// scaled up.
     ///
     /// # Errors
     ///
@@ -85,7 +86,10 @@ impl Picture {
             return Ok(self.clone());
         }
         let decoded = image::load_from_memory_with_format(&self.png, ImageFormat::Png)?;
-        Self::encoded(&decoded, width, height)
+        Ok(Self {
+            original: self.original,
+            ..Self::encoded(&decoded, width, height)?
+        })
     }
 
     /// `decoded` as a PNG, scaled down to fit a `width` × `height` box when it does not.
@@ -179,6 +183,10 @@ mod tests {
         assert_eq!(
             picture.caption("a.png"),
             "a.png: image, 3136×1568, scaled down to 1568×784"
+        );
+        assert_eq!(
+            picture.fitted(100, 100).unwrap().original,
+            (MAX_SIDE * 2, MAX_SIDE)
         );
     }
 

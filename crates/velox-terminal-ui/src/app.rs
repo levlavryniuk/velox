@@ -16,7 +16,8 @@ use velox_engine::{
     Selection, ToolDisplay, UiEvent, split_command, split_skill_message,
 };
 use velox_protocol::{
-    AuthMethod, Completion, Message, Model, NotifyLevel, ThinkingLevel, ToolCall, ToolResult,
+    AuthMethod, Completion, Message, Model, NotifyLevel, TextWithImages, ThinkingLevel, ToolCall,
+    ToolResult,
 };
 
 use crate::amend;
@@ -276,12 +277,7 @@ impl App {
         self.armed.amend = false;
         self.armed.quit = false;
         self.quit_draft = None;
-        self.editor = Editor::with_history(history.iter().filter_map(|message| match message {
-            Message::User { text } => Some(text.clone()),
-            Message::Assistant(_) | Message::AgentNotice { .. } | Message::ToolResult { .. } => {
-                None
-            }
-        }));
+        self.editor = Editor::with_history(history.iter().filter_map(Message::user_text));
         self.refresh_completion();
         self.footer.reset_usage();
         let mut calls = HashMap::new();
@@ -997,7 +993,9 @@ impl App {
                     self.footer.record(usage);
                 }
             }
-            Event::MessageEnd(Message::User { text }) => self.input_taken(&text),
+            Event::MessageEnd(Message::User { content }) => {
+                self.input_taken(&TextWithImages::from_blocks(&content).text);
+            }
             Event::RunStart => self.run_started(),
             Event::MessageEnd(Message::AgentNotice { plugin, .. }) => self.agent_noticed(&plugin),
             Event::MessageEnd(Message::ToolResult { .. }) => {}
@@ -1146,8 +1144,8 @@ impl App {
         displays: &HashMap<String, ToolDisplay>,
     ) {
         match message {
-            Message::User { text } => {
-                let shown = self.as_typed(text);
+            Message::User { content } => {
+                let shown = self.as_typed(&TextWithImages::from_blocks(content).text);
                 self.commit(Kind::User, blocks::user(&shown));
             }
             Message::Assistant(answer) => {

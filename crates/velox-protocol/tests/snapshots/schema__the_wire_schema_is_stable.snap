@@ -1,6 +1,5 @@
 ---
 source: crates/velox-protocol/tests/schema.rs
-assertion_line: 10
 expression: "velox_protocol::schema()"
 ---
 {
@@ -1606,20 +1605,23 @@ expression: "velox_protocol::schema()"
       "description": "One message of the conversation, as sent to and received from providers.",
       "oneOf": [
         {
-          "description": "Text the user typed.",
+          "description": "What the user wrote: text, with each image they attached right after the first\n`[image N]` token in the text that stands for it.",
           "properties": {
+            "content": {
+              "description": "The text and image blocks, in order.",
+              "items": {
+                "$ref": "#/$defs/ContentBlock"
+              },
+              "type": "array"
+            },
             "role": {
               "const": "user",
-              "type": "string"
-            },
-            "text": {
-              "description": "The message text.",
               "type": "string"
             }
           },
           "required": [
             "role",
-            "text"
+            "content"
           ],
           "type": "object"
         },

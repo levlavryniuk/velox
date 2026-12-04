@@ -4,7 +4,7 @@
 #![cfg(test)]
 
 use velox_engine::{AmendError, SessionError, Submission};
-use velox_protocol::Message;
+use velox_protocol::{Image, Message, TextWithImages};
 use velox_test_fakes::{
     Harness, assistant_messages, check_transcript, collect, describe_all, fake_selection, until,
 };
@@ -28,7 +28,7 @@ fn texts(messages: &[Message]) -> Vec<String> {
     messages
         .iter()
         .map(|message| match message {
-            Message::User { text } => format!("user: {text}"),
+            Message::User { .. } => format!("user: {}", message.user_text().unwrap_or_default()),
             Message::Assistant(answer) => format!("assistant: {}", answer.text()),
             Message::AgentNotice { plugin, text } => format!("notice from {plugin}: {text}"),
             Message::ToolResult { call_id, .. } => format!("result: {call_id}"),
@@ -97,6 +97,32 @@ async fn amending_the_first_message_starts_over_from_nothing() {
 
     assert_eq!(amended.kept, []);
     assert_eq!(sent, [user("first, again")]);
+}
+
+#[tokio::test]
+async fn an_amend_carries_its_images_and_drops_those_of_the_turns_it_discards() {
+    let mut harness = Harness::new().await;
+    let image = |byte| Image { data: vec![byte] };
+    let with_image = |text: &str, byte| TextWithImages::new(text).with_image(1, image(byte));
+    let events = harness
+        .core()
+        .submit(Submission::new(with_image("old [image 1]", 1)))
+        .unwrap();
+    harness.provider.next_request().await.unwrap().finish();
+    collect(events).await;
+
+    let amended = harness
+        .core()
+        .amend(0, Submission::new(with_image("new [image 1]", 2)))
+        .await
+        .unwrap();
+    let pending = harness.provider.next_request().await.unwrap();
+    let sent = pending.request().messages.clone();
+    pending.finish();
+    collect(amended.events).await;
+
+    assert_eq!(sent, [Message::user(with_image("new [image 1]", 2))]);
+    assert_eq!(harness.session_messages()[0], sent[0]);
 }
 
 #[tokio::test]
