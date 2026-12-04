@@ -234,6 +234,10 @@ _Avoid_: preset, built-in theme, default theme
 The bundled themes that share one look, such as Catppuccin's Mocha and Latte: a dark theme and, where the original has one, a light one. Naming a family leaves the choice between them to the terminal's background.
 _Avoid_: theme group, variant set
 
+**Thumbnail**:
+A tool-output image drawn small inside its tool card, in a terminal that can draw it; elsewhere the image shows as a one-line placeholder.
+_Avoid_: inline image, preview image, picture
+
 ### Modes
 
 **Print mode**:
