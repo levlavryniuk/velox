@@ -3,11 +3,13 @@
 //! The cursor is a byte offset that always sits on a grapheme boundary. Long lines wrap by
 //! columns, not at words, so a cursor position maps to a screen position by arithmetic.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crossterm::event::KeyEvent;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+use velox_protocol::{Image, TextWithImages};
 
 use crate::keymap::{Asked, InputAction, Key, Keymap, Reaction};
 use crate::scroll::Way;
@@ -44,6 +46,12 @@ pub(crate) struct Editor {
     recall: Option<Recall>,
     /// The full text behind each visible large-paste marker, oldest first.
     pastes: Vec<String>,
+    /// The images attached to this draft, by the number of their `[image N]` token. One whose
+    /// token was deleted stays here until the draft is sent or cleared.
+    images: BTreeMap<u32, Image>,
+    /// The highest number an image of this draft ever had, so that a deleted token's number is
+    /// not given out again.
+    last_image: u32,
 }
 
 /// A history entry on show in place of what was being typed.
@@ -73,7 +81,8 @@ impl Editor {
         &self.text
     }
 
-    /// Replaces what is being typed with `text`, the cursor at its end.
+    /// Replaces what is being typed with `text`, the cursor at its end. The images stay: the
+    /// ones whose token is no longer in `text` are not sent.
     pub(crate) fn replace(&mut self, text: &str) {
         self.pastes.clear();
         text.clone_into(&mut self.text);
@@ -88,22 +97,48 @@ impl Editor {
         self.edited();
     }
 
+    /// Replaces everything with `message`: its text, with the cursor at its end, and its images.
+    pub(crate) fn load(&mut self, message: TextWithImages) {
+        self.clear();
+        self.last_image = message.images.keys().next_back().copied().unwrap_or(0);
+        self.images = message.images;
+        self.replace_preserving_pastes(&message.text);
+    }
+
     pub(crate) fn clear(&mut self) {
         self.pastes.clear();
+        self.images.clear();
+        self.last_image = 0;
         self.text.clear();
         self.cursor = 0;
         self.edited();
     }
 
-    /// Puts `text` before everything in the editor, set apart from it by a blank line. The
-    /// cursor stays on the same character, or goes to the end of `text` when there is nothing
-    /// else.
-    pub(crate) fn prepend(&mut self, text: &str) {
+    /// Puts `message` before everything in the editor, set apart from it by a blank line. Its
+    /// images are renumbered after the ones the draft has had, so that no token changes
+    /// meaning. The cursor stays on the same character, or goes to the end of `message` when
+    /// there is nothing else.
+    pub(crate) fn prepend(&mut self, message: TextWithImages) {
+        let message = message.shifted(self.last_image);
+        self.last_image = message
+            .images
+            .keys()
+            .next_back()
+            .copied()
+            .unwrap_or(self.last_image);
+        self.images.extend(message.images);
         let separator = if self.text.is_empty() { "" } else { "\n\n" };
-        let prefix = format!("{text}{separator}");
+        let prefix = format!("{}{separator}", message.text);
         self.text.insert_str(0, &prefix);
         self.cursor += prefix.len();
         self.edited();
+    }
+
+    /// Attaches `image` to the draft under the next number, with its token at the cursor.
+    pub(crate) fn attach(&mut self, image: Image) {
+        self.last_image = self.last_image.saturating_add(1);
+        self.images.insert(self.last_image, image);
+        self.insert(&format!("[image {}]", self.last_image));
     }
 
     /// Inserts pasted text at the cursor.
@@ -121,8 +156,8 @@ impl Editor {
         }
     }
 
-    /// Applies `action`; returns the text when the action submits it.
-    pub(crate) fn apply(&mut self, action: InputAction, width: usize) -> Option<String> {
+    /// Applies `action`; returns the message when the action submits it.
+    pub(crate) fn apply(&mut self, action: InputAction, width: usize) -> Option<TextWithImages> {
         match action {
             InputAction::Submit => return self.submit(),
             InputAction::Newline => self.insert("\n"),
@@ -150,7 +185,7 @@ impl Editor {
             Reaction::Acts(self.apply(action, width))
         });
         match routed {
-            Some(Asked::Acted(Some(text))) => return Keyed::Submitted(text),
+            Some(Asked::Acted(Some(message))) => return Keyed::Submitted(message.text),
             Some(Asked::Acted(None)) => return Keyed::Edited,
             Some(Asked::Cancelled) => return Keyed::Cancelled,
             Some(Asked::Scrolled(way)) => return Keyed::Scrolled(way),
@@ -224,16 +259,35 @@ impl Editor {
         }
     }
 
-    fn submit(&mut self) -> Option<String> {
-        let text = self.expanded_text().trim().to_owned();
-        if text.is_empty() {
+    fn submit(&mut self) -> Option<TextWithImages> {
+        let message = self.message();
+        if message.text.is_empty() {
             return None;
         }
         self.clear();
-        if self.history.last() != Some(&text) {
-            self.history.push(text.clone());
+        if self.history.last() != Some(&message.text) {
+            self.history.push(message.text.clone());
         }
-        Some(text)
+        Some(message)
+    }
+
+    /// What is being typed, as a message: the text trimmed, with every large paste in full, and
+    /// the images whose token is still in it.
+    fn message(&self) -> TextWithImages {
+        TextWithImages {
+            text: self.expanded_text().trim().to_owned(),
+            images: self.images.clone(),
+        }
+        .without_orphans()
+    }
+
+    /// The unsent draft as it is, untrimmed: what is kept across a restart.
+    pub(crate) fn draft(&self) -> TextWithImages {
+        TextWithImages {
+            text: self.expanded_text(),
+            images: self.images.clone(),
+        }
+        .without_orphans()
     }
 
     /// What is being typed, with every large paste in full where its marker stands.
@@ -515,7 +569,7 @@ mod tests {
         type_text(&mut editor, "typing");
         press(&mut editor, KeyCode::Left);
 
-        editor.prepend("restored");
+        editor.prepend(TextWithImages::new("restored"));
 
         assert_eq!(rows(&editor), [" restored", " ", " typing"]);
         let view = editor.view(20);
@@ -526,10 +580,75 @@ mod tests {
     fn text_prepended_to_an_empty_editor_is_all_there_is() {
         let mut editor = Editor::default();
 
-        editor.prepend("restored");
+        editor.prepend(TextWithImages::new("restored"));
 
         assert_eq!(rows(&editor), [" restored"]);
         assert_eq!(editor.view(20).cursor_col, 1 + "restored".len());
+    }
+
+    fn image(byte: u8) -> Image {
+        Image { data: vec![byte] }
+    }
+
+    #[test]
+    fn each_attached_image_takes_the_next_number_at_the_cursor() {
+        let mut editor = Editor::default();
+        type_text(&mut editor, "ab");
+        press(&mut editor, KeyCode::Left);
+
+        editor.attach(image(1));
+        editor.attach(image(2));
+
+        assert_eq!(editor.text(), "a[image 1][image 2]b");
+        let numbers: Vec<_> = editor.draft().images.into_keys().collect();
+        assert_eq!(numbers, [1, 2]);
+    }
+
+    #[test]
+    fn a_deleted_tokens_number_is_not_given_out_again_and_its_image_is_not_sent() {
+        let mut editor = Editor::default();
+        editor.attach(image(1));
+        editor.attach(image(2));
+        editor.replace("[image 2]");
+        editor.attach(image(3));
+        type_text(&mut editor, " and [image 5]");
+
+        let sent = editor.apply(InputAction::Submit, WIDTH).unwrap();
+
+        assert_eq!(sent.text, "[image 2][image 3] and [image 5]");
+        let images: Vec<_> = sent.images.into_iter().collect();
+        assert_eq!(images, [(2, image(2)), (3, image(3))]);
+        editor.attach(image(4));
+        assert_eq!(
+            editor.text(),
+            "[image 1]",
+            "sending starts the numbers again"
+        );
+    }
+
+    #[test]
+    fn prepended_images_are_numbered_after_the_ones_the_draft_has_had() {
+        let mut editor = Editor::default();
+        editor.attach(image(1));
+        let steer = TextWithImages::new("see [image 1]").with_image(1, image(9));
+
+        editor.prepend(steer);
+
+        assert_eq!(editor.text(), "see [image 2]\n\n[image 1]");
+        let draft = editor.draft();
+        assert_eq!(draft.images.get(&1), Some(&image(1)));
+        assert_eq!(draft.images.get(&2), Some(&image(9)));
+    }
+
+    #[test]
+    fn loading_a_message_continues_its_numbering() {
+        let mut editor = Editor::default();
+        editor.attach(image(1));
+
+        editor.load(TextWithImages::new("[image 4]").with_image(4, image(4)));
+        editor.attach(image(5));
+
+        assert_eq!(editor.text(), "[image 4][image 5]");
     }
 
     #[test]

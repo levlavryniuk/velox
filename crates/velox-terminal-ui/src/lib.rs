@@ -14,6 +14,7 @@ mod blocks;
 mod canvas;
 mod card;
 mod cells;
+mod clipboard;
 mod completion;
 mod console;
 mod dialog;
@@ -53,6 +54,7 @@ mod tui;
 mod view;
 mod wrap;
 
+pub use clipboard::{Clipboard, SystemClipboard};
 pub use external_editor::EditorEnv;
 pub use geometry::Size;
 pub use keymap::{DefaultBinding, Keymap, KeymapError, default_bindings};

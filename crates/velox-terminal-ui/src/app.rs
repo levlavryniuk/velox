@@ -15,9 +15,10 @@ use velox_engine::{
     Builtin, CommandInfo, CommandKind, Event, Favourite, ModelChoice, ModelRef, Preset, RunOutcome,
     Selection, ToolDisplay, UiEvent, split_command, split_skill_message,
 };
+use velox_picture::Picture;
 use velox_protocol::{
-    AuthMethod, Completion, Message, Model, NotifyLevel, TextWithImages, ThinkingLevel, ToolCall,
-    ToolResult,
+    AuthMethod, Completion, Image, Message, Model, NotifyLevel, TextWithImages, ThinkingLevel,
+    ToolCall, ToolResult,
 };
 
 use crate::amend;
@@ -46,10 +47,12 @@ use crate::wrap::wrap;
 /// What the user asked for that the TUI cannot do itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Action {
-    /// Run the agent on this text.
-    Submit(String),
-    /// Steer the run in progress with this text.
-    Steer(String),
+    /// Run the agent on this message.
+    Submit(TextWithImages),
+    /// Steer the run in progress with this message.
+    Steer(TextWithImages),
+    /// Read an image from the clipboard, for the draft.
+    AttachImage,
     /// Abort the run in progress.
     Abort,
     /// Show these lines in the pager.
@@ -112,8 +115,11 @@ pub(crate) enum Action {
     Resume(String),
     /// `/amend`: put the user messages to the user.
     OpenAmend,
-    /// Replace the user message with this number by this text and run again from it.
-    Amend { index: usize, text: String },
+    /// Replace the user message with this number by this one and run again from it.
+    Amend {
+        index: usize,
+        message: TextWithImages,
+    },
 }
 
 /// Which way cycling goes through a list that wraps round.
@@ -168,7 +174,7 @@ pub(crate) struct App {
     /// The run in progress, if any.
     run: Option<Run>,
     /// Steers sent to the run that it has not taken yet, oldest first.
-    queued: Vec<String>,
+    queued: Vec<TextWithImages>,
     spinner: usize,
     /// The keybindings in effect.
     keymap: Arc<Keymap>,
@@ -177,7 +183,7 @@ pub(crate) struct App {
     /// The key actions that need a second press and have had their first.
     armed: Armed,
     /// Draft cleared by the first clear-or-quit press, restored if the next press quits.
-    quit_draft: Option<String>,
+    quit_draft: Option<TextWithImages>,
     /// The commands the user can type, for completion and for telling a command from a prompt.
     commands: Vec<CommandInfo>,
     /// A choice put to the user, which has the editor's place until it is answered.
@@ -200,7 +206,7 @@ pub(crate) struct App {
     amending: Option<usize>,
     /// While the draft is in the user's own editor: the steers that came back meanwhile, oldest
     /// first. The editor's text is not ours to change until the edit is over.
-    external_edit: Option<Vec<String>>,
+    external_edit: Option<Vec<TextWithImages>>,
 }
 
 /// The key actions that act on their second consecutive fresh press, and have had the first.
@@ -296,14 +302,22 @@ impl App {
         self.transcript.lines()
     }
 
-    /// The complete unsent draft, including the contents of large pastes.
-    pub(crate) fn draft(&self) -> String {
-        self.editor.expanded_text()
+    /// The complete unsent draft, including the contents of large pastes and its images.
+    pub(crate) fn draft(&self) -> TextWithImages {
+        self.editor.draft()
     }
 
     /// Restores an unsent draft into the main editor.
-    pub(crate) fn restore_draft(&mut self, text: &str) {
-        self.editor.replace(text);
+    pub(crate) fn restore_draft(&mut self, draft: TextWithImages) {
+        self.editor.load(draft);
+        self.refresh_completion();
+    }
+
+    /// An image was read from the clipboard: it is attached to the draft, at the cursor.
+    pub(crate) fn attach_image(&mut self, picture: Picture) {
+        self.armed.quit = false;
+        self.quit_draft = None;
+        self.editor.attach(Image { data: picture.png });
         self.refresh_completion();
     }
 
@@ -449,8 +463,9 @@ impl App {
     ) -> Reaction<Option<Action>> {
         let acted = match action {
             DraftAction::ExternalEditor => {
-                return Reaction::Acts(Some(Action::EditDraft(self.editor.expanded_text())));
+                return Reaction::Acts(Some(Action::EditDraft(self.editor.draft().text)));
             }
+            DraftAction::AttachImage => return Reaction::Acts(Some(Action::AttachImage)),
             DraftAction::Amend => return self.amend_key(press),
             DraftAction::HistoryPrev => self.editor.recall_older_from_top(width),
             DraftAction::HistoryNext => self.editor.recall_newer_from_bottom(width),
@@ -524,7 +539,7 @@ impl App {
         let text = format!("/{name} {args}");
         let text = text.trim_end().to_owned();
         match info.kind {
-            CommandKind::Skill => Some(self.send(text)),
+            CommandKind::Skill => Some(self.send(TextWithImages::new(text))),
             CommandKind::Plugin | CommandKind::Reserved(_) => self.command(&text),
         }
     }
@@ -562,29 +577,29 @@ impl App {
 
     /// What `text`, which the user submitted, asks for: to amend, to run a command, to steer the
     /// run, or to start one.
-    fn submitted(&mut self, text: String) -> Action {
+    fn submitted(&mut self, message: TextWithImages) -> Action {
         // Whatever it looks like, text submitted while amending is the edited message, not a
         // command.
         if let Some(index) = self.amending.take() {
-            return Action::Amend { index, text };
+            return Action::Amend { index, message };
         }
-        if let Some(action) = self.command(&text) {
+        if let Some(action) = self.command(&message.text) {
             return action;
         }
-        self.send(text)
+        self.send(message)
     }
 
-    /// Says `text` to the model: as a steer while a run goes on, else as the message that
+    /// Says `message` to the model: as a steer while a run goes on, else as the message that
     /// starts one.
-    fn send(&mut self, text: String) -> Action {
+    fn send(&mut self, message: TextWithImages) -> Action {
         if self.is_running() {
-            self.queued.push(text.clone());
-            return Action::Steer(text);
+            self.queued.push(message.clone());
+            return Action::Steer(message);
         }
-        let shown = self.as_typed(&text);
+        let shown = self.as_typed(&message.text);
         self.commit(Kind::User, blocks::user(&shown));
         self.start_run();
-        Action::Submit(text)
+        Action::Submit(message)
     }
 
     /// A run begins whose input is on screen already.
@@ -654,9 +669,9 @@ impl App {
                 self.dialog = None;
                 return Some(action);
             }
-            Outcome::Amend { index, text } => {
+            Outcome::Amend { index, message } => {
                 self.dialog = None;
-                self.begin_amending(index, &text);
+                self.begin_amending(index, message);
             }
         }
         None
@@ -725,12 +740,12 @@ impl App {
     fn clear_or_quit(&mut self, press: Press) -> Option<Action> {
         if press.fresh && press.armed.quit {
             if let Some(draft) = self.quit_draft.take() {
-                self.editor.replace(&draft);
+                self.editor.load(draft);
             }
             return Some(Action::Quit);
         }
         if press.fresh {
-            self.quit_draft = Some(self.editor.expanded_text());
+            self.quit_draft = Some(self.editor.draft());
         }
         self.editor.clear();
         self.leave_amending();
@@ -738,11 +753,11 @@ impl App {
         None
     }
 
-    /// Puts the user message `index`, whose text is `text` as the session holds it or as the user
+    /// Puts the user message `index`, which is `message` as the session holds it or as the user
     /// last edited it, in the editor to be edited; submitting it amends.
-    fn begin_amending(&mut self, index: usize, text: &str) {
+    fn begin_amending(&mut self, index: usize, message: TextWithImages) {
         self.amending = Some(index);
-        self.editor.replace(&amend::editable(text));
+        self.editor.load(amend::editable(message));
         self.refresh_completion();
     }
 
@@ -769,23 +784,23 @@ impl App {
         }
     }
 
-    /// The Core could not amend message `index`, which the user had edited into `text`: it is
+    /// The Core could not amend message `index`, which the user had edited into `message`: it is
     /// back in the editor to try again or give up on, and `reason` says why.
-    pub(crate) fn amend_failed(&mut self, index: usize, text: &str, reason: &str) {
-        self.begin_amending(index, text);
+    pub(crate) fn amend_failed(&mut self, index: usize, message: TextWithImages, reason: &str) {
+        self.begin_amending(index, message);
         self.fail(reason);
     }
 
-    /// The Core amended the session and started a run from `text`. The screen is wiped and the
-    /// `kept` messages replayed, then `text` as the run's input.
+    /// The Core amended the session and started a run from `message`. The screen is wiped and the
+    /// `kept` messages replayed, then `message` as the run's input.
     pub(crate) fn amended(
         &mut self,
         kept: &[Message],
         displays: &HashMap<String, ToolDisplay>,
-        text: &str,
+        message: TextWithImages,
     ) {
         let mut history = kept.to_vec();
-        history.push(Message::user(text));
+        history.push(Message::user(message));
         self.restart(&history, displays);
         self.start_run();
     }
@@ -1066,18 +1081,18 @@ impl App {
         let shown = if self.queued.is_empty() {
             text.to_owned()
         } else {
-            self.queued.remove(0)
+            self.queued.remove(0).text
         };
         let shown = self.as_typed(&shown);
         self.commit(Kind::User, blocks::user(&shown));
     }
 
-    /// The Core would not take the steer `text`: it is not queued, and goes back to the editor.
-    pub(crate) fn steer_refused(&mut self, text: &str, reason: &str) {
-        if let Some(index) = self.queued.iter().rposition(|queued| queued == text) {
+    /// The Core would not take the steer `message`: it is not queued, and goes back to the editor.
+    pub(crate) fn steer_refused(&mut self, message: TextWithImages, reason: &str) {
+        if let Some(index) = self.queued.iter().rposition(|queued| *queued == message) {
             self.queued.remove(index);
         }
-        self.editor.prepend(text);
+        self.editor.prepend(message);
         self.refresh_completion();
         self.fail(reason);
     }
@@ -1093,16 +1108,16 @@ impl App {
     /// Not while the user's own editor has the draft, which holds them until it is done, nor
     /// while the user amends: the editor holds a message then, which is not theirs to prepend to,
     /// so they wait until the user is done.
-    fn return_steers(&mut self, steers: Vec<String>) {
-        if steers.is_empty() {
-            return;
-        }
+    fn return_steers(&mut self, steers: Vec<TextWithImages>) {
         if let Some(held) = &mut self.external_edit {
             held.extend(steers);
         } else if self.amending.is_some() {
             self.queued.splice(0..0, steers);
-        } else {
-            self.editor.prepend(&steers.join("\n\n"));
+        } else if let Some(joined) = steers
+            .into_iter()
+            .reduce(|steers, next| steers.followed_by("\n\n", next))
+        {
+            self.editor.prepend(joined);
         }
     }
 
@@ -1347,7 +1362,7 @@ impl App {
     fn queue(&self, width: usize) -> Vec<Line> {
         self.queued
             .iter()
-            .flat_map(|steer| blocks::queued(&self.as_typed(steer)))
+            .flat_map(|steer| blocks::queued(&self.as_typed(&steer.text)))
             .flat_map(|line| wrap(&line, width))
             .collect()
     }

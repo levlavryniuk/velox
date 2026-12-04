@@ -18,6 +18,13 @@ use velox_test_fakes::{FakeProviderHandle, Harness, UI_ID, tool_results, ui_plug
 
 use common::{Shot, Step, Type, Wait, command, ctrl, enter, key, options, play, quit, silent};
 
+/// The text of the draft file at `path`, which holds the draft as JSON.
+fn saved_text(path: &std::path::Path) -> String {
+    let saved: velox_protocol::TextWithImages =
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    saved.text
+}
+
 #[tokio::test]
 async fn a_draft_before_the_first_message_is_saved_and_restored() {
     let mut harness = Harness::new().await;
@@ -32,7 +39,7 @@ async fn a_draft_before_the_first_message_is_saved_and_restored() {
             tokio::time::sleep(Duration::from_millis(200)).await;
             assert!(!check.exists(), "the draft should be debounced");
             tokio::time::sleep(Duration::from_millis(400)).await;
-            assert_eq!(std::fs::read_to_string(check).unwrap(), "unfinished prompt");
+            assert_eq!(saved_text(&check), "unfinished prompt");
         },
     )
     .await;
@@ -145,7 +152,7 @@ async fn a_large_paste_is_saved_in_full_and_removed_on_submission() {
         vec![Type(TEXT), Wait(700), enter(), Wait(200)],
         async move |provider| {
             tokio::time::sleep(Duration::from_millis(600)).await;
-            assert_eq!(std::fs::read_to_string(check).unwrap(), TEXT);
+            assert_eq!(saved_text(&check), TEXT);
             let request = provider.next_request().await.unwrap();
             request.text("ok");
             request.finish();

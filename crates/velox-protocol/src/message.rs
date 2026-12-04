@@ -50,8 +50,14 @@ impl Message {
     /// The text of a user message, its `[image N]` tokens included; `None` for any other.
     #[must_use]
     pub fn user_text(&self) -> Option<String> {
+        self.user_message().map(|message| message.text)
+    }
+
+    /// A user message as its author wrote it, with its images; `None` for any other.
+    #[must_use]
+    pub fn user_message(&self) -> Option<TextWithImages> {
         match self {
-            Self::User { content } => Some(TextWithImages::from_blocks(content).text),
+            Self::User { content } => Some(TextWithImages::from_blocks(content)),
             Self::Assistant(_) | Self::AgentNotice { .. } | Self::ToolResult { .. } => None,
         }
     }
@@ -81,6 +87,61 @@ impl TextWithImages {
     #[must_use]
     pub fn with_image(mut self, number: u32, image: Image) -> Self {
         self.images.insert(number, image);
+        self
+    }
+
+    /// Whether there is neither text nor an image.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty() && self.images.is_empty()
+    }
+
+    /// The same, without the images whose token is no longer in the text.
+    #[must_use]
+    pub fn without_orphans(mut self) -> Self {
+        let written: BTreeSet<u32> = tokens(&self.text).map(|(_, number)| number).collect();
+        self.images.retain(|number, _| written.contains(number));
+        self
+    }
+
+    /// The same with every image, and every token that has one, numbered `by` higher. A token
+    /// with no image is text and stays as it is.
+    #[must_use]
+    pub fn shifted(self, by: u32) -> Self {
+        let mut text = String::new();
+        let mut cut = 0;
+        for (end, number) in tokens(&self.text) {
+            if !self.images.contains_key(&number) {
+                continue;
+            }
+            let start = self
+                .text
+                .get(..end)
+                .and_then(|before| before.rfind(TOKEN_START))
+                .unwrap_or(end);
+            text.push_str(slice(&self.text, cut, start));
+            text.push_str(&token(number.saturating_add(by)));
+            cut = end;
+        }
+        text.push_str(slice(&self.text, cut, self.text.len()));
+        Self {
+            text,
+            images: self
+                .images
+                .into_iter()
+                .map(|(number, image)| (number.saturating_add(by), image))
+                .collect(),
+        }
+    }
+
+    /// The text of `self`, `separator` and then `next`, with the images of both. Those of `next`
+    /// are renumbered after every number `self` uses, so no two share one.
+    #[must_use]
+    pub fn followed_by(mut self, separator: &str, next: Self) -> Self {
+        let next = next.shifted(self.next_number().saturating_sub(1));
+        self.text.push_str(separator);
+        self.text.push_str(&next.text);
+        self.images.extend(next.images);
         self
     }
 

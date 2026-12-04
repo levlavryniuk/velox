@@ -5,6 +5,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use velox_engine::{Config, Core, Events, Preset};
+use velox_protocol::TextWithImages;
 
 use crate::app::Action;
 use crate::background::Commands;
@@ -67,31 +68,32 @@ impl<W: Write> Tui<W> {
             | Action::Copy(_)
             | Action::ShowKeymap
             | Action::EditDraft(_)
+            | Action::AttachImage
             | Action::Quit
             | Action::Amend { .. } => {}
         }
         self.present()
     }
 
-    /// Amends message `index` of the session into `text`, which aborts the run in progress. On
+    /// Amends message `index` of the session into `message`, which aborts the run in progress. On
     /// success the screen is wiped and shows what was kept and the edit, and the events of the
     /// run that goes on from it are returned; on failure the edit goes back to the editor.
     pub(crate) async fn amend(
         &mut self,
         core: &Core,
         index: usize,
-        text: String,
+        message: TextWithImages,
     ) -> io::Result<Option<Events>> {
-        let amended = match core.amend(index, self.submission(text.clone())).await {
+        let amended = match core.amend(index, self.submission(message.clone())).await {
             Ok(amended) => amended,
             Err(error) => {
-                self.app.amend_failed(index, &text, &error.to_string());
+                self.app.amend_failed(index, message, &error.to_string());
                 return Ok(None);
             }
         };
         let displays = core.tool_displays(&amended.kept).await;
         self.view.follow();
-        self.app.amended(&amended.kept, &displays, &text);
+        self.app.amended(&amended.kept, &displays, message);
         self.present()?;
         Ok(Some(amended.events))
     }

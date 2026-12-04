@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -19,7 +20,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 use tempfile::TempDir;
 use tokio::sync::mpsc;
-use velox_terminal_ui::{EditorEnv, Keymap, Options, Theme, run_with};
+use velox_terminal_ui::{EditorEnv, Keymap, Options, SystemClipboard, Theme, run_with};
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, UI_ID, tool_results, ui_plugin};
 
 use keys::{Keys, SIZE, calm};
@@ -65,6 +66,7 @@ fn options() -> Options {
         theme: Theme::default(),
         theme_path: None,
         editor: EditorEnv::default(),
+        clipboard: Arc::new(SystemClipboard),
     }
 }
 

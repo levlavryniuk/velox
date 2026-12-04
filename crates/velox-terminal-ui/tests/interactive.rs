@@ -15,7 +15,9 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use futures_util::stream::Stream;
 use serde_json::json;
 use tokio::sync::mpsc;
-use velox_terminal_ui::{EditorEnv, Keymap, Options, Size, Terminal, Theme, run_with};
+use velox_terminal_ui::{
+    EditorEnv, Keymap, Options, Size, SystemClipboard, Terminal, Theme, run_with,
+};
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, Paint, PendingRequest};
 
 /// The size of the test terminal.
@@ -125,6 +127,7 @@ fn options() -> Options {
         theme: themed(""),
         theme_path: None,
         editor: EditorEnv::default(),
+        clipboard: Arc::new(SystemClipboard),
     }
 }
 

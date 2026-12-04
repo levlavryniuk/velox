@@ -82,7 +82,7 @@ Input typed while the agent works is steering: it enters at the next tool-group 
 
 Sessions are linear JSONL files under `<data dir>/sessions/`, grouped by working directory. One process may open a session at a time. A torn last line after a crash is dropped with a warning. Resuming restores its model and thinking level unless the CLI overrides the model.
 
-The TUI saves the unsent draft for each session after typing pauses for 400 ms, and restores it when that session is resumed, even if no message was sent yet. The draft is a private plaintext `.draft` file beside the session file; submitting or clearing the draft removes it. Pressing Ctrl+C twice to quit keeps the draft that the first press cleared. The most recent edits can still be lost if power fails before the delay expires. Drafts are not saved with `--no-session`; a fork starts with its own empty draft rather than copying the open session's draft.
+The TUI saves the unsent draft for each session after typing pauses for 400 ms, and restores it when that session is resumed, even if no message was sent yet. The draft, with any images pasted into it, is a private JSON `.draft` file beside the session file; submitting or clearing the draft removes it. Pressing Ctrl+C twice to quit keeps the draft that the first press cleared. The most recent edits can still be lost if power fails before the delay expires. Drafts are not saved with `--no-session`; a fork starts with its own empty draft rather than copying the open session's draft.
 
 ## Extend
 

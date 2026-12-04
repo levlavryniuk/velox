@@ -466,6 +466,42 @@ async fn on_a_single_select_question_typing_and_choosing_replace_each_other() {
 }
 
 #[tokio::test]
+async fn attaching_an_image_does_nothing_while_a_text_box_has_the_keys() {
+    let options = Options {
+        clipboard: common::clipboard([common::Read {
+            image: Some(1),
+            hangs: false,
+        }]),
+        ..options()
+    };
+    let (answers, pictures) = answer_with(
+        options,
+        vec![database(), deploy()],
+        vec![
+            digit('3'),
+            Type("MySQL"),
+            ctrl('v'),
+            Wait(150),
+            Shot("typing"),
+            key(KeyCode::Tab),
+            digit('1'),
+            enter(),
+            Wait(250),
+            Shot("after"),
+        ],
+    )
+    .await;
+
+    assert!(pictures.of("typing").contains("MySQL"));
+    assert!(
+        !pictures.of("after").contains("[image"),
+        "{}",
+        pictures.of("after")
+    );
+    assert_eq!(answers, [submitted(vec![typed("MySQL"), chosen(&["Fly"])])]);
+}
+
+#[tokio::test]
 async fn a_rebound_choose_key_answers_with_the_text_being_written_and_submits() {
     let keybinds = "[questionnaire]\nchoose = \"ctrl+s\"\n";
     let options = Options {

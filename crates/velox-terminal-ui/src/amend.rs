@@ -1,15 +1,15 @@
 //! Amending in the TUI: which messages can be amended, and how one goes into the editor.
 
 use velox_engine::split_skill_message;
-use velox_protocol::Message;
+use velox_protocol::{Message, TextWithImages};
 
 /// A user message the amend picker offers.
 pub(crate) struct Candidate {
     /// Which user message it is, counting from 0 in the order of the session; what the Core's
     /// amend takes.
     pub(crate) index: usize,
-    /// The text the session holds.
-    pub(crate) stored: String,
+    /// The message the session holds.
+    pub(crate) stored: TextWithImages,
     /// The text as it is shown on screen.
     pub(crate) shown: String,
 }
@@ -19,12 +19,12 @@ pub(crate) struct Candidate {
 pub(crate) fn candidates(history: &[Message], show: impl Fn(&str) -> String) -> Vec<Candidate> {
     let mut found: Vec<Candidate> = history
         .iter()
-        .filter_map(Message::user_text)
+        .filter_map(Message::user_message)
         .enumerate()
-        .map(|(index, text)| Candidate {
+        .map(|(index, message)| Candidate {
             index,
-            shown: show(&text),
-            stored: text,
+            shown: show(&message.text),
+            stored: message,
         })
         .collect();
     found.reverse();
@@ -33,12 +33,13 @@ pub(crate) fn candidates(history: &[Message], show: impl Fn(&str) -> String) -> 
 
 /// What to put in the editor to edit the message `stored`: as it was typed, so a skill's
 /// instructions go back to `/name arguments` and expand again when submitted.
-pub(crate) fn editable(stored: &str) -> String {
-    match split_skill_message(stored) {
+pub(crate) fn editable(stored: TextWithImages) -> TextWithImages {
+    let text = match split_skill_message(&stored.text) {
         Some((name, "")) => format!("/{name}"),
         Some((name, args)) => format!("/{name} {args}"),
-        None => stored.to_owned(),
-    }
+        None => return stored,
+    };
+    TextWithImages { text, ..stored }
 }
 
 #[cfg(test)]
@@ -57,7 +58,7 @@ mod tests {
 
         let listed: Vec<_> = found
             .iter()
-            .map(|c| (c.index, c.stored.as_str(), c.shown.as_str()))
+            .map(|c| (c.index, c.stored.text.as_str(), c.shown.as_str()))
             .collect();
         assert_eq!(
             listed,
@@ -70,8 +71,9 @@ mod tests {
         let expanded = "<skill name=\"review\" location=\"/s/SKILL.md\">\nReferences are \
                         relative to /s.\n\nBody\n</skill>\n\nsrc/lib.rs";
 
-        assert_eq!(editable(expanded), "/review src/lib.rs");
-        assert_eq!(editable(&expanded.replace("\n\nsrc/lib.rs", "")), "/review");
-        assert_eq!(editable("plain\ntext"), "plain\ntext");
+        let edited = |stored: &str| editable(TextWithImages::new(stored)).text;
+        assert_eq!(edited(expanded), "/review src/lib.rs");
+        assert_eq!(edited(&expanded.replace("\n\nsrc/lib.rs", "")), "/review");
+        assert_eq!(edited("plain\ntext"), "plain\ntext");
     }
 }

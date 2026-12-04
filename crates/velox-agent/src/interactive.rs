@@ -1,8 +1,9 @@
 //! Interactive mode: the TUI over a Core.
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
-use velox_terminal_ui::{EditorEnv, Keymap, Options, Theme};
+use velox_terminal_ui::{EditorEnv, Keymap, Options, SystemClipboard, Theme};
 
 use crate::ask;
 use crate::cli::{Cli, SessionChoice};
@@ -51,6 +52,7 @@ pub(crate) async fn run(cli: Cli, keybinds: Keybinds, theme: UserTheme) -> ExitC
         theme: theme.theme,
         theme_path: theme.path,
         editor: EditorEnv::from_process(),
+        clipboard: Arc::new(SystemClipboard),
     };
     match velox_terminal_ui::run(&started.core, options).await {
         Ok(()) => ExitCode::SUCCESS,

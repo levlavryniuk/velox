@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,7 @@ use crate::app::{Action, App};
 use crate::backdrop::Backdrop;
 use crate::background::{Background, Commands, Finished, Happened};
 use crate::canvas::Canvas;
+use crate::clipboard::Clipboard;
 use crate::console::{Console, Heard};
 use crate::dialog::{Dialog, Outcome};
 use crate::draft_store::DraftStore;
@@ -65,6 +67,8 @@ pub struct Options {
     pub theme_path: Option<PathBuf>,
     /// The editor the environment names, which the draft is edited in on request.
     pub editor: EditorEnv,
+    /// Where an image to attach to the draft is read from.
+    pub clipboard: Arc<dyn Clipboard>,
 }
 
 /// What the process is told from outside the terminal, besides the request to stop.
@@ -273,6 +277,11 @@ impl<W: Write> Tui<W> {
         match happened {
             Happened::Run(event) => self.event(core, event),
             Happened::Ui(event) => self.on_ui(terminal, event),
+            Happened::Pasted(picture) => {
+                if let Some(picture) = picture {
+                    self.app.attach_image(picture);
+                }
+            }
             Happened::Completed { wanted, answers } => self.app.completed(&wanted, answers),
             Happened::Finished { finished, said } => {
                 for event in said {
@@ -472,26 +481,27 @@ impl<W: Write> Tui<W> {
                 // Boxed to keep the future of the whole loop small.
                 Box::pin(self.edit_draft(core, terminal, options, background, &draft)).await?;
             }
-            Action::Submit(text) => {
+            Action::Submit(message) => {
                 self.view.follow();
-                match core.submit(self.submission(text)) {
+                match core.submit(self.submission(message)) {
                     Ok(started) => background.follow(started),
                     Err(error) => self.submit_failed(&error.to_string()),
                 }
             }
             // A steer that finds the run over stays queued, and returns to the editor with the
             // rest when the run's end is shown.
-            Action::Steer(text) => {
+            Action::Steer(message) => {
                 self.view.follow();
                 if let Err(SteerError::Skill(error)) =
-                    core.steer(self.submission(text.clone())).await
+                    core.steer(self.submission(message.clone())).await
                 {
-                    self.app.steer_refused(&text, &error.to_string());
+                    self.app.steer_refused(message, &error.to_string());
                 }
             }
+            Action::AttachImage => background.pasting.start(&options.clipboard),
             Action::Abort => core.abort(),
-            Action::Amend { index, text } => {
-                if let Some(started) = self.amend(core, index, text).await? {
+            Action::Amend { index, message } => {
+                if let Some(started) = self.amend(core, index, message).await? {
                     background.follow(started);
                 }
             }
@@ -668,7 +678,7 @@ where
         }
         if let Some(store) = &mut drafts {
             store.observe(tui.app.draft());
-            if !store.text().is_empty()
+            if !store.draft().is_empty()
                 && tui.app.draft().is_empty()
                 && let Err(error) = store.flush(core).await
             {
@@ -689,7 +699,7 @@ where
 async fn open_draft(core: &Core, app: &mut App) -> Option<DraftStore> {
     match DraftStore::open(core).await {
         Ok(store) => {
-            app.restore_draft(store.text());
+            app.restore_draft(store.draft().clone());
             Some(store)
         }
         Err(error) => {

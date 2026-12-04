@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+arboard = { version = "3.7.0", features = ["wayland-data-control"] }
 base64 = "0.23.1"
 crossterm = { version = "0.29.0", features = ["event-stream"] }
 futures-util = { version = "0.3.34", default-features = false }
@@ -23,6 +24,7 @@ toml_edit = "0.25.17"
 unicode-segmentation = { version = "1.13.3", default-features = false }
 unicode-width = { version = "0.2.2", default-features = false }
 velox-engine = { version = "0.2.14", path = "../velox-engine" }
+velox-picture = { path = "../velox-picture" }
 velox-protocol = { version = "0.2.14", path = "../velox-protocol" }
 
 [lints]

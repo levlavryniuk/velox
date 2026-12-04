@@ -4,12 +4,16 @@
 
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::time::{Instant, sleep_until};
+use tokio::sync::oneshot;
+use tokio::time::{Instant, sleep_until, timeout_at};
 use velox_engine::{AuthError, Cancel, CommandError, Core, Event, Events, Preset, Ui, UiEvent};
+use velox_picture::Picture;
 use velox_protocol::{AuthMethod, Completion};
 
+use crate::clipboard::Clipboard;
 use crate::completion::Wanted;
 use crate::enable::{self, EnableError, Enabled};
 use crate::plugin_dialog::DIALOG_KINDS;
@@ -17,6 +21,9 @@ use crate::plugin_dialog::DIALOG_KINDS;
 /// How long typing must pause before completions are looked for; a keystroke inside it restarts
 /// the wait, so a plugin is not asked about every character, nor the disk searched for each.
 const DEBOUNCE: Duration = Duration::from_millis(120);
+
+/// How long the clipboard has to answer before it is given up on: its owner may be gone or hung.
+const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(2);
 
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
@@ -213,6 +220,38 @@ impl<'a> Commands<'a> {
     }
 }
 
+/// The clipboard being read for an image.
+#[derive(Default)]
+pub(crate) struct Pasting {
+    read: Option<(oneshot::Receiver<Option<Picture>>, Instant)>,
+}
+
+impl Pasting {
+    /// Starts reading an image from `clipboard`, on a thread of its own: a clipboard that never
+    /// answers must not hold up the TUI, nor its exit. A read in progress is given up on.
+    pub(crate) fn start(&mut self, clipboard: &Arc<dyn Clipboard>) {
+        let (sender, receiver) = oneshot::channel();
+        let clipboard = Arc::clone(clipboard);
+        // A thread that cannot start drops the sender, which reads as an empty clipboard.
+        std::thread::Builder::new()
+            .name("clipboard".to_owned())
+            .spawn(move || sender.send(clipboard.image()).ok())
+            .ok();
+        self.read = Some((receiver, Instant::now() + CLIPBOARD_TIMEOUT));
+    }
+
+    /// The image the read found, once it is over; `None` when there was none, the clipboard could
+    /// not be read or it took too long. Waits for ever when nothing is being read.
+    pub(crate) async fn next(&mut self) -> Option<Picture> {
+        let Some((receiver, deadline)) = &mut self.read else {
+            return std::future::pending().await;
+        };
+        let read = timeout_at(*deadline, receiver).await;
+        self.read = None;
+        read.ok()?.ok()?
+    }
+}
+
 /// What happened that the TUI hears of apart from the keyboard and the clock.
 pub(crate) enum Happened {
     /// The run in progress did something.
@@ -224,6 +263,8 @@ pub(crate) enum Happened {
         wanted: Wanted,
         answers: Vec<Completion>,
     },
+    /// The clipboard was read for an image: `None` when it gave none.
+    Pasted(Option<Picture>),
     /// A plugin command, login or setup ended, after `said` what it had left to say.
     Finished {
         finished: Finished,
@@ -241,6 +282,7 @@ pub(crate) struct Background<'a> {
     ui: Ui,
     pub(crate) completing: Completing<'a>,
     pub(crate) commands: Commands<'a>,
+    pub(crate) pasting: Pasting,
 }
 
 impl<'a> Background<'a> {
@@ -251,6 +293,7 @@ impl<'a> Background<'a> {
             ui: core.take_ui(&DIALOG_KINDS).unwrap_or_default(),
             completing: Completing::new(core),
             commands: Commands::new(core),
+            pasting: Pasting::default(),
         }
     }
 
@@ -276,6 +319,7 @@ impl<'a> Background<'a> {
                 (wanted, answers) = self.completing.next() => {
                     return Happened::Completed { wanted, answers };
                 }
+                picture = self.pasting.next() => return Happened::Pasted(picture),
                 finished = self.commands.finished() => {
                     // What the command or login said before it ended is shown before how it
                     // ended.

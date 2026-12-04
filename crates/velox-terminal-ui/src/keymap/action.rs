@@ -276,6 +276,9 @@ pub(crate) enum DraftAction {
     /// Opens the draft in the user's own editor; the text it comes back with is the draft,
     /// unsent.
     ExternalEditor,
+    /// Reads an image from the system clipboard into the draft, as an `[image N]` token at the
+    /// cursor.
+    AttachImage,
     /// While amending, leaves Amend; idle with an empty draft, twice in a row, opens the Amend
     /// picker; otherwise declines.
     Amend,
@@ -293,6 +296,12 @@ impl Actions for DraftAction {
             "external_editor",
             &["ctrl+e"],
             "Edit the draft in your own editor",
+        ),
+        (
+            Self::AttachImage,
+            "attach_image",
+            &["ctrl+v"],
+            "Attach an image from the clipboard",
         ),
         (
             Self::Amend,

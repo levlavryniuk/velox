@@ -10,7 +10,7 @@
 use std::io::Write;
 
 use velox_engine::{Core, ModelRef, Selection, Submission};
-use velox_protocol::{Model, ThinkingLevel};
+use velox_protocol::{Model, TextWithImages, ThinkingLevel};
 
 use crate::app::Direction;
 use crate::dialog::Dialog;
@@ -19,9 +19,9 @@ use crate::keymap::ModelPickerAction;
 use crate::tui::Tui;
 
 impl<W: Write> Tui<W> {
-    /// `text` as the user's message, asking for what they have staged.
-    pub(crate) fn submission(&self, text: String) -> Submission {
-        let submission = Submission::new(text);
+    /// `message` as the user's message, asking for what they have staged.
+    pub(crate) fn submission(&self, message: TextWithImages) -> Submission {
+        let submission = Submission::new(message);
         match &self.staged {
             Some(staged) => submission.with_selection(staged.clone()),
             None => submission,

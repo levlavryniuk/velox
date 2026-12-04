@@ -146,7 +146,7 @@ A new session started from a copy of another session's history, when a session i
 _Avoid_: branch, duplicate
 
 **Draft**:
-The unsent text in a session's main input, kept separately from its conversation and restored when the session is resumed.
+The unsent text and pasted images in a session's main input, kept separately from its conversation and restored when the session is resumed.
 _Avoid_: prompt, message
 
 **Run**:

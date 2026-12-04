@@ -97,6 +97,7 @@ This table is checked against the built-in defaults by a test. Actions marked `â
 | `completion` | `dismiss` | `escape` | Hide the candidates until the text changes |
 | `completion` | `accept_command_name` | `enter` | Take a command name that is only partly typed |
 | `draft` | `external_editor` | `ctrl+e` | Edit the draft in your own editor |
+| `draft` | `attach_image` | `ctrl+v` | Attach an image from the clipboard |
 | `draft` | `amend` | `escape` | Leave Amend; on an empty idle draft, pressed twice in a row, open the Amend picker |
 | `draft` | `history_prev` | `up` | Recall an older message, from the top row of the draft |
 | `draft` | `history_next` | `down` | Recall a newer message, from the bottom row of the draft |
@@ -157,6 +158,12 @@ Because the terminal no longer owns the scrollback, velox selects text itself: d
 ## The external editor
 
 `external_editor` (Ctrl+E) opens your unsent draft in `$VISUAL`, or else `$EDITOR`; nothing is configured in velox. The value is split into words the way a shell would, without running one, so `code --wait` and quoted paths work. The draft is written as `draft.md` in a private directory of the OS temp directory, and the editor must block until it exits. Closing it normally puts the text back in the input without sending it; an editor that fails, a deleted file or text that is not valid UTF-8 leaves your draft as it was and says where a copy is. Ctrl+C belongs to the editor while it runs.
+
+## Pasting images
+
+`attach_image` (Ctrl+V) reads an image from the system clipboard (Wayland, X11 or macOS) and puts an `[image N]` token in the draft at the cursor. The image is converted to PNG and scaled to at most 1568 px on its longest side, like a file the agent reads. Numbers count up from 1 and never change or get reused within a draft. A token is plain text: move it, edit it or delete it, and an image whose token is gone is not sent. A token with no image behind it is sent as text. Sending, steering and amending carry the images, each right after its token, and the draft keeps them across a restart.
+
+Ctrl+V does nothing, with no message, when the clipboard holds no image, cannot be read, or takes longer than 2 seconds. Your terminal's own paste key still pastes text. On Linux only `image/png` is read, so a source that offers only JPEG pastes nothing.
 
 ## Terminal limits
 

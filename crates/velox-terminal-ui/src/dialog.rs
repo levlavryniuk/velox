@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use crossterm::event::KeyEvent;
 use velox_engine::{Favourite, ModelChoice, ModelRef, Preset, ProviderLogin, SessionInfo};
-use velox_protocol::{AuthMethod, ThinkingLevel};
+use velox_protocol::{AuthMethod, TextWithImages, ThinkingLevel};
 
 use crate::amend::Candidate;
 use crate::app::Action;
@@ -23,8 +23,11 @@ pub(crate) enum Outcome {
     Closed,
     /// The user chose; the dialog is done and this is what it asked for.
     Chose(Action),
-    /// The user chose a message to amend: its number and the text the session holds.
-    Amend { index: usize, text: String },
+    /// The user chose a message to amend: its number and the message the session holds.
+    Amend {
+        index: usize,
+        message: TextWithImages,
+    },
     /// The user's choice leads to a question of this dialog.
     Next(Dialog),
     /// The user asked for something that is done while the dialog stays open.
@@ -58,8 +61,8 @@ pub(crate) enum Dialog {
         picker: Picker<ThinkingLevel>,
     },
     Session(Picker<String>),
-    /// A user message to amend, as its number and stored text.
-    Amend(Picker<(usize, String)>),
+    /// A user message to amend, as its number and what the session holds of it.
+    Amend(Picker<(usize, TextWithImages)>),
     /// A provider to log in to or out of.
     Provider {
         purpose: Purpose,
@@ -260,8 +263,8 @@ impl Dialog {
             Self::Session(picker) => settle(picker.handle(key, keymap), |id| {
                 Outcome::Chose(Action::Resume(id))
             }),
-            Self::Amend(picker) => settle(picker.handle(key, keymap), |(index, text)| {
-                Outcome::Amend { index, text }
+            Self::Amend(picker) => settle(picker.handle(key, keymap), |(index, message)| {
+                Outcome::Amend { index, message }
             }),
             Self::Provider { purpose, picker } => {
                 settle(picker.handle(key, keymap), |account| match account {

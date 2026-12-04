@@ -2,14 +2,15 @@
 //! and a way to play a scenario of keys against the harness Core.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use tokio::sync::mpsc;
-use velox_terminal_ui::{EditorEnv, Keymap, Options, Size, Theme, run_with};
+use velox_picture::Picture;
+use velox_terminal_ui::{Clipboard, EditorEnv, Keymap, Options, Size, Theme, run_with};
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness};
 
 mod keys;
@@ -80,7 +81,41 @@ pub(crate) fn options() -> Options {
         theme: Theme::parse("", Path::new("theme.toml"), Some("truecolor")).unwrap(),
         theme_path: None,
         editor: EditorEnv::default(),
+        clipboard: clipboard([]),
     }
+}
+
+/// What one read of the fake clipboard comes to.
+pub(crate) struct Read {
+    /// The one byte that is the PNG of the image it holds, so that a test can tell images apart;
+    /// `None` when it holds nothing or cannot be read.
+    pub(crate) image: Option<u8>,
+    /// Its owner never answers.
+    pub(crate) hangs: bool,
+}
+
+struct FakeClipboard(Mutex<VecDeque<Read>>);
+
+impl Clipboard for FakeClipboard {
+    fn image(&self) -> Option<Picture> {
+        let read = self.0.lock().unwrap().pop_front()?;
+        if read.hangs {
+            loop {
+                std::thread::park();
+            }
+        }
+        read.image.map(|byte| Picture {
+            png: vec![byte],
+            width: 1,
+            height: 1,
+            original: (1, 1),
+        })
+    }
+}
+
+/// A clipboard that answers the reads of `reads` one after the other, and then has nothing.
+pub(crate) fn clipboard(reads: impl IntoIterator<Item = Read>) -> Arc<dyn Clipboard> {
+    Arc::new(FakeClipboard(Mutex::new(reads.into_iter().collect())))
 }
 
 /// Plays `steps` on the harness Core's Front-end while `script` plays the model. A scenario ends

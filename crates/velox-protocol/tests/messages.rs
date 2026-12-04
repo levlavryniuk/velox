@@ -274,3 +274,37 @@ fn a_model_without_prices_serializes_without_the_field_and_one_with_prices_round
     assert_eq!(wire["cost"]["tiers"][0]["above_input_tokens"], 200_000);
     assert_eq!(serde_json::from_value::<Model>(wire).unwrap(), priced);
 }
+
+#[test]
+fn a_message_joined_to_another_renumbers_its_images_after_the_first_one_s() {
+    let first = TextWithImages::new("one [image 1] and [image 3]")
+        .with_image(1, image(1))
+        .with_image(3, image(3));
+    let second = TextWithImages::new("[image 2] then [image 1] and [image 7]")
+        .with_image(1, image(11))
+        .with_image(2, image(12));
+
+    let joined = first.followed_by("\n\n", second);
+
+    assert_eq!(
+        joined.text,
+        "one [image 1] and [image 3]\n\n[image 5] then [image 4] and [image 7]"
+    );
+    let numbers: Vec<_> = joined.images.keys().copied().collect();
+    assert_eq!(numbers, [1, 3, 4, 5]);
+    assert_eq!(joined.images.get(&4), Some(&image(11)));
+    assert_eq!(joined.images.get(&5), Some(&image(12)));
+}
+
+#[test]
+fn an_image_whose_token_was_deleted_is_dropped_and_the_others_stay() {
+    let written = TextWithImages::new("only [image 2] is left")
+        .with_image(1, image(1))
+        .with_image(2, image(2));
+
+    let kept = written.without_orphans();
+
+    assert_eq!(kept.images.keys().copied().collect::<Vec<_>>(), [2]);
+    assert!(!kept.is_empty());
+    assert!(TextWithImages::default().is_empty());
+}

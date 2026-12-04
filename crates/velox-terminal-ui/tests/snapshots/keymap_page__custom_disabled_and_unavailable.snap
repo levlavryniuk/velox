@@ -31,6 +31,8 @@ keybinds.toml  none, so these are the defaults
 [draft]  the main draft as a whole: Amend and its history
   external_editor       ctrl+e
     Edit the draft in your own editor
+  attach_image          ctrl+v
+    Attach an image from the clipboard
   amend                 escape
     Leave Amend; on an empty idle draft, pressed twice in a row, open the Amend picker
   history_prev          up

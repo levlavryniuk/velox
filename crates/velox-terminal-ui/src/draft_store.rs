@@ -5,14 +5,16 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 use velox_engine::{Core, FileMode, replace_file};
+use velox_protocol::TextWithImages;
 
 const DELAY: Duration = Duration::from_millis(400);
 
-/// The unsent text for one session. Writes are atomic and never share the session's JSONL.
+/// The unsent text and images for one session, kept as JSON. Writes are atomic and never share
+/// the session's JSONL.
 pub(crate) struct DraftStore {
     path: Option<PathBuf>,
-    observed: String,
-    saved: String,
+    observed: TextWithImages,
+    saved: TextWithImages,
     deadline: Option<Instant>,
 }
 
@@ -23,12 +25,13 @@ impl DraftStore {
             .await
             .map(|path| path.with_extension("draft"));
         let saved = match &path {
-            Some(path) => match fs::read_to_string(path) {
-                Ok(text) => text,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            Some(path) => match fs::read(path) {
+                // A file that is not a draft in this form is an older one, which is not read.
+                Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => TextWithImages::default(),
                 Err(error) => return Err(error),
             },
-            None => String::new(),
+            None => TextWithImages::default(),
         };
         Ok(Self {
             path,
@@ -38,13 +41,13 @@ impl DraftStore {
         })
     }
 
-    pub(crate) fn text(&self) -> &str {
+    pub(crate) fn draft(&self) -> &TextWithImages {
         &self.saved
     }
 
-    pub(crate) fn observe(&mut self, text: String) {
-        if text != self.observed {
-            self.observed = text;
+    pub(crate) fn observe(&mut self, draft: TextWithImages) {
+        if draft != self.observed {
+            self.observed = draft;
             self.deadline = if self.observed == self.saved {
                 None
             } else {
@@ -66,7 +69,7 @@ impl DraftStore {
             self.deadline = None;
             return Ok(());
         };
-        if !self.observed.is_empty() {
+        if !self.observed.text.is_empty() {
             core.persist_session()
                 .await
                 .map_err(|error| error.to_string())?;
@@ -82,9 +85,10 @@ impl DraftStore {
     }
 }
 
-fn save(path: &Path, text: &str) -> io::Result<()> {
-    if !text.is_empty() {
-        return replace_file(path, text.as_bytes(), FileMode::Exactly(0o600));
+fn save(path: &Path, draft: &TextWithImages) -> io::Result<()> {
+    if !draft.text.is_empty() {
+        let json = serde_json::to_vec(draft).map_err(io::Error::other)?;
+        return replace_file(path, &json, FileMode::Exactly(0o600));
     }
     match fs::remove_file(path) {
         Ok(()) => {
@@ -102,20 +106,29 @@ fn save(path: &Path, text: &str) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    use velox_protocol::Image;
 
     #[test]
-    fn saves_exact_text_privately_and_removes_it_when_cleared() {
+    fn saves_the_exact_draft_privately_and_removes_it_when_cleared() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session.draft");
-        save(&path, "hello\n🌍  ").unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "hello\n🌍  ");
+        let draft =
+            TextWithImages::new("hello\n🌍  [image 2]").with_image(2, Image { data: vec![7] });
+
+        save(&path, &draft).unwrap();
+
+        let saved: TextWithImages = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved, draft);
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        save(&path, "changed").unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "changed");
-        save(&path, "").unwrap();
+        save(&path, &TextWithImages::new("changed")).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<TextWithImages>(&fs::read(&path).unwrap()).unwrap(),
+            TextWithImages::new("changed")
+        );
+        save(&path, &TextWithImages::default()).unwrap();
         assert!(!path.exists());
     }
 }
