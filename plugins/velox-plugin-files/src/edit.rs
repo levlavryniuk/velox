@@ -12,6 +12,7 @@ use velox_sdk::{
 use crate::change;
 use crate::io_error;
 use crate::ledger::Ledger;
+use crate::load::load_existing;
 use crate::overwrite::overwrite;
 
 pub(crate) struct Edit {
@@ -53,9 +54,7 @@ impl Tool for Edit {
 
     async fn call(&self, args: EditArgs, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
         let path = Path::new(&args.path);
-        let bytes = tokio::fs::read(path)
-            .await
-            .map_err(|error| io_error("read", path, &error))?;
+        let bytes = load_existing(path).await?;
         self.ledger.ensure_current(path, &bytes).await?;
         let original = String::from_utf8(bytes)
             .map_err(|_| ToolError::new(format!("{} is not a UTF-8 text file", path.display())))?;

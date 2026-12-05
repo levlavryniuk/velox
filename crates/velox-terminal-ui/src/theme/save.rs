@@ -13,9 +13,6 @@ use velox_engine::{FileMode, replace_file};
 
 use super::file::{self, ThemeError};
 
-/// What a new theme file is created with: the usual mode of a config file.
-const NEW_FILE_MODE: u32 = 0o644;
-
 /// Why a picked theme could not be saved.
 #[derive(Debug)]
 pub enum PinError {
@@ -113,14 +110,11 @@ impl Edit {
                 path: self.target.clone(),
             });
         }
-        replace_file(
-            &self.target,
-            self.after.as_bytes(),
-            FileMode::KeptOr(NEW_FILE_MODE),
-        )
-        .map_err(|source| PinError::Write {
-            path: self.target.clone(),
-            source,
+        replace_file(&self.target, self.after.as_bytes(), FileMode::CONFIG).map_err(|source| {
+            PinError::Write {
+                path: self.target.clone(),
+                source,
+            }
         })
     }
 }
@@ -165,7 +159,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), saved);
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            NEW_FILE_MODE
+            0o644
         );
     }
 

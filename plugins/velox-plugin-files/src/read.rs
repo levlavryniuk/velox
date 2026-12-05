@@ -7,8 +7,8 @@ use serde::Deserialize;
 use velox_picture::Picture;
 use velox_sdk::{ContentBlock, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolError, ToolOutput};
 
-use crate::io_error;
 use crate::ledger::Ledger;
+use crate::load::load_existing;
 
 /// The most lines one call returns.
 const MAX_LINES: usize = 2000;
@@ -46,9 +46,7 @@ impl Tool for Read {
 
     async fn call(&self, args: ReadArgs, _cx: &ToolCx) -> Result<ToolOutput, ToolError> {
         let path = Path::new(&args.path);
-        let bytes = tokio::fs::read(path)
-            .await
-            .map_err(|error| io_error("read", path, &error))?;
+        let bytes = load_existing(path).await?;
         if Picture::is_readable(&bytes) {
             return look_at(&self.ledger, &args.path, bytes).await;
         }
@@ -117,16 +115,25 @@ async fn look_at(ledger: &Ledger, path: &str, bytes: Vec<u8>) -> Result<ToolOutp
     })
 }
 
-/// The line range a call asks for, as `:first-last`, `:first-` or nothing.
+/// The line range a call asks for, as `:first-last`, `:first-` or nothing. The last line is the
+/// last one the call can return, which is less than asked for when `limit` is over the line cap.
 fn requested_range(offset: Option<usize>, limit: Option<usize>) -> String {
+    let first = first_line(offset);
     match (offset, limit) {
         (None, None) => String::new(),
-        (first, None) => format!(":{}-", first.unwrap_or(1)),
-        (first, Some(limit)) => {
-            let first = first.unwrap_or(1);
-            format!(":{first}-{}", (first + limit).saturating_sub(1))
-        }
+        (_, None) => format!(":{first}-"),
+        (_, Some(limit)) => format!(":{first}-{}", first.saturating_add(line_count(limit) - 1)),
     }
+}
+
+/// The line a call starts from, counting from 1.
+fn first_line(offset: Option<usize>) -> usize {
+    offset.unwrap_or(1).max(1)
+}
+
+/// How many lines a call returns at most, when it asks for `limit`.
+fn line_count(limit: usize) -> usize {
+    limit.clamp(1, MAX_LINES)
 }
 
 /// The part of a file one call returns.
@@ -149,13 +156,13 @@ impl LineSlice {
     fn of(text: &str, offset: Option<usize>, limit: Option<usize>) -> Result<Self, ToolError> {
         let lines = || text.split_inclusive('\n');
         let total = lines().count();
-        let start = offset.unwrap_or(1).max(1);
+        let start = first_line(offset);
         if start > total.max(1) {
             return Err(ToolError::new(format!(
                 "offset {start} is past the end of the file ({total} lines)"
             )));
         }
-        let wanted = limit.unwrap_or(MAX_LINES).clamp(1, MAX_LINES);
+        let wanted = line_count(limit.unwrap_or(MAX_LINES));
         let mut shown = String::new();
         let mut end = start - 1;
         for line in lines().skip(start - 1).take(wanted) {

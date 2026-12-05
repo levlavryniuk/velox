@@ -1,6 +1,5 @@
 //! The `write` tool.
 
-use std::io::ErrorKind;
 use std::path::Path;
 
 use schemars::JsonSchema;
@@ -10,6 +9,7 @@ use velox_sdk::{ExecutionMode, Role, StyledLine, StyledSpan, Tool, ToolCx, ToolE
 use crate::change;
 use crate::io_error;
 use crate::ledger::Ledger;
+use crate::load::load;
 use crate::overwrite::overwrite;
 
 pub(crate) struct Write {
@@ -24,14 +24,11 @@ impl Write {
     /// What the existing file at `path` holds, which may only be replaced if it is as the session
     /// last saw it; `None` for a path with no file yet, which is free to create.
     async fn replaceable_content(&self, path: &Path) -> Result<Option<Vec<u8>>, ToolError> {
-        match tokio::fs::read(path).await {
-            Ok(current) => {
-                self.ledger.ensure_current(path, &current).await?;
-                Ok(Some(current))
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(io_error("read", path, &error)),
+        let current = load(path).await?;
+        if let Some(current) = &current {
+            self.ledger.ensure_current(path, current).await?;
         }
+        Ok(current)
     }
 }
 

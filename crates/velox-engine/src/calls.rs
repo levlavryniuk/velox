@@ -34,6 +34,7 @@ use velox_protocol::{
 
 use crate::config_file;
 use crate::core::Inner;
+use crate::private;
 use crate::submission::{Choice, Incoming};
 use crate::ui::{DialogRequest, OpenDialogs, UiEvent};
 
@@ -383,7 +384,7 @@ async fn host_info(inner: &Inner, plugin: &str) -> Result<HostInfo, PluginError>
         .as_ref()
         .map(|root| root.join(PLUGIN_DATA).join(plugin));
     if let Some(dir) = &data_dir {
-        std::fs::create_dir_all(dir).map_err(|error| {
+        private::create_dir_all(dir).map_err(|error| {
             PluginError::new(format!("could not create {}: {error}", dir.display()))
         })?;
     }

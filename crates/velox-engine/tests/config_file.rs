@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use serde_json::json;
-use velox_engine::{CargoSource, Config, ConfigFile, ModelRef, PluginSource};
+use velox_engine::{CargoSource, Config, ConfigError, ConfigFile, ModelRef, PluginSource};
 use velox_protocol::ThinkingLevel;
 
 fn edit(source: &str, change: impl FnOnce(&mut ConfigFile)) -> String {
@@ -99,6 +99,20 @@ fn a_file_that_is_not_toml_is_an_error_with_a_line() {
     let error = ConfigFile::open(&path).unwrap_err();
 
     assert!(error.to_string().contains("config.toml:2:"), "{error}");
+}
+
+#[test]
+fn a_file_that_cannot_be_written_is_a_write_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocked = dir.path().join("blocked");
+    let mut file = ConfigFile::open(&blocked.join("config.toml")).unwrap();
+    file.ensure_plugin("files");
+    std::fs::write(&blocked, "a file where the directory should be").unwrap();
+
+    let error = file.save().unwrap_err();
+
+    assert!(matches!(error, ConfigError::Write { .. }), "{error:?}");
+    assert!(error.to_string().starts_with("cannot write "), "{error}");
 }
 
 fn cargo_source(name: &str, version: Option<&str>) -> CargoSource {

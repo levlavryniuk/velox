@@ -1,5 +1,8 @@
 //! The plugin's `[plugin.config]` section.
 
+use std::num::NonZeroU64;
+use std::time::Duration;
+
 use schemars::{JsonSchema, Schema};
 use serde::Deserialize;
 use serde_json::Value;
@@ -7,6 +10,8 @@ use velox_sdk::{Modality, Model, PluginError, ThinkingLevel};
 
 pub(crate) const DEFAULT_CONTEXT_WINDOW: u32 = 128_000;
 pub(crate) const DEFAULT_MAX_OUTPUT: u32 = 16_384;
+/// Long enough for a local endpoint to load a model before it answers.
+const DEFAULT_STALL_TIMEOUT_SECS: u64 = 300;
 
 /// The plugin's config: one entry per endpoint.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -29,6 +34,9 @@ pub(crate) struct ProviderConfig {
     /// The models to offer. Left out, the endpoint is asked for its own list (`GET /models`).
     #[serde(default)]
     models: Vec<ModelConfig>,
+    /// How many seconds the endpoint may send nothing before a request is given up as stalled.
+    /// Defaults to 300; raise it for an endpoint that takes longer to load a model.
+    stall_timeout_secs: Option<NonZeroU64>,
 }
 
 /// The file may leave `requires_api_key` out, but a user asked for this provider's config has to
@@ -80,6 +88,14 @@ impl Config {
 impl ProviderConfig {
     pub(crate) fn models(&self) -> Vec<Model> {
         self.models.iter().map(ModelConfig::to_model).collect()
+    }
+
+    /// How long the endpoint may send nothing before a request is given up.
+    pub(crate) fn stall_timeout(&self) -> Duration {
+        Duration::from_secs(
+            self.stall_timeout_secs
+                .map_or(DEFAULT_STALL_TIMEOUT_SECS, NonZeroU64::get),
+        )
     }
 }
 

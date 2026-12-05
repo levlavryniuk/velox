@@ -7,12 +7,19 @@
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+use tokio::fs::{DirBuilder, OpenOptions};
+use tokio::io::AsyncWriteExt as _;
+
 use crate::ledger::sha256_hex;
 
 /// The most a single file may hold and still have its content kept.
 pub(crate) const MAX_FILE_BYTES: usize = 1024 * 1024;
 /// The most content kept for one session, in bytes.
 pub(crate) const MAX_SESSION_BYTES: u64 = 64 * 1024 * 1024;
+/// An image holds what a file held, so only the user may read it.
+const PRIVATE_FILE: u32 = 0o600;
+/// Only the user may look into the directory of images.
+const PRIVATE_DIR: u32 = 0o700;
 
 /// The before-images of one session.
 pub(crate) struct Checkpoints {
@@ -48,8 +55,20 @@ impl Checkpoints {
         if used.saturating_add(content.len() as u64) > self.session_limit {
             return Ok(());
         }
-        tokio::fs::create_dir_all(&self.dir).await?;
-        tokio::fs::write(&image, content).await
+        DirBuilder::new()
+            .recursive(true)
+            .mode(PRIVATE_DIR)
+            .create(&self.dir)
+            .await?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(PRIVATE_FILE)
+            .open(&image)
+            .await?;
+        file.write_all(content).await?;
+        file.flush().await
     }
 
     /// The content whose SHA-256 is `hash`, or `None` when it was not kept or what is stored

@@ -23,7 +23,7 @@ pub(crate) fn run() -> ExitCode {
         "Updating vx {} from the `{RELEASE_TAG}` release of {REPOSITORY}.",
         env!("CARGO_PKG_VERSION")
     ));
-    match cargo::install(&latest(), None, None) {
+    match cargo::install(&latest(), cargo::Install::Velox) {
         Ok(()) => {
             print::out(
                 "Done. A plugin you installed is built again with `vx plugin update`; a new \

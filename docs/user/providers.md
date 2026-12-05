@@ -18,6 +18,7 @@ Optional keys (these are the defaults):
 [plugin.config]
 base_url = "https://api.anthropic.com"
 cache_retention = "short"            # short (5m), long (1h), none
+stall_timeout_secs = 300             # how long the API may send nothing before a request fails
 
 # Override built-in prices for a model and its dated snapshots; dollars per million tokens.
 [plugin.config.prices.claude-sonnet-4-6.rates]
@@ -48,6 +49,7 @@ base_url = "https://api.openai.com/v1"
 subscription_url = "https://chatgpt.com/backend-api/codex"
 auth_url = "https://auth.openai.com"
 callback_port = 1455                  # OpenAI's registered callback port
+stall_timeout_secs = 300              # how long the API may send nothing before a request fails
 
 [[plugin.config.models]]
 id = "gpt-9"                         # illustrative future model, not a service guarantee
@@ -62,7 +64,7 @@ Thinking appears as the model's reasoning summary. Responses are sent with servi
 
 ## OpenAI-compatible endpoints
 
-Use `openai-compat` for Chat Completions endpoints such as Ollama, OpenRouter, vLLM or another compatible service. See `vx docs config` for complete TOML. Each endpoint has an `id`, `base_url`, optional `requires_api_key` and optional explicit `models` list. Discovery calls `<base_url>/models` with the stored credential when required. Discovered capability metadata is used when available. OpenRouter's pricing fields become input, output and cache-token cost rates, so velox can price streamed usage; its request, image, tool and other non-token charges are not included. Explicit model tables accept `id`, `name`, `context_window` and `max_output` and default to text-only, with no thinking levels or cost rates.
+Use `openai-compat` for Chat Completions endpoints such as Ollama, OpenRouter, vLLM or another compatible service. See `vx docs config` for complete TOML. Each endpoint has an `id`, `base_url`, optional `requires_api_key`, optional explicit `models` list and optional `stall_timeout_secs` (default 300). Discovery calls `<base_url>/models` with the stored credential when required. Discovered capability metadata is used when available. OpenRouter's pricing fields become input, output and cache-token cost rates, so velox can price streamed usage; its request, image, tool and other non-token charges are not included. Explicit model tables accept `id`, `name`, `context_window` and `max_output` and default to text-only, with no thinking levels or cost rates.
 
 ## Credential ownership
 
@@ -78,4 +80,4 @@ Protect it with `chmod 600`; never commit it, include it in prompts, or place it
 
 ## Errors and retries
 
-The Core retries rate-limit, overload and network failures only before the first content event. It respects the requested retry delay or exponential backoff bounded by `[retry] max_delay`. It refreshes a rejected credential once if the provider supports it. A failure after content persists the partial assistant message and ends the run; no automatic replay of a partly delivered answer. Context overflow ends the run with a hint to start a new session; velox does not compact a conversation automatically.
+The Core retries rate-limit, overload and network failures only before the first content event. It respects the requested retry delay or exponential backoff bounded by `[retry] max_delay`. It refreshes a rejected credential once if the provider supports it. A request that gets nothing from the provider for its `stall_timeout_secs` fails as a network failure, under the same rules. A failure after content persists the partial assistant message and ends the run; no automatic replay of a partly delivered answer. Context overflow ends the run with a hint to start a new session; velox does not compact a conversation automatically.

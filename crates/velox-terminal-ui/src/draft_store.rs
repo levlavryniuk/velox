@@ -88,7 +88,7 @@ impl DraftStore {
 fn save(path: &Path, draft: &TextWithImages) -> io::Result<()> {
     if !draft.text.is_empty() {
         let json = serde_json::to_vec(draft).map_err(io::Error::other)?;
-        return replace_file(path, &json, FileMode::Exactly(0o600));
+        return replace_file(path, &json, FileMode::PRIVATE);
     }
     match fs::remove_file(path) {
         Ok(()) => {

@@ -8,6 +8,8 @@ use std::path::Path;
 
 use tempfile::NamedTempFile;
 
+use crate::private;
+
 /// The permissions a replaced file is left with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileMode {
@@ -18,6 +20,13 @@ pub enum FileMode {
 }
 
 impl FileMode {
+    /// For a file the user may edit by hand, such as a config file: the mode it has, or the
+    /// usual mode of a config file when it is created.
+    pub const CONFIG: Self = Self::KeptOr(0o644);
+
+    /// For a file only the user may read or change, whatever mode it had.
+    pub const PRIVATE: Self = Self::Exactly(private::FILE_MODE);
+
     fn for_file(self, path: &Path) -> u32 {
         match self {
             Self::Exactly(mode) => mode,

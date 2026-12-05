@@ -2,7 +2,6 @@
 //! the model never read.
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
@@ -54,13 +53,7 @@ impl Fingerprint {
 }
 
 pub(crate) fn sha256_hex(content: &[u8]) -> String {
-    Sha256::digest(content)
-        .iter()
-        .fold(String::with_capacity(64), |mut hex, byte| {
-            // Writing to a String cannot fail.
-            write!(hex, "{byte:02x}").ok();
-            hex
-        })
+    hex::encode(Sha256::digest(content))
 }
 
 /// A file as this session now knows it, as published in a tool result's `details`.

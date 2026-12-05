@@ -172,10 +172,14 @@ impl World {
             .collect()
     }
 
+    /// The directory the before-images are kept in.
+    fn images_dir(&self) -> PathBuf {
+        self.core.session_file.with_extension("checkpoints")
+    }
+
     /// The names of the before-images, which are the hashes of what they hold.
     fn images(&self) -> Vec<String> {
-        let dir = self.core.session_file.with_extension("checkpoints");
-        let Ok(entries) = std::fs::read_dir(dir) else {
+        let Ok(entries) = std::fs::read_dir(self.images_dir()) else {
             return Vec::new();
         };
         entries
@@ -204,6 +208,12 @@ fn content(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
+fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
 velox_test_fakes::over_both_transports! {
     async fn an_amend_puts_an_edited_file_back_and_says_nothing(transport) {
         let world = World::start(transport).await;
@@ -216,6 +226,18 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(content(&path), "one two three");
         assert_eq!(world.told(), Vec::<String>::new());
         assert_eq!(world.images(), Vec::<String>::new(), "the image was used up");
+    }
+
+    async fn a_before_image_is_private_to_the_user(transport) {
+        let world = World::start(transport).await;
+        let path = world.file("secret.env", "KEY=1");
+
+        world.edit(&path, "1", "2").await;
+
+        let images = world.images();
+        assert_eq!(images.len(), 1);
+        assert_eq!(mode_of(&world.images_dir().join(&images[0])), 0o600);
+        assert_eq!(mode_of(&world.images_dir()), 0o700);
     }
 
     async fn an_amend_deletes_a_file_the_discarded_turns_created(transport) {

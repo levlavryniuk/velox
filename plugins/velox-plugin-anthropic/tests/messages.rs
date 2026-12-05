@@ -551,6 +551,19 @@ velox_test_fakes::over_both_transports! {
         assert!(error.retryable);
     }
 
+    async fn a_stream_that_sends_nothing_fails_once_the_stall_timeout_passes(transport) {
+        let silent = sse(include_str!("fixtures/text.sse")).set_delay(Duration::from_secs(60));
+        let endpoint = endpoint_with(transport, silent, json!({ "stall_timeout_secs": 1 })).await;
+
+        let (_, result) = tokio::time::timeout(Duration::from_secs(10), stream(&endpoint))
+            .await
+            .expect("the stream outlived its stall timeout");
+
+        let error = result.unwrap_err();
+        assert_eq!(error.kind, ProviderErrorKind::Network);
+        assert!(error.message.contains("stalled"), "{}", error.message);
+    }
+
     async fn cancelling_stops_the_call(transport) {
         let response = sse(include_str!("fixtures/text.sse")).set_delay(Duration::from_secs(30));
         let endpoint = endpoint(transport, response).await;
@@ -594,6 +607,7 @@ velox_test_fakes::over_both_transports! {
             (json!({"base_url": "not a url"}), "invalid base_url `not a url`"),
             (json!({"cache_retention": "forever"}), "unknown variant `forever`"),
             (json!({"prices": {"claude-x": {}}}), "missing field `rates`"),
+            (json!({"stall_timeout_secs": 0}), "nonzero"),
         ];
         for (config, expected) in cases {
             let error = initialize(transport, config.clone()).await.err().unwrap();

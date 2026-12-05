@@ -14,10 +14,9 @@ use velox_plugin::Plugin;
 use velox_protocol::{Credential, ProviderError, ProviderErrorKind};
 
 use crate::load::ProviderHandle;
+use crate::private;
 use crate::replace::{FileMode, replace_file};
 
-/// Owner-only: a credential is as good as a password.
-const FILE_MODE: u32 = 0o600;
 /// A credential expiring within this long is renewed before it is used.
 const RENEW_MARGIN: Duration = Duration::from_mins(1);
 /// How long a renewal gets to finish, counting the wait for another process's renewal.
@@ -154,8 +153,7 @@ impl CredentialStore {
         all: &BTreeMap<String, Credential>,
     ) -> Result<(), CredentialError> {
         let json = serde_json::to_vec_pretty(all).map_err(|error| self.corrupt(&error))?;
-        replace_file(&self.path, &json, FileMode::Exactly(FILE_MODE))
-            .map_err(CredentialError::io(&self.path))
+        replace_file(&self.path, &json, FileMode::PRIVATE).map_err(CredentialError::io(&self.path))
     }
 
     /// Takes the lock that serialises every change of the store across velox processes, waiting
@@ -171,7 +169,7 @@ impl CredentialStore {
             .write(true)
             .create(true)
             .truncate(false)
-            .mode(FILE_MODE)
+            .mode(private::FILE_MODE)
             .open(&path)
             .map_err(CredentialError::io(&path))?;
         loop {
@@ -191,7 +189,7 @@ struct StoreLock {
 
 fn ensure_parent_dir(path: &Path) -> Result<(), CredentialError> {
     match path.parent() {
-        Some(parent) => std::fs::create_dir_all(parent).map_err(CredentialError::io(parent)),
+        Some(parent) => private::create_dir_all(parent).map_err(CredentialError::io(parent)),
         None => Ok(()),
     }
 }

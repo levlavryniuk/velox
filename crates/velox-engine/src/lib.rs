@@ -25,6 +25,7 @@ mod model_cache;
 mod notices;
 mod plugin_events;
 mod preset;
+mod private;
 mod prompt;
 mod replace;
 mod retry;

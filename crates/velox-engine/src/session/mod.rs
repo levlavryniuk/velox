@@ -13,11 +13,13 @@ mod store;
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, Write};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use velox_protocol::{Message, PluginEntry};
 
 use crate::config::{ModelRef, Selection};
+use crate::private;
 use format::{Entry, Header, Loaded, Located, Tail};
 pub use store::{SessionInfo, SessionStore};
 
@@ -568,7 +570,7 @@ fn create_file(
 ) -> Result<(File, usize), SessionError> {
     let path = &location.path;
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(SessionError::io(parent))?;
+        private::create_dir_all(parent).map_err(SessionError::io(parent))?;
     }
     let start = if copy.is_empty() {
         format::encode(&location.header)?
@@ -578,6 +580,7 @@ fn create_file(
     let mut file = OpenOptions::new()
         .create_new(true)
         .append(true)
+        .mode(private::FILE_MODE)
         .open(path)
         .map_err(SessionError::io(path))?;
     lock(&file, path)?;

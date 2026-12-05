@@ -172,6 +172,10 @@ impl Harness {
         CredentialStore::new(dir.path().join("credentials.json"))
     }
 
+    fn data_dir_in(dir: &TempDir) -> std::path::PathBuf {
+        dir.path().join("data")
+    }
+
     fn store_in(dir: &TempDir) -> SessionStore {
         SessionStore::new(dir.path().join("sessions"))
     }
@@ -200,7 +204,7 @@ impl Harness {
         );
         let credentials = Self::credential_store_in(&dir);
         let environment = Environment {
-            data_dir: Some(dir.path().join("data")),
+            data_dir: Some(Self::data_dir_in(&dir)),
             config_path: Some(path),
             ..environment()
         };
@@ -217,6 +221,12 @@ impl Harness {
             tool_log,
             core,
         }
+    }
+
+    /// The data directory the Core was started with, which holds each plugin's own.
+    #[must_use]
+    pub fn data_dir(&self) -> std::path::PathBuf {
+        Self::data_dir_in(&self.dir)
     }
 
     /// The config file the Core was started from, which is where it saves favourites.
@@ -247,6 +257,32 @@ impl Harness {
             .expect("read the credential store")
     }
 
+    /// The session's file; `None` before anything was written.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the session directory cannot be read or has no file.
+    #[expect(
+        clippy::expect_used,
+        reason = "test support: a broken harness should fail the test loudly"
+    )]
+    #[must_use]
+    pub fn session_file(&self) -> Option<std::path::PathBuf> {
+        let cwd_dir = std::fs::read_dir(self.dir.path().join("sessions"))
+            .ok()
+            .and_then(|mut dirs| dirs.next())
+            .map(|entry| entry.expect("read sessions dir").path())?;
+        let file = std::fs::read_dir(cwd_dir)
+            .expect("read session dir")
+            .map(|entry| entry.expect("read session dir entry").path())
+            .find(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "jsonl")
+            })
+            .expect("a session file");
+        Some(file)
+    }
+
     /// The session's file as JSON values, one per line; empty before anything was written.
     ///
     /// # Panics
@@ -258,18 +294,9 @@ impl Harness {
     )]
     #[must_use]
     pub fn session_lines(&self) -> Vec<serde_json::Value> {
-        let cwd_dir = std::fs::read_dir(self.dir.path().join("sessions"))
-            .ok()
-            .and_then(|mut dirs| dirs.next())
-            .map(|entry| entry.expect("read sessions dir").path());
-        let Some(cwd_dir) = cwd_dir else {
+        let Some(file) = self.session_file() else {
             return Vec::new();
         };
-        let files: Vec<_> = std::fs::read_dir(cwd_dir)
-            .expect("read session dir")
-            .map(|entry| entry.expect("read session dir entry").path())
-            .collect();
-        let file = files.first().expect("a session file");
         std::fs::read_to_string(file)
             .expect("read session file")
             .lines()

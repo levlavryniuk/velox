@@ -54,6 +54,7 @@ impl<A: Access> Anthropic<A> {
             prices: config.prices().clone(),
             client: reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(30))
+                .read_timeout(config.stall_timeout())
                 .build()
                 .map_err(|error| {
                     PluginError::new(format!("cannot start the HTTP client: {error}"))
@@ -318,6 +319,13 @@ async fn send(call: reqwest::RequestBuilder) -> Result<reqwest::Response, Provid
     Err(http_error(status.as_u16(), &body, retry_after))
 }
 
+/// A request that failed on the way. One that timed out once connected got nothing for the
+/// stall timeout, which reqwest's own message does not say.
 fn network_error(error: &reqwest::Error) -> ProviderError {
-    ProviderError::new(ProviderErrorKind::Network, error.to_string())
+    let message = if error.is_timeout() && !error.is_connect() {
+        format!("{error}: the stream stalled, sending nothing for too long")
+    } else {
+        error.to_string()
+    };
+    ProviderError::new(ProviderErrorKind::Network, message)
 }

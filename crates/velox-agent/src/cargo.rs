@@ -12,13 +12,26 @@ use crate::cli::Origin;
 const CARGO_MISSING: &str = "cargo is not installed, and velox builds plugins with it: install \
                              Rust from https://rustup.rs and try again";
 
-/// Installs what `origin` names into `root`, which gets the executables in `root/bin`; without a
-/// `root`, cargo's own is used. With `bin`, only that executable is built. Cargo's own output
-/// goes to the terminal, as a build can take a while.
-pub(crate) fn install(origin: &Origin, bin: Option<&str>, root: Option<&Path>) -> Result<(), Stop> {
+/// What a `cargo install` is for, which decides how it builds and where it puts the result.
+#[derive(Clone, Copy)]
+pub(crate) enum Install<'a> {
+    /// velox itself, built with exactly the dependency versions its release was checked with,
+    /// into cargo's own root.
+    Velox,
+    /// A plugin, into `root`, which gets the executables in `root/bin`. With `bin`, only that
+    /// executable is built.
+    Plugin {
+        bin: Option<&'a str>,
+        root: &'a Path,
+    },
+}
+
+/// Installs what `origin` names, as `install` says. Cargo's own output goes to the terminal, as
+/// a build can take a while.
+pub(crate) fn install(origin: &Origin, install: Install<'_>) -> Result<(), Stop> {
     let mut cargo = Command::new("cargo");
-    cargo.args(install_args(origin, bin, root));
-    if let Some(root) = root {
+    cargo.args(install_args(origin, install));
+    if let Install::Plugin { root, .. } = install {
         cargo.env("PATH", path_with(&root.join("bin")));
     }
     let status = match cargo.status() {
@@ -43,11 +56,18 @@ fn path_with(dir: &Path) -> OsString {
     std::env::join_paths(paths).unwrap_or(existing)
 }
 
-fn install_args(origin: &Origin, bin: Option<&str>, root: Option<&Path>) -> Vec<OsString> {
+fn install_args(origin: &Origin, install: Install<'_>) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["install".into()];
-    if let Some(root) = root {
-        args.extend(["--root".into(), root.into()]);
-    }
+    let bin = match install {
+        Install::Velox => {
+            args.push("--locked".into());
+            None
+        }
+        Install::Plugin { bin, root } => {
+            args.extend(["--root".into(), root.into()]);
+            bin
+        }
+    };
     let flags = [
         ("--git", &origin.git),
         ("--rev", &origin.rev),
@@ -71,11 +91,18 @@ fn install_args(origin: &Origin, bin: Option<&str>, root: Option<&Path>) -> Vec<
 mod tests {
     use super::*;
 
-    fn args(origin: &Origin, bin: Option<&str>) -> Vec<String> {
-        install_args(origin, bin, Some(Path::new("/data/plugins/.staging")))
+    fn args(origin: &Origin, install: Install<'_>) -> Vec<String> {
+        install_args(origin, install)
             .into_iter()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect()
+    }
+
+    fn plugin(bin: Option<&str>) -> Install<'_> {
+        Install::Plugin {
+            bin,
+            root: Path::new("/data/plugins/.staging"),
+        }
     }
 
     #[test]
@@ -87,7 +114,7 @@ mod tests {
         };
 
         assert_eq!(
-            args(&origin, None),
+            args(&origin, plugin(None)),
             [
                 "install",
                 "--root",
@@ -100,15 +127,15 @@ mod tests {
     }
 
     #[test]
-    fn without_a_root_cargo_installs_where_it_always_does() {
+    fn velox_installs_locked_where_cargo_always_installs() {
         let origin = Origin {
             crate_name: Some("velox-agent".to_owned()),
             ..Origin::default()
         };
 
         assert_eq!(
-            install_args(&origin, None, None),
-            ["install", "velox-agent"]
+            args(&origin, Install::Velox),
+            ["install", "--locked", "velox-agent"]
         );
     }
 
@@ -121,7 +148,7 @@ mod tests {
         };
 
         assert_eq!(
-            args(&origin, Some("lint")),
+            args(&origin, plugin(Some("lint"))),
             [
                 "install",
                 "--root",

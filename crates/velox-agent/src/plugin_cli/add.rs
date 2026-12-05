@@ -32,7 +32,13 @@ pub(super) async fn add(cx: &Context, args: &AddArgs) -> Result<(), Stop> {
 /// leaves no trace.
 async fn install(cx: &Context, origin: &Origin, bin: Option<&str>) -> Result<(), Stop> {
     let mut staging = cx.installs.staging()?;
-    cargo::install(origin, bin, Some(staging.path()))?;
+    cargo::install(
+        origin,
+        cargo::Install::Plugin {
+            bin,
+            root: staging.path(),
+        },
+    )?;
     let bin = installs::choose_bin(
         &installs::executables(staging.path()),
         bin,

@@ -302,7 +302,10 @@ pub struct Selection {
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     /// There is no file at the path.
-    #[error("no config found at {}: run `vx setup`, or see the README for an example", .path.display())]
+    #[error(
+        "no config found at {}: run `vx setup` to make one, or see `vx docs config` for what it holds",
+        .path.display()
+    )]
     NotFound {
         /// The path that was looked up.
         path: PathBuf,
@@ -326,6 +329,14 @@ pub enum ConfigError {
         column: usize,
         /// What is wrong.
         message: String,
+    },
+    /// The file could not be written.
+    #[error("cannot write {}: {source}", .path.display())]
+    Write {
+        /// The path that failed.
+        path: PathBuf,
+        /// The underlying error.
+        source: std::io::Error,
     },
     /// The file parsed but holds a value that cannot be used.
     #[error("{}: {message}", .path.display())]

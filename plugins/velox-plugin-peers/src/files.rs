@@ -1,6 +1,5 @@
 //! Stat before hashing; content, rather than timestamps, decides whether a file changed.
 
-use std::fmt::Write as _;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -47,12 +46,7 @@ pub(crate) async fn hash(path: &Path) -> Result<Option<String>, PluginError> {
 }
 
 pub(crate) fn digest(content: &[u8]) -> String {
-    Sha256::digest(content)
-        .iter()
-        .fold(String::with_capacity(64), |mut hex, byte| {
-            write!(hex, "{byte:02x}").ok();
-            hex
-        })
+    hex::encode(Sha256::digest(content))
 }
 
 pub(crate) fn io_error(path: &Path, error: &std::io::Error) -> PluginError {

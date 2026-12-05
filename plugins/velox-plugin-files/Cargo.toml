@@ -7,11 +7,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+hex = "0.4.3"
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
-tokio = { version = "1.53.3", features = ["fs", "rt"] }
+tokio = { version = "1.53.3", features = ["fs", "io-util", "rt"] }
 velox-picture = { path = "../../crates/velox-picture" }
 velox-sdk = { version = "0.2.15", path = "../../crates/velox-sdk" }
 
@@ -20,7 +21,7 @@ workspace = true
 
 [dev-dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
-nix = { version = "0.31.3", default-features = false, features = ["resource", "signal"] }
+nix = { version = "0.31.3", default-features = false, features = ["fs", "resource", "signal"] }
 velox-test-fakes = { path = "../../crates/velox-test-fakes" }
 tempfile = "3.27.0"
-tokio = { version = "1.53.3", features = ["rt", "macros", "signal"] }
+tokio = { version = "1.53.3", features = ["rt", "macros", "signal", "time"] }

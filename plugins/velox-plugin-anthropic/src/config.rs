@@ -1,6 +1,8 @@
 //! The plugin's `[plugin.config]` section.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU64;
+use std::time::Duration;
 
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -8,6 +10,9 @@ use serde_json::{Value, json};
 use velox_sdk::{ModelCost, PluginError};
 
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
+/// Long enough for a model that thinks a while before it streams anything; the API also sends
+/// pings while it works.
+const DEFAULT_STALL_TIMEOUT_SECS: u64 = 300;
 
 /// The plugin's config; every key is optional.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -25,6 +30,9 @@ pub struct Config {
     /// prices, so a model that is in neither this table nor the built-in one has no cost.
     #[serde(default)]
     prices: BTreeMap<String, ModelCost>,
+    /// How many seconds the API may send nothing before a request is given up as stalled.
+    /// Defaults to 300.
+    stall_timeout_secs: Option<NonZeroU64>,
 }
 
 /// How long the API keeps cached prompt prefixes.
@@ -72,5 +80,13 @@ impl Config {
 
     pub(crate) fn prices(&self) -> &BTreeMap<String, ModelCost> {
         &self.prices
+    }
+
+    /// How long the API may send nothing before a request is given up.
+    pub(crate) fn stall_timeout(&self) -> Duration {
+        Duration::from_secs(
+            self.stall_timeout_secs
+                .map_or(DEFAULT_STALL_TIMEOUT_SECS, NonZeroU64::get),
+        )
     }
 }

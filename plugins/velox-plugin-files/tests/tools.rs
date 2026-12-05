@@ -5,6 +5,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -612,6 +613,60 @@ velox_test_fakes::over_both_transports! {
         assert!(read.is_error);
         assert!(written.is_error);
         assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01]);
+    }
+
+    async fn read_refuses_what_is_not_a_regular_file_without_waiting_on_it(transport) {
+        let dir = TempDir::new().unwrap();
+        let fifo = at(&dir, "pipe");
+        nix::unistd::mkfifo(fifo.as_str(), nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let directory = dir.path().to_str().unwrap();
+
+        for (path, kind) in [(fifo.as_str(), "a FIFO"), ("/dev/null", "a device"), (directory, "a directory")] {
+            let read = tokio::time::timeout(
+                Duration::from_secs(10),
+                call(transport, "read", json!({ "path": path })),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("read waited on {path}"));
+
+            assert!(read.is_error, "{path}: {}", text(&read));
+            assert!(text(&read).contains(kind), "{path}: {}", text(&read));
+        }
+    }
+
+    async fn a_file_over_the_cap_is_refused_with_what_to_do_instead(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = at(&dir, "huge.log");
+        let huge = 1 << 30;
+        std::fs::File::create(&path).unwrap().set_len(huge).unwrap();
+        let session = Session::start(transport).await;
+
+        let read = session.read(&path).await;
+        let edited = session.replace(&path, "a", "b").await;
+        let written = session.write(&path, "small").await;
+
+        for result in [read, edited, written] {
+            assert!(result.is_error);
+            assert!(text(&result).contains("shell commands"), "{}", text(&result));
+        }
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), huge);
+    }
+
+    async fn a_read_asking_for_lines_near_the_integer_maximum_answers_sanely(transport) {
+        let dir = TempDir::new().unwrap();
+        let path = file_with(&dir, "a.txt", "one\ntwo\nthree\n");
+        let huge = json!({ "path": path, "offset": usize::MAX, "limit": usize::MAX });
+        let from_two = json!({ "path": path, "offset": 2, "limit": usize::MAX });
+
+        let past_the_end = rendered(transport, call_of("read", huge.clone())).await;
+        let rest = rendered(transport, call_of("read", from_two.clone())).await;
+        let read_past_the_end = call(transport, "read", huge).await;
+        let read_rest = call(transport, "read", from_two).await;
+
+        assert_eq!(past_the_end.unwrap().0, [format!("read {path}:{}-{}", usize::MAX, usize::MAX)]);
+        assert_eq!(rest.unwrap().0, [format!("read {path}:2-2001")]);
+        assert!(read_past_the_end.is_error);
+        assert_eq!(text(&read_rest), "two\nthree\n");
     }
 
     async fn malformed_arguments_are_an_error_result_not_a_crash(transport) {

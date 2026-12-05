@@ -78,7 +78,13 @@ async fn reinstall(
     };
     let before = cx.installs.version_of(id, source.crate_name.as_deref());
     let staging = cx.installs.staging()?;
-    cargo::install(&origin, Some(&source.bin), Some(staging.path()))?;
+    cargo::install(
+        &origin,
+        cargo::Install::Plugin {
+            bin: Some(&source.bin),
+            root: staging.path(),
+        },
+    )?;
 
     let launch = Launch::new(staging.program(&source.bin));
     let (setup, _ui) = cx.setup()?;

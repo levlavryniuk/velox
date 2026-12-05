@@ -22,9 +22,6 @@ use velox_protocol::ThinkingLevel;
 use crate::config::{CargoSource, Config, ConfigError, ModelRef, PluginSource, line_and_column};
 use crate::replace::{FileMode, replace_file};
 
-/// What a new config file is created with: the usual mode of a config file.
-const NEW_FILE_MODE: u32 = 0o644;
-
 /// The keys of the lists of tables that are kept apart from the document.
 const PLUGIN: &str = "plugin";
 const FAVOURITE: &str = "favourite";
@@ -202,7 +199,7 @@ impl ConfigFile {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError::Read`] when the file cannot be written.
+    /// Returns [`ConfigError::Write`] when the file cannot be written.
     pub fn save(&self) -> Result<(), ConfigError> {
         // A symlink into a dotfiles repo is followed, so it stays one.
         let target = self
@@ -210,8 +207,8 @@ impl ConfigFile {
             .canonicalize()
             .unwrap_or_else(|_| self.path.clone());
         let toml = self.to_toml();
-        replace_file(&target, toml.as_bytes(), FileMode::KeptOr(NEW_FILE_MODE)).map_err(|source| {
-            ConfigError::Read {
+        replace_file(&target, toml.as_bytes(), FileMode::CONFIG).map_err(|source| {
+            ConfigError::Write {
                 path: self.path.clone(),
                 source,
             }

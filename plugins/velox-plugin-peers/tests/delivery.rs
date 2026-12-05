@@ -2,6 +2,9 @@
 
 #![cfg(test)]
 
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+
 use serde_json::json;
 use velox_sdk::Message;
 use velox_test_fakes::{Harness, collect, over_both_transports};
@@ -19,6 +22,20 @@ fn notices(messages: &[Message]) -> Vec<&str> {
         .collect()
 }
 
+/// The one entry of `dir`.
+fn only_entry(dir: &Path) -> PathBuf {
+    let entries: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    entries.into_iter().next().unwrap()
+}
+
+fn mode_of(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
 async fn harness(transport: velox_test_fakes::Transport) -> Harness {
     let peers = transport.load(
         velox_plugin_peers::plugin(),
@@ -32,6 +49,27 @@ async fn harness(transport: velox_test_fakes::Transport) -> Harness {
 }
 
 over_both_transports! {
+    async fn the_journal_is_private_to_the_user(transport) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("written");
+        let mut harness = harness(transport).await;
+        let events = harness.submit("write the file").unwrap();
+        let request = harness.provider.next_request().await.unwrap();
+        request.tool_call("write-1", "write", json!({"path": path, "content": "x"}));
+        request.finish_tool_use();
+        let request = harness.provider.next_request().await.unwrap();
+        request.finish();
+        collect(events).await;
+
+        let journals = harness.data_dir().join("plugin-data/peers/journal");
+        let checkout = only_entry(&journals);
+        let journal = only_entry(&checkout);
+        assert!(std::fs::read_to_string(&journal).unwrap().contains("written"));
+        assert_eq!(mode_of(&journal), 0o600);
+        assert_eq!(mode_of(&checkout), 0o700);
+        assert_eq!(mode_of(&journals), 0o700);
+    }
+
     async fn amending_the_input_that_received_a_notice_delivers_it_again(transport) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tracked");

@@ -40,24 +40,29 @@ async fn initialize(transport: Transport, config: Value) -> Result<Arc<dyn Plugi
 }
 
 async fn endpoint(transport: Transport, response: ResponseTemplate) -> Endpoint {
+    endpoint_with(transport, response, json!({})).await
+}
+
+/// An endpoint whose provider config also holds the keys of `extra`.
+async fn endpoint_with(transport: Transport, response: ResponseTemplate, extra: Value) -> Endpoint {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
         .respond_with(response)
         .mount(&server)
         .await;
-    let plugin = initialize(
-        transport,
-        json!({
-            "providers": [{
-                "id": "local",
-                "base_url": format!("{}/v1", server.uri()),
-                "models": ["llama3.2"],
-            }]
-        }),
-    )
-    .await
-    .unwrap();
+    let mut provider = json!({
+        "id": "local",
+        "base_url": format!("{}/v1", server.uri()),
+        "models": ["llama3.2"],
+    });
+    provider
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let plugin = initialize(transport, json!({ "providers": [provider] }))
+        .await
+        .unwrap();
     Endpoint { server, plugin }
 }
 
@@ -366,6 +371,19 @@ velox_test_fakes::over_both_transports! {
         assert!(error.retryable);
     }
 
+    async fn a_stream_that_sends_nothing_fails_once_the_stall_timeout_passes(transport) {
+        let silent = sse(include_str!("fixtures/text.sse")).set_delay(Duration::from_secs(60));
+        let endpoint = endpoint_with(transport, silent, json!({ "stall_timeout_secs": 1 })).await;
+
+        let (_, result) = tokio::time::timeout(Duration::from_secs(10), stream(&endpoint))
+            .await
+            .expect("the stream outlived its stall timeout");
+
+        let error = result.unwrap_err();
+        assert_eq!(error.kind, ProviderErrorKind::Network);
+        assert!(error.message.contains("stalled"), "{}", error.message);
+    }
+
     async fn cancelling_stops_the_call(transport) {
         let response = sse(include_str!("fixtures/text.sse")).set_delay(Duration::from_secs(30));
         let endpoint = endpoint(transport, response).await;
@@ -644,6 +662,7 @@ velox_test_fakes::over_both_transports! {
                 "invalid base_url `not a url`",
             ),
             (provider(json!({"id": "a/b"})), "no `/`"),
+            (provider(json!({"stall_timeout_secs": 0})), "nonzero"),
         ];
         for (config, expected) in cases {
             let error = initialize(transport, config.clone()).await.err().unwrap();

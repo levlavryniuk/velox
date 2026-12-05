@@ -123,3 +123,26 @@ async fn a_failed_run_keeps_what_completed_before_the_failure() {
         "the failed request leaves an assistant message marked as an error"
     );
 }
+
+#[tokio::test]
+async fn the_session_file_is_private_to_the_user() {
+    let mut harness = Harness::new().await;
+
+    let events = harness.submit("my .env holds a key").unwrap();
+    let pending = harness.provider.next_request().await.unwrap();
+    pending.text("noted");
+    pending.finish();
+    collect(events).await;
+
+    let file = harness.session_file().unwrap();
+    let cwd_dir = file.parent().unwrap();
+    assert_eq!(mode_of(&file), 0o600);
+    assert_eq!(mode_of(cwd_dir), 0o700);
+    assert_eq!(mode_of(cwd_dir.parent().unwrap()), 0o700);
+}
+
+fn mode_of(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}

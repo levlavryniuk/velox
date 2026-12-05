@@ -118,9 +118,10 @@ requires_api_key = true
 id = "local"
 base_url = "http://localhost:8000/v1"
 models = ["my-model", { id = "my-large-model", context_window = 131072, max_output = 8192 }]
+stall_timeout_secs = 600              # loading a large model takes a while
 ```
 
-Without `models`, velox calls `GET <base_url>/models`. Explicit model tables accept `id`, optional `name`, `context_window` (default 128000) and `max_output` (default 16384); they are text-only and declare no thinking levels or cost rates. `requires_api_key` defaults to false; when true, log in to that provider id with `/login` and the stored key is sent as a bearer token. There is no environment credential fallback at run time. See `vx docs providers` for the other provider configs and auth.
+Without `models`, velox calls `GET <base_url>/models`. Explicit model tables accept `id`, optional `name`, `context_window` (default 128000) and `max_output` (default 16384); they are text-only and declare no thinking levels or cost rates. `requires_api_key` defaults to false; when true, log in to that provider id with `/login` and the stored key is sent as a bearer token. `stall_timeout_secs` (default 300) is how long the endpoint may send nothing before a request fails as stalled; raise it for an endpoint slow to load a model. There is no environment credential fallback at run time. See `vx docs providers` for the other provider configs and auth.
 
 ## Subagents
 

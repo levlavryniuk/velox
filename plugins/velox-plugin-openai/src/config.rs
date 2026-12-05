@@ -1,5 +1,8 @@
 //! The plugin's `[plugin.config]` section.
 
+use std::num::NonZeroU64;
+use std::time::Duration;
+
 use schemars::JsonSchema;
 use serde::Deserialize;
 use velox_sdk::{Modality, Model, ModelCost, PluginError, ThinkingLevel};
@@ -7,6 +10,8 @@ use velox_sdk::{Modality, Model, ModelCost, PluginError, ThinkingLevel};
 const DEFAULT_API_URL: &str = "https://api.openai.com/v1";
 const DEFAULT_SUBSCRIPTION_URL: &str = "https://chatgpt.com/backend-api/codex";
 const DEFAULT_AUTH_URL: &str = "https://auth.openai.com";
+/// Long enough for a model that reasons a while before it streams anything.
+const DEFAULT_STALL_TIMEOUT_SECS: u64 = 300;
 /// OpenAI registers this loopback port for the Codex client.
 pub(crate) const DEFAULT_CALLBACK_PORT: u16 = 1455;
 /// OpenAI registers this fallback loopback port for the Codex client too.
@@ -33,6 +38,9 @@ pub struct Config {
     /// built-in list is a snapshot, so this is how to use a model released after velox.
     #[serde(default)]
     models: Vec<ModelConfig>,
+    /// How many seconds a service may send nothing before a request is given up as stalled.
+    /// Defaults to 300.
+    stall_timeout_secs: Option<NonZeroU64>,
 }
 
 /// A model the config adds.
@@ -110,6 +118,14 @@ impl Config {
     /// The models the config adds.
     pub(crate) fn models(&self) -> Vec<Model> {
         self.models.iter().map(Model::from).collect()
+    }
+
+    /// How long a service may send nothing before a request is given up.
+    pub(crate) fn stall_timeout(&self) -> Duration {
+        Duration::from_secs(
+            self.stall_timeout_secs
+                .map_or(DEFAULT_STALL_TIMEOUT_SECS, NonZeroU64::get),
+        )
     }
 }
 

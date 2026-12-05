@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
+use tokio::fs::{DirBuilder, OpenOptions};
 use tokio::io::AsyncWriteExt as _;
 use velox_sdk::PluginError;
 
@@ -11,6 +12,10 @@ use crate::files::{digest, io_error};
 use crate::history::FileState;
 
 const RETENTION: Duration = Duration::from_hours(24);
+/// A journal holds the start of the user's messages, so only the user may read it.
+const PRIVATE_FILE: u32 = 0o600;
+/// Only the user may look into a directory of journals.
+const PRIVATE_DIR: u32 = 0o700;
 const COLORS: [&str; 32] = [
     "teal", "amber", "azure", "blue", "bronze", "coral", "cream", "cyan", "gold", "green", "grey",
     "indigo", "ivory", "jade", "lilac", "lime", "maroon", "mint", "navy", "ochre", "olive",
@@ -43,7 +48,10 @@ impl Journal {
         let root = repo_root(cwd).await;
         let journals = data_dir.join("journal");
         let dir = journals.join(digest(root.as_os_str().as_encoded_bytes()));
-        tokio::fs::create_dir_all(&dir)
+        DirBuilder::new()
+            .recursive(true)
+            .mode(PRIVATE_DIR)
+            .create(&dir)
             .await
             .map_err(|error| io_error(&dir, &error))?;
         prune(&journals).await;
@@ -66,9 +74,10 @@ impl Journal {
                 return Ok(handle);
             };
             let path = dir.join(format!("{handle}.jsonl"));
-            match tokio::fs::OpenOptions::new()
+            match OpenOptions::new()
                 .write(true)
                 .create_new(true)
+                .mode(PRIVATE_FILE)
                 .open(&path)
                 .await
             {
@@ -98,9 +107,10 @@ impl Journal {
         let mut line =
             serde_json::to_vec(&writer).map_err(|error| PluginError::new(error.to_string()))?;
         line.push(b'\n');
-        let mut file = tokio::fs::OpenOptions::new()
+        let mut file = OpenOptions::new()
             .append(true)
             .create(true)
+            .mode(PRIVATE_FILE)
             .open(&path)
             .await
             .map_err(|error| io_error(&path, &error))?;

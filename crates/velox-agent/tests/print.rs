@@ -359,11 +359,10 @@ async fn a_missing_config_exits_two() {
     let output = env.velox(&["-p", "hi"], "").await;
 
     assert_eq!(output.status.code(), Some(2));
-    assert!(
-        stderr(&output).contains("no config found at"),
-        "{}",
-        stderr(&output)
-    );
+    let error = stderr(&output);
+    assert!(error.contains("no config found at"), "{error}");
+    assert!(error.contains("`vx setup`"), "{error}");
+    assert!(error.contains("`vx docs config`"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
