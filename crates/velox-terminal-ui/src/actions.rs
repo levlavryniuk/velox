@@ -204,7 +204,7 @@ impl<W: Write> Tui<W> {
         let Some(path) = path else {
             return Ok(());
         };
-        match Theme::load(path) {
+        match self.canvas.theme().reload(path) {
             Ok(theme) => {
                 self.draw_in(terminal, &theme)?;
                 self.app.notice("Reloaded the theme");

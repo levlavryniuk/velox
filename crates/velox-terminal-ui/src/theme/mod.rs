@@ -68,9 +68,25 @@ impl Theme {
     /// bundled theme or a colour that does not exist; the message carries the file, line and
     /// column of every problem.
     pub fn load(path: &Path) -> Result<Self, ThemeError> {
+        Self::load_at(path, Depth::detect())
+    }
+
+    /// Reads the theme file at `path` again, for the terminal this theme was resolved for: the
+    /// file may have changed, the terminal's colour depth has not.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ThemeError`] as [`Theme::load`] does.
+    pub(crate) fn reload(&self, path: &Path) -> Result<Self, ThemeError> {
+        Self::load_at(path, self.depth)
+    }
+
+    fn load_at(path: &Path, depth: Depth) -> Result<Self, ThemeError> {
         match std::fs::read_to_string(path) {
-            Ok(source) => Self::parse_at(&source, path, Depth::detect()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Ok(source) => Self::parse_at(&source, path, depth),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                Ok(Self::resolve(Choice::default(), depth, Tone::Dark))
+            }
             Err(source) => Err(ThemeError::Read {
                 path: path.to_owned(),
                 source,
@@ -339,7 +355,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("theme.toml");
         std::fs::write(&path, "[colors]\naccent = \"#ff0000\"\n").unwrap();
-        let before = Theme::load(&path).unwrap();
+        let before = truecolour("[colors]\naccent = \"#ff0000\"\n");
         std::fs::write(&path, "[colors]\naccent = \"#00ff00\" # edited\n").unwrap();
 
         let pinned = before.pin(&path, latte()).unwrap();
@@ -351,7 +367,7 @@ mod tests {
             "extends = \"catppuccin-latte\"\n[colors]\naccent = \"#00ff00\" # edited\n"
         );
         assert_eq!(
-            Theme::load(&path).unwrap(),
+            before.reload(&path).unwrap(),
             pinned,
             "what is saved is what is in use"
         );
