@@ -1,6 +1,6 @@
 [package]
 name = "velox-agent"
-description = "A pi-inspired coding agent: a small headless Core, everything else is a plugin."
+description = "A terminal coding agent: a small headless Core, everything else is a plugin."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

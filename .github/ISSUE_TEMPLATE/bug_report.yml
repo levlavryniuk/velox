@@ -1,0 +1,55 @@
+name: Bug report
+description: velox does something wrong, crashes or hangs.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A security problem? Report it privately instead, as [SECURITY.md](https://github.com/levlavryniuk/velox/blob/main/SECURITY.md) describes.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what velox did instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest steps that show it, from a fresh `vx`.
+      placeholder: |
+        1. vx
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: velox version
+      description: The output of `vx --version`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: Arch Linux, macOS 15.2, ...
+    validations:
+      required: true
+  - type: input
+    id: terminal
+    attributes:
+      label: Terminal
+      description: The terminal, and the multiplexer if you use one.
+      placeholder: Ghostty 1.2 inside tmux 3.5, ...
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: vx doctor
+      description: The output of `vx doctor`. Remove anything you would rather not share.
+      render: text
+    validations:
+      required: true

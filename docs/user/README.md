@@ -1,10 +1,16 @@
 # velox
 
-A pi-inspired coding agent in Rust. A small headless Core owns the conversation; plugins supply tools, providers, commands, hooks and UI contributions. Front-ends are the interactive TUI and print mode.
+velox is a terminal coding agent written in Rust. A small headless Core runs the conversation; tools, providers, commands and hooks come from plugins, in Rust or any language that can speak the protocol. Inspired by [pi](https://pi.dev). Front-ends are the interactive TUI and print mode.
 
 ## Start
 
-After a release is tagged, install it with `cargo install --git https://github.com/levlavryniuk/velox --tag latest velox-agent`. Run `vx` in a terminal: the setup wizard enables the base `files` and `shell` plugins, offers a provider, asks you to log in if needed, picks a default model, offers the opt-in `peers`, `web`, `questionnaire` and `subagents` Extras (off by default), and ends by asking which [theme](theme.md) to draw in. `vx setup` runs it again, preserving config it does not own. `vx update` installs the latest release over the one you have (the same `cargo install` as above); `vx plugin list` then shows any Extra it brought. Linux and macOS are supported.
+Install the latest release:
+
+```sh
+cargo install --locked --git https://github.com/levlavryniuk/velox --tag latest velox-agent
+```
+
+Run `vx` in a terminal: the setup wizard enables the base `files` and `shell` plugins, offers a provider, asks you to log in if needed, picks a default model, offers the opt-in `peers`, `web`, `questionnaire` and `subagents` Extras (off by default), and ends by asking which [theme](theme.md) to draw in. `vx setup` runs it again, preserving config it does not own. `vx update` installs the latest release over the one you have (the same `cargo install` as above); `vx plugin list` then shows any Extra it brought. Linux and macOS are supported.
 
 The `files` plugin gives the agent `read`, `write` and `edit`. `edit` and `write` refuse to change an existing file the session has not `read`, or that changed since the session last read or wrote it (a formatter, an editor, a peer); the agent has to `read` it again first. A new session, including `/resume` and `/amend`, starts with nothing read. Changes made through `shell` are not tracked for stale-write protection.
 

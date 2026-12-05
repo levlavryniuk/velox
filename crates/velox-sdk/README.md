@@ -1,8 +1,8 @@
 # velox-sdk
 
 The Rust SDK for writing [velox](https://github.com/levlavryniuk/velox) plugins. velox is a
-pi-inspired coding agent with a small headless core where everything else, from the model
-providers to the `bash` tool, is a plugin.
+terminal coding agent, inspired by [pi](https://pi.dev), with a small headless core where
+everything else, from the model providers to the `bash` tool, is a plugin.
 
 A plugin implements `Tool`, `Command`, `Provider` or one of the hooks, registers it on a
 `PluginBuilder`, and ends its `main` with `velox_sdk::run`, which serves it to velox over stdio.

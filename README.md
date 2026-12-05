@@ -1,15 +1,24 @@
 # velox
 
-A pi-inspired coding agent in Rust: a small headless Core, everything else is a plugin.
+velox is a terminal coding agent written in Rust. A small headless Core runs the conversation; tools, providers, commands and hooks come from plugins, in Rust or any language that can speak the protocol. Inspired by [pi](https://pi.dev).
 
-Vocabulary: [CONTEXT.md](CONTEXT.md). Agent rules: [AGENTS.md](AGENTS.md).
+![velox in a terminal, mid-session](docs/screenshot.png)
 
 ## Start
 
-After a release is tagged, install it:
+You need:
+
+- Linux or macOS.
+- A current stable Rust, installed with [rustup](https://rustup.rs).
+- Any modern terminal. Images in tool output need Ghostty or kitty; under tmux, see the
+  [terminal limits](docs/user/keybinds.md#terminal-limits).
+- A provider: an Anthropic or OpenAI API key, a ChatGPT subscription, or an OpenAI-compatible
+  endpoint.
+
+Install the latest release and run it:
 
 ```sh
-cargo install --git https://github.com/levlavryniuk/velox --tag latest velox-agent
+cargo install --locked --git https://github.com/levlavryniuk/velox --tag latest velox-agent
 vx setup
 vx
 vx -p "Explain this project"
@@ -17,9 +26,19 @@ vx -p "Explain this project"
 
 The setup wizard enables the base tools, offers a provider, logs you in, and picks a default model and a theme.
 Later, `vx login` and `/login` add and log in to more providers, `vx models` lists what they
-offer, `vx doctor` says what is wrong and how to fix it, and `vx completions <shell>` sets up
-tab completion.
-Linux and macOS are supported. Plugins are trusted code, not sandboxed.
+offer, `vx doctor` says what is wrong and how to fix it, `vx update` installs the latest release,
+and `vx completions <shell>` sets up tab completion.
+
+## Safety
+
+The agent acts on your machine with your permissions. Tools run with no approval step and no
+sandbox: when the model calls `bash`, `edit` or `write`, the call runs at once, and nothing stops
+a command you would not have typed yourself. Text the agent reads (a web page, a file, a
+project's `AGENTS.md`) can steer what it does. Run velox where that is acceptable, such as a
+checkout under version control or a container.
+
+Plugins are trusted code. A plugin runs as you, with no sandbox, so install only plugins you
+would run as a program of their own.
 
 ## Documentation
 
@@ -46,10 +65,17 @@ vx docs examples/rust-tool
 The bundled `velox` skill points the agent to these docs. `vx plugin new <name>` creates and
 links a Rust plugin under `~/.config/velox/plugins/`; edit it and ask the user to run `/reload`.
 
-## Develop
+## Stability
 
-```sh
-just ci                      # fmt, clippy, unused dependencies, layering, rustdoc
-just test                    # cargo nextest, then the documentation examples
-just protocol-schema         # regenerate docs/user/schema.json after wire-type changes
-```
+velox is 0.x. A minor release (0.3 to 0.4) may break a setup that worked: a plugin that has to
+be rebuilt, a config key that is now rejected, a session file that no longer loads. A patch
+release (0.3.0 to 0.3.1) never does. Every break is listed in the [CHANGELOG](CHANGELOG.md) with
+what to do about it. The plugin SDK crates are released with velox, at the same version.
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or a pull request.
+
+## License
+
+[MIT](LICENSE)

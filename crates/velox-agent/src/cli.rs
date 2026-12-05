@@ -6,7 +6,7 @@ use clap::{Args, Parser, Subcommand};
 use velox_engine::{CargoSource, ModelRef, PluginSource};
 use velox_protocol::ThinkingLevel;
 
-/// A pi-inspired coding agent.
+/// A terminal coding agent.
 #[derive(Parser)]
 #[command(name = "vx", version, args_conflicts_with_subcommands = true)]
 pub(crate) struct Cli {

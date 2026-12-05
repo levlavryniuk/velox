@@ -1,6 +1,6 @@
 # Skills and context files
 
-Both use pi-compatible formats and are rediscovered on `/reload`. They are instructions, not executable plugins. Context files follow plugin sections in the system prompt; skill metadata precedes context files.
+Both follow the formats that [pi](https://pi.dev) and other coding agents use, `AGENTS.md` context files and [Agent Skills](https://agentskills.io) (`SKILL.md`), so files written for those agents work here. Both are rediscovered on `/reload`. They are instructions, not executable plugins. Context files follow plugin sections in the system prompt; skill metadata precedes context files.
 
 ## Context files
 

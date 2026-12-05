@@ -147,7 +147,7 @@ This table is checked against the built-in defaults by a test. Actions marked `â
 | `questionnaire` | `note` | `n` | Write a note on the question, or on all of them from Submit |
 | `dialog` | `cancel` | `escape`, `ctrl+c` | Give the question up |
 
-Four defaults differ from older versions, on purpose. Ctrl+E is the external editor and no longer moves to the end of the line (End does). Ctrl+Enter no longer submits, because modifiers match exactly. Alt+Backspace deletes a word. Ctrl+U scrolls the conversation up, as in vim, and no longer deletes to the start of the line; bind `delete_to_line_start` to another key if you want it back.
+Three defaults may surprise you. Ctrl+E opens the external editor rather than moving to the end of the line (End does that). Ctrl+Enter does not submit, because modifiers match exactly. Ctrl+U scrolls the conversation up, as in vim, rather than deleting to the start of the line; bind `delete_to_line_start` to a key if you want that.
 
 ## Scrolling and the mouse
 

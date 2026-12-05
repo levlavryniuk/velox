@@ -2,12 +2,13 @@
 
 velox is a pi-inspired coding agent in Rust. Read [CONTEXT.md](CONTEXT.md) for the vocabulary and [docs/adr/](docs/adr/) for the architecture decisions before starting work.
 
-velox is in active development and has no users to keep compatible with yet. Breaking changes are encouraged: when a cleaner design breaks the plugin protocol, the session format, config, or an API, make the break (bump the protocol major version where it applies) rather than adding shims, fallbacks, or deprecation paths.
+velox is in active development. Breaking changes are encouraged: when a cleaner design breaks the plugin protocol, the session format, config, or an API, make the break (bump the protocol major version where it applies) rather than adding shims, fallbacks, or deprecation paths. A break (a setup that worked stops working) bumps the minor version, never the patch, and gets a **Breaking** line in [CHANGELOG.md](CHANGELOG.md) that says what to do; add the line in the commit that makes the break.
 
 ## Working agreement
 
 - You decide how to ship your work: commit directly, use a branch, or open a PR, whichever fits the change. A branch or PR is there when you want a second look or the change is large and risky; it is not required.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages (e.g. `feat(core): add session store`, `fix: handle empty input`, `docs: update CONTEXT.md`).
+- Tickets and research write-ups are public. Never put home paths or credentials in them, or anything about using a vendor's service against its terms.
 
 ## Code quality
 
@@ -31,7 +32,7 @@ velox is in active development and has no users to keep compatible with yet. Bre
 
 - `CONTEXT.md` is the domain glossary. Use its terms exactly, and don't use the synonyms it lists under `_Avoid_`. Skills that say `GLOSSARY.md` mean this file.
 - `docs/adr/` holds architecture decisions (created lazily). Surface any conflict with an ADR explicitly; don't silently override it.
-- Research write-ups live in [research/](research/).
+- Research write-ups live in [research/](research/). A research branch is deleted when its ticket closes; a write-up that an ADR or doc cites lands on `main` first.
 
 ## Agent skills
 
@@ -42,6 +43,3 @@ Issues live in GitHub Issues (`levlavryniuk/velox`). See `docs/agents/issue-trac
 ### Domain docs
 
 Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
-
-
-### review
