@@ -21,7 +21,7 @@ const ID: &str = "rogue";
 ///   when it is called, saying so on stderr.
 /// - `unknown_kind`: offers a tool `show` that asks a kind of dialog no velox has, `hologram`.
 /// - anything else: completes the handshake and then does nothing.
-#[must_use]
+#[must_use = "return the exit code from `main`"]
 pub fn run_rogue_plugin() -> ExitCode {
     let mut wire = Wire::new();
     let Some(Frame::Request { id, method, params }) = wire.read() else {

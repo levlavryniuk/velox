@@ -38,7 +38,7 @@ pub fn ui_plugin() -> Arc<dyn Plugin> {
 }
 
 /// The body of the UI plugin binary: [`ui_plugin`] served over stdio.
-#[must_use]
+#[must_use = "return the exit code from `main`"]
 pub fn run_ui_plugin() -> ExitCode {
     velox_sdk::run(ui_builder())
 }

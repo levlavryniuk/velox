@@ -34,7 +34,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 /// closes stdin. Return the result from `main`.
 ///
 /// Stdout carries protocol messages only, so print nothing to it; stderr is for log lines.
-#[must_use]
+#[must_use = "return the exit code from `main`"]
 pub fn run<C: 'static>(builder: PluginBuilder<C>) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()

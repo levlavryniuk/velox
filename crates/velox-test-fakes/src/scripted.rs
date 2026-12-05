@@ -141,7 +141,7 @@ fn answer(sink: &EventSink, text: String) {
 /// The body of the fake plugin binary: plugin `fake` with provider `fake` playing the `turns` of
 /// its config, the tools `echo`, `chatty`, `wait`, `crash` and `panic`, the commands of
 /// [`commands_plugin`](crate::commands_plugin) and a prompt section.
-#[must_use]
+#[must_use = "return the exit code from `main`"]
 pub fn run_fake_plugin() -> ExitCode {
     velox_sdk::run(
         PluginBuilder::<Script>::with_config(ID)

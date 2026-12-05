@@ -40,8 +40,8 @@ impl Transport {
     }
 }
 
-/// The path of the example binary `name` of the package under test, which cargo builds next to
-/// its tests.
+/// The path of the example binary `name` of the package under test, which cargo builds into
+/// `target/<profile>/examples/`.
 ///
 /// # Panics
 ///
@@ -52,13 +52,15 @@ impl Transport {
 )]
 #[must_use]
 pub fn example_binary(name: &str) -> PathBuf {
-    // target/<profile>/deps/<test binary> sits next to target/<profile>/examples/.
+    // The test binary sits somewhere under target/<profile>/: in deps/ with cargo's older layout,
+    // in build/<package>/<hash>/out/ with the newer one.
     let test_binary = std::env::current_exe().expect("find the test binary");
-    let profile_dir = test_binary
-        .parent()
-        .and_then(Path::parent)
-        .expect("find the target directory");
-    let path = profile_dir.join("examples").join(name);
+    let examples = test_binary
+        .ancestors()
+        .map(|dir| dir.join("examples"))
+        .find(|examples| examples.is_dir())
+        .expect("find the examples directory");
+    let path = examples.join(name);
     assert!(
         path.exists(),
         "{} is missing; build it with `cargo build --examples`",

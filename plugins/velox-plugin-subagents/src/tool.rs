@@ -215,20 +215,17 @@ fn failed(message: String, activity: &Activity<'_>) -> ToolError {
 /// The answer the model gets, cut to its head when long, and with a note when it was given only
 /// because the subagent ran `out_of_turns`.
 fn answer(text: Option<&str>, out_of_turns: bool, transcript: &Transcript) -> String {
-    let text = text.map(str::trim).unwrap_or_default();
+    let text = text.unwrap_or_default().trim();
     let text = match (text.is_empty(), head(text)) {
         (true, _) => "The subagent finished without an answer.".to_owned(),
         (false, None) => text.to_owned(),
         (false, Some(head)) => {
-            let whole = transcript
-                .kept()
-                .map(|path| {
-                    format!(
-                        " The whole answer is its last message in {}.",
-                        path.display()
-                    )
-                })
-                .unwrap_or_default();
+            let whole = transcript.kept().map_or_else(String::new, |path| {
+                format!(
+                    " The whole answer is its last message in {}.",
+                    path.display()
+                )
+            });
             format!(
                 "{head}\n\n[The answer was cut here: it is longer than {MAX_LINES} lines or {} KB.{whole}]",
                 MAX_BYTES / 1024

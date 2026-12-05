@@ -190,8 +190,7 @@ pub(crate) fn fit_row(line: &Line, width: usize, theme: &Theme) -> String {
     } else {
         wrap(line, width)
             .first()
-            .map(|row| row.to_ansi(theme))
-            .unwrap_or_default()
+            .map_or_else(String::new, |row| row.to_ansi(theme))
     }
 }
 

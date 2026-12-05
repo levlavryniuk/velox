@@ -79,8 +79,7 @@ fn describe(wire: &WireError) -> String {
     let plan = wire
         .plan_type
         .as_deref()
-        .map(|plan| format!(" ({plan} plan)"))
-        .unwrap_or_default();
+        .map_or_else(String::new, |plan| format!(" ({plan} plan)"));
     match wire.resets_at {
         Some(at) => format!("{message}{plan}; resets at Unix time {at}"),
         None => format!("{message}{plan}"),

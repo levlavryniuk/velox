@@ -61,7 +61,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
 }
 
 /// Runs the plugin as a subprocess of the Core; the body of the `velox-plugin-files` binary.
-#[must_use]
+#[must_use = "return the exit code from `main`"]
 pub fn run() -> ExitCode {
     velox_sdk::run(builder())
 }

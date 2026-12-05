@@ -272,7 +272,7 @@ fn edit_locked(path: &Path, change: impl FnOnce(&mut ConfigFile)) -> Result<Conf
 /// write, and a lock on what was replaced orders nothing.
 fn lock(path: &Path) -> std::io::Result<File> {
     let target = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-    let directory: PathBuf = target.parent().map(Path::to_owned).unwrap_or_default();
+    let directory: PathBuf = target.parent().map_or_else(PathBuf::new, Path::to_owned);
     std::fs::create_dir_all(&directory)?;
     let locked = File::open(&directory)?;
     locked.lock()?;

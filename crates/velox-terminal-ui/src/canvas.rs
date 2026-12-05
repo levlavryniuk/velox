@@ -105,8 +105,7 @@ impl<W: Write> Canvas<W> {
             .map(|row| {
                 shown
                     .get(row)
-                    .map(|line| fit_row(line, width, &self.theme))
-                    .unwrap_or_default()
+                    .map_or_else(String::new, |line| fit_row(line, width, &self.theme))
             })
             .collect();
         let mut update = String::from("\x1b[?2026h\x1b[?25l");

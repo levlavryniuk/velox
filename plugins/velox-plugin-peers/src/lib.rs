@@ -28,7 +28,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
 }
 
 /// Serves the plugin over stdio.
-#[must_use]
+#[must_use = "return the exit code from `main`"]
 pub fn run() -> ExitCode {
     velox_sdk::run(builder())
 }

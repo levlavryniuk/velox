@@ -393,7 +393,7 @@ pub fn hooks_plugin() -> Arc<dyn Plugin> {
 }
 
 /// The body of the hooks plugin binary: [`hooks_plugin`] served over stdio.
-#[must_use]
+#[must_use = "return the exit code from `main`"]
 pub fn run_hooks_plugin() -> ExitCode {
     velox_sdk::run(hooks_builder())
 }

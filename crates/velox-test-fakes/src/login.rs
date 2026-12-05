@@ -36,7 +36,7 @@ pub fn login_plugin() -> Arc<dyn Plugin> {
 }
 
 /// The body of the login plugin binary: [`login_plugin`] served over stdio.
-#[must_use]
+#[must_use = "return the exit code from `main`"]
 pub fn run_login_plugin() -> ExitCode {
     velox_sdk::run(login_builder())
 }
