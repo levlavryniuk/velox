@@ -21,8 +21,8 @@ tokio = { version = "1.53.3", features = ["io-util", "macros", "process", "rt", 
 toml = "1.1.8"
 toml_edit = "0.25.17"
 uuid = { version = "1", default-features = false, features = ["v4"] }
-velox-plugin = { version = "0.2.15", path = "../velox-plugin" }
-velox-protocol = { version = "0.2.15", path = "../velox-protocol" }
+velox-plugin = { version = "0.3.0", path = "../velox-plugin" }
+velox-protocol = { version = "0.3.0", path = "../velox-protocol" }
 
 [lints]
 workspace = true
