@@ -14,7 +14,9 @@ velox is in active development. Breaking changes are encouraged: when a cleaner 
 
 - **Once per clone:** `git config core.hooksPath .githooks`. The pre-commit hook runs `just ci` (fmt check, clippy, `cargo machete`, `cargo doc`).
 - **`--no-verify` is forbidden.** Fix what the hook reports.
-- **No hosted CI/CD. GitHub Actions and any other hosted pipeline are prohibited.** Do not add `.github/workflows/` or any CI/CD config. Checks run locally: `just ci` and the pre-commit hook. If a change seems to need a hosted pipeline, raise it with Levi instead of adding one.
+- **Hosted CI is one workflow, `.github/workflows/ci.yml`.** It runs `just ci` on Linux and `just test` on Linux and macOS, on every PR and every push to `main`. Don't add or change workflows or other CI config without raising it with Levi.
+- **A red `main` comes first.** After pushing to `main`, check the run (`gh run watch`). If it fails, fix it before any other work.
+- **Workflow rules:** a read-only token, no secrets, `pull_request` and never `pull_request_target`, and every third-party action pinned to a commit SHA.
 - **Run tests with `just test`** (cargo nextest, then doc tests), not `cargo test`: nextest runs each test in its own process. Extra arguments pass to nextest, e.g. `just test -p velox-plugin-web`; a failing single test file is `cargo nextest run -p <crate> --test <file>`.
 - Lints live in the root `[workspace.lints]`; every crate sets `lints.workspace = true`.
 - Suppress a lint only with `#[expect(lint, reason = "...")]` on the smallest item or statement. Never at module or crate level, and never `#[allow]`.
