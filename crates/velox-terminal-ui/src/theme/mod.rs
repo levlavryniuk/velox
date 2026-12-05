@@ -54,7 +54,7 @@ impl Eq for Theme {}
 impl Default for Theme {
     /// Catppuccin Mocha, with the colour depth the terminal declares.
     fn default() -> Self {
-        Self::resolve(Choice::default(), Depth::detect(), Tone::Dark)
+        Self::default_at(Depth::detect())
     }
 }
 
@@ -81,12 +81,15 @@ impl Theme {
         Self::load_at(path, self.depth)
     }
 
+    /// Catppuccin Mocha at `depth`, for a dark terminal.
+    fn default_at(depth: Depth) -> Self {
+        Self::resolve(Choice::default(), depth, Tone::Dark)
+    }
+
     fn load_at(path: &Path, depth: Depth) -> Result<Self, ThemeError> {
         match std::fs::read_to_string(path) {
             Ok(source) => Self::parse_at(&source, path, depth),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                Ok(Self::resolve(Choice::default(), depth, Tone::Dark))
-            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default_at(depth)),
             Err(source) => Err(ThemeError::Read {
                 path: path.to_owned(),
                 source,
@@ -403,6 +406,25 @@ mod tests {
             role(&pinned, Role::Text).unwrap().starts_with("38;5;"),
             "approximated"
         );
+    }
+
+    #[test]
+    fn a_reload_keeps_the_colour_depth_the_theme_was_resolved_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let written = dir.path().join("theme.toml");
+        std::fs::write(&written, "[colors]\ntext = \"#ff0000\"\n").unwrap();
+        let missing = dir.path().join("missing.toml");
+
+        for path in [&written, &missing] {
+            for (colorterm, sgr) in [(None, "38;5;"), (Some("truecolor"), "38;2;")] {
+                let theme = Theme::parse("", path, colorterm).unwrap();
+
+                let reloaded = theme.reload(path).unwrap();
+
+                let text = role(&reloaded, Role::Text).unwrap();
+                assert!(text.starts_with(sgr), "{}: {text}", path.display());
+            }
+        }
     }
 
     #[test]

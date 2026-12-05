@@ -47,6 +47,7 @@ release how:
     tag="v$version"
     # Until the push, a failure leaves main as the preflight found it.
     discard() { git reset --quiet --hard origin/main; fail "$1; the bump to $version is discarded"; }
+    trap 'discard interrupted' INT TERM
     if git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null \
         || git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
         discard "$tag exists"
@@ -60,6 +61,7 @@ release how:
     git show --stat --format=%s HEAD
     read -r -p "Push $version to main, then publish the SDK crates and tag $tag once CI passes? [y/N] " answer || true
     [ "$answer" = y ] || discard "cancelled"
+    trap - INT TERM
     git push --quiet origin main || discard "the push failed"
 
     commit=$(git rev-parse HEAD)
@@ -72,9 +74,13 @@ release how:
         sleep 5
     done
     [ -n "$run" ] || fail "no CI run started for $commit. $unreleased"
-    gh run watch "$run" --compact --interval 30 || true
-    conclusion=$(gh run view "$run" --json conclusion --jq .conclusion || true)
-    [ "$conclusion" = success ] || fail "CI has not passed on $commit (gh run view $run). $unreleased"
+    echo "Waiting for CI on $commit (gh run watch $run)"
+    state=""
+    until [ "${state%% *}" = completed ]; do
+        sleep 30
+        state=$(gh run view "$run" --json status,conclusion --jq '"\(.status) \(.conclusion)"' || true)
+    done
+    [ "$state" = "completed success" ] || fail "CI has not passed on $commit (gh run view $run). $unreleased"
 
     cargo publish -p velox-protocol -p velox-plugin -p velox-sdk \
         || fail "cargo publish failed: publish whichever of velox-protocol, velox-plugin and velox-sdk $version crates.io lacks, then tag $tag and move latest by hand"

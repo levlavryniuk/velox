@@ -62,7 +62,7 @@ pub fn example_binary(name: &str) -> PathBuf {
         .expect("find the examples directory");
     let path = examples.join(name);
     assert!(
-        path.exists(),
+        path.is_file(),
         "{} is missing; build it with `cargo build --examples`",
         path.display()
     );
