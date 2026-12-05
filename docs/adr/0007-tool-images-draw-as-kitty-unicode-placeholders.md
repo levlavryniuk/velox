@@ -23,4 +23,4 @@ ADR 0004 left images as a one-line placeholder, because graphics placed at a cur
 - tmux users need `allow-passthrough on`. `focus-events on` is recommended, so returning to a window re-sends images that arrived while it was hidden.
 - Two velox panes in one terminal can still, rarely, show each other's image.
 
-Research: [Kitty Unicode placeholders in Ghostty under tmux](https://github.com/levlavryniuk/velox/blob/research/kitty-unicode-placeholders/research/kitty-unicode-placeholders.md). Decision: [How does a tool-output image become a thumbnail preview?](https://github.com/levlavryniuk/velox/issues/222). Map: [Map: paste images and preview them in the TUI](https://github.com/levlavryniuk/velox/issues/218).
+Research: [Kitty Unicode placeholders in Ghostty under tmux](../../research/kitty-unicode-placeholders.md). Decision: [How does a tool-output image become a thumbnail preview?](https://github.com/levlavryniuk/velox/issues/222). Map: [Map: paste images and preview them in the TUI](https://github.com/levlavryniuk/velox/issues/218).

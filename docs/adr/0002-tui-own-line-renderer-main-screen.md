@@ -25,4 +25,4 @@ The TUI renders with a renderer of our own, modelled on pi-tui and built on cros
 - **Amend, `/new`, `/resume` and the return from the external editor clear the screen and scrollback** (`CSI 2J` + `CSI 3J`) and replay the session from memory. The editor (`$VISUAL`/`$EDITOR`, run on the draft) has the terminal until it exits, and may draw on it, leave the alternate screen or resize it as it pleases, so velox trusts neither the cursor anchor nor the dimensions it had before; this holds for a failed launch after the terminal was handed off as well. This also wipes the shell output from before velox started, and multiplexers (tmux, zellij) may keep their own history anyway. We accept both.
 - **We own diffing, wrapping, image protocols (Kitty/iTerm2, with a placeholder fallback) and per-terminal quirks.** The renderer needs its own tests.
 
-Research: [Rust TUI options](https://github.com/levlavryniuk/velox/blob/research/rust-tui/research/rust-tui.md).
+Research: [Rust TUI options](../../research/rust-tui.md).

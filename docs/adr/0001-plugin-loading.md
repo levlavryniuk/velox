@@ -31,4 +31,4 @@ Plugin extensibility is the point of velox, and Rust has no stable ABI, so we ne
 - Because the traits must be serializable, plugin UI is data that the core renders, not widgets. This matches the decision that plugins get a renderer-agnostic UI contract.
 - Third-party plugins ship one binary per OS and architecture (or install with `cargo install`). How they are found and installed is described in [the config docs](../user/config.md).
 
-Research: [plugin loading options](https://github.com/levlavryniuk/velox/blob/research/plugin-loading/research/plugin-loading.md), [pi architecture](https://github.com/levlavryniuk/velox/blob/research/pi-architecture/research/pi-architecture.md).
+Research: [plugin loading options](../../research/plugin-loading.md), [pi architecture](../../research/pi-architecture.md).
