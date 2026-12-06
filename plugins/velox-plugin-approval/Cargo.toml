@@ -1,0 +1,21 @@
+[package]
+name = "velox-plugin-approval"
+description = "First-party Extra: asks the user before `bash` runs, or a file outside the project is read or written."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+velox-sdk = { version = "0.3.0", path = "../../crates/velox-sdk" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.53.3", features = ["rt", "macros"] }
+velox-test-fakes = { path = "../../crates/velox-test-fakes" }

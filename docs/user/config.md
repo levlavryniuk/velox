@@ -70,7 +70,7 @@ Only velox's own saves touch the file, and each is made to the file as it is the
 
 ## Plugin entries
 
-Entries load in file order, which also orders hooks and system-prompt sections. `id` must match the plugin's handshake id. No `source` means a compiled-in first-party plugin: `files`, `shell`, `peers`, `web`, `questionnaire`, `subagents`, `anthropic`, `openai` or `openai-compat`. The `peers` Extra is opt-in: add `[[plugin]]` with `id = "peers"` (no config required), or enable it in `vx setup`. It needs `files` to publish file fingerprints. The `web` Extra is opt-in too: see [Web access](#web-access). So is the `questionnaire` Extra (`id = "questionnaire"`, no config), and the `subagents` Extra: see [Subagents](#subagents).
+Entries load in file order, which also orders hooks and system-prompt sections. `id` must match the plugin's handshake id. No `source` means a compiled-in first-party plugin: `files`, `shell`, `peers`, `web`, `questionnaire`, `subagents`, `approval`, `anthropic`, `openai` or `openai-compat`. The `peers` Extra is opt-in: add `[[plugin]]` with `id = "peers"` (no config required), or enable it in `vx setup`. It needs `files` to publish file fingerprints. The `web` Extra is opt-in too: see [Web access](#web-access). So is the `questionnaire` Extra (`id = "questionnaire"`, no config), the `subagents` Extra: see [Subagents](#subagents), and the `approval` Extra: see [Approvals](#approvals).
 
 ```toml
 [[plugin]]
@@ -143,6 +143,26 @@ id = "subagents"
 model = "anthropic/claude-haiku-4-5"
 thinking = "low"
 ```
+
+## Approvals
+
+Without the `approval` Extra, every tool call the model makes runs without asking you. With it, velox asks before every `bash` command, and before `read`, `write`, `edit` or `web_read` use a file outside the working directory (symlinks followed, dangling ones too). The question shows the whole command or path, with characters a terminal would hide or reorder written out as `\u{…}`; you allow it once, for the session, or always, or deny it. Typing an answer instead denies the call and tells the model what you typed. A note sent with an allow reaches the model too.
+
+Allowing for the session or always covers more than the one call. For a command it covers the command's first word, plus the next one when that reads as a subcommand (`cargo test`, `git status`, but just `ls` for `ls -la`), and only commands that run nothing else: a command with `;`, `&`, `|`, `<`, `>`, `(`, `)`, `$`, a backtick, a backslash or a line break can only be allowed once. So can one whose program runs other programs, such as `bash`, `env`, `sudo`, `xargs`, `find` or `python`. For a file it covers the file's directory and everything below it, for reading only when the call read the file; a file directly in `/` or in a directory that holds your home directory can only be allowed once. Always saves to this entry of the config file, keeping the rest of the file as it is.
+
+Where nobody can answer, in print mode and in subagents, a call that needs asking is blocked unless the config allows it, and the model is told why. So a subagent's `bash` runs only what `commands` allows.
+
+```toml
+[[plugin]]
+id = "approval"
+
+[plugin.config]
+commands = ["cargo test", "git status", "rg"]
+read_directories = ["/home/me/.agents/skills"]
+write_directories = ["/tmp/scratch"]
+```
+
+`read_directories` are read without asking; `write_directories` are read and written. Both are absolute. Skills usually live outside the project, so loading one asks too until its directory is allowed. It is off until you turn it on in `vx setup`, with `vx plugin enable approval` or with an entry. It is a prompt, not a sandbox: an allowed command can do whatever that program can.
 
 ## Web access
 

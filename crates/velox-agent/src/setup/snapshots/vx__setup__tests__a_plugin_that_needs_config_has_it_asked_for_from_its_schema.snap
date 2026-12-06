@@ -28,6 +28,10 @@ id = "subagents"
 enabled = false
 
 [[plugin]]
+id = "approval"
+enabled = false
+
+[[plugin]]
 id = "openai-compat"
 
 [[plugin.config.providers]]

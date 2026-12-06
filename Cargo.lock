@@ -4116,6 +4116,7 @@ dependencies = [
  "velox-engine",
  "velox-plugin",
  "velox-plugin-anthropic",
+ "velox-plugin-approval",
  "velox-plugin-files",
  "velox-plugin-openai",
  "velox-plugin-openai-compat",
@@ -4210,6 +4211,19 @@ dependencies = [
  "velox-sdk",
  "velox-test-fakes",
  "wiremock",
+]
+
+[[package]]
+name = "velox-plugin-approval"
+version = "0.3.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "velox-sdk",
+ "velox-test-fakes",
 ]
 
 [[package]]

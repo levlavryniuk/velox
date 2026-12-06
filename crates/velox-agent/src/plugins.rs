@@ -57,7 +57,7 @@ pub(crate) struct Extra {
 }
 
 /// The Extras, in the order the setup wizard offers them.
-pub(crate) const EXTRAS: [Extra; 4] = [
+pub(crate) const EXTRAS: [Extra; 5] = [
     Extra {
         id: velox_plugin_peers::ID,
         question: "Peer change notices (Extra)",
@@ -83,6 +83,12 @@ pub(crate) const EXTRAS: [Extra; 4] = [
         note: "The subagents Extra lets the agent hand a search or a review to a scout or a \
                reviewer: another velox with its own context, which spends on your model too.",
     },
+    Extra {
+        id: velox_plugin_approval::ID,
+        question: "Approvals (Extra)",
+        note: "The approval Extra asks you before the agent runs a shell command or uses a \
+               file outside the project. Without it, every tool call runs unasked.",
+    },
 ];
 
 /// Whether `id` is a base plugin or an Extra: a first-party plugin that needs no setup beyond an
@@ -107,6 +113,7 @@ pub(crate) fn registry(config: &Config) -> Registry {
             velox_plugin_subagents::ID,
             velox_plugin_subagents::plugin(vx_binary(), SUBAGENT_WATCHDOG),
         )
+        .with(velox_plugin_approval::ID, velox_plugin_approval::plugin())
         .with(velox_plugin_anthropic::ID, velox_plugin_anthropic::plugin())
         .with(velox_plugin_openai::ID, velox_plugin_openai::plugin())
         .with(

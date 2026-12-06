@@ -28,4 +28,8 @@ id = "subagents"
 enabled = false
 
 [[plugin]]
+id = "approval"
+enabled = false
+
+[[plugin]]
 id = "login"

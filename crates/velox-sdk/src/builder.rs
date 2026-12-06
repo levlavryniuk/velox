@@ -27,16 +27,20 @@ use crate::tool::Tool;
 
 type ConfigParser<C> = Box<dyn Fn(serde_json::Value) -> Result<C, PluginError> + Send + Sync>;
 
+/// Takes in the plugin's config at a handshake, for state that is no contribution.
+type ConfigReader<C> = Box<dyn Fn(&C) -> Result<(), PluginError> + Send + Sync>;
+
 /// Registers a plugin's contributions and builds the wire [`Plugin`].
 ///
 /// `C` is the plugin's typed config section; it is parsed at `initialize` and handed to the
 /// factories registered with [`providers`](Self::providers), [`tools`](Self::tools) and
-/// [`commands`](Self::commands).
+/// [`commands`](Self::commands), and to [`on_config`](Self::on_config).
 #[must_use]
 pub struct PluginBuilder<C = ()> {
     id: String,
     parse_config: ConfigParser<C>,
     config_schema: Option<serde_json::Value>,
+    config_readers: Vec<ConfigReader<C>>,
     sources: Contributions<C>,
     hooks: HookSet,
 }
@@ -148,6 +152,7 @@ impl PluginBuilder<()> {
                 }
             }),
             config_schema: None,
+            config_readers: Vec::new(),
             sources: Contributions::new(),
             hooks: HookSet::default(),
         }
@@ -167,6 +172,7 @@ impl<C: DeserializeOwned + JsonSchema + 'static> PluginBuilder<C> {
                     .map_err(|error| PluginError::new(format!("invalid config: {error}")))
             }),
             config_schema: Some(schemars::schema_for!(C).to_value()),
+            config_readers: Vec::new(),
             sources: Contributions::new(),
             hooks: HookSet::default(),
         }
@@ -283,6 +289,17 @@ impl<C: 'static> PluginBuilder<C> {
         self
     }
 
+    /// Hands the plugin's config to `read` at every handshake, before the factories run: for
+    /// state that is no contribution, such as what a hook goes by. An error refuses the
+    /// handshake.
+    pub fn on_config(
+        mut self,
+        read: impl Fn(&C) -> Result<(), PluginError> + Send + Sync + 'static,
+    ) -> Self {
+        self.config_readers.push(Box::new(read));
+        self
+    }
+
     /// Adds a section to the system prompt that never changes.
     pub fn prompt_section(self, id: impl Into<String>, text: impl Into<String>) -> Self {
         self.system_prompt(StaticSection(PromptSection::new(id, text)))
@@ -295,6 +312,7 @@ impl<C: 'static> PluginBuilder<C> {
             id: self.id,
             parse_config: self.parse_config,
             config_schema: self.config_schema,
+            config_readers: self.config_readers,
             sources: self.sources,
             created: RwLock::default(),
             core: RwLock::default(),
@@ -307,6 +325,7 @@ struct Built<C> {
     id: String,
     parse_config: ConfigParser<C>,
     config_schema: Option<serde_json::Value>,
+    config_readers: Vec<ConfigReader<C>>,
     sources: Contributions<C>,
     created: RwLock<Created>,
     /// The connection to the Core, which the contexts of the plugin's handlers carry.
@@ -391,6 +410,9 @@ impl<C> Built<C> {
     fn initialize_now(&self, params: InitializeParams) -> Result<Manifest, PluginError> {
         let config = (self.parse_config)(params.config).map_err(|error| self.with_schema(error))?;
         self.hooks.check()?;
+        for read in &self.config_readers {
+            read(&config)?;
+        }
         let created = self.sources.create(&config)?;
         let manifest = Manifest {
             id: self.id.clone(),

@@ -24,6 +24,7 @@ velox-plugin-openai-compat = { version = "0.3.0", path = "../../plugins/velox-pl
 velox-plugin-shell = { version = "0.3.0", path = "../../plugins/velox-plugin-shell" }
 velox-plugin-peers = { version = "0.3.0", path = "../../plugins/velox-plugin-peers" }
 velox-plugin-questionnaire = { version = "0.3.0", path = "../../plugins/velox-plugin-questionnaire" }
+velox-plugin-approval = { version = "0.3.0", path = "../../plugins/velox-plugin-approval" }
 velox-plugin-subagents = { version = "0.3.0", path = "../../plugins/velox-plugin-subagents" }
 velox-plugin-web = { version = "0.3.0", path = "../../plugins/velox-plugin-web" }
 velox-protocol = { version = "0.3.0", path = "../velox-protocol" }

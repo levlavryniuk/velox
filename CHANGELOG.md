@@ -14,6 +14,11 @@ breaks one. This promise starts at 0.3.0, and earlier releases are not listed.
   growing velox's memory.
 - A second `vx plugin add` or `vx plugin update` that starts while one is running refuses with a
   message instead of deleting the first one's build.
+- The `approval` Extra asks before a `bash` command runs or a file outside the project is read
+  or written, and remembers an allow once, for the session, or in its config. Turn it on with
+  `vx plugin enable approval`.
+- `PluginBuilder::on_config` in `velox-sdk` hands the plugin's config to a closure at every
+  handshake, for state that is no contribution, such as what a hook goes by.
 
 ## 0.3.0
 

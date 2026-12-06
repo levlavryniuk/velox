@@ -1,9 +1,9 @@
-//! Tools and commands made from the plugin's config, through the wire `Plugin` trait.
+//! What a plugin makes of its config, through the wire `Plugin` trait.
 
 #![cfg(test)]
 
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -248,4 +248,32 @@ async fn a_name_shared_by_a_fixed_and_a_factory_command_fails_the_handshake() {
         .await
         .unwrap_err();
     assert_eq!(error.message, "duplicate command id `wave`");
+}
+
+#[tokio::test]
+async fn on_config_sees_the_config_of_every_handshake_and_its_error_fails_it() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    let plugin = PluginBuilder::<Config>::with_config("greeter")
+        .on_config(move |config| {
+            log.lock().unwrap().push(config.greeting.clone());
+            if config.greeting.is_empty() {
+                return Err(PluginError::new("say something"));
+            }
+            Ok(())
+        })
+        .build();
+
+    initialize(&plugin, json!({"greeting": "hello"}))
+        .await
+        .unwrap();
+    initialize(&plugin, json!({"greeting": "bonjour"}))
+        .await
+        .unwrap();
+    let error = initialize(&plugin, json!({"greeting": ""}))
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.message, "say something");
+    assert_eq!(*seen.lock().unwrap(), ["hello", "bonjour", ""]);
 }
