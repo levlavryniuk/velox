@@ -39,10 +39,24 @@ impl FileChange {
 /// Records that a tool changed the file `now`, which held `before` until then (`None` if there
 /// was no file): keeps the old content and writes the entry.
 ///
+/// The entry is written even when the old content could not be kept, as it is when the content
+/// is too big to keep, so that an amend knows the file changed and can say it could not put it
+/// back.
+///
 /// The change is already made, so a failure here does not fail the tool. It tells the user
 /// instead, because the file can no longer be put back by an amend.
 pub(crate) async fn record(core: &CoreHandle, before: Option<&[u8]>, now: &Seen) {
-    if let Err(problem) = try_record(core, before, now).await {
+    let change = FileChange {
+        path: now.path().to_path_buf(),
+        before_hash: before.map(sha256_hex),
+        after_hash: now.sha256().to_owned(),
+    };
+    let kept = match before {
+        Some(content) => keep_before(core, content).await,
+        None => Ok(()),
+    };
+    let written = append(core, &change).await;
+    if let Err(problem) = kept.and(written) {
         let warning = format!(
             "{} was changed, but an amend will not be able to put it back: {}",
             now.path().display(),
@@ -53,20 +67,8 @@ pub(crate) async fn record(core: &CoreHandle, before: Option<&[u8]>, now: &Seen)
     }
 }
 
-async fn try_record(
-    core: &CoreHandle,
-    before: Option<&[u8]>,
-    now: &Seen,
-) -> Result<(), PluginError> {
-    let change = FileChange {
-        path: now.path().to_path_buf(),
-        before_hash: before.map(sha256_hex),
-        after_hash: now.sha256().to_owned(),
-    };
-    if let Some(content) = before {
-        keep_before(core, content).await?;
-    }
-    let data = serde_json::to_value(&change)
+async fn append(core: &CoreHandle, change: &FileChange) -> Result<(), PluginError> {
+    let data = serde_json::to_value(change)
         .map_err(|error| PluginError::new(format!("the change was not encoded: {error}")))?;
     core.append_entry(KIND, data).await
 }

@@ -373,6 +373,26 @@ velox_test_fakes::over_both_transports! {
         assert!(!told[0].contains(small.to_str().unwrap()), "{told:?}");
     }
 
+    async fn a_change_whose_before_image_cannot_be_saved_is_still_recorded_and_named_by_an_amend(transport) {
+        use std::os::unix::fs::PermissionsExt;
+        let world = World::start(transport).await;
+        let path = world.file("a.txt", "before");
+        let sessions = world.images_dir().parent().unwrap().to_owned();
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let start = world.mark();
+        world.edit(&path, "before", "after").await;
+
+        world.amend(start, &[]).await;
+
+        assert_eq!(content(&path), "after");
+        let told = world.told();
+        assert!(told[0].contains("an amend will not be able to put it back"), "{told:?}");
+        let amend = told.last().unwrap();
+        assert!(amend.contains("old content was not kept"), "{told:?}");
+        assert!(amend.contains(path.to_str().unwrap()), "{told:?}");
+    }
+
     async fn a_restore_that_fails_does_not_stop_the_others_and_keeps_its_image(transport) {
         use std::os::unix::fs::PermissionsExt;
         let world = World::start(transport).await;
