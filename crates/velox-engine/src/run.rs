@@ -184,6 +184,14 @@ async fn run_turns(
             context.push_results(results).await?;
         }
         checkpoint(run)?;
+        // The turn is over: what it wrote survives a power loss from here on. One sync per turn
+        // rather than per message, so that a long tool batch does not pay for each result.
+        inner
+            .session
+            .lock()
+            .await
+            .persist()
+            .map_err(RunError::from)?;
         events.publish(&PluginEvent::TurnEnd);
         // An answer that calls no tool ends the run, unless it was steered: then the run goes on.
         let steers = run.take_steers(answered_without_tools);

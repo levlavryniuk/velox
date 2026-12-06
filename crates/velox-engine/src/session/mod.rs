@@ -309,7 +309,9 @@ impl Session {
             .map(|location| location.path.as_path())
     }
 
-    /// Makes a persistent session discoverable before its first message.
+    /// Makes a persistent session discoverable before its first message, and puts everything
+    /// written so far on disk: appends are not synced one by one, so until this is called a
+    /// power loss can drop the last messages.
     ///
     /// # Errors
     /// Returns an error if the session file cannot be created.
