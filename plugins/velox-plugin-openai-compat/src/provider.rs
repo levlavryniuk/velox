@@ -118,13 +118,13 @@ impl OpenAiCompat {
         let mut bytes = response.bytes_stream();
         while let Some(chunk) = bytes.next().await {
             let chunk = chunk.map_err(|error| network_error(&error))?;
-            for data in parser.push(&chunk) {
+            for data in parser.push(&chunk)? {
                 if decoder.handle(&data, sink)? {
                     return Ok(());
                 }
             }
         }
-        for data in parser.finish() {
+        for data in parser.finish()? {
             if decoder.handle(&data, sink)? {
                 return Ok(());
             }

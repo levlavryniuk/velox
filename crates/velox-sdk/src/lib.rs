@@ -62,7 +62,7 @@ pub use hooks::{
 };
 pub use provider::Provider;
 pub use serve::run;
-pub use sse::SseParser;
+pub use sse::{MAX_SSE_BYTES, SseParser, SseTooLong};
 pub use tool::{Tool, ToolError};
 pub use velox_plugin::{
     BoxFuture, Cancel, CommandCx, CoreHandle, CoreLink, EventCx, EventSink, EventStream, HookCx,

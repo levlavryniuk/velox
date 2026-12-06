@@ -83,8 +83,13 @@ impl ToolReply {
 /// The first JSON-RPC reply in `body`: an event of the stream, or the body itself.
 fn rpc_reply(body: &[u8]) -> Option<Value> {
     let mut parser = SseParser::default();
-    let mut events = parser.push(body);
-    events.extend(parser.finish());
+    let events = parser
+        .push(body)
+        .and_then(|mut events| {
+            events.extend(parser.finish()?);
+            Ok(events)
+        })
+        .unwrap_or_default();
     events
         .iter()
         .filter_map(|event| serde_json::from_str::<Value>(event).ok())

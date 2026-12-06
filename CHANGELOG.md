@@ -5,6 +5,16 @@ What changed in each release of velox and its plugin SDK (`velox-protocol`, `vel
 worked, and every such break has a **Breaking** line that says what to do. A patch release never
 breaks one. This promise starts at 0.3.0, and earlier releases are not listed.
 
+## Unreleased
+
+- **Breaking:** `SseParser::push` and `SseParser::finish` in `velox-sdk` return a `Result`, and
+  refuse a line or an event over 16 MiB with `SseTooLong`, which converts to a `ProviderError`.
+  A plugin that calls them adds `?`, or handles the error and abandons the stream.
+- A plugin that sends a line over 64 MiB without a newline ends its connection instead of
+  growing velox's memory.
+- A second `vx plugin add` or `vx plugin update` that starts while one is running refuses with a
+  message instead of deleting the first one's build.
+
 ## 0.3.0
 
 - **Breaking:** the plugin protocol is 7.0, and velox refuses a plugin that speaks 6.x. A user

@@ -175,11 +175,11 @@ impl<A: Access> Anthropic<A> {
         let mut bytes = response.bytes_stream();
         while let Some(chunk) = bytes.next().await {
             let chunk = chunk.map_err(|error| network_error(&error))?;
-            if decoded(&mut decoder, parser.push(&chunk), sink)? {
+            if decoded(&mut decoder, parser.push(&chunk)?, sink)? {
                 return Ok(());
             }
         }
-        if decoded(&mut decoder, parser.finish(), sink)? {
+        if decoded(&mut decoder, parser.finish()?, sink)? {
             return Ok(());
         }
         Err(Decoder::end_of_stream())

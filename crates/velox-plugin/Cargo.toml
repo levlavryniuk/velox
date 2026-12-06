@@ -19,3 +19,6 @@ velox-protocol = { version = "0.3.0", path = "../velox-protocol" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tokio = { version = "1.53.3", features = ["rt"] }
