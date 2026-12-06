@@ -16,7 +16,7 @@ mod template;
 mod toggle;
 mod update;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use velox_engine::{Config, ConfigFile, HostDirs, Linker, PluginEntry, Registry, Setup, Ui};
@@ -29,14 +29,29 @@ use installs::Installs;
 
 /// `vx plugin ...`.
 pub(crate) async fn run(cli: &Cli, command: &PluginCommand, keymap: Keymap) -> ExitCode {
-    let done = match Context::open(cli, keymap) {
-        Ok(cx) => dispatch(&cx, command).await,
-        Err(stop) => Err(stop),
+    let done = if let PluginCommand::New { name, dir } = command {
+        new_plugin(cli, keymap, name, dir.as_deref()).await
+    } else {
+        match Context::open(cli, keymap) {
+            Ok(cx) => dispatch(&cx, command).await,
+            Err(stop) => Err(stop),
+        }
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(Stop::Cancelled) => print::fail("cancelled, nothing was changed", print::EXIT_FAILURE),
         Err(Stop::Failed(message)) => print::fail(&message, print::EXIT_FAILURE),
+    }
+}
+
+/// `vx plugin new` works without a config, since writing a crate needs none: it only skips the
+/// link.
+async fn new_plugin(cli: &Cli, keymap: Keymap, name: &str, dir: Option<&Path>) -> Result<(), Stop> {
+    let config_path = config::path(cli.config.as_deref()).map_err(Stop::Failed)?;
+    if config_path.exists() {
+        new::new(&Context::open(cli, keymap)?, name, dir).await
+    } else {
+        new::new_unlinked(name, dir)
     }
 }
 

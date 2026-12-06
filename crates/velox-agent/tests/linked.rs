@@ -247,6 +247,21 @@ fn a_new_plugin_is_written_built_and_linked() {
 }
 
 #[test]
+fn a_new_plugin_is_written_without_a_config_and_not_linked() {
+    let home = Home::new();
+    std::fs::remove_file(home.config()).unwrap();
+    let dir = home.path("greeter");
+
+    let output = home.plugin(&["new", "greeter", "--dir", display(&dir)]);
+
+    let said = succeeded(&output);
+    assert!(said.contains("not linked"), "{said}");
+    assert!(said.contains("`vx setup`"), "{said}");
+    assert!(dir.join("Cargo.toml").exists() && dir.join("src/main.rs").exists());
+    assert!(!home.config().exists());
+}
+
+#[test]
 fn a_new_plugin_has_a_name_that_suits_an_id_and_a_crate_and_a_place_of_its_own() {
     let home = Home::new();
     let config = home.config_text();

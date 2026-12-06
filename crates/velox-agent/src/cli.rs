@@ -134,7 +134,7 @@ pub(crate) enum PluginCommand {
     },
 
     /// Write the skeleton of a Rust plugin and link it: velox builds it where it lives, and
-    /// `/reload` builds it again after you edit it.
+    /// `/reload` builds it again after you edit it. Without a config it only writes the crate.
     New {
         /// The plugin's id, which is also its crate's and its executable's name.
         name: String,
