@@ -4,8 +4,12 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use velox_protocol::Model;
+
+/// Tells the temporary files of writers in one process apart.
+static WRITES: AtomicU64 = AtomicU64::new(0);
 
 /// One file per provider, `<provider>.json`, in the `models` directory of the cache.
 #[derive(Debug, Clone, Default)]
@@ -39,14 +43,20 @@ impl ModelCache {
     }
 
     /// Writes beside the file and renames over it, so that a launch reading while another writes
-    /// sees one list or the other, never half of one.
+    /// sees one list or the other, never half of one. Each write has a file of its own, so
+    /// writers of the same provider, in this process or another, never share one.
     fn replace(file: &Path, models: &[Model]) -> io::Result<()> {
         if let Some(dir) = file.parent() {
             fs::create_dir_all(dir)?;
         }
-        let staged = file.with_extension(format!("json.{}", std::process::id()));
-        fs::write(&staged, serde_json::to_vec(models)?)?;
-        fs::rename(&staged, file)
+        let write = WRITES.fetch_add(1, Ordering::Relaxed);
+        let staged = file.with_extension(format!("json.{}.{write}", std::process::id()));
+        let done = fs::write(&staged, serde_json::to_vec(models)?)
+            .and_then(|()| fs::rename(&staged, file));
+        if done.is_err() {
+            fs::remove_file(&staged).ok();
+        }
+        done
     }
 
     fn file(&self, provider: &str) -> Option<PathBuf> {
@@ -108,5 +118,38 @@ mod tests {
         let file = cache.file("../../escape").unwrap();
         assert_eq!(file.parent().unwrap(), dir.path().join("models"));
         assert!(file.exists());
+    }
+
+    fn model(id: &str) -> Model {
+        Model {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            context_window: 1000,
+            max_output: 100,
+            input: Vec::new(),
+            thinking_levels: Vec::new(),
+            cost: None,
+        }
+    }
+
+    #[test]
+    fn writers_of_one_provider_leave_one_complete_list_and_no_temporary_files() {
+        let (dir, cache) = cache();
+        let lists: Vec<Vec<Model>> = (1..=8)
+            .map(|n| (0..n * 50).map(|i| model(&format!("m{i}"))).collect())
+            .collect();
+
+        std::thread::scope(|scope| {
+            for list in &lists {
+                scope.spawn(|| cache.write("shared", list));
+            }
+        });
+
+        let read = cache.read("shared");
+        assert!(lists.contains(&read), "{} models", read.len());
+        let files = std::fs::read_dir(dir.path().join("models"))
+            .unwrap()
+            .count();
+        assert_eq!(files, 1);
     }
 }

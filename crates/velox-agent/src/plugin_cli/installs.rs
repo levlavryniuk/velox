@@ -1,7 +1,7 @@
 //! The directory third-party plugins are installed in: one root per plugin, which the plugin's
 //! `cargo install` owns, and the scratch space a plugin is built in before it is trusted.
 
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -13,6 +13,8 @@ use crate::ask::Stop;
 const STAGING: &str = ".staging";
 /// Where the plugin that an update replaces waits until the new one is in place.
 const REPLACED: &str = ".replaced";
+/// The file a running install holds a lock on. Its name is no valid plugin id either.
+const LOCK: &str = ".lock";
 /// The file in which cargo records what an install root holds.
 const CARGO_RECORD: &str = ".crates2.json";
 
@@ -40,9 +42,28 @@ impl Installs {
     }
 
     /// An empty directory to install a plugin into, which is deleted unless the plugin is
-    /// [kept](Rollback::commit).
+    /// [kept](Rollback::commit). Only one install at a time can hold it, as they share the
+    /// directory they build in.
     pub(super) fn staging(&self) -> Result<Rollback, Stop> {
-        Rollback::fresh(self.dir.join(STAGING))
+        let lock = self.lock()?;
+        Rollback::fresh(self.dir.join(STAGING), lock)
+    }
+
+    /// The lock on the install directory, which the operating system releases when the file is
+    /// closed or the process dies.
+    fn lock(&self) -> Result<File, Stop> {
+        let path = self.dir.join(LOCK);
+        let io_error = |error: io::Error| Stop::failed(format!("{}: {error}", path.display()));
+        fs::create_dir_all(&self.dir).map_err(io_error)?;
+        let file = File::create(&path).map_err(io_error)?;
+        match file.try_lock() {
+            Ok(()) => Ok(file),
+            Err(TryLockError::WouldBlock) => Err(Stop::failed(
+                "another `vx plugin add` or `vx plugin update` is installing a plugin: wait for \
+                 it to finish",
+            )),
+            Err(TryLockError::Error(error)) => Err(io_error(error)),
+        }
     }
 
     /// Puts the plugin built in `staging` in the place of the installed plugin `id`, which is
@@ -82,16 +103,19 @@ impl Installs {
 pub(super) struct Rollback {
     path: PathBuf,
     committed: bool,
+    /// Keeps other installs out until the directory is committed or removed.
+    _lock: File,
 }
 
 impl Rollback {
     /// An empty directory at `path`, replacing what a failed run left there.
-    fn fresh(path: PathBuf) -> Result<Self, Stop> {
+    fn fresh(path: PathBuf, lock: File) -> Result<Self, Stop> {
         let made = remove_tree(&path).and_then(|()| fs::create_dir_all(&path));
         made.map_err(|error| Stop::failed(format!("{}: {error}", path.display())))?;
         Ok(Self {
             path,
             committed: false,
+            _lock: lock,
         })
     }
 
@@ -283,5 +307,26 @@ mod tests {
         let kept = installs.staging().unwrap();
         kept.commit();
         assert!(path.exists());
+    }
+
+    #[test]
+    fn a_second_install_is_refused_while_the_first_holds_the_staging_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let installs = Installs::new(dir.path().to_owned());
+
+        let first = installs.staging().unwrap();
+        fs::write(first.path().join("built"), "").unwrap();
+        let refused = installs.staging().err().unwrap();
+        assert!(
+            matches!(&refused, Stop::Failed(m) if m.contains("another")),
+            "{refused:?}"
+        );
+        assert!(
+            first.path().join("built").exists(),
+            "the first install's build is untouched"
+        );
+
+        drop(first);
+        installs.staging().unwrap();
     }
 }

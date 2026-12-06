@@ -151,13 +151,15 @@ impl Home {
         self.plugin(&args)
     }
 
-    /// Nothing in the data directory is left over from a failed install.
+    /// Nothing in the data directory is left over from a failed install, but the lock file that
+    /// installs take.
     fn assert_no_leftovers(&self) {
         let plugins = self.data_dir().join("plugins");
         let left: Vec<_> = std::fs::read_dir(plugins)
             .into_iter()
             .flatten()
             .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name != ".lock")
             .collect();
         assert!(left.is_empty(), "left over: {left:?}");
     }
