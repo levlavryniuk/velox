@@ -514,6 +514,31 @@ over_both_transports! {
         assert!(!stale.exists(), "journals older than 24h are removed across checkouts");
     }
 
+    async fn the_journal_of_a_session_that_is_still_open_is_not_pruned_however_idle(transport) {
+        let dir = repo();
+        let data = tempfile::tempdir().unwrap();
+        let a = Session::new(transport, dir.path(), Some(data.path())).await;
+        a.input("inspect").await;
+        let journal = data
+            .path()
+            .join("journal")
+            .read_dir()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path()
+            .join(format!("{}.jsonl", a.handle()));
+        let last_week = std::time::SystemTime::now() - std::time::Duration::from_hours(24 * 7);
+        std::fs::File::open(&journal).unwrap().set_times(std::fs::FileTimes::new().set_modified(last_week)).unwrap();
+
+        let b = Session::new(transport, dir.path(), Some(data.path())).await;
+        b.input("start").await;
+
+        assert!(journal.exists(), "an idle session keeps its journal");
+        assert_ne!(a.handle(), b.handle());
+    }
+
     async fn worktrees_do_not_share_attribution(transport) {
         let first = repo();
         let second = tempfile::tempdir().unwrap();

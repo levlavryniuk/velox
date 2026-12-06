@@ -1,5 +1,7 @@
 //! Shared write attribution, grouped by checkout rather than by the git common directory.
 
+use std::fs::{File, TryLockError};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -38,12 +40,18 @@ pub(crate) struct Writer {
 
 pub(crate) struct Journal {
     dir: Option<PathBuf>,
+    /// The handle's file, locked while this session follows, so that pruning leaves it alone
+    /// however long it has been since the session wrote. The lock goes when the session does.
+    held: Option<File>,
 }
 
 impl Journal {
     pub(crate) async fn open(cwd: &Path, data_dir: Option<&Path>) -> Result<Self, PluginError> {
         let Some(data_dir) = data_dir else {
-            return Ok(Self { dir: None });
+            return Ok(Self {
+                dir: None,
+                held: None,
+            });
         };
         let root = repo_root(cwd).await;
         let journals = data_dir.join("journal");
@@ -55,7 +63,30 @@ impl Journal {
             .await
             .map_err(|error| io_error(&dir, &error))?;
         prune(&journals).await;
-        Ok(Self { dir: Some(dir) })
+        Ok(Self {
+            dir: Some(dir),
+            held: None,
+        })
+    }
+
+    /// Keeps `handle`'s file, making it if pruning took it, from being pruned while this journal
+    /// lives. The lock is shared, so the next generation of the same session can hold the file
+    /// before this one lets go.
+    pub(crate) fn hold(&mut self, handle: &str) -> Result<(), PluginError> {
+        let Some(dir) = &self.dir else {
+            return Ok(());
+        };
+        let path = dir.join(format!("{handle}.jsonl"));
+        let file = File::options()
+            .append(true)
+            .create(true)
+            .mode(PRIVATE_FILE)
+            .open(&path)
+            .map_err(|error| io_error(&path, &error))?;
+        file.lock_shared()
+            .map_err(|error| io_error(&path, &error))?;
+        self.held = Some(file);
+        Ok(())
     }
 
     pub(crate) async fn new_handle(&self) -> Result<String, PluginError> {
@@ -182,11 +213,19 @@ async fn prune(root: &Path) {
                 .and_then(|meta| meta.modified().ok())
                 .and_then(|time| SystemTime::now().duration_since(time).ok())
                 .is_some_and(|age| age > RETENTION);
-            if old {
+            if old && !held(&path) {
                 tokio::fs::remove_file(&path).await.ok();
             }
         }
     }
+}
+
+/// Whether a session that is still following holds the journal at `path`.
+fn held(path: &Path) -> bool {
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    matches!(file.try_lock(), Err(TryLockError::WouldBlock))
 }
 
 async fn repo_root(cwd: &Path) -> PathBuf {

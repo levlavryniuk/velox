@@ -226,9 +226,10 @@ impl Peers {
 impl Followed {
     /// Starts following the session `info` describes, from the start of its history.
     async fn start(core: &CoreHandle, info: &HostInfo) -> Result<Self, PluginError> {
-        let journal = Journal::open(&info.cwd, info.data_dir.as_deref()).await?;
+        let mut journal = Journal::open(&info.cwd, info.data_dir.as_deref()).await?;
         let entries = core.entries().await?;
         let handle = session_handle(core, &journal, &entries).await?;
+        journal.hold(&handle)?;
         core.set_status("handle", Some(handle.clone())).await?;
         Ok(Self {
             generation: info.session_generation,
