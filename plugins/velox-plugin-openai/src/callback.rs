@@ -10,6 +10,9 @@ use velox_sdk::{ProviderError, ProviderErrorKind};
 const MAX_REQUEST: usize = 8192;
 /// How long a connection gets to send its request; a browser may open one and say nothing.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long to wait after `accept` fails, so that an error that does not go away, such as having
+/// no file descriptors left, does not spin a core while the user pastes the address instead.
+const ACCEPT_RETRY: Duration = Duration::from_millis(250);
 
 const SIGNED_IN: &str =
     "<!doctype html><title>velox</title><p>Signed in. You can close this tab and go back to velox.";
@@ -57,6 +60,7 @@ impl Callback {
     pub(crate) async fn wait_for_code(&self, state: &str) -> Result<String, ProviderError> {
         loop {
             let Ok((mut stream, _)) = self.listener.accept().await else {
+                tokio::time::sleep(ACCEPT_RETRY).await;
                 continue;
             };
             let target = tokio::time::timeout(READ_TIMEOUT, request_target(&mut stream))
@@ -123,8 +127,15 @@ fn visit(target: &str, state: &str) -> Visit {
     }
 }
 
-/// Answers a request and closes the connection. The browser may have gone; nothing to do then.
+/// Answers a request and closes the connection. The browser may have gone, or may not be reading;
+/// nothing to do then.
 async fn respond(stream: &mut TcpStream, status: u16, body: &str) {
+    tokio::time::timeout(READ_TIMEOUT, send(stream, status, body))
+        .await
+        .ok();
+}
+
+async fn send(stream: &mut TcpStream, status: u16, body: &str) {
     let reason = if status == 200 { "OK" } else { "Error" };
     let response = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\n\
