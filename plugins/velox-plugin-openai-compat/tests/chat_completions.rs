@@ -523,6 +523,47 @@ velox_test_fakes::over_both_transports! {
         );
     }
 
+    async fn one_odd_model_does_not_fail_the_listing(transport) {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [
+                    {"id": "numbers", "pricing": {"prompt": 0.000_002_5, "completion": 0.000_01}},
+                    {"id": "half-priced", "pricing": {"prompt": "0.000001"}},
+                    {"id": "fractional", "context_length": 8192.5, "pricing": {"prompt": "x", "completion": "y"}},
+                    {"name": "no id"},
+                    {"id": "last"}
+                ]
+            })))
+            .mount(&server)
+            .await;
+        let plugin = initialize(transport, json!({
+            "providers": [{"id": "odd", "base_url": format!("{}/v1", server.uri())}]
+        }))
+        .await
+        .unwrap();
+
+        let models = plugin.models("odd", &ProviderCx::default()).await.unwrap();
+
+        let summary: Vec<_> = models
+            .iter()
+            .map(|model| {
+                let rates = model.cost.as_ref().map(|cost| (cost.rates.input, cost.rates.output));
+                (model.id.as_str(), model.context_window, rates)
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("numbers", 128_000, Some((2.5, 10.0))),
+                ("half-priced", 128_000, None),
+                ("fractional", 128_000, None),
+                ("last", 128_000, None),
+            ]
+        );
+    }
+
     async fn discovered_openrouter_prices_list_and_price_streamed_usage(transport) {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
