@@ -119,12 +119,27 @@ impl Context<'_> {
     ) -> Result<(), RunError> {
         let call_ids: Vec<String> = partial.tool_calls().map(|call| call.id.clone()).collect();
         self.push(Message::Assistant(partial)).await?;
-        for call_id in call_ids {
-            self.push(Message::ToolResult {
-                call_id,
-                result: ToolResult::error(reason),
-            })
-            .await?;
+        let results = call_ids.into_iter().map(|call_id| Message::ToolResult {
+            call_id,
+            result: ToolResult::error(reason),
+        });
+        self.push_results(results).await
+    }
+
+    /// Saves the results of the tool calls of the assistant message just saved, one at a time.
+    ///
+    /// If one cannot be saved, the calls left without a result are answered in the conversation
+    /// alone, because the model rejects a call with no result and the next request is made from
+    /// what the conversation holds, not from what is on disk.
+    async fn push_results(
+        &self,
+        results: impl IntoIterator<Item = Message>,
+    ) -> Result<(), RunError> {
+        for result in results {
+            if let Err(error) = self.push(result).await {
+                self.session.lock().await.answer_orphaned_calls();
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -165,9 +180,8 @@ async fn run_turns(
         let answered_without_tools = calls.is_empty();
         context.push(Message::Assistant(answer)).await?;
         if !answered_without_tools {
-            for result in tool_exec::execute(loaded, calls, events, run).await {
-                context.push(result).await?;
-            }
+            let results = tool_exec::execute(loaded, calls, events, run).await;
+            context.push_results(results).await?;
         }
         checkpoint(run)?;
         events.publish(&PluginEvent::TurnEnd);

@@ -327,6 +327,13 @@ impl Session {
         Ok(())
     }
 
+    /// Answers, in the conversation only, every tool call that has no result, as resuming the
+    /// session would. A run that could not save the results of a batch calls it, so that what
+    /// the next request carries is still a history every provider accepts.
+    pub(crate) fn answer_orphaned_calls(&mut self) {
+        self.messages = repair::answer_orphaned_calls(std::mem::take(&mut self.messages));
+    }
+
     /// The conversation so far.
     #[must_use]
     pub fn messages(&self) -> &[Message] {
