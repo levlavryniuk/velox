@@ -164,15 +164,16 @@ velox_test_fakes::over_both_transports! {
     }
 
     async fn only_a_file_outside_the_project_asks(transport) {
-        // The harness's Core works in /work/project.
-        let calls = vec![read("src/lib.rs"), read("/etc/hostname")];
+        // The harness's Core works in /work/project. /nowhere does not exist, so no symlink
+        // (such as macOS's /etc) changes the path the user is shown.
+        let calls = vec![read("src/lib.rs"), read("/nowhere/hostname")];
 
         let ran = run(transport, "", calls, vec![chooses("Deny")]).await;
 
         assert_eq!(ran.ran(), [true, false]);
         assert_eq!(
             ran.questions(),
-            ["Let `read` use this file outside the project?\n\n/etc/hostname"]
+            ["Let `read` use this file outside the project?\n\n/nowhere/hostname"]
         );
     }
 }

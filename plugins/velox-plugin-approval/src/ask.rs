@@ -130,6 +130,8 @@ mod tests {
 
     use super::{Ask, Grant};
 
+    // Paths here exist nowhere, so they resolve by name: a real one such as /etc is a symlink
+    // on macOS.
     const CWD: &str = "/no/such/project";
 
     fn ask(name: &str, args: serde_json::Value) -> Option<Ask> {
@@ -158,8 +160,8 @@ mod tests {
         assert_eq!(ask("read", json!({"path": "src/lib.rs"})), None);
         assert_eq!(ask("write", json!({"path": "/no/such/project/x"})), None);
         assert_eq!(
-            ask("read", json!({"path": "/etc/passwd"})),
-            Some(outside("read", "/etc/passwd", false))
+            ask("read", json!({"path": "/nowhere/passwd"})),
+            Some(outside("read", "/nowhere/passwd", false))
         );
         assert_eq!(
             ask("edit", json!({"path": "../project-b/x"})),
@@ -183,16 +185,16 @@ mod tests {
         );
         assert_eq!(grant(ask("bash", json!({"command": "a && b"}))), None);
         assert_eq!(
-            grant(ask("read", json!({"path": "/etc/ssh/sshd_config"}))),
+            grant(ask("read", json!({"path": "/nowhere/ssh/sshd_config"}))),
             Some(Grant::Directory {
-                dir: PathBuf::from("/etc/ssh"),
+                dir: PathBuf::from("/nowhere/ssh"),
                 writes: false
             })
         );
         assert_eq!(
-            grant(ask("write", json!({"path": "/etc/ssh/sshd_config"}))),
+            grant(ask("write", json!({"path": "/nowhere/ssh/sshd_config"}))),
             Some(Grant::Directory {
-                dir: PathBuf::from("/etc/ssh"),
+                dir: PathBuf::from("/nowhere/ssh"),
                 writes: true
             })
         );

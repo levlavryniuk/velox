@@ -56,7 +56,10 @@ mod tests {
         assert_eq!(resolve(cwd, "src/new.rs"), cwd.join("src/new.rs"));
         assert_eq!(resolve(cwd, "../other/x"), Path::new("/no/such/other/x"));
         assert_eq!(resolve(cwd, "./a/../b"), cwd.join("b"));
-        assert_eq!(resolve(cwd, "/etc/passwd"), Path::new("/etc/passwd"));
+        assert_eq!(
+            resolve(cwd, "/nowhere/passwd"),
+            Path::new("/nowhere/passwd")
+        );
     }
 
     #[cfg(unix)]
