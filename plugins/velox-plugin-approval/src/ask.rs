@@ -169,8 +169,8 @@ mod tests {
             "a sibling that shares the project's name as a prefix is outside it"
         );
         assert_eq!(
-            ask("web_read", json!({"source": "/tmp/a.pdf"})),
-            Some(outside("web_read", "/tmp/a.pdf", false))
+            ask("web_read", json!({"source": "/nowhere/a.pdf"})),
+            Some(outside("web_read", "/nowhere/a.pdf", false))
         );
         assert_eq!(ask("web_read", json!({"source": "https://x.org"})), None);
         assert_eq!(ask("web_search", json!({"query": "x"})), None);
