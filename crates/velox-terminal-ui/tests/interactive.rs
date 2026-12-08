@@ -656,3 +656,123 @@ async fn a_resumed_session_shows_a_stored_notice_as_one_muted_line() {
 
     insta::assert_snapshot!(terminal.transcript());
 }
+
+/// A bell rung right after the terminal was told what velox is doing.
+const REPORT_WITH_BELL: &str = "\x1b\\\x07";
+
+/// The states the terminal was told velox is in (the Program Status Protocol, OSC 7501), in
+/// order.
+fn reported(terminal: &Emulator) -> Vec<String> {
+    terminal
+        .written()
+        .split("\x1b]7501;state=")
+        .skip(1)
+        .filter_map(|report| report.split([':', '\x1b']).next())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn the_terminal_is_told_of_a_run_a_question_in_it_and_its_end_and_nothing_after_the_quit() {
+    let mut harness = Harness::with_plugins(vec![(
+        velox_test_fakes::UI_ID,
+        velox_test_fakes::ui_plugin(),
+    )])
+    .await;
+    let terminal = Emulator::new(TALL.height, TALL.width);
+    let question = json!({ "title": "Pick a branch", "options": ["main", "dev"] });
+    let mut keys = submit("go");
+    keys.push((Event::FocusGained, 500));
+    keys.push((enter(), 300));
+    keys.extend(quit());
+
+    let script = async |provider: &mut FakeProviderHandle| {
+        call_tools(provider, &[("q", "select", question)]).await;
+        say(provider, "ok").await;
+    };
+    let outcome = drive(&mut harness, &terminal, TALL, keys, script).await;
+    outcome.result.unwrap();
+
+    assert_eq!(
+        reported(&terminal),
+        ["idle", "working", "blocked", "working", "done", "clear"]
+    );
+    let written = terminal.written();
+    assert!(
+        written.contains("\x1b]7501;state=done:app=velox\x1b\\"),
+        "a report says whose it is: {written:?}"
+    );
+    assert!(
+        !written.contains(REPORT_WITH_BELL),
+        "no bell for a user who is looking: {written:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_fails_is_an_error_to_the_terminal() {
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(SIZE.height, SIZE.width);
+    let mut keys = submit("go");
+    keys.push((Event::FocusGained, 300));
+    keys.extend(quit());
+
+    driven(
+        &mut harness,
+        &terminal,
+        |request| {
+            request.fail(velox_protocol::ProviderError::new(
+                velox_protocol::ProviderErrorKind::Other,
+                "the roof is on fire",
+            ));
+        },
+        keys,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(reported(&terminal), ["idle", "working", "error", "clear"]);
+}
+
+#[tokio::test]
+async fn a_run_the_user_aborts_leaves_velox_idle_to_the_terminal() {
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(SIZE.height, SIZE.width);
+    let mut keys = submit("go");
+    keys.push((Event::FocusGained, 200));
+    keys.push((esc(), 300));
+    keys.extend(quit());
+
+    let script = async |provider: &mut FakeProviderHandle| {
+        let request = provider.next_request().await.unwrap();
+        request.text("Working on it");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+    };
+    let outcome = drive(&mut harness, &terminal, SIZE, keys, script).await;
+    outcome.result.unwrap();
+
+    assert_eq!(reported(&terminal), ["idle", "working", "idle", "clear"]);
+}
+
+#[tokio::test]
+async fn the_bell_rings_when_a_run_ends_while_the_user_is_looking_elsewhere() {
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(SIZE.height, SIZE.width);
+    let mut keys = submit("go");
+    keys.push((Event::FocusLost, 500));
+    keys.extend(quit());
+
+    let script = async |provider: &mut FakeProviderHandle| {
+        let request = provider.next_request().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        answer_with_text(&request);
+    };
+    let outcome = drive(&mut harness, &terminal, SIZE, keys, script).await;
+    outcome.result.unwrap();
+
+    let written = terminal.written();
+    assert!(
+        written.contains("state=done:app=velox\x1b\\\x07"),
+        "{written:?}"
+    );
+    assert_eq!(written.matches(REPORT_WITH_BELL).count(), 1, "{written:?}");
+}

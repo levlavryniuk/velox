@@ -34,6 +34,7 @@ use crate::graphics::{Graphics, GraphicsSupport};
 use crate::image;
 use crate::keymap::Keymap;
 use crate::paths::Roots;
+use crate::program_status::{self, ProgramStatus};
 use crate::style::{Figure, Line};
 use crate::terminal::{self, StdTerminal};
 use crate::terminal_background::Rgb;
@@ -187,6 +188,11 @@ pub(crate) struct Tui<W> {
     pub(crate) staged: Option<Selection>,
     /// The terminal's background, when the TUI sets it; `None` when the terminal cannot be asked.
     pub(crate) backdrop: Option<Backdrop>,
+    /// What the terminal was last told velox is doing.
+    reported: Option<ProgramStatus>,
+    /// Whether the user is looking at the terminal, which one that does not report its focus is
+    /// taken to be.
+    focused: bool,
 }
 
 impl<W: Write> Tui<W> {
@@ -225,6 +231,8 @@ impl<W: Write> Tui<W> {
             view: View::default(),
             staged: None,
             backdrop,
+            reported: None,
+            focused: true,
         }
     }
 
@@ -247,10 +255,14 @@ impl<W: Write> Tui<W> {
             // The terminal may have dropped images while it showed something else: a tmux window
             // that was hidden, or a client that was detached.
             Input::FocusGained => {
+                self.focused = true;
                 self.canvas.graphics().forget_sent();
                 None
             }
-            Input::FocusLost => None,
+            Input::FocusLost => {
+                self.focused = false;
+                None
+            }
         }
     }
 
@@ -437,11 +449,26 @@ impl<W: Write> Tui<W> {
         self.present()
     }
 
-    /// Draws the screen as it is now.
+    /// Draws the screen as it is now, and tells the terminal what velox is doing.
     pub(crate) fn present(&mut self) -> io::Result<()> {
+        self.report_status()?;
         let layout = Self::layout(&mut self.app, &mut self.canvas);
         let frame = self.view.compose(&layout);
         self.canvas.present(&frame)
+    }
+
+    /// Tells the terminal what velox is doing, when that changed. The bell rings as well when
+    /// the change is one to come back for and the user is looking elsewhere.
+    fn report_status(&mut self) -> io::Result<()> {
+        let status = self.app.program_status();
+        if self.reported.replace(status) == Some(status) {
+            return Ok(());
+        }
+        let mut report = status.report();
+        if status.calls_the_user() && !self.focused {
+            report.push(program_status::BELL);
+        }
+        self.canvas.write_raw(report.as_bytes())
     }
 
     /// Starts the plugin command `name`, or says one is already running.
@@ -582,9 +609,11 @@ impl<W: Write> Tui<W> {
     }
 
     /// Gives the terminal and its background back to the shell, which has its own screen as it
-    /// was, and leaves the conversation on it: the alternate screen it was on is gone.
+    /// was, and leaves the conversation on it: the alternate screen it was on is gone. So is
+    /// the terminal's record of what velox was doing.
     fn finish(mut self, terminal: &mut impl Terminal) -> io::Result<()> {
         self.canvas.delete_images()?;
+        self.canvas.write_raw(program_status::CLEAR)?;
         self.restore_background(terminal)?;
         terminal.release()?;
         self.canvas.print(self.app.transcript())

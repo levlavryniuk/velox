@@ -38,6 +38,7 @@ use crate::keymap_page::Page;
 use crate::markdown::{MarkdownStream, render_all};
 use crate::paths::Roots;
 use crate::plugin_dialog::{Outcome as PluginOutcome, PluginDialog, Rows};
+use crate::program_status::ProgramStatus;
 use crate::scroll::Way;
 use crate::shown::Shown;
 use crate::style::{Line, Role, Span, Style};
@@ -174,6 +175,8 @@ pub(crate) struct App {
     last: Option<Kind>,
     /// The run in progress, if any.
     run: Option<Run>,
+    /// What velox is doing while no run is in progress: how the last one left it.
+    resting: ProgramStatus,
     /// Steers sent to the run that it has not taken yet, oldest first.
     queued: Vec<TextWithImages>,
     spinner: usize,
@@ -251,6 +254,7 @@ impl App {
             transcript: Transcript::default(),
             last: None,
             run: None,
+            resting: ProgramStatus::Idle,
             queued: Vec::new(),
             spinner: 0,
             armed: Armed::default(),
@@ -278,6 +282,7 @@ impl App {
         self.transcript.clear();
         self.last = None;
         self.run = None;
+        self.resting = ProgramStatus::Idle;
         self.queued.clear();
         self.dialog = None;
         self.amending = None;
@@ -326,6 +331,17 @@ impl App {
     /// Whether a run is in progress.
     pub(crate) fn is_running(&self) -> bool {
         self.run.is_some()
+    }
+
+    /// What velox is doing, as the terminal is told it.
+    pub(crate) fn program_status(&self) -> ProgramStatus {
+        if !self.plugin_dialogs.is_empty() {
+            ProgramStatus::Blocked
+        } else if self.is_running() {
+            ProgramStatus::Working
+        } else {
+            self.resting
+        }
     }
 
     /// Whether something is going on that the spinner shows, or that has to be looked at again
@@ -1045,13 +1061,17 @@ impl App {
             Event::RunEnd(outcome) => {
                 self.end_stream();
                 self.run = None;
-                match outcome {
-                    RunOutcome::Completed => {}
-                    RunOutcome::Aborted => self.commit(Kind::Notice, vec![blocks::aborted()]),
+                self.resting = match outcome {
+                    RunOutcome::Completed => ProgramStatus::Done,
+                    RunOutcome::Aborted => {
+                        self.commit(Kind::Notice, vec![blocks::aborted()]);
+                        ProgramStatus::Idle
+                    }
                     RunOutcome::Failed(error) => {
                         self.commit(Kind::Notice, vec![blocks::failure(&error.to_string())]);
+                        ProgramStatus::Error
                     }
-                }
+                };
                 self.restore_queued();
             }
         }

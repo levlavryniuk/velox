@@ -55,6 +55,8 @@ vx --session-file ./agent.jsonl          # use (or start) the session in this fi
 
 In print mode stdout is the final answer only, and failure leaves it empty. With `--json`, stdout is instead one JSON line per message added to the conversation (user, assistant and tool result), in the session file's `Message` form, written as each is added, so a failed run leaves the lines of what it got done; the exit code is still the outcome. `--thinking <level>` sets the run's thinking level, clamped to what the model supports, and `--append-system-prompt <text>` adds text after the usual system prompt. Exit codes: 0 success, 1 run or plugin failure, 2 usage/config/missing or rejected credential, 130 interrupted. Piped stdin comes before the prompt argument. Slash-prefixed text is literal except for skill invocations; plugin commands run only in the TUI. Dialogs in print mode return `not_shown`, and tools that ask the user are not offered.
 
+The TUI tells the terminal what it is doing with the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501): `working` during a run, `blocked` while a plugin's dialog waits for you, `done` or `error` when the run ends, and `idle` at the start or after you abort. A terminal that shows it, such as Rex, can mark the tab; one that does not know it ignores it. When a run ends or a dialog opens while the terminal is not focused, velox also rings the bell, which is what marks the window in tmux. tmux drops the reports, and needs `focus-events on` for the bell.
+
 ## Providers from the command line
 
 ```sh

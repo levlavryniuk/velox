@@ -39,6 +39,7 @@ mod paths;
 mod pick;
 mod picker;
 mod plugin_dialog;
+mod program_status;
 mod prompter;
 mod scroll;
 mod selection;

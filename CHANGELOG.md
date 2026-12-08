@@ -19,6 +19,9 @@ breaks one. This promise starts at 0.3.0, and earlier releases are not listed.
   `vx plugin enable approval`.
 - `PluginBuilder::on_config` in `velox-sdk` hands the plugin's config to a closure at every
   handshake, for state that is no contribution, such as what a hook goes by.
+- The TUI tells the terminal whether velox is working, waiting on a dialog, done or failed
+  (the Program Status Protocol, OSC 7501), and rings the bell when a run ends or a dialog opens
+  while the terminal is not focused, which marks the window in tmux.
 
 ## 0.3.0
 
