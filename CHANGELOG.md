@@ -5,7 +5,7 @@ What changed in each release of velox and its plugin SDK (`velox-protocol`, `vel
 worked, and every such break has a **Breaking** line that says what to do. A patch release never
 breaks one. This promise starts at 0.3.0, and earlier releases are not listed.
 
-## Unreleased
+## 0.4.0
 
 - **Breaking:** `SseParser::push` and `SseParser::finish` in `velox-sdk` return a `Result`, and
   refuse a line or an event over 16 MiB with `SseTooLong`, which converts to a `ProviderError`.
