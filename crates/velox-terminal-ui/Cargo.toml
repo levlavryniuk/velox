@@ -23,9 +23,9 @@ tempfile = "3.27.0"
 toml_edit = "0.25.17"
 unicode-segmentation = { version = "1.13.3", default-features = false }
 unicode-width = { version = "0.2.2", default-features = false }
-velox-engine = { version = "0.3.0", path = "../velox-engine" }
+velox-engine = { version = "0.4.0", path = "../velox-engine" }
 velox-picture = { path = "../velox-picture" }
-velox-protocol = { version = "0.3.0", path = "../velox-protocol" }
+velox-protocol = { version = "0.4.0", path = "../velox-protocol" }
 
 [lints]
 workspace = true

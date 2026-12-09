@@ -11,7 +11,7 @@ A plugin implements `Tool`, `Command`, `Provider` or one of the hooks, registers
 [dependencies]
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
-velox-sdk = "0.3"
+velox-sdk = "0.4"
 ```
 
 ```rust
