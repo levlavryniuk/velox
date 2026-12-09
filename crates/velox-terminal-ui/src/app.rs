@@ -762,6 +762,7 @@ impl App {
             self.quit_draft = Some(self.editor.draft());
         }
         self.editor.clear();
+        self.refresh_completion();
         self.leave_amending();
         self.armed.quit |= press.fresh;
         None
@@ -1136,6 +1137,7 @@ impl App {
             .reduce(|steers, next| steers.followed_by("\n\n", next))
         {
             self.editor.prepend(joined);
+            self.refresh_completion();
         }
     }
 
@@ -1580,5 +1582,37 @@ mod tests {
         ] {
             assert_eq!(app.as_typed(text), text);
         }
+    }
+
+    fn slash_typed() -> App {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let mut app = app();
+        app.on_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE), 80);
+        assert!(app.completion.is_some(), "a slash offers the command names");
+        app
+    }
+
+    #[test]
+    fn clearing_the_draft_takes_its_completion_away() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let mut app = slash_typed();
+        app.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL), 80);
+
+        assert_eq!(app.editor.text(), "");
+        assert!(app.completion.is_none(), "nothing is typed to complete");
+    }
+
+    #[test]
+    fn a_steer_that_comes_back_takes_the_completion_of_what_it_is_put_before_away() {
+        let mut app = slash_typed();
+        app.return_steers(vec![TextWithImages::new("wait".to_owned())]);
+
+        assert_eq!(app.editor.text(), "wait\n\n/");
+        assert!(
+            app.completion.is_none(),
+            "the draft no longer starts a command"
+        );
     }
 }
