@@ -41,7 +41,9 @@ impl Ask {
             "bash" => Some(Self::Command(arg("command").unwrap_or_default().to_owned())),
             "read" => file(arg("path")?, false),
             "write" | "edit" => file(arg("path")?, true),
+            // `web_read` trims its source before it tells a path from a URL.
             "web_read" => arg("source")
+                .map(str::trim)
                 .filter(|source| !source.starts_with("http://") && !source.starts_with("https://"))
                 .and_then(|source| file(source, false)),
             _ => None,
@@ -174,6 +176,14 @@ mod tests {
         );
         assert_eq!(ask("web_read", json!({"source": "https://x.org"})), None);
         assert_eq!(ask("web_search", json!({"query": "x"})), None);
+    }
+
+    #[test]
+    fn web_read_asks_about_the_file_it_opens_once_it_has_trimmed_its_source() {
+        assert_eq!(
+            ask("web_read", json!({"source": " \t/nowhere/a.pdf\n"})),
+            Some(outside("web_read", "/nowhere/a.pdf", false))
+        );
     }
 
     #[test]
