@@ -1,8 +1,9 @@
 //! Completing what is typed after a slash: command names, filtered fuzzily as the user types, and
-//! the arguments of a plugin command, which the plugin offers. And what is typed after an `@`: a
-//! path, which the file system offers.
+//! the arguments of a plugin command, which the plugin offers. A slash further on in a message
+//! completes the name of a skill to attach. And what is typed after an `@`: a path, which the
+//! file system offers.
 
-use velox_engine::CommandInfo;
+use velox_engine::{CommandInfo, CommandKind, split_command};
 use velox_protocol::Completion;
 
 use crate::fuzzy;
@@ -43,23 +44,37 @@ struct Candidate {
 pub(crate) struct Completions {
     candidates: Vec<Candidate>,
     selected: usize,
-    /// Whether the candidates are command names.
+    /// Whether the candidates are names for the command the draft starts with.
     names: bool,
 }
 
 impl Completions {
-    /// The commands that match what has been typed, while it is still a name: a slash and
-    /// characters with no space yet. `None` when there are none, or the text is not a name.
+    /// The commands that match what has been typed, while the text ends in a name: a slash and
+    /// characters with no space yet. Any command may start the text; further on only a skill
+    /// has a place, which a message attaches from anywhere, and not in a command's arguments.
+    /// `None` when there are none, or the text does not end in a name.
     pub(crate) fn names(commands: &[CommandInfo], text: &str) -> Option<Self> {
-        let query = text.strip_prefix('/')?;
-        if query.contains(char::is_whitespace) {
+        let word = text.rsplit(char::is_whitespace).next()?;
+        let before = text.strip_suffix(word)?;
+        let query = word.strip_prefix('/')?;
+        let leads = before.is_empty();
+        let in_arguments = split_command(before).is_some_and(|(name, _)| {
+            commands
+                .iter()
+                .any(|command| command.name == name && command.kind != CommandKind::Skill)
+        });
+        if in_arguments {
             return None;
         }
-        let candidates: Vec<_> = fuzzy::rank(commands, query, |command| &command.name)
+        let offered: Vec<_> = commands
+            .iter()
+            .filter(|command| leads || command.kind == CommandKind::Skill)
+            .collect();
+        let candidates: Vec<_> = fuzzy::rank(&offered, query, |command| &command.name)
             .into_iter()
-            .filter_map(|index| commands.get(index))
+            .filter_map(|index| offered.get(index))
             .map(|command| Candidate {
-                replacement: format!("/{} ", command.name),
+                replacement: format!("{before}/{} ", command.name),
                 label: format!("/{}", command.name),
                 note: command.description.clone(),
             })
@@ -67,7 +82,7 @@ impl Completions {
         (!candidates.is_empty()).then_some(Self {
             candidates,
             selected: 0,
-            names: true,
+            names: leads,
         })
     }
 
@@ -124,7 +139,8 @@ impl Completions {
         })
     }
 
-    /// Whether these are command names, as opposed to arguments.
+    /// Whether these are names for the command the draft starts with, as opposed to its
+    /// arguments, a path, or a skill named further on.
     pub(crate) fn is_names(&self) -> bool {
         self.names
     }
@@ -313,6 +329,29 @@ mod tests {
         assert!(Completions::names(&commands(), "model").is_none());
         assert!(Completions::names(&commands(), "/model x").is_none());
         assert!(Completions::names(&commands(), "/zzz").is_none());
+    }
+
+    #[test]
+    fn a_slash_further_on_offers_only_skills_and_keeps_the_text_before_it() {
+        let mut commands = commands();
+        commands.push(CommandInfo {
+            kind: CommandKind::Skill,
+            ..command("review", false)
+        });
+
+        let completions = Completions::names(&commands, "fix the parser /r").unwrap();
+
+        assert_eq!(replacements(&completions), ["fix the parser /review "]);
+        assert!(!completions.is_names(), "enter sends the message");
+        for before in ["/review src ", "/usr/bin has\tit "] {
+            let completions = Completions::names(&commands, &format!("{before}/")).unwrap();
+            assert_eq!(replacements(&completions), [format!("{before}/review ")]);
+        }
+        assert!(
+            Completions::names(&commands, "/todo add /r").is_none(),
+            "a command's arguments are its own"
+        );
+        assert!(Completions::names(&commands, "see /usr/bin").is_none());
     }
 
     #[test]

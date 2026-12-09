@@ -629,22 +629,18 @@ impl App {
         self.spinner = 0;
     }
 
-    /// `text` as a message shows on screen: a skill is `skill:name text`, whether it is still as
-    /// typed (`/name text`) or already the instructions the Core expanded it to.
+    /// `text` as a message shows on screen: as it was typed, whether it still is or is already
+    /// the message the Core expanded it to, with each skill it attaches as `skill:name`. A
+    /// command's text attaches none.
     fn as_typed(&self, text: &str) -> String {
-        let skill = match (split_command(text), split_skill_message(text)) {
-            (_, Some(expanded)) => Some(expanded),
-            (Some((name, args)), None) => self
-                .commands
-                .iter()
-                .any(|command| command.name == name && command.kind == CommandKind::Skill)
-                .then_some((name, args)),
-            (None, None) => None,
-        };
-        match skill {
-            Some((name, "")) => format!("skill:{name}"),
-            Some((name, args)) => format!("skill:{name} {args}"),
-            None => text.to_owned(),
+        match split_skill_message(text) {
+            Some((skills, typed)) => show_skills(&typed, |name| skills.contains(&name)),
+            None if self.command(text).is_some() => text.to_owned(),
+            None => show_skills(text, |name| {
+                self.commands
+                    .iter()
+                    .any(|command| command.name == name && command.kind == CommandKind::Skill)
+            }),
         }
     }
 
@@ -1478,6 +1474,19 @@ impl App {
     }
 }
 
+/// `text` with each `/name` word that names a skill as `skill:name`.
+fn show_skills(text: &str, is_skill: impl Fn(&str) -> bool) -> String {
+    text.split_inclusive(char::is_whitespace)
+        .map(|piece| {
+            let word = piece.trim_end();
+            match word.strip_prefix('/').filter(|name| is_skill(name)) {
+                Some(name) => piece.replacen(word, &format!("skill:{name}"), 1),
+                None => piece.to_owned(),
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -1546,10 +1555,29 @@ mod tests {
     }
 
     #[test]
+    fn a_skill_named_further_on_shows_where_it_was_typed() {
+        let app = app();
+        let expanded = "<skill name=\"gone\" location=\"/s/SKILL.md\">\nReferences are \
+                        relative to /s.\n\nBody\n</skill>\n\nfix it /gone\nthen /review";
+
+        assert_eq!(
+            app.as_typed("fix it /review\nthen /echo"),
+            "fix it skill:review\nthen /echo"
+        );
+        assert_eq!(app.as_typed(expanded), "fix it skill:gone\nthen /review");
+    }
+
+    #[test]
     fn anything_else_shows_as_typed() {
         let app = app();
 
-        for text in ["/echo x", "/usr/bin/env", "hello", "/nothing"] {
+        for text in [
+            "/echo x",
+            "/echo /review",
+            "/usr/bin/env",
+            "hello",
+            "/nothing",
+        ] {
             assert_eq!(app.as_typed(text), text);
         }
     }

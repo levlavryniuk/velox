@@ -33,7 +33,7 @@ Search order, first name wins:
 
 velox scans `SKILL.md` recursively, but stops inside a skill directory. Loose `.md` skills count only directly in a search root. Hidden entries and paths excluded by `.gitignore`, `.ignore` or `.fdignore` are skipped. Symlinks are followed; the same file is listed once. Duplicate names produce a warning naming both paths.
 
-Type `/review src/lib.rs` to send the skill body followed by your text as a user message. This also works in print mode, steering and amend. References in a file-backed skill are relative to its directory. A reserved or plugin command with the same name takes priority in the TUI.
+Type `/review src/lib.rs` to send the skill body followed by your text as a user message. A skill can be attached from anywhere in a message: `look at src/lib.rs /review` sends the skill body followed by the text as you wrote it, and a message can attach several skills. The name has to be a word of its own, so `/review.` and `/review/notes.md` attach nothing. In the TUI, a `/` that starts the last word of the draft offers the skills, and Tab takes one. This also works in print mode, steering and amend. References in a file-backed skill are relative to its directory. A reserved or plugin command with the same name takes priority in the TUI.
 
 ## Bundled skill
 

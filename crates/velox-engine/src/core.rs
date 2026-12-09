@@ -16,7 +16,7 @@ use velox_protocol::{
 use crate::auth::{self, ProviderLogin};
 use crate::calls::{self, Calls};
 
-use crate::commands::{CommandError, CommandInfo, CommandKind, split_command};
+use crate::commands::{CommandError, CommandInfo, CommandKind};
 use crate::config::{Config, Favourite, ModelRef, Selection};
 use crate::config_file::{self, ConfigFile};
 use crate::control::{Control, RunHandle};
@@ -1023,35 +1023,23 @@ impl Core {
         }
     }
 
-    /// `submission` as the message it stands for: the instructions of the skill its text names,
-    /// when it is `/skill-name arguments`, and the text itself otherwise. Expanding the result
-    /// changes nothing.
+    /// `submission` as the message it stands for: the instructions of each skill its text names
+    /// with a `/skill-name` word, then the text. Text that names none is the message itself.
+    /// Expanding the result changes nothing.
     fn expand(&self, submission: Submission) -> Result<Incoming, ExpandError> {
         let Submission {
             message: TextWithImages { text, images },
             selection,
         } = submission;
+        let loaded = self.inner.loaded();
+        let text = loaded
+            .prompt
+            .instructions()
+            .expand(text, |name| loaded.commands.shadows_skill(name))?;
         Ok(Incoming {
-            message: TextWithImages {
-                text: self.expand_text(text)?,
-                images,
-            },
+            message: TextWithImages { text, images },
             source: InputSource::User,
             choice: selection.map(Choice::from),
         })
-    }
-
-    fn expand_text(&self, text: String) -> Result<String, ExpandError> {
-        let Some((name, args)) = split_command(&text) else {
-            return Ok(text);
-        };
-        let loaded = self.inner.loaded();
-        if loaded.commands.shadows_skill(name) {
-            return Ok(text);
-        }
-        match loaded.prompt.instructions().expand(name, args) {
-            Some(expanded) => expanded,
-            None => Ok(text),
-        }
     }
 }

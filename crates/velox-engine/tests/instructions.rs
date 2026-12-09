@@ -680,7 +680,7 @@ async fn the_bundled_skill_is_listed_and_expands_from_embedded_source() {
     assert!(text.ends_with("</skill>\n\nadd a tool"), "{text}");
     assert_eq!(
         velox_engine::split_skill_message(&text),
-        Some(("velox", "add a tool"))
+        Some((vec!["velox"], "/velox add a tool".to_owned()))
     );
 }
 
@@ -732,6 +732,60 @@ async fn typing_a_skills_name_sends_its_instructions_and_what_follows() {
              # Review\n\nLook closely.\n\
              </skill>\n\nsrc/lib.rs please"
         ))
+    );
+}
+
+#[tokio::test]
+async fn a_skill_named_anywhere_in_the_text_is_attached_and_the_text_stays_as_typed() {
+    let tree = Tree::new();
+    tree.skill("project/.agents/skills/review/SKILL.md", "review", "x");
+    tree.skill("project/.agents/skills/tidy/SKILL.md", "tidy", "x");
+    let (core, mut provider) = core_on(&tree).await;
+    let typed = "look at src/lib.rs /tidy\nthen /review it, and /tidy again";
+
+    let Some(text) = last_message_sent(&core, &mut provider, typed)
+        .await
+        .user_text()
+    else {
+        panic!("a user message");
+    };
+
+    let blocks: Vec<_> = text.match_indices("<skill name=\"").collect();
+    assert_eq!(blocks.len(), 2, "one block for each skill: {text}");
+    assert!(text.starts_with("<skill name=\"tidy\""), "{text}");
+    assert!(
+        text.ends_with(&format!("# review\n</skill>\n\n{typed}")),
+        "{text}"
+    );
+    assert_eq!(
+        velox_engine::split_skill_message(&text),
+        Some((vec!["tidy", "review"], typed.to_owned()))
+    );
+    let again = last_message_sent(&core, &mut provider, &text).await;
+    assert_eq!(again, Message::user(text), "expanded once only");
+}
+
+#[tokio::test]
+async fn a_skill_that_starts_the_text_goes_back_there_when_others_follow() {
+    let tree = Tree::new();
+    tree.skill("project/.agents/skills/review/SKILL.md", "review", "x");
+    tree.skill("project/.agents/skills/tidy/SKILL.md", "tidy", "x");
+    let (core, mut provider) = core_on(&tree).await;
+
+    let Some(text) = last_message_sent(&core, &mut provider, "/review src then /tidy")
+        .await
+        .user_text()
+    else {
+        panic!("a user message");
+    };
+
+    assert!(
+        text.ends_with("# tidy\n</skill>\n\nsrc then /tidy"),
+        "{text}"
+    );
+    assert_eq!(
+        velox_engine::split_skill_message(&text),
+        Some((vec!["review", "tidy"], "/review src then /tidy".to_owned()))
     );
 }
 
@@ -793,7 +847,13 @@ async fn a_slash_that_names_nothing_is_ordinary_text() {
     tree.skill("project/.agents/skills/review/SKILL.md", "review", "x");
     let (core, mut provider) = core_on(&tree).await;
 
-    for text in ["/usr/bin/env is where?", "/reviewer", "/", "/ review"] {
+    for text in [
+        "/usr/bin/env is where?",
+        "/reviewer",
+        "/",
+        "/ review",
+        "see /review/notes.md or docs/review, not /review.",
+    ] {
         let sent = last_message_sent(&core, &mut provider, text).await;
         assert_eq!(sent, Message::user(text));
     }
@@ -805,9 +865,10 @@ async fn a_skill_named_like_a_command_is_hidden_and_the_user_is_told() {
     tree.skill("project/.agents/skills/model/SKILL.md", "model", "x");
     let (core, mut provider) = core_on(&tree).await;
 
-    let sent = last_message_sent(&core, &mut provider, "/model fast").await;
-
-    assert_eq!(sent, Message::user("/model fast"));
+    for text in ["/model fast", "which /model is fast"] {
+        let sent = last_message_sent(&core, &mut provider, text).await;
+        assert_eq!(sent, Message::user(text));
+    }
     assert_eq!(
         core.warnings(),
         ["skill `model` cannot be typed as `/model`, a command has the name"]

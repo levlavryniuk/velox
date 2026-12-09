@@ -22,6 +22,8 @@ breaks one. This promise starts at 0.3.0, and earlier releases are not listed.
 - The TUI tells the terminal whether velox is working, waiting on a dialog, done or failed
   (the Program Status Protocol, OSC 7501), and rings the bell when a run ends or a dialog opens
   while the terminal is not focused, which marks the window in tmux.
+- A skill can be attached from anywhere in a message, not only at its start: `fix the parser
+  /review` sends the skill's instructions ahead of the text, and the TUI completes the name.
 
 ## 0.3.0
 

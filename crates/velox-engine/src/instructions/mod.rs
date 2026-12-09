@@ -6,18 +6,35 @@
 mod context_files;
 mod skills;
 
+use crate::commands::split_command;
 use crate::error::ExpandError;
 use crate::prompt::Environment;
 use crate::tools::ToolRegistry;
 use context_files::ContextFile;
 use skills::{Skill, SkillReader};
 
-/// The skill name and the user's own text in a message made by typing `/skill-name text`, as
-/// [`Core::submit`](crate::Core::submit) expands it. `None` for any other message. A Front-end
-/// shows such a message as what the user typed rather than as the skill's instructions.
+/// The skills a message attaches and the text the user typed to make it, when it is one that
+/// [`Core::submit`](crate::Core::submit) expanded: a skill named where the text started is put
+/// back there. `None` for any other message. A Front-end shows such a message as what the user
+/// typed rather than as the skills' instructions.
 #[must_use]
-pub fn split_skill_message(message: &str) -> Option<(&str, &str)> {
-    skills::split_expansion(message)
+pub fn split_skill_message(message: &str) -> Option<(Vec<&str>, String)> {
+    let (skills, text) = skills::split_expansion(message)?;
+    // The text still names every skill, except one that started it.
+    let leading = skills
+        .first()
+        .filter(|first| !slash_words(text).any(|name| name == **first));
+    let typed = match leading {
+        Some(name) => format!("/{name} {text}").trim_end().to_owned(),
+        None => text.to_owned(),
+    };
+    Some((skills, typed))
+}
+
+/// The words of `text` that start with a slash, without it: the skills it may name.
+fn slash_words(text: &str) -> impl Iterator<Item = &str> {
+    text.split_whitespace()
+        .filter_map(|word| word.strip_prefix('/'))
 }
 
 /// The skills and context files found for this working directory.
@@ -63,7 +80,7 @@ impl Instructions {
             .filter(|skill| skill.is_model_invocable())
     }
 
-    /// Every skill the user can invoke as `/name`, as `(name, description)`: the ones the model
+    /// Every skill the user can attach as `/name`, as `(name, description)`: the ones the model
     /// may not pick for itself too.
     pub(crate) fn skills(&self) -> impl Iterator<Item = (&str, &str)> {
         self.skills
@@ -71,17 +88,52 @@ impl Instructions {
             .map(|skill| (skill.name(), skill.description()))
     }
 
-    /// The message `/name args` stands for, when `name` is a skill; `None` otherwise.
+    /// `text` as the message it stands for: the instructions of every skill it names with a
+    /// `/name` word, then the text. A name that starts the text is taken out of it, as pi does;
+    /// one further on stays where it was typed. Text that names no skill is returned as it is,
+    /// and so are a command's (`is_command` says which names commands have, and those hide
+    /// skills) and a message that was expanded before.
     ///
     /// # Errors
     ///
-    /// Returns the error from reading the skill file.
-    pub(crate) fn expand(&self, name: &str, args: &str) -> Option<Result<String, ExpandError>> {
-        let skill = self.skills.iter().find(|skill| skill.name() == name)?;
-        Some(skill.expand(args).map_err(|source| ExpandError {
-            skill: name.to_owned(),
-            source,
-        }))
+    /// Returns the error from reading a skill file.
+    pub(crate) fn expand(
+        &self,
+        text: String,
+        is_command: impl Fn(&str) -> bool,
+    ) -> Result<String, ExpandError> {
+        let leading = split_command(&text);
+        if leading.is_some_and(|(name, _)| is_command(name))
+            || skills::split_expansion(&text).is_some()
+        {
+            return Ok(text);
+        }
+        let mut attached: Vec<&Skill> = Vec::new();
+        for name in slash_words(&text).filter(|name| !is_command(name)) {
+            if !attached.iter().any(|skill| skill.name() == name) {
+                attached.extend(self.skills.iter().find(|skill| skill.name() == name));
+            }
+        }
+        let Some(first) = attached.first() else {
+            return Ok(text);
+        };
+        let rest = match leading {
+            Some((name, args)) if name == first.name() => args,
+            _ => &text,
+        };
+        let mut parts = attached
+            .iter()
+            .map(|skill| {
+                skill.block().map_err(|source| ExpandError {
+                    skill: skill.name().to_owned(),
+                    source,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if !rest.is_empty() {
+            parts.push(rest.to_owned());
+        }
+        Ok(parts.join("\n\n"))
     }
 
     /// The system-prompt sections: the skills list, then the context files. Either is left out

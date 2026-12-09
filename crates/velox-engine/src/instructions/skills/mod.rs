@@ -79,13 +79,13 @@ impl Skill {
         &self.description
     }
 
-    /// The message the user sends by typing `/name args`: the skill's instructions in a tag, as
-    /// pi sends them, then what the user added.
+    /// The skill's instructions in a tag, as pi sends them: what typing `/name` attaches to a
+    /// message.
     ///
     /// # Errors
     ///
     /// Returns the error from reading the skill file, which may have changed since discovery.
-    pub(super) fn expand(&self, args: &str) -> std::io::Result<String> {
+    pub(super) fn block(&self) -> std::io::Result<String> {
         let (source, references) = match &self.source {
             SkillSource::File(path) => (
                 Cow::Owned(std::fs::read_to_string(path)?),
@@ -96,27 +96,27 @@ impl Skill {
             ),
             SkillSource::Bundled => (Cow::Borrowed(BUNDLED), "Bundled with velox.".to_owned()),
         };
-        let mut message = format!(
+        Ok(format!(
             "<skill name=\"{}\" location=\"{}\">\n{references}\n\n{}\n</skill>",
             self.name,
             self.location(),
             frontmatter::body(&source).trim(),
-        );
-        if !args.is_empty() {
-            message.push_str("\n\n");
-            message.push_str(args);
-        }
-        Ok(message)
+        ))
     }
 }
 
-/// The skill name and the user's own text in a message [`Skill::expand`] made; `None` for any
-/// other message.
-pub(super) fn split_expansion(message: &str) -> Option<(&str, &str)> {
-    let rest = message.strip_prefix("<skill name=\"")?;
-    let (name, rest) = rest.split_once('"')?;
-    let (_, after) = rest.split_once("\n</skill>")?;
-    Some((name, after.strip_prefix("\n\n").unwrap_or(after)))
+/// The names of the skills whose [blocks](Skill::block) `message` starts with, and the user's own
+/// text after them; `None` for a message that starts with none.
+pub(super) fn split_expansion(message: &str) -> Option<(Vec<&str>, &str)> {
+    let mut names = Vec::new();
+    let mut rest = message;
+    while let Some(block) = rest.strip_prefix("<skill name=\"") {
+        let (name, body) = block.split_once('"')?;
+        let (_, after) = body.split_once("\n</skill>")?;
+        names.push(name);
+        rest = after.strip_prefix("\n\n").unwrap_or(after);
+    }
+    (!names.is_empty()).then_some((names, rest))
 }
 
 /// The tool the model loads skill files with.
@@ -372,7 +372,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_expansion_splits_into_the_name_and_what_the_user_added() {
+    fn a_message_splits_into_its_skills_and_what_the_user_wrote() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("SKILL.md");
         let skill = Skill {
@@ -382,12 +382,17 @@ mod tests {
             model_invocation_disabled: false,
         };
         std::fs::write(&path, "---\nname: review\ndescription: x\n---\nBody\n").unwrap();
+        let block = skill.block().unwrap();
 
-        let with_args = skill.expand("src/lib.rs").unwrap();
-        let alone = skill.expand("").unwrap();
-
-        assert_eq!(split_expansion(&with_args), Some(("review", "src/lib.rs")));
-        assert_eq!(split_expansion(&alone), Some(("review", "")));
+        assert_eq!(
+            split_expansion(&format!("{block}\n\nsrc/lib.rs")),
+            Some((vec!["review"], "src/lib.rs"))
+        );
+        assert_eq!(split_expansion(&block), Some((vec!["review"], "")));
+        assert_eq!(
+            split_expansion(&format!("{block}\n\n{block}\n\nboth")),
+            Some((vec!["review", "review"], "both"))
+        );
         assert_eq!(split_expansion("<skill name=\"x\"> no end"), None);
         assert_eq!(split_expansion("hello"), None);
     }

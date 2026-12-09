@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use tokio::sync::mpsc;
+use velox_protocol::Message;
 use velox_terminal_ui::{Keymap, Options, Theme, pick_session_with};
 use velox_test_fakes::{
     CALLS_ID, Emulator, FakeProviderHandle, Harness, calls_plugin, collect, commands_plugin,
@@ -52,6 +53,43 @@ async fn a_slash_lists_the_commands_and_typing_narrows_them_until_tab_takes_one(
         pictures.of("taken")
     );
     assert!(!pictures.of("taken").contains("/reload"), "the list closed");
+}
+
+#[tokio::test]
+async fn a_slash_further_on_offers_the_skills_and_enter_sends_the_message_with_one_attached() {
+    let mut harness = Harness::new().await;
+    let mut steps = vec![Type("explain plugins /ve"), Shot("offered")];
+    steps.extend([key(KeyCode::Tab), Type("too /v"), Shot("partial")]);
+    steps.extend([enter(), Wait(300), Shot("sent")]);
+    steps.extend(quit());
+
+    let (_, pictures) = play(&mut harness, options(), steps, answer_all).await;
+
+    let offered: Vec<_> = pictures
+        .of("offered")
+        .lines()
+        .filter(|row| row.starts_with(" /"))
+        .collect();
+    assert_eq!(offered.len(), 1, "only the skill: {offered:?}");
+    assert!(
+        pictures.of("partial").contains("\n /velox"),
+        "still offered"
+    );
+    assert!(
+        pictures
+            .of("sent")
+            .contains("> explain plugins skill:velox too /v"),
+        "enter sent it as typed: {}",
+        pictures.of("sent")
+    );
+    let requests = harness.provider.recorded().await;
+    let sent = requests
+        .first()
+        .and_then(|request| request.messages.last())
+        .and_then(Message::user_text)
+        .unwrap_or_default();
+    assert!(sent.starts_with("<skill name=\"velox\""), "{sent}");
+    assert!(sent.ends_with("explain plugins /velox too /v"), "{sent}");
 }
 
 #[tokio::test]

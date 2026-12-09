@@ -31,15 +31,13 @@ pub(crate) fn candidates(history: &[Message], show: impl Fn(&str) -> String) -> 
     found
 }
 
-/// What to put in the editor to edit the message `stored`: as it was typed, so a skill's
-/// instructions go back to `/name arguments` and expand again when submitted.
+/// What to put in the editor to edit the message `stored`: as it was typed, so the skills it
+/// attaches go back to their `/name` and expand again when submitted.
 pub(crate) fn editable(stored: TextWithImages) -> TextWithImages {
-    let text = match split_skill_message(&stored.text) {
-        Some((name, "")) => format!("/{name}"),
-        Some((name, args)) => format!("/{name} {args}"),
-        None => return stored,
-    };
-    TextWithImages { text, ..stored }
+    match split_skill_message(&stored.text) {
+        Some((_, text)) => TextWithImages { text, ..stored },
+        None => stored,
+    }
 }
 
 #[cfg(test)]
@@ -74,6 +72,10 @@ mod tests {
         let edited = |stored: &str| editable(TextWithImages::new(stored)).text;
         assert_eq!(edited(expanded), "/review src/lib.rs");
         assert_eq!(edited(&expanded.replace("\n\nsrc/lib.rs", "")), "/review");
+        assert_eq!(
+            edited(&expanded.replace("src/lib.rs", "then /review src")),
+            "then /review src"
+        );
         assert_eq!(edited("plain\ntext"), "plain\ntext");
     }
 }
