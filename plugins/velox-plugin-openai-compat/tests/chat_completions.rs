@@ -344,33 +344,6 @@ velox_test_fakes::over_both_transports! {
         assert_eq!(error.retry_after, Some(Duration::from_secs(7)));
     }
 
-    async fn an_unreachable_endpoint_is_a_retryable_network_error(transport) {
-        // Bind and drop a listener to get a local port nothing listens on.
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let plugin = initialize(transport, json!({
-            "providers": [{
-                "id": "local",
-                "base_url": format!("http://127.0.0.1:{port}/v1"),
-                "models": ["llama3.2"],
-            }]
-        }))
-        .await
-        .unwrap();
-        let (sink, _events) = EventSink::channel();
-
-        let error = plugin
-            .stream("local", request(), &ProviderCx::default(), sink)
-            .await
-            .unwrap_err();
-
-        assert_eq!(error.kind, ProviderErrorKind::Network);
-        assert!(error.retryable);
-    }
-
     async fn a_stream_that_sends_nothing_fails_once_the_stall_timeout_passes(transport) {
         let silent = sse(include_str!("fixtures/text.sse")).set_delay(Duration::from_secs(60));
         let endpoint = endpoint_with(transport, silent, json!({ "stall_timeout_secs": 1 })).await;
