@@ -2206,9 +2206,9 @@ dependencies = [
 
 [[package]]
 name = "nix"
-version = "0.31.3"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
 dependencies = [
  "bitflags 2.13.2",
  "cfg-if",
@@ -4232,7 +4232,7 @@ version = "0.4.0"
 dependencies = [
  "hex",
  "image",
- "nix 0.31.3",
+ "nix 0.32.0",
  "schemars",
  "serde",
  "serde_json",
@@ -4313,7 +4313,7 @@ dependencies = [
 name = "velox-plugin-shell"
 version = "0.4.0"
 dependencies = [
- "nix 0.31.3",
+ "nix 0.32.0",
  "schemars",
  "serde",
  "serde_json",
@@ -4328,7 +4328,7 @@ name = "velox-plugin-subagents"
 version = "0.4.0"
 dependencies = [
  "insta",
- "nix 0.31.3",
+ "nix 0.32.0",
  "schemars",
  "serde",
  "serde_json",
@@ -4399,7 +4399,7 @@ dependencies = [
  "ignore",
  "imagesize",
  "insta",
- "nix 0.31.3",
+ "nix 0.32.0",
  "proptest",
  "pulldown-cmark",
  "serde_json",
@@ -5103,7 +5103,7 @@ dependencies = [
  "indexmap",
  "libc",
  "memchr",
- "nix 0.31.3",
+ "nix 0.32.0",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",
