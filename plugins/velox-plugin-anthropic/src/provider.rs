@@ -1,13 +1,11 @@
 //! The provider: requests to the API, and the model catalog they depend on.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
-use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use velox_sdk::{
     AuthMethod, Credential, EventSink, LoginCx, Model, ModelCost, Origin, PluginError, Provider,
-    ProviderCx, ProviderError, ProviderErrorKind, Request, SseParser,
+    ProviderCx, ProviderError, ProviderErrorKind, Request, http,
 };
 
 use crate::access::Access;
@@ -52,13 +50,7 @@ impl<A: Access> Anthropic<A> {
             auth,
             cache: config.cache_retention(),
             prices: config.prices().clone(),
-            client: reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(30))
-                .read_timeout(config.stall_timeout())
-                .build()
-                .map_err(|error| {
-                    PluginError::new(format!("cannot start the HTTP client: {error}"))
-                })?,
+            client: http::client(reqwest::Client::builder(), config.stall_timeout())?,
             catalog: Catalog::default(),
         })
     }
@@ -104,7 +96,7 @@ impl<A: Access> Anthropic<A> {
             let call = self
                 .call(reqwest::Method::GET, "/v1/models", cx, &[])?
                 .query(&query);
-            let response = send(call).await?;
+            let response = http::send(call, http_error).await?;
             let page: Page = response.json().await.map_err(|error| {
                 ProviderError::new(
                     ProviderErrorKind::Other,
@@ -164,40 +156,14 @@ impl<A: Access> Anthropic<A> {
                 &[("accept", "text/event-stream")],
             )?
             .json(&body);
-        let response = send(call).await?;
 
         let declared_tool_name = |wire: &str| self.auth.declared_tool_name(wire, &request.tools);
         let mut decoder = Decoder::new(
             entry.as_ref().map(|entry| &entry.model),
             &declared_tool_name,
         );
-        let mut parser = SseParser::default();
-        let mut bytes = response.bytes_stream();
-        while let Some(chunk) = bytes.next().await {
-            let chunk = chunk.map_err(|error| network_error(&error))?;
-            if decoded(&mut decoder, parser.push(&chunk)?, sink)? {
-                return Ok(());
-            }
-        }
-        if decoded(&mut decoder, parser.finish()?, sink)? {
-            return Ok(());
-        }
-        Err(Decoder::end_of_stream())
+        http::stream(call, http_error, &mut decoder, sink).await
     }
-}
-
-/// Hands complete SSE payloads to `decoder`; `true` means the stream completed.
-fn decoded(
-    decoder: &mut Decoder<'_>,
-    payloads: impl IntoIterator<Item = String>,
-    sink: &EventSink,
-) -> Result<bool, ProviderError> {
-    for payload in payloads {
-        if decoder.handle(&payload, sink)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 impl<A: Access> Provider for Anthropic<A> {
@@ -230,12 +196,12 @@ impl<A: Access> Provider for Anthropic<A> {
         cx: &ProviderCx,
         sink: EventSink,
     ) -> Result<(), ProviderError> {
-        tokio::select! {
-            () = cx.cancel().cancelled() => {
-                Err(ProviderError::new(ProviderErrorKind::Cancelled, "cancelled"))
-            }
-            result = self.request(&request, cx, &sink) => result.map_err(|error| self.auth.rejected(error)),
-        }
+        let request = async {
+            self.request(&request, cx, &sink)
+                .await
+                .map_err(|error| self.auth.rejected(error))
+        };
+        http::or_cancelled(cx, request).await
     }
 }
 
@@ -300,32 +266,4 @@ fn insert_header(
     }
     headers.insert(name, value);
     Ok(())
-}
-
-/// Sends `call`, and turns an unsuccessful answer into the error it describes.
-async fn send(call: reqwest::RequestBuilder) -> Result<reqwest::Response, ProviderError> {
-    let response = call.send().await.map_err(|error| network_error(&error))?;
-    let status = response.status();
-    if status.is_success() {
-        return Ok(response);
-    }
-    let retry_after = response
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse().ok())
-        .map(Duration::from_secs);
-    let body = response.text().await.unwrap_or_default();
-    Err(http_error(status.as_u16(), &body, retry_after))
-}
-
-/// A request that failed on the way. One that timed out once connected got nothing for the
-/// stall timeout, which reqwest's own message does not say.
-fn network_error(error: &reqwest::Error) -> ProviderError {
-    let message = if error.is_timeout() && !error.is_connect() {
-        format!("{error}: the stream stalled, sending nothing for too long")
-    } else {
-        error.to_string()
-    };
-    ProviderError::new(ProviderErrorKind::Network, message)
 }

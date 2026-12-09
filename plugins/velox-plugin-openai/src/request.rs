@@ -8,9 +8,6 @@ use velox_sdk::{
 
 use crate::credential::Access;
 
-/// The longest tool-call id the API accepts.
-const MAX_ID_LENGTH: usize = 64;
-
 /// The body of `POST /responses` for `request`, which asks for a stream.
 ///
 /// Both backends get the same body, with two differences. The Codex backend refuses an output
@@ -26,7 +23,7 @@ pub(crate) fn body(
     model: Option<&Model>,
     access: &Access,
 ) -> Value {
-    let history = replay::transform(&request.messages, origin, normalize_id);
+    let history = replay::transform(&request.messages, origin, replay::normalize_id);
     let mut body = Map::from_iter([
         ("model".to_owned(), json!(request.model)),
         ("store".to_owned(), json!(false)),
@@ -70,23 +67,6 @@ fn reasoning(level: ThinkingLevel, model: Option<&Model>) -> Option<Value> {
 /// An effort, with the summary of the reasoning that velox shows as the model's thinking.
 fn reasoning_effort(effort: &str) -> Value {
     json!({ "effort": effort, "summary": "auto" })
-}
-
-/// A tool-call id the API accepts: `[a-zA-Z0-9_-]{1,64}`. Ids it produced itself pass through.
-/// Two ids that differ only after their 64th character come out the same.
-fn normalize_id(id: &str) -> String {
-    let id: String = id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(MAX_ID_LENGTH)
-        .collect();
-    if id.is_empty() { "call".to_owned() } else { id }
 }
 
 fn wire_tools(tools: &[ToolDeclaration]) -> Value {
@@ -199,25 +179,4 @@ fn wire_call(call: &ToolCall) -> Value {
         "name": call.name,
         "arguments": arguments,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ids_the_api_accepts_are_left_alone() {
-        assert_eq!(normalize_id("call_01A-b_9"), "call_01A-b_9");
-    }
-
-    #[test]
-    fn other_characters_become_underscores_and_the_id_is_cut_to_length() {
-        assert_eq!(normalize_id("call|abc.def"), "call_abc_def");
-        assert_eq!(normalize_id(&"x".repeat(450)).len(), 64);
-    }
-
-    #[test]
-    fn an_empty_id_still_names_the_call() {
-        assert_eq!(normalize_id(""), "call");
-    }
 }

@@ -5,6 +5,17 @@ use std::future::Future;
 use velox_plugin::{EventSink, LoginCx, ProviderCx};
 use velox_protocol::{AuthMethod, Credential, Model, ProviderError, ProviderErrorKind, Request};
 
+/// The argument text a model wrote for a tool call, as JSON. Text that is empty is no
+/// arguments. Text that is not JSON is passed on as a string, which the Core's schema validation
+/// rejects like any other malformed call.
+#[must_use]
+pub fn tool_arguments(text: &str) -> serde_json::Value {
+    if text.trim().is_empty() {
+        return serde_json::json!({});
+    }
+    serde_json::from_str(text).unwrap_or_else(|_| serde_json::Value::String(text.to_owned()))
+}
+
 /// A connection from the Core to an LLM service: its models and streaming.
 ///
 /// Authors write `async fn` in their impl; the `Send` bound on the returned futures is what the
@@ -76,4 +87,18 @@ pub trait Provider: Send + Sync + 'static {
         cx: &ProviderCx,
         sink: EventSink,
     ) -> impl Future<Output = Result<(), ProviderError>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::tool_arguments;
+
+    #[test]
+    fn argument_text_is_json_when_it_can_be_and_itself_when_it_cannot() {
+        assert_eq!(tool_arguments(r#"{"path": "a"}"#), json!({"path": "a"}));
+        assert_eq!(tool_arguments(" \n"), json!({}));
+        assert_eq!(tool_arguments("{\"path\": "), json!("{\"path\": "));
+    }
 }

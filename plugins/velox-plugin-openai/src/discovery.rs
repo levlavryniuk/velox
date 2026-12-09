@@ -7,12 +7,12 @@
 
 use serde::Deserialize;
 use velox_sdk::ThinkingLevel::{High, Low, Medium, Minimal, Off, Xhigh};
-use velox_sdk::{Modality, Model, ProviderError, ProviderErrorKind, ThinkingLevel};
+use velox_sdk::{Modality, Model, ProviderError, ProviderErrorKind, ThinkingLevel, http};
 
 use crate::catalog::MAX_OUTPUT;
 use crate::credential::Subscription;
+use crate::error::http_error;
 use crate::oauth::ORIGINATOR;
-use crate::provider::send;
 
 /// The Codex release whose catalogue this plugin understands. The backend hides the models that
 /// need a newer client than the one it is told about, so this is what lets new models through.
@@ -99,7 +99,7 @@ pub(crate) async fn list(
         .bearer_auth(&subscription.access_token)
         .header("chatgpt-account-id", &subscription.account_id)
         .header("originator", ORIGINATOR);
-    let response = send(call).await?;
+    let response = http::send(call, http_error).await?;
     let listing: Listing = response.json().await.map_err(|error| {
         ProviderError::new(
             ProviderErrorKind::Other,

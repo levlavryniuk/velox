@@ -5,13 +5,11 @@ use std::time::Duration;
 
 use schemars::JsonSchema;
 use serde::Deserialize;
-use velox_sdk::{Modality, Model, ModelCost, PluginError, ThinkingLevel};
+use velox_sdk::{Modality, Model, ModelCost, PluginError, ThinkingLevel, http};
 
 const DEFAULT_API_URL: &str = "https://api.openai.com/v1";
 const DEFAULT_SUBSCRIPTION_URL: &str = "https://chatgpt.com/backend-api/codex";
 const DEFAULT_AUTH_URL: &str = "https://auth.openai.com";
-/// Long enough for a model that reasons a while before it streams anything.
-const DEFAULT_STALL_TIMEOUT_SECS: u64 = 300;
 /// OpenAI registers this loopback port for the Codex client.
 pub(crate) const DEFAULT_CALLBACK_PORT: u16 = 1455;
 /// OpenAI registers this fallback loopback port for the Codex client too.
@@ -122,10 +120,10 @@ impl Config {
 
     /// How long a service may send nothing before a request is given up.
     pub(crate) fn stall_timeout(&self) -> Duration {
-        Duration::from_secs(
-            self.stall_timeout_secs
-                .map_or(DEFAULT_STALL_TIMEOUT_SECS, NonZeroU64::get),
-        )
+        self.stall_timeout_secs
+            .map_or(http::DEFAULT_STALL_TIMEOUT, |secs| {
+                Duration::from_secs(secs.get())
+            })
     }
 }
 

@@ -21,11 +21,11 @@ pub const ID: &str = "openai-compat";
 
 fn builder() -> PluginBuilder<Config> {
     PluginBuilder::<Config>::with_config(ID).providers(|config| {
-        Ok(config
+        config
             .validated_providers()?
             .into_iter()
             .map(OpenAiCompat::new)
-            .collect())
+            .collect()
     })
 }
 

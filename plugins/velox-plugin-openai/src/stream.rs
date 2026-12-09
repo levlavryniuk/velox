@@ -1,10 +1,10 @@
 //! Decoding the Responses API's event stream into provider events.
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use velox_sdk::{
     EventSink, Model, ProviderError, ProviderErrorKind, ProviderEvent, StopReason, ToolCall, Usage,
-    cost,
+    cost, http, tool_arguments,
 };
 
 use crate::error::{WireError, stream_error};
@@ -154,9 +154,10 @@ impl<'a> Decoder<'a> {
             called_tool: false,
         }
     }
+}
 
-    /// Handles one SSE payload; `Ok(true)` once the response is complete.
-    pub(crate) fn handle(&mut self, data: &str, sink: &EventSink) -> Result<bool, ProviderError> {
+impl http::Decoder for Decoder<'_> {
+    fn handle(&mut self, data: &str, sink: &EventSink) -> Result<bool, ProviderError> {
         let event: Event = serde_json::from_str(data).map_err(|error| {
             ProviderError::new(
                 ProviderErrorKind::Other,
@@ -207,15 +208,9 @@ impl<'a> Decoder<'a> {
         }
         Ok(false)
     }
+}
 
-    /// The connection closed before the response completed: it was cut short.
-    pub(crate) fn end_of_stream() -> ProviderError {
-        ProviderError::new(
-            ProviderErrorKind::Network,
-            "the stream ended before the response completed",
-        )
-    }
-
+impl Decoder<'_> {
     fn finish_item(&mut self, item: Item, sink: &EventSink) {
         match item {
             Item::Reasoning(item) => {
@@ -233,7 +228,7 @@ impl<'a> Decoder<'a> {
                 sink.push(ProviderEvent::ToolCall(ToolCall {
                     id: call_id,
                     name,
-                    args: parse_arguments(&arguments),
+                    args: tool_arguments(&arguments),
                 }));
             }
             Item::Other => {}
@@ -255,13 +250,4 @@ impl<'a> Decoder<'a> {
         };
         sink.push(ProviderEvent::Done { stop_reason });
     }
-}
-
-/// The model's argument text as JSON; text that is not JSON is passed on as a string, which the
-/// Core's schema validation rejects like any other malformed call.
-fn parse_arguments(text: &str) -> Value {
-    if text.trim().is_empty() {
-        return json!({});
-    }
-    serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned()))
 }

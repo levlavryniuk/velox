@@ -6,12 +6,10 @@ use std::time::Duration;
 use schemars::{JsonSchema, Schema};
 use serde::Deserialize;
 use serde_json::Value;
-use velox_sdk::{Modality, Model, PluginError, ThinkingLevel};
+use velox_sdk::{Modality, Model, PluginError, ThinkingLevel, http};
 
 pub(crate) const DEFAULT_CONTEXT_WINDOW: u32 = 128_000;
 pub(crate) const DEFAULT_MAX_OUTPUT: u32 = 16_384;
-/// Long enough for a local endpoint to load a model before it answers.
-const DEFAULT_STALL_TIMEOUT_SECS: u64 = 300;
 
 /// The plugin's config: one entry per endpoint.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -92,10 +90,10 @@ impl ProviderConfig {
 
     /// How long the endpoint may send nothing before a request is given up.
     pub(crate) fn stall_timeout(&self) -> Duration {
-        Duration::from_secs(
-            self.stall_timeout_secs
-                .map_or(DEFAULT_STALL_TIMEOUT_SECS, NonZeroU64::get),
-        )
+        self.stall_timeout_secs
+            .map_or(http::DEFAULT_STALL_TIMEOUT, |secs| {
+                Duration::from_secs(secs.get())
+            })
     }
 }
 

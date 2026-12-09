@@ -4,10 +4,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::Value;
-use velox_sdk::{ProviderError, ProviderErrorKind};
-
-/// How much of an error body is kept in an error message when it is not the service's own.
-const ERROR_BODY_LIMIT: usize = 500;
+use velox_sdk::{ProviderError, ProviderErrorKind, http};
 
 /// What a service says about a failure, in an HTTP error body, an `error` stream event or a
 /// `response.failed` one. The public API and the Codex backend differ in which fields they
@@ -30,7 +27,7 @@ impl WireError {
     /// Codex backend, or text that is neither.
     fn from_body(body: &str) -> Self {
         let Ok(value) = serde_json::from_str::<Value>(body) else {
-            return Self::message_only(body.chars().take(ERROR_BODY_LIMIT).collect());
+            return Self::message_only(http::excerpt(body));
         };
         if let Some(error) = value.get("error") {
             if let Some(message) = error.as_str() {
@@ -42,7 +39,7 @@ impl WireError {
         }
         match value.get("detail").and_then(Value::as_str) {
             Some(detail) => Self::message_only(detail.to_owned()),
-            None => Self::message_only(body.chars().take(ERROR_BODY_LIMIT).collect()),
+            None => Self::message_only(http::excerpt(body)),
         }
     }
 

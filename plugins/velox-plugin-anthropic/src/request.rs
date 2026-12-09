@@ -16,8 +16,6 @@ const FALLBACK_MAX_TOKENS: u32 = 8192;
 /// The most output a request asks for when it names no limit. Output is only billed once
 /// produced, but the API also reserves rate limit for the whole of `max_tokens`.
 const DEFAULT_MAX_TOKENS_CAP: u32 = 32_000;
-/// The longest tool-call id the API accepts.
-const MAX_ID_LENGTH: usize = 64;
 
 /// What a request to `origin`'s model needs beyond the Core's [`Request`].
 pub(crate) struct Settings<'a> {
@@ -34,7 +32,7 @@ pub(crate) struct Settings<'a> {
 /// The body of `POST /v1/messages` for `request`, which asks for a stream.
 pub(crate) fn body(request: &Request, settings: &Settings<'_>) -> Value {
     let max_tokens = max_tokens(request, settings.entry);
-    let history = replay::transform(&request.messages, settings.origin, normalize_id);
+    let history = replay::transform(&request.messages, settings.origin, replay::normalize_id);
     let mut body = Map::from_iter([
         ("model".to_owned(), json!(request.model)),
         ("max_tokens".to_owned(), json!(max_tokens)),
@@ -74,23 +72,6 @@ fn max_tokens(request: &Request, entry: Option<&Entry>) -> u32 {
             entry.model.max_output.min(DEFAULT_MAX_TOKENS_CAP)
         })
     })
-}
-
-/// A tool-call id the API accepts: `[a-zA-Z0-9_-]{1,64}`. Ids it produced itself pass through.
-/// Two ids that differ only after their 64th character come out the same.
-fn normalize_id(id: &str) -> String {
-    let id: String = id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(MAX_ID_LENGTH)
-        .collect();
-    if id.is_empty() { "call".to_owned() } else { id }
 }
 
 fn wire_tools(tools: &[ToolDeclaration], tool_name: ToolNameMapping<'_>) -> Value {
@@ -233,25 +214,4 @@ fn wire_call(call: &ToolCall, tool_name: ToolNameMapping<'_>) -> Value {
         json!({})
     };
     json!({ "type": "tool_use", "id": call.id, "name": tool_name(&call.name), "input": input })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::normalize_id;
-
-    #[test]
-    fn ids_the_api_accepts_are_left_alone() {
-        assert_eq!(normalize_id("toolu_01A-b_9"), "toolu_01A-b_9");
-    }
-
-    #[test]
-    fn other_characters_become_underscores_and_the_id_is_cut_to_length() {
-        assert_eq!(normalize_id("call|abc.def"), "call_abc_def");
-        assert_eq!(normalize_id(&"x".repeat(450)).len(), 64);
-    }
-
-    #[test]
-    fn an_empty_id_still_names_the_call() {
-        assert_eq!(normalize_id(""), "call");
-    }
 }

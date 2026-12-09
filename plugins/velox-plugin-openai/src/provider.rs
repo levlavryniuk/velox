@@ -2,12 +2,10 @@
 //! calls for.
 
 use std::sync::{PoisonError, RwLock};
-use std::time::Duration;
 
-use futures_util::StreamExt;
 use velox_sdk::{
     AuthMethod, Credential, EventSink, LoginCx, Model, Origin, PluginError, Provider, ProviderCx,
-    ProviderError, ProviderErrorKind, Request, SseParser,
+    ProviderError, ProviderErrorKind, Request, http,
 };
 
 use crate::catalog::{self, Billing};
@@ -47,12 +45,11 @@ impl OpenAi {
     /// Fails when `config` is invalid.
     pub(crate) fn new(id: impl Into<String>, config: &Config) -> Result<Self, PluginError> {
         let endpoints = config.endpoints()?;
-        let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(30))
-            .read_timeout(config.stall_timeout())
-            .user_agent(concat!("velox-plugin-openai/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|error| PluginError::new(format!("cannot start the HTTP client: {error}")))?;
+        let agent = concat!("velox-plugin-openai/", env!("CARGO_PKG_VERSION"));
+        let client = http::client(
+            reqwest::Client::builder().user_agent(agent),
+            config.stall_timeout(),
+        )?;
         Ok(Self {
             id: id.into(),
             oauth: OAuth::new(client.clone(), &endpoints),
@@ -136,25 +133,8 @@ impl OpenAi {
             model: request.model.clone(),
         };
         let body = request::body(request, &origin, model.as_ref(), &access);
-        let response = send(self.call(&access, &body)).await?;
-
         let mut decoder = Decoder::new(model.as_ref());
-        let mut parser = SseParser::default();
-        let mut bytes = response.bytes_stream();
-        while let Some(chunk) = bytes.next().await {
-            let chunk = chunk.map_err(|error| network_error(&error))?;
-            for data in parser.push(&chunk)? {
-                if decoder.handle(&data, sink)? {
-                    return Ok(());
-                }
-            }
-        }
-        for data in parser.finish()? {
-            if decoder.handle(&data, sink)? {
-                return Ok(());
-            }
-        }
-        Err(Decoder::end_of_stream())
+        http::stream(self.call(&access, &body), http_error, &mut decoder, sink).await
     }
 }
 
@@ -216,41 +196,6 @@ impl Provider for OpenAi {
         cx: &ProviderCx,
         sink: EventSink,
     ) -> Result<(), ProviderError> {
-        tokio::select! {
-            () = cx.cancel().cancelled() => {
-                Err(ProviderError::new(ProviderErrorKind::Cancelled, "cancelled"))
-            }
-            result = self.request(&request, cx, &sink) => result,
-        }
+        http::or_cancelled(cx, self.request(&request, cx, &sink)).await
     }
-}
-
-/// Sends `call`, and turns an unsuccessful answer into the error it describes.
-pub(crate) async fn send(
-    call: reqwest::RequestBuilder,
-) -> Result<reqwest::Response, ProviderError> {
-    let response = call.send().await.map_err(|error| network_error(&error))?;
-    let status = response.status();
-    if status.is_success() {
-        return Ok(response);
-    }
-    let retry_after = response
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse().ok())
-        .map(Duration::from_secs);
-    let body = response.text().await.unwrap_or_default();
-    Err(http_error(status.as_u16(), &body, retry_after))
-}
-
-/// A request that failed on the way. One that timed out once connected got nothing for the
-/// stall timeout, which reqwest's own message does not say.
-fn network_error(error: &reqwest::Error) -> ProviderError {
-    let message = if error.is_timeout() && !error.is_connect() {
-        format!("{error}: the stream stalled, sending nothing for too long")
-    } else {
-        error.to_string()
-    };
-    ProviderError::new(ProviderErrorKind::Network, message)
 }

@@ -3,10 +3,7 @@
 use std::time::Duration;
 
 use serde::Deserialize;
-use velox_sdk::{ProviderError, ProviderErrorKind};
-
-/// How much of an error body is kept in an error message when it is not the API's own.
-const ERROR_BODY_LIMIT: usize = 500;
+use velox_sdk::{ProviderError, ProviderErrorKind, http};
 
 /// The `error` object of an HTTP error body and of an `error` stream event.
 #[derive(Debug, Deserialize)]
@@ -27,7 +24,7 @@ pub(crate) fn http_error(status: u16, body: &str, retry_after: Option<Duration>)
         Ok(body) => body.error,
         Err(_) => WireError {
             kind: None,
-            message: Some(body.chars().take(ERROR_BODY_LIMIT).collect()),
+            message: Some(http::excerpt(body)),
         },
     };
     let message = format!("HTTP {status}: {}", wire.message.as_deref().unwrap_or(""));

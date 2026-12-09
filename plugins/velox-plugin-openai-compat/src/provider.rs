@@ -4,20 +4,17 @@ use std::collections::BTreeMap;
 use std::sync::{PoisonError, RwLock};
 use std::time::Duration;
 
-use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use velox_sdk::{
-    AssistantMessage, AuthMethod, ContentBlock, Credential, EventSink, Message, Model, Provider,
-    ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent, Request, SseParser, StopReason,
-    TextWithImages, ToolCall, ToolDeclaration, ToolResult, Usage, cost, replay,
+    AssistantMessage, AuthMethod, ContentBlock, Credential, EventSink, Message, Model, PluginError,
+    Provider, ProviderCx, ProviderError, ProviderErrorKind, ProviderEvent, Request, StopReason,
+    TextWithImages, ToolCall, ToolDeclaration, ToolResult, Usage, cost, http, replay,
+    tool_arguments,
 };
 
 use crate::config::ProviderConfig;
 use crate::discovery::Listing;
-
-/// How much of an error body is kept in an error message.
-const ERROR_BODY_LIMIT: usize = 500;
 
 /// How long an endpoint has to list its models.
 const LISTING_TIMEOUT: Duration = Duration::from_secs(30);
@@ -34,27 +31,26 @@ pub(crate) struct OpenAiCompat {
 }
 
 impl OpenAiCompat {
-    pub(crate) fn new(config: &ProviderConfig) -> Self {
+    /// A provider for the endpoint `config` names.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the HTTP client cannot start.
+    pub(crate) fn new(config: &ProviderConfig) -> Result<Self, PluginError> {
         let models = config.models();
         let known_models = models
             .iter()
             .cloned()
             .map(|model| (model.id.clone(), model))
             .collect();
-        Self {
+        Ok(Self {
             id: config.id.clone(),
             base_url: config.base_url.trim_end_matches('/').to_owned(),
             requires_api_key: config.requires_api_key,
             models,
             known_models: RwLock::new(known_models),
-            // Building only fails when the TLS backend cannot initialise; the default client
-            // then fails the same way on the first request, with a proper `ProviderError`.
-            client: reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(30))
-                .read_timeout(config.stall_timeout())
-                .build()
-                .unwrap_or_default(),
-        }
+            client: http::client(reqwest::Client::builder(), config.stall_timeout())?,
+        })
     }
 
     /// The models the endpoint says it serves.
@@ -66,7 +62,7 @@ impl OpenAiCompat {
         if let Some(key) = api_key {
             call = call.bearer_auth(key);
         }
-        let response = checked(call.send().await.map_err(|error| network_error(&error))?).await?;
+        let response = http::send(call, http_error).await?;
         let listing: Listing = response.json().await.map_err(|error| {
             ProviderError::new(
                 ProviderErrorKind::Other,
@@ -111,25 +107,8 @@ impl OpenAiCompat {
         if let Some(key) = api_key {
             call = call.bearer_auth(key);
         }
-        let response = checked(call.send().await.map_err(|error| network_error(&error))?).await?;
-
         let mut decoder = Decoder::new(model);
-        let mut parser = SseParser::default();
-        let mut bytes = response.bytes_stream();
-        while let Some(chunk) = bytes.next().await {
-            let chunk = chunk.map_err(|error| network_error(&error))?;
-            for data in parser.push(&chunk)? {
-                if decoder.handle(&data, sink)? {
-                    return Ok(());
-                }
-            }
-        }
-        for data in parser.finish()? {
-            if decoder.handle(&data, sink)? {
-                return Ok(());
-            }
-        }
-        decoder.end_of_stream(sink)
+        http::stream(call, http_error, &mut decoder, sink).await
     }
 }
 
@@ -167,12 +146,7 @@ impl Provider for OpenAiCompat {
     ) -> Result<(), ProviderError> {
         let api_key = cx.credential().and_then(Credential::as_api_key);
         let model = self.model(&request.model);
-        tokio::select! {
-            () = cx.cancel().cancelled() => {
-                Err(ProviderError::new(ProviderErrorKind::Cancelled, "cancelled"))
-            }
-            result = self.request(&request, api_key, model, &sink) => result,
-        }
+        http::or_cancelled(cx, self.request(&request, api_key, model, &sink)).await
     }
 }
 
@@ -361,18 +335,9 @@ impl PartialCall {
             // Some servers leave the id out; the result only needs to match the call.
             id: self.id.unwrap_or_else(|| format!("call_{index}")),
             name: self.name,
-            args: parse_arguments(&self.arguments),
+            args: tool_arguments(&self.arguments),
         }
     }
-}
-
-/// The model's argument text as JSON; text that is not JSON is passed on as a string, which the
-/// Core's schema validation rejects like any other malformed call.
-fn parse_arguments(text: &str) -> Value {
-    if text.trim().is_empty() {
-        return json!({});
-    }
-    serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned()))
 }
 
 #[derive(Deserialize)]
@@ -424,7 +389,23 @@ impl Decoder {
         }
     }
 
-    /// Handles one SSE payload; `Ok(true)` once the stream is complete.
+    /// Emits the assembled tool calls, then `Done`.
+    fn complete(&mut self, stop_reason: StopReason, sink: &EventSink) {
+        let had_calls = !self.calls.is_empty();
+        for (index, call) in std::mem::take(&mut self.calls) {
+            sink.push(ProviderEvent::ToolCall(call.into_call(index)));
+        }
+        // Some servers (Ollama) finish a tool-calling response with `stop`.
+        let stop_reason = if had_calls && stop_reason == StopReason::Stop {
+            StopReason::ToolUse
+        } else {
+            stop_reason
+        };
+        sink.push(ProviderEvent::Done { stop_reason });
+    }
+}
+
+impl http::Decoder for Decoder {
     fn handle(&mut self, data: &str, sink: &EventSink) -> Result<bool, ProviderError> {
         if data.trim() == "[DONE]" {
             self.complete(self.stop_reason.unwrap_or(StopReason::Stop), sink);
@@ -475,30 +456,12 @@ impl Decoder {
 
     /// The connection closed without `[DONE]`. Some servers do that after the finish reason;
     /// with no finish reason either, the response was cut short.
-    fn end_of_stream(&mut self, sink: &EventSink) -> Result<(), ProviderError> {
+    fn end_of_stream(&mut self, sink: &EventSink) -> bool {
         let Some(stop_reason) = self.stop_reason else {
-            return Err(ProviderError::new(
-                ProviderErrorKind::Network,
-                "the stream ended before the response completed",
-            ));
+            return false;
         };
         self.complete(stop_reason, sink);
-        Ok(())
-    }
-
-    /// Emits the assembled tool calls, then `Done`.
-    fn complete(&mut self, stop_reason: StopReason, sink: &EventSink) {
-        let had_calls = !self.calls.is_empty();
-        for (index, call) in std::mem::take(&mut self.calls) {
-            sink.push(ProviderEvent::ToolCall(call.into_call(index)));
-        }
-        // Some servers (Ollama) finish a tool-calling response with `stop`.
-        let stop_reason = if had_calls && stop_reason == StopReason::Stop {
-            StopReason::ToolUse
-        } else {
-            stop_reason
-        };
-        sink.push(ProviderEvent::Done { stop_reason });
+        true
     }
 }
 
@@ -510,39 +473,13 @@ fn stop_reason(finish_reason: &str) -> StopReason {
     }
 }
 
-/// The response itself when it succeeded, else the error its status and body stand for.
-async fn checked(response: reqwest::Response) -> Result<reqwest::Response, ProviderError> {
-    let status = response.status();
-    if status.is_success() {
-        return Ok(response);
-    }
-    let retry_after = response
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse().ok())
-        .map(Duration::from_secs);
-    let text = response.text().await.unwrap_or_default();
-    Err(http_error(status.as_u16(), &text, retry_after))
-}
-
-/// A request that failed on the way. One that timed out once connected got nothing for the
-/// stall timeout, which reqwest's own message does not say.
-fn network_error(error: &reqwest::Error) -> ProviderError {
-    let message = if error.is_timeout() && !error.is_connect() {
-        format!("{error}: the stream stalled, sending nothing for too long")
-    } else {
-        error.to_string()
-    };
-    ProviderError::new(ProviderErrorKind::Network, message)
-}
-
+/// The failure of a request the endpoint answered with `status` and `body`.
 fn http_error(status: u16, body: &str, retry_after: Option<Duration>) -> ProviderError {
     let message = serde_json::from_str::<Chunk>(body)
         .ok()
         .and_then(|chunk| chunk.error)
         .and_then(|error| error.message)
-        .unwrap_or_else(|| body.chars().take(ERROR_BODY_LIMIT).collect());
+        .unwrap_or_else(|| http::excerpt(body));
     let message = format!("HTTP {status}: {message}");
     let overflow = {
         let lower = message.to_lowercase();

@@ -6,6 +6,28 @@
 
 use velox_protocol::{AssistantBlock, AssistantMessage, Message, Origin};
 
+/// The longest tool-call id [`normalize_id`] answers.
+const MAX_ID_LENGTH: usize = 64;
+
+/// `id` as a tool-call id the Anthropic and `OpenAI` APIs both accept, `[a-zA-Z0-9_-]{1,64}`:
+/// what a provider for either hands to [`transform`]. An id either API produced passes through.
+/// Two ids that differ only after their 64th character come out the same.
+#[must_use]
+pub fn normalize_id(id: &str) -> String {
+    let id: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(MAX_ID_LENGTH)
+        .collect();
+    if id.is_empty() { "call".to_owned() } else { id }
+}
+
 /// The text of the user-role message that carries an agent notice from `plugin` to a model:
 /// the shared mapping, for a provider whose API has nothing better.
 ///
@@ -153,6 +175,23 @@ mod tests {
 
     fn replay_one(origin: Origin, content: Vec<AssistantBlock>) -> Vec<Message> {
         transform(&[assistant(origin, content)], &target(), str::to_owned)
+    }
+
+    #[test]
+    fn ids_the_apis_accept_are_left_alone() {
+        assert_eq!(normalize_id("toolu_01A-b_9"), "toolu_01A-b_9");
+        assert_eq!(normalize_id("call_01A-b_9"), "call_01A-b_9");
+    }
+
+    #[test]
+    fn other_characters_become_underscores_and_the_id_is_cut_to_length() {
+        assert_eq!(normalize_id("call|abc.def"), "call_abc_def");
+        assert_eq!(normalize_id(&"x".repeat(450)).len(), 64);
+    }
+
+    #[test]
+    fn an_empty_id_still_names_the_call() {
+        assert_eq!(normalize_id(""), "call");
     }
 
     #[test]

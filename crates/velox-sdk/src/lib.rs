@@ -48,6 +48,8 @@ mod command;
 mod core_rpc;
 pub mod cost;
 mod hooks;
+#[cfg(feature = "http")]
+pub mod http;
 pub mod login;
 mod provider;
 pub mod replay;
@@ -60,7 +62,7 @@ pub use command::{Command, CommandError};
 pub use hooks::{
     AmendHook, ContextHook, InputHook, Observer, SystemPrompt, ToolCallHook, ToolResultHook,
 };
-pub use provider::Provider;
+pub use provider::{Provider, tool_arguments};
 pub use serve::run;
 pub use sse::{MAX_SSE_BYTES, SseParser, SseTooLong};
 pub use tool::{Tool, ToolError};

@@ -50,6 +50,8 @@ Implement `Provider`: `id`, `models` and `stream`. Register with `.provider(...)
 
 `ProviderCx` supplies the credential and cancellation. Declare `auth` methods and implement `login` and optional `refresh` if needed. The Core owns credential storage; login uses its dialogs/notices. Do not read the credential file yourself. `velox_sdk::cost::calculate` prices normalized usage; replay helpers handle model/provider changes and incomplete answers, and `replay::agent_notice_text` is the shared user-role text for a `Message::AgentNotice`. Preserve opaque thinking `provider_data` for providers that require signatures on replay.
 
+For a service that answers over HTTP in server-sent events, the `http` feature of `velox-sdk` adds `velox_sdk::http`: `stream` sends a `reqwest` request and hands each event to your `Decoder`, `send` does the same for a plain request such as a model listing, and both turn a failed status, a stalled or broken connection and an answer cut short into a `ProviderError`. `or_cancelled` stops the work when the call is cancelled. The feature brings `reqwest` without a TLS backend, so depend on `reqwest` yourself and choose one.
+
 The provider example is deliberately offline: it emits a fixed greeting and needs no credential. Replace its stream with a service integration, cancellation and error classification when building a real provider.
 
 ## Typed config and transport

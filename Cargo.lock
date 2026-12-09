@@ -4201,7 +4201,6 @@ dependencies = [
 name = "velox-plugin-anthropic"
 version = "0.4.0"
 dependencies = [
- "futures-util",
  "insta",
  "reqwest",
  "schemars",
@@ -4249,7 +4248,6 @@ name = "velox-plugin-openai"
 version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
- "futures-util",
  "getrandom 0.4.3",
  "insta",
  "reqwest",
@@ -4268,7 +4266,6 @@ dependencies = [
 name = "velox-plugin-openai-compat"
 version = "0.4.0"
 dependencies = [
- "futures-util",
  "insta",
  "reqwest",
  "schemars",
@@ -4380,12 +4377,15 @@ dependencies = [
 name = "velox-sdk"
 version = "0.4.0"
 dependencies = [
+ "futures-util",
+ "reqwest",
  "schemars",
  "serde",
  "serde_json",
  "tokio",
  "velox-plugin",
  "velox-protocol",
+ "wiremock",
 ]
 
 [[package]]
