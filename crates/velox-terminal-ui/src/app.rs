@@ -24,15 +24,14 @@ use velox_protocol::{
 use crate::amend;
 use crate::blocks;
 use crate::card::{self, Card};
-use crate::completion::{Completions, Wanted};
+use crate::completion::Wanted;
 use crate::dialog::{Dialog, Outcome};
-use crate::editor::Editor;
+use crate::draft::{Draft, Submitted};
 use crate::footer::{self, Footer};
 use crate::geometry::{Cursor, Live};
 use crate::graphics::Graphics;
 use crate::keymap::{
-    self, AppAction, CompletionAction, DraftAction, InputAction, Key, KeyAction, Keymap, Reaction,
-    Target, TargetId,
+    self, AppAction, DraftAction, InputAction, Key, KeyAction, Keymap, Reaction, Target, TargetId,
 };
 use crate::keymap_page::Page;
 use crate::markdown::{MarkdownStream, render_all};
@@ -157,10 +156,9 @@ struct Run {
 }
 
 pub(crate) struct App {
-    /// Where `@` paths start from.
-    roots: Roots,
     footer: Footer,
-    editor: Editor,
+    /// What the user is writing, in the main input.
+    draft: Draft,
     stream: Option<Stream>,
     /// Whether the answer being committed has had its marker.
     answer_marked: bool,
@@ -188,8 +186,6 @@ pub(crate) struct App {
     armed: Armed,
     /// Draft cleared by the first clear-or-quit press, restored if the next press quits.
     quit_draft: Option<TextWithImages>,
-    /// The commands the user can type, for completion and for telling a command from a prompt.
-    commands: Vec<CommandInfo>,
     /// A choice put to the user, which has the editor's place until it is answered.
     dialog: Option<Dialog>,
     /// What plugins asked the user and is not answered yet, oldest first. The first has the
@@ -197,20 +193,8 @@ pub(crate) struct App {
     plugin_dialogs: VecDeque<PluginDialog>,
     /// What plugins show: statuses in the footer, widgets above the queued steers.
     shown: Shown,
-    /// The candidates for what is being typed after a slash.
-    completion: Option<Completions>,
-    /// What the TUI wants completed, which the loop looks for once typing pauses.
-    wanted: Option<Wanted>,
-    /// The editor text whose completion the user dismissed, which stays dismissed until the
-    /// text changes.
-    dismissed: Option<String>,
     /// The plugin command that is running, if any.
     commanding: Option<String>,
-    /// The user message the editor is editing, by its number, while the user amends.
-    amending: Option<usize>,
-    /// While the draft is in the user's own editor: the steers that came back meanwhile, oldest
-    /// first. The editor's text is not ours to change until the edit is over.
-    external_edit: Option<Vec<TextWithImages>>,
 }
 
 /// The key actions that act on their second consecutive fresh press, and have had the first.
@@ -244,9 +228,8 @@ impl App {
         Self {
             keymap: Arc::new(keymap),
             keymap_failure: None,
-            roots,
             footer,
-            editor: Editor::default(),
+            draft: Draft::new(roots, commands),
             stream: None,
             answer_marked: false,
             cards: Vec::new(),
@@ -259,16 +242,10 @@ impl App {
             spinner: 0,
             armed: Armed::default(),
             quit_draft: None,
-            commands,
             dialog: None,
             plugin_dialogs: VecDeque::new(),
             shown: Shown::new(plugins),
-            completion: None,
-            wanted: None,
-            dismissed: None,
             commanding: None,
-            amending: None,
-            external_edit: None,
         }
     }
 
@@ -285,12 +262,11 @@ impl App {
         self.resting = ProgramStatus::Idle;
         self.queued.clear();
         self.dialog = None;
-        self.amending = None;
         self.armed.amend = false;
         self.armed.quit = false;
         self.quit_draft = None;
-        self.editor = Editor::with_history(history.iter().filter_map(Message::user_text));
-        self.refresh_completion();
+        self.draft
+            .reset(history.iter().filter_map(Message::user_text));
         self.footer.reset_usage();
         let mut calls = HashMap::new();
         for message in history {
@@ -311,21 +287,19 @@ impl App {
 
     /// The complete unsent draft, including the contents of large pastes and its images.
     pub(crate) fn draft(&self) -> TextWithImages {
-        self.editor.draft()
+        self.draft.content()
     }
 
     /// Restores an unsent draft into the main editor.
     pub(crate) fn restore_draft(&mut self, draft: TextWithImages) {
-        self.editor.load(draft);
-        self.refresh_completion();
+        self.draft.restore(draft);
     }
 
     /// An image was read from the clipboard: it is attached to the draft, at the cursor.
     pub(crate) fn attach_image(&mut self, picture: Picture) {
         self.armed.quit = false;
         self.quit_draft = None;
-        self.editor.attach(Image { data: picture.png });
-        self.refresh_completion();
+        self.draft.attach(Image { data: picture.png });
     }
 
     /// Whether a run is in progress.
@@ -414,7 +388,7 @@ impl App {
     /// and typed when none of them takes it.
     fn on_draft_key(&mut self, key: KeyEvent, press: Press, width: usize) -> Option<Action> {
         let keymap = Arc::clone(&self.keymap);
-        let chain = keymap::main_draft(self.completion.is_some());
+        let chain = keymap::main_draft(self.draft.is_completing());
         let routed = keymap.route(chain, Key::from_event(key), |action| {
             self.perform(action, press, width)
         });
@@ -422,8 +396,7 @@ impl App {
             return action;
         }
         if let Some(typed) = Key::typed(key) {
-            self.editor.type_char(typed);
-            self.refresh_completion();
+            self.draft.type_char(typed);
         }
         None
     }
@@ -436,7 +409,7 @@ impl App {
         width: usize,
     ) -> Reaction<Option<Action>> {
         match action {
-            KeyAction::Completion(action) => self.perform_completion(action),
+            KeyAction::Completion(action) => acted(self.draft.complete(action)),
             KeyAction::Draft(action) => self.perform_draft(action, press, width),
             KeyAction::Input(action) => Reaction::Acts(self.edit(action, width)),
             KeyAction::App(action) => self.perform_app(action, press),
@@ -450,60 +423,33 @@ impl App {
         }
     }
 
-    fn perform_completion(&mut self, action: CompletionAction) -> Reaction<Option<Action>> {
-        match action {
-            CompletionAction::Up => self.move_completion(-1),
-            CompletionAction::Down => self.move_completion(1),
-            CompletionAction::Accept => self.take_completion(),
-            CompletionAction::Dismiss => {
-                self.completion = None;
-                self.dismissed = Some(self.editor.text().to_owned());
-            }
-            CompletionAction::AcceptCommandName if self.name_is_partial() => {
-                self.take_completion();
-            }
-            CompletionAction::AcceptCommandName => return Reaction::Declines,
-        }
-        Reaction::Acts(None)
-    }
-
-    fn move_completion(&mut self, step: isize) {
-        if let Some(completion) = &mut self.completion {
-            completion.move_by(step);
-        }
-    }
-
     fn perform_draft(
         &mut self,
         action: DraftAction,
         press: Press,
         width: usize,
     ) -> Reaction<Option<Action>> {
-        let acted = match action {
+        let recalled = match action {
             DraftAction::ExternalEditor => {
-                return Reaction::Acts(Some(Action::EditDraft(self.editor.draft().text)));
+                return Reaction::Acts(Some(Action::EditDraft(self.draft.content().text)));
             }
             DraftAction::AttachImage => return Reaction::Acts(Some(Action::AttachImage)),
             DraftAction::Amend => return self.amend_key(press),
-            DraftAction::HistoryPrev => self.editor.recall_older_from_top(width),
-            DraftAction::HistoryNext => self.editor.recall_newer_from_bottom(width),
+            DraftAction::HistoryPrev => self.draft.recall_older(width),
+            DraftAction::HistoryNext => self.draft.recall_newer(width),
         };
-        if !acted {
-            return Reaction::Declines;
-        }
-        self.refresh_completion();
-        Reaction::Acts(None)
+        acted(recalled)
     }
 
     /// While amending, leaves amending. With nothing going on and an empty editor, a second key
     /// right after the first opens the amend picker. Anything else is not for it.
     fn amend_key(&mut self, press: Press) -> Reaction<Option<Action>> {
-        if self.amending.is_some() {
+        if self.draft.amending().is_some() {
             self.leave_amending();
             return Reaction::Acts(None);
         }
         let idle = self.run.is_none() && self.commanding.is_none();
-        if !idle || !self.editor.text().is_empty() {
+        if !idle || !self.draft.is_empty() {
             return Reaction::Declines;
         }
         if press.fresh && press.armed.amend {
@@ -548,7 +494,12 @@ impl App {
     /// Runs the Command `name` as if `/name args` had been submitted, except that the editor and
     /// its history are left as they are, and amending goes on.
     fn run_command(&mut self, name: &str, args: &str) -> Option<Action> {
-        let Some(info) = self.commands.iter().find(|command| command.name == name) else {
+        let Some(info) = self
+            .draft
+            .commands()
+            .iter()
+            .find(|command| command.name == name)
+        else {
             self.notice(&format!(
                 "/{name} is not available: no plugin or skill has it right now"
             ));
@@ -563,48 +514,38 @@ impl App {
     }
 
     /// The draft is in the user's own editor, which has the terminal. The run and the plugins go
-    /// on meanwhile, but nothing they bring is for the editor's text or for the user's eyes
+    /// on meanwhile, but nothing they bring is for the draft's text or for the user's eyes
     /// until [`App::end_external_edit`]: steers that come back are held, and questions wait to
     /// be put.
     pub(crate) fn begin_external_edit(&mut self) {
-        self.external_edit = Some(Vec::new());
+        self.draft.begin_external_edit();
     }
 
     /// The user's own editor handed back `text` as the draft. It is only a draft: nothing is
     /// submitted, and amending, if the user was, goes on.
     pub(crate) fn edited_externally(&mut self, text: &str) {
-        self.editor.replace(text);
-        self.refresh_completion();
+        self.draft.replace_text(text);
     }
 
     /// The user's own editor is done, and the draft is as it is to be. The steers that came back
     /// meanwhile are put before it, as they would have been, and the questions that came are put
     /// to the user now.
     pub(crate) fn end_external_edit(&mut self) {
-        let held = self.external_edit.take().unwrap_or_default();
-        self.return_steers(held);
+        let waiting = self.draft.end_external_edit();
+        self.queued.splice(0..0, waiting);
         self.sync_plugin_dialogs();
     }
 
-    /// Applies an editing action to the editor, which may submit what was typed.
+    /// Applies an editing action to the draft. What it submits asks to amend, to run a command,
+    /// to steer the run, or to start one.
     fn edit(&mut self, action: InputAction, width: usize) -> Option<Action> {
-        let submitted = self.editor.apply(action, width);
-        self.refresh_completion();
-        submitted.map(|text| self.submitted(text))
-    }
-
-    /// What `text`, which the user submitted, asks for: to amend, to run a command, to steer the
-    /// run, or to start one.
-    fn submitted(&mut self, message: TextWithImages) -> Action {
-        // Whatever it looks like, text submitted while amending is the edited message, not a
-        // command.
-        if let Some(index) = self.amending.take() {
-            return Action::Amend { index, message };
-        }
-        if let Some(action) = self.command(&message.text) {
-            return action;
-        }
-        self.send(message)
+        Some(match self.draft.edit(action, width)? {
+            Submitted::Amendment { index, message } => Action::Amend { index, message },
+            Submitted::Message(message) => match self.command(&message.text) {
+                Some(action) => action,
+                None => self.send(message),
+            },
+        })
     }
 
     /// Says `message` to the model: as a steer while a run goes on, else as the message that
@@ -637,7 +578,8 @@ impl App {
             Some((skills, typed)) => show_skills(&typed, |name| skills.contains(&name)),
             None if self.command(text).is_some() => text.to_owned(),
             None => show_skills(text, |name| {
-                self.commands
+                self.draft
+                    .commands()
                     .iter()
                     .any(|command| command.name == name && command.kind == CommandKind::Skill)
             }),
@@ -648,7 +590,8 @@ impl App {
     /// the model. A skill is something to say: it is a message the Core expands.
     fn command(&self, text: &str) -> Option<Action> {
         let (name, args) = split_command(text)?;
-        let info = self.commands.iter().find(|command| command.name == name)?;
+        let commands = self.draft.commands();
+        let info = commands.iter().find(|command| command.name == name)?;
         match info.kind {
             CommandKind::Skill => None,
             CommandKind::Plugin => Some(Action::Command {
@@ -685,7 +628,7 @@ impl App {
             }
             Outcome::Amend { index, message } => {
                 self.dialog = None;
-                self.begin_amending(index, message);
+                self.draft.begin_amending(index, message);
             }
         }
         None
@@ -720,7 +663,7 @@ impl App {
         self.plugin_dialogs.retain(|dialog| !dialog.is_abandoned());
         // A question is on show only while no choice of the TUI's own has the editor's place, and
         // not while the terminal is not ours.
-        if self.dialog.is_some() || self.external_edit.is_some() {
+        if self.dialog.is_some() || self.draft.is_in_external_editor() {
             return;
         }
         let now = Instant::now();
@@ -749,42 +692,34 @@ impl App {
         Reaction::Declines
     }
 
-    /// The first press clears the editor, which also leaves amending; a second one right after
+    /// The first press clears the draft, which also leaves amending; a second one right after
     /// quits.
     fn clear_or_quit(&mut self, press: Press) -> Option<Action> {
         if press.fresh && press.armed.quit {
             if let Some(draft) = self.quit_draft.take() {
-                self.editor.load(draft);
+                self.draft.restore(draft);
             }
             return Some(Action::Quit);
         }
         if press.fresh {
-            self.quit_draft = Some(self.editor.draft());
+            self.quit_draft = Some(self.draft.content());
         }
-        self.editor.clear();
-        self.refresh_completion();
-        self.leave_amending();
+        let was_amending = self.draft.clear();
+        self.amend_left(was_amending);
         self.armed.quit |= press.fresh;
         None
     }
 
-    /// Puts the user message `index`, which is `message` as the session holds it or as the user
-    /// last edited it, in the editor to be edited; submitting it amends.
-    fn begin_amending(&mut self, index: usize, message: TextWithImages) {
-        self.amending = Some(index);
-        self.editor.load(amend::editable(message));
-        self.refresh_completion();
+    /// Gives up amending, leaving the draft empty.
+    fn leave_amending(&mut self) {
+        let was_amending = self.draft.leave_amending();
+        self.amend_left(was_amending);
     }
 
-    /// Gives up amending, leaving the editor empty. Steers that came back while the user was
-    /// busy amending are put in it.
-    fn leave_amending(&mut self) {
-        if self.amending.take().is_none() {
-            return;
-        }
-        self.editor.clear();
-        self.refresh_completion();
-        if self.run.is_none() {
+    /// Steers that came back while the user was busy amending are put in the draft, once no run
+    /// may still take them.
+    fn amend_left(&mut self, was_amending: bool) {
+        if was_amending && self.run.is_none() {
             self.restore_queued();
         }
     }
@@ -802,7 +737,7 @@ impl App {
     /// The Core could not amend message `index`, which the user had edited into `message`: it is
     /// back in the editor to try again or give up on, and `reason` says why.
     pub(crate) fn amend_failed(&mut self, index: usize, message: TextWithImages, reason: &str) {
-        self.begin_amending(index, message);
+        self.draft.begin_amending(index, message);
         self.fail(reason);
     }
 
@@ -831,69 +766,17 @@ impl App {
             front.paste(text);
             return;
         }
-        self.editor.paste(text);
-        self.refresh_completion();
-    }
-
-    /// Whether the editor holds the start of a command name that is not yet a command.
-    fn name_is_partial(&self) -> bool {
-        let names = self.completion.as_ref().is_some_and(Completions::is_names);
-        let typed = self.editor.text().strip_prefix('/').unwrap_or_default();
-        names && !self.commands.iter().any(|command| command.name == typed)
-    }
-
-    fn take_completion(&mut self) {
-        let Some(replacement) = self
-            .completion
-            .as_ref()
-            .and_then(Completions::replacement)
-            .map(str::to_owned)
-        else {
-            return;
-        };
-        self.editor.replace_preserving_pastes(&replacement);
-        self.refresh_completion();
-    }
-
-    /// Works out what to offer for what is in the editor: command names right away, and for a
-    /// command that completes its arguments, what to ask its plugin for.
-    fn refresh_completion(&mut self) {
-        let text = self.editor.text();
-        if self.dismissed.as_deref() != Some(text) {
-            self.dismissed = None;
-        }
-        if self.dismissed.is_some() || text.contains('\n') {
-            self.completion = None;
-            self.wanted = None;
-            return;
-        }
-        let names = Completions::names(&self.commands, text);
-        self.wanted = if names.is_some() {
-            None
-        } else {
-            Completions::wanted_path(&self.roots, text)
-                .or_else(|| Completions::wanted(&self.commands, text))
-        };
-        // While arguments or paths are being looked for, the last answer stays up rather than
-        // flicker away at every keystroke; names do not stay, since they no longer apply.
-        self.completion = match (names, &self.wanted) {
-            (Some(names), _) => Some(names),
-            (None, Some(_)) => self.completion.take().filter(|shown| !shown.is_names()),
-            (None, None) => None,
-        };
+        self.draft.paste(text);
     }
 
     /// What the TUI wants completed now, if anything.
     pub(crate) fn wanted_completion(&self) -> Option<&Wanted> {
-        self.wanted.as_ref()
+        self.draft.wanted_completion()
     }
 
     /// The `answers` for `wanted`, which count if they are still what is wanted.
     pub(crate) fn completed(&mut self, wanted: &Wanted, answers: Vec<Completion>) {
-        if self.wanted.as_ref() != Some(wanted) {
-            return;
-        }
-        self.completion = Completions::answered(wanted, answers);
+        self.draft.completed(wanted, answers);
     }
 
     /// Puts `dialog` in the editor's place.
@@ -985,15 +868,14 @@ impl App {
             path,
             failure: self.keymap_failure.as_deref(),
             models,
-            commands: &self.commands,
+            commands: self.draft.commands(),
         }
         .lines()
     }
 
     /// The commands the user can type are these now.
     pub(crate) fn set_commands(&mut self, commands: Vec<CommandInfo>) {
-        self.commands = commands;
-        self.refresh_completion();
+        self.draft.set_commands(commands);
     }
 
     /// Requests now go to `model` at `selection`'s level.
@@ -1106,13 +988,12 @@ impl App {
         self.commit(Kind::User, blocks::user(&shown));
     }
 
-    /// The Core would not take the steer `message`: it is not queued, and goes back to the editor.
+    /// The Core would not take the steer `message`: it is not queued, and goes back to the draft.
     pub(crate) fn steer_refused(&mut self, message: TextWithImages, reason: &str) {
         if let Some(index) = self.queued.iter().rposition(|queued| *queued == message) {
             self.queued.remove(index);
         }
-        self.editor.prepend(message);
-        self.refresh_completion();
+        self.draft.prepend(message);
         self.fail(reason);
     }
 
@@ -1123,22 +1004,11 @@ impl App {
         self.return_steers(steers);
     }
 
-    /// Steers that never reached the run come back, into the editor before what is already there.
-    /// Not while the user's own editor has the draft, which holds them until it is done, nor
-    /// while the user amends: the editor holds a message then, which is not theirs to prepend to,
-    /// so they wait until the user is done.
+    /// Steers that never reached the run come back to the draft. The ones it cannot take yet,
+    /// because the user amends, are queued again until the user is done.
     fn return_steers(&mut self, steers: Vec<TextWithImages>) {
-        if let Some(held) = &mut self.external_edit {
-            held.extend(steers);
-        } else if self.amending.is_some() {
-            self.queued.splice(0..0, steers);
-        } else if let Some(joined) = steers
-            .into_iter()
-            .reduce(|steers, next| steers.followed_by("\n\n", next))
-        {
-            self.editor.prepend(joined);
-            self.refresh_completion();
-        }
+        let waiting = self.draft.take_back(steers);
+        self.queued.splice(0..0, waiting);
     }
 
     fn card(&mut self, id: &str) -> Option<&mut Card> {
@@ -1348,17 +1218,12 @@ impl App {
             rows.extend(view.rows);
             return cursor;
         }
-        rows.push(Line::rule(width));
-        let editor = self.editor.view(width);
+        let draft = self.draft.view(width);
         let cursor = Cursor {
-            row: rows.len() + editor.cursor_row,
-            col: editor.cursor_col,
+            row: rows.len() + draft.cursor_row,
+            col: draft.cursor_col,
         };
-        rows.extend(editor.rows);
-        rows.push(Line::rule(width));
-        if let Some(completion) = &self.completion {
-            rows.extend(completion.view(width));
-        }
+        rows.extend(draft.rows);
         cursor
     }
 
@@ -1425,7 +1290,7 @@ impl App {
     fn bottom_line(&self, width: usize) -> Line {
         if let Some(notice) = self.second_press_notice() {
             footer::notice(&notice, width)
-        } else if let Some(index) = self.amending {
+        } else if let Some(index) = self.draft.amending() {
             self.footer.amending_line(
                 index,
                 width,
@@ -1476,6 +1341,15 @@ impl App {
     }
 }
 
+/// What a key action on the draft did, which asks for nothing more when it acted.
+fn acted(acted: bool) -> Reaction<Option<Action>> {
+    if acted {
+        Reaction::Acts(None)
+    } else {
+        Reaction::Declines
+    }
+}
+
 /// `text` with each `/name` word that names a skill as `skill:name`.
 fn show_skills(text: &str, is_skill: impl Fn(&str) -> bool) -> String {
     text.split_inclusive(char::is_whitespace)
@@ -1493,6 +1367,7 @@ fn show_skills(text: &str, is_skill: impl Fn(&str) -> bool) -> String {
 mod tests {
     use std::path::Path;
 
+    use crossterm::event::{KeyCode, KeyModifiers};
     use velox_engine::ModelRef;
     use velox_protocol::{Modality, Model};
 
@@ -1584,35 +1459,50 @@ mod tests {
         }
     }
 
-    fn slash_typed() -> App {
-        use crossterm::event::{KeyCode, KeyModifiers};
+    fn typed(app: &mut App, c: char, modifiers: KeyModifiers) -> Option<Action> {
+        app.on_key(KeyEvent::new(KeyCode::Char(c), modifiers), 80)
+    }
 
+    #[test]
+    fn the_first_clear_or_quit_clears_the_draft_and_the_second_quits_with_it_back() {
         let mut app = app();
-        app.on_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE), 80);
-        assert!(app.completion.is_some(), "a slash offers the command names");
-        app
-    }
+        typed(&mut app, 'h', KeyModifiers::NONE);
+        typed(&mut app, 'i', KeyModifiers::NONE);
 
-    #[test]
-    fn clearing_the_draft_takes_its_completion_away() {
-        use crossterm::event::{KeyCode, KeyModifiers};
+        assert_eq!(typed(&mut app, 'c', KeyModifiers::CONTROL), None);
+        assert_eq!(app.draft().text, "");
 
-        let mut app = slash_typed();
-        app.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL), 80);
-
-        assert_eq!(app.editor.text(), "");
-        assert!(app.completion.is_none(), "nothing is typed to complete");
-    }
-
-    #[test]
-    fn a_steer_that_comes_back_takes_the_completion_of_what_it_is_put_before_away() {
-        let mut app = slash_typed();
-        app.return_steers(vec![TextWithImages::new("wait".to_owned())]);
-
-        assert_eq!(app.editor.text(), "wait\n\n/");
-        assert!(
-            app.completion.is_none(),
-            "the draft no longer starts a command"
+        assert_eq!(
+            typed(&mut app, 'c', KeyModifiers::CONTROL),
+            Some(Action::Quit)
         );
+        assert_eq!(app.draft().text, "hi", "what is saved as the unsent draft");
+    }
+
+    #[test]
+    fn a_key_between_two_clear_or_quit_presses_starts_over() {
+        let mut app = app();
+        typed(&mut app, 'h', KeyModifiers::NONE);
+        typed(&mut app, 'c', KeyModifiers::CONTROL);
+        typed(&mut app, 'x', KeyModifiers::NONE);
+
+        assert_eq!(typed(&mut app, 'c', KeyModifiers::CONTROL), None);
+        assert_eq!(app.draft().text, "");
+    }
+
+    #[test]
+    fn steers_a_failed_run_never_took_wait_for_an_amend_to_end() {
+        let mut app = app();
+        app.queued.push(TextWithImages::new("wait".to_owned()));
+        app.draft
+            .begin_amending(0, TextWithImages::new("old".to_owned()));
+
+        app.restore_queued();
+        assert_eq!(app.draft().text, "old");
+        assert!(app.has_queued_steers());
+
+        app.leave_amending();
+        assert_eq!(app.draft().text, "wait");
+        assert!(!app.has_queued_steers());
     }
 }

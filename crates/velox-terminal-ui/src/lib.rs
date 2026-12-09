@@ -18,6 +18,7 @@ mod clipboard;
 mod completion;
 mod console;
 mod dialog;
+mod draft;
 mod draft_file;
 mod draft_store;
 mod editing;
