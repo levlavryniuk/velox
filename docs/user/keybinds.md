@@ -99,6 +99,7 @@ This table is checked against the built-in defaults by a test. Actions marked `â
 | `draft` | `external_editor` | `ctrl+e` | Edit the draft in your own editor |
 | `draft` | `attach_image` | `ctrl+v` | Attach an image from the clipboard |
 | `draft` | `amend` | `escape` | Leave Amend; on an empty idle draft, pressed twice in a row, open the Amend picker |
+| `draft` | `recover_draft` | `ctrl+r` | Put back the draft the last clear took |
 | `draft` | `history_prev` | `up` | Recall an older message, from the top row of the draft |
 | `draft` | `history_next` | `down` | Recall a newer message, from the bottom row of the draft |
 | `input` | `submit` | `enter` | Send the draft |

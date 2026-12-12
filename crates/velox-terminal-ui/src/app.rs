@@ -186,6 +186,8 @@ pub(crate) struct App {
     armed: Armed,
     /// Draft cleared by the first clear-or-quit press, restored if the next press quits.
     quit_draft: Option<TextWithImages>,
+    /// The last non-empty draft a clear-or-quit press cleared, which `recover_draft` puts back.
+    cleared: Option<TextWithImages>,
     /// A choice put to the user, which has the editor's place until it is answered.
     dialog: Option<Dialog>,
     /// What plugins asked the user and is not answered yet, oldest first. The first has the
@@ -242,6 +244,7 @@ impl App {
             spinner: 0,
             armed: Armed::default(),
             quit_draft: None,
+            cleared: None,
             dialog: None,
             plugin_dialogs: VecDeque::new(),
             shown: Shown::new(plugins),
@@ -265,6 +268,7 @@ impl App {
         self.armed.amend = false;
         self.armed.quit = false;
         self.quit_draft = None;
+        self.cleared = None;
         self.draft
             .reset(history.iter().filter_map(Message::user_text));
         self.footer.reset_usage();
@@ -435,10 +439,21 @@ impl App {
             }
             DraftAction::AttachImage => return Reaction::Acts(Some(Action::AttachImage)),
             DraftAction::Amend => return self.amend_key(press),
+            DraftAction::RecoverDraft => return self.recover_draft(),
             DraftAction::HistoryPrev => self.draft.recall_older(width),
             DraftAction::HistoryNext => self.draft.recall_newer(width),
         };
         acted(recalled)
+    }
+
+    /// Puts back the draft the last clear-or-quit press cleared, ahead of what has been typed
+    /// since; declines when nothing was cleared.
+    fn recover_draft(&mut self) -> Reaction<Option<Action>> {
+        let Some(cleared) = self.cleared.take() else {
+            return Reaction::Declines;
+        };
+        self.draft.prepend(cleared);
+        Reaction::Acts(None)
     }
 
     /// While amending, leaves amending. With nothing going on and an empty editor, a second key
@@ -703,6 +718,10 @@ impl App {
         }
         if press.fresh {
             self.quit_draft = Some(self.draft.content());
+        }
+        // Not when empty: a second press must not overwrite what the first took.
+        if !self.draft.content().is_empty() {
+            self.cleared = Some(self.draft.content());
         }
         let was_amending = self.draft.clear();
         self.amend_left(was_amending);
@@ -1477,6 +1496,21 @@ mod tests {
             Some(Action::Quit)
         );
         assert_eq!(app.draft().text, "hi", "what is saved as the unsent draft");
+    }
+
+    #[test]
+    fn recover_draft_puts_back_what_a_clear_took_ahead_of_what_came_after() {
+        let mut app = app();
+        typed(&mut app, 'h', KeyModifiers::NONE);
+        typed(&mut app, 'i', KeyModifiers::NONE);
+        typed(&mut app, 'c', KeyModifiers::CONTROL);
+        typed(&mut app, 'x', KeyModifiers::NONE);
+
+        typed(&mut app, 'r', KeyModifiers::CONTROL);
+
+        assert_eq!(app.draft().text, "hi\n\nx");
+        assert_eq!(typed(&mut app, 'r', KeyModifiers::CONTROL), None);
+        assert_eq!(app.draft().text, "hi\n\nx", "a draft is recovered once");
     }
 
     #[test]

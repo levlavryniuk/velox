@@ -7,6 +7,8 @@ breaks one. This promise starts at 0.3.0, and earlier releases are not listed.
 
 ## 0.4.0
 
+- `Ctrl+R` (`recover_draft`) puts back the draft the last `Ctrl+C` cleared, ahead of what was typed
+  since.
 - **Breaking:** `SseParser::push` and `SseParser::finish` in `velox-sdk` return a `Result`, and
   refuse a line or an event over 16 MiB with `SseTooLong`, which converts to a `ProviderError`.
   A plugin that calls them adds `?`, or handles the error and abandons the stream.

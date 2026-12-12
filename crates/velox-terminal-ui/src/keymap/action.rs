@@ -282,6 +282,9 @@ pub(crate) enum DraftAction {
     /// While amending, leaves Amend; idle with an empty draft, twice in a row, opens the Amend
     /// picker; otherwise declines.
     Amend,
+    /// Puts back the draft the last clear-or-quit press cleared, ahead of the text now in the
+    /// draft; declines when nothing was cleared.
+    RecoverDraft,
     /// Recalls an older message from the top row of the draft; declines on any other row.
     HistoryPrev,
     /// Recalls a newer message from the bottom row of the draft; declines on any other row.
@@ -308,6 +311,12 @@ impl Actions for DraftAction {
             "amend",
             &["escape"],
             "Leave Amend; on an empty idle draft, pressed twice in a row, open the Amend picker",
+        ),
+        (
+            Self::RecoverDraft,
+            "recover_draft",
+            &["ctrl+r"],
+            "Put back the draft the last clear took",
         ),
         (
             Self::HistoryPrev,

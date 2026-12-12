@@ -35,6 +35,8 @@ keybinds.toml  none, so these are the defaults
     Attach an image from the clipboard
   amend                 escape
     Leave Amend; on an empty idle draft, pressed twice in a row, open the Amend picker
+  recover_draft         ctrl+r
+    Put back the draft the last clear took
   history_prev          up
     Recall an older message, from the top row of the draft
   history_next          down
