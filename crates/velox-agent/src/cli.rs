@@ -89,6 +89,14 @@ pub(crate) enum Command {
     /// each problem. Exits with 1 when something is wrong.
     Doctor,
 
+    /// Summarise the sessions of this working directory: what a session, a run and a turn
+    /// usually cost and take in tokens, and which models, tools and skills were used.
+    Stats {
+        /// Print one JSON line per run instead of the summary, to explore with other tools.
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Print a completion script for a shell. It completes subcommands, flags, plugin ids and the
     /// models of the config, so generate it again after the config changes.
     Completions {

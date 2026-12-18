@@ -1,0 +1,42 @@
+---
+source: crates/velox-agent/tests/stats.rs
+expression: output.stdout
+---
+[project]: 2 sessions, 3 runs, 5 turns and $0.560 since YYYY-MM-DD
+
+                   MEDIAN  MEAN    P90     MAX
+PER SESSION
+  cost             $0.000  $0.280  $0.560  $0.560
+  runs             1       1.5     2       2
+  turns            1       2.5     4       4
+  largest context  15      1.5k    3k      3k
+PER RUN
+  cost             $0.050  $0.187  $0.510  $0.510
+  turns            2       1.7     2       2
+  tool calls       1       1       2       2
+  input tokens     3k      2k      3k      3k
+  output tokens    20      75      200     200
+PER TURN
+  cost             $0.010  $0.012  $0.030  $0.030
+  input tokens     1k      1.2k    3k      3k
+  output tokens    20      45      150     150
+
+MODEL       TURNS  INPUT  CACHED  OUTPUT  COST
+fake/big    4      6k     93%     220     $0.060
+fake/small  1      10     0%      5
+
+TOOL      CALLS  FAILED  SPENT ON MODELS
+bash      1      1
+read      1      0
+subagent  1      0       $0.500
+
+SKILL     YOU ATTACHED  MODEL LOADED
+grilling  0             1
+review    1             0
+
+RUN ENDED           RUNS
+with an answer      2
+aborted mid-answer  1
+
+WEEK      SESSIONS  RUNS  COST
+YYYY-Www  2         3     $0.560

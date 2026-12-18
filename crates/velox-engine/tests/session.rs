@@ -1209,6 +1209,21 @@ fn listing_skips_files_that_are_not_sessions_and_an_empty_store_lists_nothing() 
 }
 
 #[test]
+fn histories_hold_the_messages_of_each_readable_session_of_the_working_directory() {
+    let dir = TempDir::new().unwrap();
+    let held = held_open(&dir);
+    let cwd_dir = session_file(&dir).parent().unwrap().to_owned();
+    std::fs::write(cwd_dir.join("junk.jsonl"), "garbage").unwrap();
+    session_with(&store(&dir), Path::new("/elsewhere"), &["not mine"]);
+
+    let histories: Vec<_> = store(&dir).histories(&cwd()).unwrap().collect();
+
+    assert_eq!(histories.len(), 1, "{histories:?}");
+    assert_eq!(histories[0].id, held.id().unwrap());
+    assert_eq!(histories[0].messages, [Message::user("hi")]);
+}
+
+#[test]
 fn open_latest_picks_the_most_recently_written_session() {
     let dir = TempDir::new().unwrap();
     let store = store(&dir);

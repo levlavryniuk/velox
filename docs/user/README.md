@@ -71,6 +71,17 @@ Without a provider name, `login` and `logout` ask you to choose. Without a termi
 
 Exit codes of these commands: 0 success, 1 something failed (`doctor` found a problem, a plugin did not load, a provider could not be reached), 2 usage, config or credential error (`models` exits 2 and names `vx login <provider>` when a provider needs a login).
 
+## What your sessions took
+
+```sh
+vx stats                  # a summary of the sessions of this working directory
+vx stats --json           # one JSON line per run, oldest first, for jq, DuckDB and the like
+```
+
+`vx stats` reads the saved sessions of the working directory and prints what a session, a run and a turn usually cost and take in tokens (the median, the mean, the 90th percentile and the maximum), then the models, the tools with their failed calls, the skills, how runs ended and the spend per week. Nothing is recorded for it: the numbers are what the providers reported, as the session files hold them. Input tokens count the cached ones, and `CACHED` is their share. A tool's `SPENT ON MODELS` is what the models it called cost, as a subagent's do. A skill counts as attached when you named it in a message, and as loaded when the model read its `SKILL.md`.
+
+What it cannot see: a session file does not date its messages, so a week is the one a session started in. It does not mark where a run ends either, so a new message after an answer starts a run in these numbers, a steer included. What `/amend` discarded is gone from the file, with what it cost. And a fork holds a copy of the session it started from, so that part counts twice.
+
 ## Interactive commands
 
 Type `/` for completion of reserved commands, plugin commands and skills. A reserved or plugin command hides a skill of the same name.

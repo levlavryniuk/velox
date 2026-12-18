@@ -40,6 +40,17 @@ pub struct SessionInfo {
     pub locked: bool,
 }
 
+/// What one session holds, for looking back over it; continuing it takes [`SessionStore::open`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionHistory {
+    /// The session's id.
+    pub id: String,
+    /// When the session was created.
+    pub started: Timestamp,
+    /// Its messages, oldest first.
+    pub messages: Vec<Message>,
+}
+
 /// A session file of one working directory, known by the first line alone.
 struct Candidate {
     path: PathBuf,
@@ -71,6 +82,31 @@ impl SessionStore {
     /// Returns [`SessionError::Io`] when the sessions directory cannot be read.
     pub fn list_sessions(&self, cwd: &Path) -> Result<Vec<SessionInfo>, SessionError> {
         Ok(self.candidates(cwd)?.iter().filter_map(describe).collect())
+    }
+
+    /// The history of each session started in `cwd`, in the order the sessions started (to the
+    /// second), each file read when the iterator reaches it. Reading takes no lock, so a session
+    /// that a velox process has open is included. Files that are not readable sessions are left
+    /// out.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionError::Io`] when the sessions directory cannot be read.
+    pub fn histories(
+        &self,
+        cwd: &Path,
+    ) -> Result<impl Iterator<Item = SessionHistory> + use<>, SessionError> {
+        let mut files = self.candidates(cwd)?;
+        // A file's name starts with when its session started.
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files.into_iter().filter_map(|file| {
+            let loaded = load(&file.path)?;
+            Some(SessionHistory {
+                id: loaded.header.id.clone(),
+                started: loaded.header.timestamp,
+                messages: messages(&loaded).cloned().collect(),
+            })
+        }))
     }
 
     /// Opens the session with `id`, whichever working directory it belongs to. A session another
@@ -226,22 +262,29 @@ fn read_candidate(path: PathBuf) -> Option<Candidate> {
     })
 }
 
+/// Reads and parses a whole file; `None` when it is not a readable session.
+fn load(path: &Path) -> Option<format::Loaded> {
+    let bytes = fs::read(path).ok()?;
+    format::parse(path, &bytes).ok()
+}
+
+/// The messages of a parsed file, oldest first.
+fn messages(loaded: &format::Loaded) -> impl Iterator<Item = &Message> {
+    loaded
+        .entries
+        .iter()
+        .filter_map(|located| located.entry.message())
+}
+
 /// Reads a whole file for the picker; `None` when it does not parse.
 fn describe(candidate: &Candidate) -> Option<SessionInfo> {
-    let bytes = fs::read(&candidate.path).ok()?;
-    let loaded = format::parse(&candidate.path, &bytes).ok()?;
-    let messages = || {
-        loaded
-            .entries
-            .iter()
-            .filter_map(|located| located.entry.message())
-    };
+    let loaded = load(&candidate.path)?;
     Some(SessionInfo {
         id: loaded.header.id.clone(),
         started: loaded.header.timestamp,
         modified: candidate.modified,
-        message_count: messages().count(),
-        preview: preview(messages()),
+        message_count: messages(&loaded).count(),
+        preview: preview(messages(&loaded)),
         locked: is_locked(&candidate.path),
     })
 }

@@ -60,7 +60,7 @@ pub use preset::{Endpoint, NamedEndpoint, Preset, PresetKind, name_endpoint};
 pub use prompt::Environment;
 pub use replace::{FileMode, replace_file};
 pub use retry::RetryPolicy;
-pub use session::{Discarded, Session, SessionError, SessionInfo, SessionStore};
+pub use session::{Discarded, Session, SessionError, SessionHistory, SessionInfo, SessionStore};
 pub use setup::{Models, Setup, SetupPlugin};
 pub use submission::Submission;
 pub use subprocess::{Launch, SubprocessPlugin};

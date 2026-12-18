@@ -7,6 +7,9 @@ breaks one. This promise starts at 0.3.0, and earlier releases are not listed.
 
 ## 0.4.0
 
+- `vx stats` summarises the sessions of the working directory: what a session, a run and a turn
+  usually cost and take in tokens, and the models, tools and skills they used. `--json` prints a
+  line per run to explore with other tools.
 - `Ctrl+R` (`recover_draft`) puts back the draft the last `Ctrl+C` cleared, ahead of what was typed
   since.
 - **Breaking:** `SseParser::push` and `SseParser::finish` in `velox-sdk` return a `Result`, and

@@ -21,7 +21,7 @@ use velox_protocol::{Message, PluginEntry};
 use crate::config::{ModelRef, Selection};
 use crate::private;
 use format::{Entry, Header, Loaded, Located, Tail};
-pub use store::{SessionInfo, SessionStore};
+pub use store::{SessionHistory, SessionInfo, SessionStore};
 
 /// Why a session could not be opened or written.
 #[derive(Debug, thiserror::Error)]

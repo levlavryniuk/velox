@@ -17,6 +17,7 @@ mod providers;
 mod self_update;
 mod session;
 mod setup;
+mod stats;
 mod table;
 mod theme;
 
@@ -59,6 +60,9 @@ async fn front_end(cli: cli::Cli) -> ExitCode {
             return providers::finish(providers::models(&cli, provider.as_deref(), *json).await);
         }
         Some(cli::Command::Doctor) => return providers::finish(providers::doctor(&cli).await),
+        Some(cli::Command::Stats { json }) => {
+            return providers::finish(stats::stats(&cli, *json));
+        }
         Some(cli::Command::Completions { shell }) => {
             return providers::completions(&cli, *shell).await;
         }
