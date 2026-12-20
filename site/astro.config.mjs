@@ -3,8 +3,10 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { codeThemes, docsPaletteCss } from './theme.mjs';
 
+const site = 'https://velox.lavryniuk.com';
+
 export default defineConfig({
-	site: 'https://velox.lavryniuk.com',
+	site,
 	// Compressing drops the space between a word and a link on the next line of the source.
 	compressHTML: false,
 	// The landing page shows docs/screenshot.png, which is outside this directory.
@@ -17,7 +19,11 @@ export default defineConfig({
 			social: [
 				{ icon: 'github', label: 'GitHub', href: 'https://github.com/levlavryniuk/velox' },
 			],
-			head: [{ tag: 'style', content: docsPaletteCss }],
+			head: [
+				{ tag: 'style', content: docsPaletteCss },
+				// The card a shared link shows; Starlight writes the rest of the Open Graph tags.
+				{ tag: 'meta', attrs: { property: 'og:image', content: `${site}/og.png` } },
+			],
 			customCss: ['./src/styles/base.css', './src/styles/terminal.css'],
 			expressiveCode: {
 				themes: codeThemes,

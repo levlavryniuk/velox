@@ -12,6 +12,7 @@ import '../styles/base.css';
 import '../styles/shell.css';
 
 const repository = 'https://github.com/levlavryniuk/velox';
+const title = 'velox: a terminal coding agent in Rust';
 const description =
 	'A terminal coding agent in Rust: a small headless Core, everything else is a plugin.';
 // Relative to site/, where the package scripts run.
@@ -42,9 +43,16 @@ const fade = `${keys.map((key) => `@property ${key}{syntax:'<color>';inherits:tr
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
-		<title>velox: a terminal coding agent in Rust</title>
+		<title>{title}</title>
 		<meta name="description" content={description} />
 		<link rel="canonical" href={Astro.site} />
+		<meta property="og:type" content="website" />
+		<meta property="og:site_name" content="velox" />
+		<meta property="og:title" content={title} />
+		<meta property="og:description" content={description} />
+		<meta property="og:url" content={Astro.site} />
+		<meta property="og:image" content={new URL('/og.png', Astro.site)} />
+		<meta name="twitter:card" content="summary_large_image" />
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 		<style is:inline set:html={shellPaletteCss + fade}></style>
 	</head>

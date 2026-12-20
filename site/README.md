@@ -26,3 +26,6 @@ Vercel's default.
   `crates/velox-terminal-ui/src/theme/bundled.rs`.
 - **The landing page** is `src/pages/index.astro`. What a command prints is a `<template>` in
   that file; a new command is a new template and a line in its `commands` list.
+- **The card a shared link shows** is `public/og.png`: a 1200×630 screenshot of the built
+  landing page in headless Chromium, with the version taken out of its footer so that a release
+  does not date it. Take it again when the first screen changes.

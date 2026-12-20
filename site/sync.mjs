@@ -20,8 +20,24 @@ const routes = new Map([
 // shortcut: link-shaped text inside a code block is rewritten too, skip fences once a doc has one.
 const relativeLink = /\]\((?![a-z]+:|#|\/)([^)#\s]+)(#[^)\s]*)?\)/g;
 
+/** What a search result shows under a page's title: the first paragraph of `body` as plain text,
+ * cut after the last sentence that ends within 160 characters, or at a word when none does. */
+function description(body) {
+	const plain = body
+		.split('\n\n')[0]
+		.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+		.replace(/[`*]/g, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+	if (plain.length <= 160) return plain;
+	const cut = plain.slice(0, 160);
+	const sentence = cut.lastIndexOf('. ');
+	return sentence > 60 ? cut.slice(0, sentence + 1) : `${cut.slice(0, cut.lastIndexOf(' '))}…`;
+}
+
 /** The page for the Markdown file at `from` (relative to docs/user): its title moves to the
- * frontmatter, where Starlight wants it, and its links point at the site's routes. */
+ * frontmatter, where Starlight wants it, with a description, and its links point at the site's
+ * routes. */
 function page(from) {
 	const text = readFileSync(join(source, from), 'utf8');
 	const heading = /^# (.+)\n+/.exec(text);
@@ -32,7 +48,13 @@ function page(from) {
 		if (!route) throw new Error(`${from} links to ${target}, which is not a page of the site`);
 		return `](${route}${fragment})`;
 	});
-	return `---\ntitle: ${JSON.stringify(heading[1])}\n---\n\n${body}`;
+	const frontmatter = { title: heading[1], description: description(body) };
+	if (!frontmatter.description) throw new Error(`${from} has no first paragraph to describe it by`);
+	// The guide's heading is the product's name, which as a tab title would read "velox | velox":
+	// there it has its name in the sidebar.
+	if (from === 'README.md') frontmatter.head = [{ tag: 'title', content: 'User guide | velox' }];
+	// A JSON object is a YAML one.
+	return `---\n${JSON.stringify(frontmatter)}\n---\n\n${body}`;
 }
 
 /** A source file of an example as `vx docs examples/<name>` prints it: its path, then its text
