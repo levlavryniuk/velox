@@ -1,0 +1,182 @@
+/* The docs drawn as the TUI draws: one monospace face on a flat ground, the colours of a velox
+   theme, and the TUI's own marks (the `>` prompt, the `▸` pointer) where Starlight has pills. */
+
+/* Starlight's own palette, said in theme keys. It has a second set for its light theme, which
+   these replace too: only the theme keys change with the theme. */
+:root,
+::backdrop {
+	--sl-font: var(--vx-mono);
+	--sl-font-mono: var(--vx-mono);
+	--sl-text-body: 0.9375rem;
+	--sl-text-code: 0.875rem;
+	--sl-text-code-sm: 1em;
+	--sl-text-h1: 2.0625rem; /* 33px */
+	--sl-text-h2: 1.375rem; /* 22px */
+	--sl-text-h3: 1rem;
+	--sl-text-h4: var(--sl-text-body);
+	--sl-line-height: 1.7;
+	--sl-line-height-headings: 1.35;
+	--sl-content-width: 80ch; /* a terminal's 80 columns */
+
+	--sl-color-white: var(--vx-text);
+	--sl-color-gray-1: var(--vx-text);
+	--sl-color-gray-2: var(--vx-text);
+	--sl-color-gray-3: var(--vx-muted);
+	--sl-color-gray-4: var(--vx-dim);
+	--sl-color-gray-5: var(--vx-surface);
+	--sl-color-gray-6: var(--vx-surface);
+	--sl-color-gray-7: var(--vx-background);
+	--sl-color-black: var(--vx-background);
+	--sl-color-accent-low: var(--vx-surface);
+	--sl-color-accent: var(--vx-accent);
+	--sl-color-accent-high: var(--vx-accent);
+	--sl-color-text-invert: var(--vx-background);
+	--sl-color-bg-nav: var(--vx-background);
+	--sl-color-bg-sidebar: var(--vx-background);
+	--sl-color-bg-inline-code: transparent;
+	--sl-color-hairline: var(--vx-surface);
+	--sl-color-hairline-light: var(--vx-surface);
+	--sl-color-hairline-shade: var(--vx-surface);
+	--sl-color-backdrop-overlay: color-mix(in oklab, var(--vx-background) 85%, transparent);
+	/* A terminal has no depth: what floats gets a border instead. */
+	--sl-shadow-sm: none;
+	--sl-shadow-md: none;
+	--sl-shadow-lg: 0 0 0 1px var(--vx-surface);
+}
+
+/* The site title is a prompt with the cursor waiting after it. */
+.site-title {
+	font-family: var(--vx-pixel);
+	font-size: 1.375rem;
+	font-weight: 400;
+	color: var(--vx-text);
+	gap: 0;
+}
+.site-title::before {
+	content: '>' / '';
+	margin-inline-end: 1ch;
+	color: var(--vx-accent);
+}
+.site-title::after {
+	content: '';
+	align-self: center;
+	width: 0.6em;
+	height: 1.15em;
+	margin-inline-start: 0.2em;
+	background: var(--vx-text);
+}
+
+button[data-open-modal] {
+	border-radius: 6px;
+	color: var(--vx-muted);
+}
+button[data-open-modal]:hover {
+	border-color: var(--vx-dim);
+	color: var(--vx-text);
+}
+.sl-menu-button,
+:root[data-theme='light'] .sl-menu-button {
+	border: 1px solid var(--vx-surface);
+	border-radius: 6px;
+	background: var(--vx-background);
+	color: var(--vx-text);
+}
+
+/* The sidebar is a picker: every row keeps a column free for the pointer, and the row you are
+   on has it. */
+.sidebar-content a,
+.sidebar-content summary {
+	position: relative;
+	padding-inline-start: 2ch;
+	font-size: var(--sl-text-sm);
+	font-weight: 400;
+	color: var(--vx-muted);
+}
+.sidebar-content summary .large {
+	font-size: inherit;
+	font-weight: 400;
+	color: var(--vx-muted);
+}
+.sidebar-content a:hover,
+.sidebar-content a:focus {
+	color: var(--vx-text);
+}
+.sidebar-content a::before {
+	content: '▸' / '';
+	position: absolute;
+	inset-inline-start: 0;
+	font-size: 1.4em;
+	line-height: 1;
+	color: var(--vx-dim);
+	opacity: 0;
+	transition: opacity 0.15s ease-out;
+}
+.sidebar-content a:hover::before {
+	opacity: 1;
+}
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover,
+.sidebar-content a[aria-current='page']:focus {
+	background: none;
+	font-weight: 700;
+	color: var(--vx-accent);
+}
+.sidebar-content a[aria-current='page']::before {
+	color: var(--vx-accent);
+	opacity: 1;
+}
+
+/* Headings are accent, as the TUI draws them; the two that structure a page are in the pixel
+   face, which has one weight. */
+h1#_top,
+.sl-markdown-content h2 {
+	font-family: var(--vx-pixel);
+	font-weight: 400;
+	text-wrap: balance;
+}
+.sl-markdown-content :is(h2, h3) {
+	color: var(--vx-accent);
+}
+.sl-markdown-content :is(h3, h4) {
+	font-weight: 700;
+}
+.sl-markdown-content :not(h1, h2, h3, h4, h5, h6) + h2 {
+	margin-top: 2.5em;
+}
+
+/* Inline code is accent with nothing behind it, and a link is underlined: the TUI's two ways to
+   mark a word. */
+.sl-markdown-content :not(pre) > code {
+	padding: 0;
+	color: var(--vx-accent);
+}
+.sl-markdown-content a {
+	color: var(--vx-text);
+	text-decoration-color: var(--vx-accent);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.25em;
+}
+.sl-markdown-content a:hover,
+.sl-markdown-content a code {
+	color: var(--vx-accent);
+}
+.sl-markdown-content ::marker {
+	color: var(--vx-muted);
+}
+.sl-markdown-content :is(th, td) {
+	padding-inline: 0 2ch;
+}
+.sl-markdown-content th {
+	font-weight: 700;
+}
+
+.pagination-links a {
+	border-radius: 6px;
+	padding: 0.75rem 1rem;
+}
+.pagination-links a:hover {
+	border-color: var(--vx-dim);
+}
+.pagination-links .link-title {
+	font-size: var(--sl-text-body);
+}

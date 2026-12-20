@@ -1,0 +1,361 @@
+---
+// The landing page: a shell you can type in. Every command's output is a <template> written
+// here, so it is plain HTML that the script only has to copy into the log.
+import { Image } from 'astro:assets';
+import { getCollection } from 'astro:content';
+import { readFileSync } from 'node:fs';
+import screenshot from '../../../docs/screenshot.png';
+import Install from '../components/Install.astro';
+import Ps1 from '../components/Ps1.astro';
+import { shellPaletteCss, themes } from '../../theme.mjs';
+import '../styles/base.css';
+import '../styles/shell.css';
+
+const repository = 'https://github.com/levlavryniuk/velox';
+const description =
+	'A terminal coding agent in Rust: a small headless Core, everything else is a plugin.';
+// Relative to site/, where the package scripts run.
+const version = /^version = "(.+)"$/m.exec(readFileSync('../Cargo.toml', 'utf8'))?.[1];
+
+const commands = [
+	['help', 'this list'],
+	['about', 'what velox is'],
+	['install', 'how to get it'],
+	['vx', 'what it looks like'],
+	['theme', 'its themes, on this page: theme gruvbox'],
+	['docs', 'the guides'],
+	['clear', 'an empty screen'],
+];
+const guides = (await getCollection('docs')).sort((a, b) => a.id.localeCompare(b.id));
+const families = Object.values(Object.groupBy(themes, (theme) => theme.family));
+// The swatches the TUI's own theme picker shows on each row.
+const swatches = ['background', 'surface', 'text', 'accent', 'success', 'warning', 'error'];
+
+// Registered as colours, the theme keys can be animated: a change of theme fades.
+const keys = Object.keys(themes[0].colours).map((key) => `--vx-${key}`);
+const fade = `${keys.map((key) => `@property ${key}{syntax:'<color>';inherits:true;initial-value:#000}`).join('')}
+@media (prefers-reduced-motion:no-preference){:root{transition:${keys.map((key) => `${key} .35s ease-out`).join(',')}}}`;
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
+		<title>velox: a terminal coding agent in Rust</title>
+		<meta name="description" content={description} />
+		<link rel="canonical" href={Astro.site} />
+		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<style is:inline set:html={shellPaletteCss + fade}></style>
+	</head>
+	<body>
+		<main class="window">
+			<div class="screen" id="screen">
+				<header class="motd" id="motd">
+					<h1>velox</h1>
+					<p>
+						A terminal coding agent written in Rust. A small headless Core runs the conversation;
+						tools, providers, commands and hooks come from plugins.
+					</p>
+					<p class="note">This page is a shell. Type <code>help</code>, or pick a command at the bottom.</p>
+				</header>
+
+				<div id="log" role="log" aria-live="polite" aria-label="Output">
+					<p class="entered"><Ps1 /> <span>install</span></p>
+					<Install />
+				</div>
+
+				<form id="prompt" class="entered">
+					<Ps1 />
+					<span class="field">
+						<input
+							id="command"
+							aria-label="Command"
+							autocapitalize="off"
+							autocomplete="off"
+							autocorrect="off"
+							spellcheck="false"
+							enterkeyhint="go"
+						/>
+						<span class="caret" aria-hidden="true"></span>
+					</span>
+				</form>
+				<noscript>
+					<p class="note">
+						The shell needs JavaScript to take commands. <a href="/docs/">The docs</a> do not.
+					</p>
+				</noscript>
+			</div>
+
+			<nav class="bar" aria-label="Commands and links">
+				<ul>
+					{
+						['help', 'about', 'install', 'vx', 'theme'].map((name) => (
+							<li>
+								<button type="button" data-run={name}>
+									{name}
+								</button>
+							</li>
+						))
+					}
+				</ul>
+				<ul>
+					<li>velox {version}</li>
+					<li><a href="/docs/">docs</a></li>
+					<li><a href={repository}>github</a></li>
+				</ul>
+			</nav>
+		</main>
+
+		<template id="echo"
+			><p class="entered"><Ps1 /> <span></span></p></template
+		>
+
+		<template data-command="help ls">
+			<dl class="output listing">
+				{
+					commands.map(([name, does]) => (
+						<>
+							<dt>
+								<button type="button" data-run={name}>
+									{name}
+								</button>
+							</dt>
+							<dd>{does}</dd>
+						</>
+					))
+				}
+			</dl>
+		</template>
+
+		<template data-command="about">
+			<div class="output">
+				<p>
+					velox is a terminal coding agent written in Rust, inspired by
+					<a href="https://pi.dev">pi</a>.
+				</p>
+				<dl class="listing">
+					<dt>core</dt>
+					<dd>Small and headless. It runs the conversation and nothing else.</dd>
+					<dt>plugins</dt>
+					<dd>
+						Tools, providers, commands and hooks, in Rust or any language that can speak
+						<a href="/docs/protocol/">the protocol</a>.
+					</dd>
+					<dt>providers</dt>
+					<dd>
+						An Anthropic or OpenAI API key, a ChatGPT subscription, or an OpenAI-compatible
+						endpoint.
+					</dd>
+					<dt>docs</dt>
+					<dd>
+						In the binary, so they match the version you run and work offline:
+						<code>vx docs list</code>
+					</dd>
+					<dt>safety</dt>
+					<dd>
+						The agent acts on your machine with your permissions, and nothing is sandboxed. The
+						opt-in <code>approval</code> Extra asks before a command runs.
+						<a href={`${repository}#safety`}>Read this before you run it.</a>
+					</dd>
+					<dt>licence</dt>
+					<dd>MIT. <a href={repository}>The source is on GitHub.</a></dd>
+				</dl>
+			</div>
+		</template>
+
+		<template data-command="install"><Install /></template>
+
+		<template data-command="vx">
+			<div class="output">
+				<p>vx draws in a real terminal, and this one is a web page. A session looks like this:</p>
+				<Image
+					src={screenshot}
+					alt="velox in a terminal. The user asks it to tell something about itself, and it answers that it reads code, edits files, runs commands and searches the web. A footer shows the directory, the model, the tokens used, the cost and the session's name."
+					widths={[720, 1331]}
+					sizes="(max-width: 60rem) 100vw, 60rem"
+				/>
+				<p class="note">
+					<button type="button" data-run="install">install</button> says how to get it.
+				</p>
+			</div>
+		</template>
+
+		<template data-command="theme">
+			<div class="output">
+				<p>velox ships these, and this page can wear them. Pick one, or type its name:</p>
+				<ul class="themes">
+					{
+						families.map((family) => (
+							<li>
+								<span class="note">{family[0].family}</span>
+								{family.map((theme) => (
+									<button type="button" data-run={`theme ${theme.id}`}>
+										<span class="swatches">
+											{swatches.map((key) => (
+												<i style={`background:${theme.colours[key]}`} />
+											))}
+										</span>
+										{theme.id}
+									</button>
+								))}
+							</li>
+						))
+					}
+				</ul>
+				<p class="note">
+					A family name, such as <code>theme gruvbox</code>, follows your screen: light or dark.
+				</p>
+			</div>
+		</template>
+
+		<template data-command="docs">
+			<dl class="output listing">
+				{
+					guides.map((guide) => (
+						<>
+							<dt>
+								<a href={`/${guide.id}/`}>{guide.id}/</a>
+							</dt>
+							<dd>{guide.data.title}</dd>
+						</>
+					))
+				}
+			</dl>
+		</template>
+
+		<script type="application/json" id="themes" set:html={JSON.stringify(themes)} />
+
+		<script>
+			import { complete, resolveTheme, type Theme } from '../shell.ts';
+
+			const themes: Theme[] = JSON.parse(document.getElementById('themes')!.textContent!);
+			const screen = document.getElementById('screen')!;
+			const motd = document.getElementById('motd')!;
+			const log = document.getElementById('log')!;
+			const prompt = document.getElementById('prompt')!;
+			const input = document.getElementById('command') as HTMLInputElement;
+			const caret = prompt.querySelector<HTMLElement>('.caret')!;
+			const echo = document.getElementById('echo') as HTMLTemplateElement;
+
+			/** What each command prints, by every name it answers to. */
+			const outputs = new Map<string, HTMLTemplateElement>();
+			for (const output of document.querySelectorAll<HTMLTemplateElement>('template[data-command]')) {
+				for (const name of output.dataset.command!.split(' ')) outputs.set(name, output);
+			}
+			const commands = [...outputs.keys(), 'clear'].sort();
+			const themeNames = [...new Set(themes.flatMap((theme) => [theme.family, theme.id]))];
+			const history: string[] = [];
+			/** Where Up and Down are in `history`; its length means the line being typed. */
+			let recalled = 0;
+
+			function line(text: string, kind = '') {
+				const paragraph = document.createElement('p');
+				paragraph.className = `output ${kind}`;
+				paragraph.textContent = text;
+				return paragraph;
+			}
+
+			function wear(name: string): Node {
+				const light = matchMedia('(prefers-color-scheme: light)').matches;
+				const theme = resolveTheme(name, themes, light);
+				if (!theme) return line(`theme: there is no theme called ${name}. theme lists them.`, 'error');
+				const root = document.documentElement.style;
+				for (const [key, colour] of Object.entries(theme.colours)) {
+					root.setProperty(`--vx-${key}`, colour);
+				}
+				root.colorScheme = theme.tone;
+				const said = line(`${theme.label}. In velox, /theme picks it, or this line in theme.toml: `);
+				const setting = document.createElement('code');
+				setting.textContent = `extends = "${name}"`;
+				said.append(setting);
+				return said;
+			}
+
+			/** What `entered` prints; nothing when it is `clear`, which empties the screen instead. */
+			function answer(entered: string): Node | undefined {
+				const [name, argument] = entered.split(/\s+/);
+				if (name === 'clear') {
+					motd.hidden = true;
+					log.replaceChildren();
+					return undefined;
+				}
+				if (name === 'theme' && argument) return wear(argument);
+				// Not in `help`: for whoever tries to delete the site.
+				if (/^(sudo\s+)?rm\b/.test(entered)) return line('Nice try, kiddo');
+				const output = outputs.get(name);
+				return output
+					? output.content.cloneNode(true)
+					: line(`bash: ${name}: command not found. help lists what there is.`, 'error');
+			}
+
+			function run(text: string) {
+				const entered = text.trim();
+				const typed = echo.content.cloneNode(true) as DocumentFragment;
+				const shown = typed.firstElementChild!;
+				shown.lastElementChild!.textContent = entered;
+				log.append(typed);
+				if (entered) {
+					history.push(entered);
+					const said = answer(entered);
+					if (said) log.append(said);
+				}
+				recalled = history.length;
+				// An answer taller than the screen is read from its top; a short one leaves the prompt in view.
+				const tall = prompt.getBoundingClientRect().bottom - shown.getBoundingClientRect().top > screen.clientHeight;
+				if (shown.isConnected && tall) shown.scrollIntoView({ block: 'start' });
+				else prompt.scrollIntoView({ block: 'end' });
+			}
+
+			/** The block cursor sits on the character the next key replaces, as a terminal's does. */
+			function placeCaret() {
+				const at = input.selectionStart ?? input.value.length;
+				caret.style.translate = `calc(${at}ch - ${input.scrollLeft}px)`;
+			}
+
+			prompt.addEventListener('submit', (event) => {
+				event.preventDefault();
+				run(input.value);
+				input.value = '';
+				placeCaret();
+			});
+
+			input.addEventListener('keydown', (event) => {
+				if (event.key === 'Tab' && !event.shiftKey) {
+					const completed = complete(input.value, commands, themeNames);
+					// With nothing to add, Tab moves the focus on, as it does anywhere else.
+					if (completed === input.value) return;
+					input.value = completed;
+				} else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+					const step = event.key === 'ArrowUp' ? -1 : 1;
+					recalled = Math.max(0, Math.min(history.length, recalled + step));
+					input.value = history[recalled] ?? '';
+				} else return;
+				event.preventDefault();
+				placeCaret();
+			});
+			for (const moved of ['input', 'keyup', 'click', 'focus']) input.addEventListener(moved, placeCaret);
+			document.addEventListener('selectionchange', placeCaret);
+
+			document.addEventListener('click', (event) => {
+				const target = event.target as Element;
+				const runs = target.closest<HTMLElement>('[data-run]');
+				const copies = target.closest<HTMLElement>('[data-copy]');
+				if (runs) run(runs.dataset.run!);
+				else if (copies) {
+					navigator.clipboard.writeText(copies.dataset.copy!).then(
+						() => (copies.textContent = 'copied'),
+						() => (copies.textContent = 'select it to copy'),
+					);
+				} else if (screen.contains(target) && !target.closest('a') && !getSelection()?.toString()) {
+					// A click on the screen is a click on the terminal: the prompt takes the keys.
+					input.focus();
+				}
+			});
+
+			document.documentElement.classList.add('js');
+			// Only where there is a keyboard: on a phone, focus would open the on-screen one unasked.
+			if (matchMedia('(hover: hover)').matches) input.focus({ preventScroll: true });
+		</script>
+	</body>
+</html>

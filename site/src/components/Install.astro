@@ -1,0 +1,19 @@
+---
+// What `install` prints: the commands of the README's Start section.
+const install =
+	'cargo install --locked --git https://github.com/levlavryniuk/velox --tag latest velox-agent';
+---
+
+<div class="output">
+	<p>
+		<code>{install}</code>
+		<button type="button" class="copy" data-copy={install}>copy</button>
+	</p>
+	<p><code>vx setup</code> <span class="note"># enables the tools, offers a provider, picks a model and a theme</span></p>
+	<p><code>vx</code></p>
+	<p class="note">
+		It needs Linux or macOS, a current stable Rust from
+		<a href="https://rustup.rs">rustup</a>, and a provider: an Anthropic or OpenAI API key, a
+		ChatGPT subscription, or an OpenAI-compatible endpoint.
+	</p>
+</div>

@@ -43,8 +43,9 @@ would run as a program of their own.
 
 ## Documentation
 
-The user docs under [`docs/user/`](docs/user/) are also embedded in the binary, so they match the
-version you run and work offline, without config or credentials:
+The user docs under [`docs/user/`](docs/user/) are on the web at
+<https://velox.lavryniuk.com/docs/>, and also embedded in the binary, so they match the version
+you run and work offline, without config or credentials:
 
 ```sh
 vx docs list

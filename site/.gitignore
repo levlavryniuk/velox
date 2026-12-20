@@ -1,0 +1,7 @@
+dist/
+.astro/
+node_modules/
+
+# generated from docs/user by sync.mjs
+src/content/
+public/docs/

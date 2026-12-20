@@ -1,0 +1,26 @@
+/* What the docs and the landing page share: the two faces, and the parts of a page that no
+   component draws. The colours are the `--vx-*` properties, one per theme key, from theme.mjs. */
+@import '@fontsource/commit-mono/400.css';
+@import '@fontsource/commit-mono/400-italic.css';
+@import '@fontsource/commit-mono/700.css';
+@import '@fontsource/departure-mono/400.css';
+
+:root,
+::backdrop {
+	--vx-mono: 'Commit Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+	/* Sharp at multiples of 11px, and it has one weight. */
+	--vx-pixel: 'Departure Mono', var(--vx-mono);
+}
+
+html {
+	scrollbar-color: var(--vx-surface) transparent;
+	caret-color: var(--vx-accent);
+}
+::selection {
+	background: color-mix(in oklab, var(--vx-accent) 35%, var(--vx-background));
+	color: var(--vx-text);
+}
+:focus-visible {
+	outline: 2px solid var(--vx-accent);
+	outline-offset: 2px;
+}
