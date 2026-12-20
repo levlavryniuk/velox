@@ -12,11 +12,34 @@ import '../styles/base.css';
 import '../styles/shell.css';
 
 const repository = 'https://github.com/levlavryniuk/velox';
-const title = 'velox: a terminal coding agent in Rust';
+// What a search result shows: the words people search for, within the 60 and 160 characters
+// that are not cut off.
+const title = 'velox: an open-source terminal coding agent in Rust';
 const description =
-	'A terminal coding agent in Rust: a small headless Core, everything else is a plugin.';
+	'velox is an open-source AI coding agent for the terminal, written in Rust. A small headless Core; tools, providers, commands and hooks are plugins in any language.';
+const card = new URL('/og.png', Astro.site);
 // Relative to site/, where the package scripts run.
 const version = /^version = "(.+)"$/m.exec(readFileSync('../Cargo.toml', 'utf8'))?.[1];
+// What velox is, for search engines: the WebSite gives the name a result is listed under.
+const structuredData = {
+	'@context': 'https://schema.org',
+	'@graph': [
+		{ '@type': 'WebSite', name: 'velox', url: Astro.site },
+		{
+			'@type': 'SoftwareApplication',
+			name: 'velox',
+			description,
+			url: Astro.site,
+			image: card,
+			sameAs: repository,
+			applicationCategory: 'DeveloperApplication',
+			operatingSystem: 'Linux, macOS',
+			softwareVersion: version,
+			license: 'https://opensource.org/licenses/MIT',
+			offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' },
+		},
+	],
+};
 
 const commands = [
 	['help', 'this list'],
@@ -51,8 +74,9 @@ const fade = `${keys.map((key) => `@property ${key}{syntax:'<color>';inherits:tr
 		<meta property="og:title" content={title} />
 		<meta property="og:description" content={description} />
 		<meta property="og:url" content={Astro.site} />
-		<meta property="og:image" content={new URL('/og.png', Astro.site)} />
+		<meta property="og:image" content={card} />
 		<meta name="twitter:card" content="summary_large_image" />
+		<script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 		<style is:inline set:html={shellPaletteCss + fade}></style>
 	</head>

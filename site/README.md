@@ -13,7 +13,8 @@ bun run test     # the shell's completion and theme names
 Run the scripts from this directory: the build reads the repository around it by relative path.
 
 It is served at <https://velox.lavryniuk.com> by a Vercel project whose Root Directory is `site`.
-`vercel.json` names the build command, since the framework's own would skip `sync.mjs`. The
+`vercel.json` names the build command, since the framework's own would skip `sync.mjs`, and
+redirects `/docs` to `/docs/`, so that a search engine sees each page at one address. The
 project has to keep "Include files outside the root directory in the Build Step" on, which is
 Vercel's default.
 
