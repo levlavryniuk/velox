@@ -61,6 +61,7 @@ const TOPICS: &[Topic] = &[
     page!("theme", "theme.md"),
     page!("skills", "skills.md"),
     page!("providers", "providers.md"),
+    page!("stats", "stats.md"),
     page!("skill", "skills/velox/SKILL.md"),
     example!("rust-tool"),
     example!("rust-hook"),

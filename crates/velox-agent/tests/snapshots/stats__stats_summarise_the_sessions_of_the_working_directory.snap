@@ -2,33 +2,50 @@
 source: crates/velox-agent/tests/stats.rs
 expression: output.stdout
 ---
-[project]: 2 sessions, 3 runs, 5 turns and $0.560 since YYYY-MM-DD
+[project]: 2 sessions, 3 runs, 5 turns and $0.560 since 2026-01-05
 
-                   MEDIAN  MEAN    P90     MAX
+                     MEDIAN  MEAN    P90     MAX
 PER SESSION
-  cost             $0.000  $0.280  $0.560  $0.560
-  runs             1       1.5     2       2
-  turns            1       2.5     4       4
-  largest context  15      1.5k    3k      3k
+  cost               $0.560  $0.560  $0.560  $0.560
+  runs               1       1.5     2       2
+  turns              1       2.5     4       4
+  largest context    15      1.5k    3k      3k
+  active time        1.3m    1.3m    1.3m    1.3m
 PER RUN
-  cost             $0.050  $0.187  $0.510  $0.510
-  turns            2       1.7     2       2
-  tool calls       1       1       2       2
-  input tokens     3k      2k      3k      3k
-  output tokens    20      75      200     200
+  cost               $0.050  $0.280  $0.510  $0.510
+  turns              2       1.7     2       2
+  tool calls         1       1       2       2
+  input tokens       3k      2k      3k      3k
+  output tokens      20      75      200     200
+  prompt characters  14      15      17      17
+  time               30.0s   40.0s   50.0s   50.0s
 PER TURN
-  cost             $0.010  $0.012  $0.030  $0.030
-  input tokens     1k      1.2k    3k      3k
-  output tokens    20      45      150     150
+  cost               $0.020  $0.020  $0.030  $0.030
+  input tokens       1k      1.5k    3k      3k
+  output tokens      20      56.2    150     150
+  request time       10.0s   10.0s   10.0s   10.0s
+  tools time         10.0s   20.0s   30.0s   30.0s
+  output tokens/s    5       7.3     15      15
 
 MODEL       TURNS  INPUT  CACHED  OUTPUT  COST
 fake/big    4      6k     93%     220     $0.060
 fake/small  1      10     0%      5
 
-TOOL      CALLS  FAILED  SPENT ON MODELS
-bash      1      1
-read      1      0
-subagent  1      0       $0.500
+THINKING  TURNS  OUTPUT  REASONING  COST
+off       1      5
+high      4      220                $0.060
+
+SPENT ON                  TOKENS  COST    SHARE
+uncached input            410     $0.060  11%
+cache writes              0       $0.000  0%
+cache reads               5.6k    $0.000  0%
+output                    225     $0.000  0%
+models that tools called  5.4k    $0.500  89%
+
+TOOL      CALLS  FAILED    MEDIAN RESULT CHARS  SPENT ON MODELS
+bash      1      1 (100%)  6
+read      1      0 (0%)    6
+subagent  1      0 (0%)    12                   $0.500
 
 SKILL     YOU ATTACHED  MODEL LOADED
 grilling  0             1
@@ -38,5 +55,6 @@ RUN ENDED           RUNS
 with an answer      2
 aborted mid-answer  1
 
-WEEK      SESSIONS  RUNS  COST
-YYYY-Www  2         3     $0.560
+WEEK      SESSIONS  RUNS  ACTIVE  COST
+2026-W02  1         2     1.3m    $0.560
+2026-W03  1         1

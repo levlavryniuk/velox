@@ -40,6 +40,7 @@ fn every_listed_topic_prints_without_config_credentials_or_a_terminal() {
             "theme",
             "skills",
             "providers",
+            "stats",
             "skill",
             "examples/rust-tool",
             "examples/rust-hook",
@@ -86,6 +87,7 @@ fn guides_and_schema_are_embedded_verbatim_from_the_user_docs() {
         ("theme", "theme.md"),
         ("skills", "skills.md"),
         ("providers", "providers.md"),
+        ("stats", "stats.md"),
         ("skill", "skills/velox/SKILL.md"),
     ] {
         assert_eq!(

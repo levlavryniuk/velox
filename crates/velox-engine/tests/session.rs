@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use proptest::prelude::*;
 use serde_json::json;
 use tempfile::TempDir;
-use velox_engine::{ModelRef, Selection, Session, SessionError, SessionStore};
+use velox_engine::{ModelRef, Recorded, Selection, Session, SessionError, SessionStore};
 use velox_protocol::{
     AssistantBlock, AssistantMessage, ContentBlock, Cost, Image, Message, Origin, PluginEntry,
     StopReason, TextWithImages, ThinkingLevel, ToolCall, ToolResult, Usage,
@@ -40,6 +40,18 @@ fn session_file(dir: &TempDir) -> PathBuf {
     let mut files = session_files(dir);
     assert_eq!(files.len(), 1, "{files:?}");
     files.remove(0)
+}
+
+/// The lines of the one session file under `dir` after the header, which names the session,
+/// without when each was written.
+fn entries_without_dates(dir: &TempDir) -> Vec<serde_json::Value> {
+    let text = std::fs::read_to_string(session_file(dir)).unwrap();
+    let entries = text.lines().skip(1).map(|line| {
+        let mut entry: serde_json::Value = serde_json::from_str(line).unwrap();
+        entry.as_object_mut().unwrap().remove("timestamp").unwrap();
+        entry
+    });
+    entries.collect()
 }
 
 fn model(name: &str) -> Selection {
@@ -429,12 +441,10 @@ proptest! {
         drop(fresh);
 
         prop_assert_eq!(amended_model, fresh_model);
-        let body = |dir: &TempDir| {
-            let text = std::fs::read_to_string(session_file(dir)).unwrap();
-            // Everything after the header, which names the session.
-            text.split_once('\n').unwrap().1.to_owned()
-        };
-        prop_assert_eq!(body(&amended_dir), body(&fresh_dir));
+        prop_assert_eq!(
+            entries_without_dates(&amended_dir),
+            entries_without_dates(&fresh_dir)
+        );
     }
 }
 
@@ -534,13 +544,8 @@ fn a_plugin_entry_is_written_with_its_plugin_and_read_back_by_that_plugin_only()
         [entry("note", json!("remember"))]
     );
     assert_eq!(session.plugin_entries("nobody"), []);
-    let lines: Vec<serde_json::Value> = std::fs::read_to_string(session_file(&dir))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
     assert_eq!(
-        lines[2],
+        entries_without_dates(&dir)[1],
         json!({ "type": "plugin", "plugin": "todo", "kind": "item", "data": { "text": "ship" } })
     );
     assert_eq!(session.messages(), [Message::user("hi")], "not a message");
@@ -1209,9 +1214,12 @@ fn listing_skips_files_that_are_not_sessions_and_an_empty_store_lists_nothing() 
 }
 
 #[test]
-fn histories_hold_the_messages_of_each_readable_session_of_the_working_directory() {
+fn histories_hold_what_each_readable_session_of_the_working_directory_recorded() {
     let dir = TempDir::new().unwrap();
-    let held = held_open(&dir);
+    let mut held = held_open(&dir);
+    held.record_model(&model("m")).unwrap();
+    held.append_plugin_entry("files", "file_change", json!({ "path": "a" }))
+        .unwrap();
     let cwd_dir = session_file(&dir).parent().unwrap().to_owned();
     std::fs::write(cwd_dir.join("junk.jsonl"), "garbage").unwrap();
     session_with(&store(&dir), Path::new("/elsewhere"), &["not mine"]);
@@ -1220,7 +1228,73 @@ fn histories_hold_the_messages_of_each_readable_session_of_the_working_directory
 
     assert_eq!(histories.len(), 1, "{histories:?}");
     assert_eq!(histories[0].id, held.id().unwrap());
-    assert_eq!(histories[0].messages, [Message::user("hi")]);
+    let recorded: Vec<_> = histories[0]
+        .entries
+        .iter()
+        .map(|entry| entry.recorded.clone())
+        .collect();
+    assert_eq!(
+        recorded,
+        [
+            Recorded::Message(Message::user("hi")),
+            Recorded::Selection(model("m")),
+            Recorded::Plugin {
+                plugin: "files".to_owned(),
+                entry: PluginEntry {
+                    kind: "file_change".to_owned(),
+                    data: json!({ "path": "a" }),
+                },
+            },
+        ]
+    );
+}
+
+#[test]
+fn an_entry_says_when_it_was_written_and_a_copy_keeps_that() {
+    let dir = TempDir::new().unwrap();
+    let before = jiff::Timestamp::now();
+    let held = held_open(&dir);
+    let written_at = |id: &str| {
+        let mut histories = store(&dir).histories(&cwd()).unwrap();
+        let history = histories.find(|history| history.id == id).unwrap();
+        history.entries[0].written
+    };
+    let written = written_at(held.id().unwrap());
+    assert!(
+        written.is_some_and(|written| before <= written && written <= jiff::Timestamp::now()),
+        "{written:?}"
+    );
+
+    let mut copy = store(&dir).open(held.id().unwrap()).unwrap();
+    copy.append_message(Message::user("more")).unwrap();
+
+    assert_eq!(written_at(copy.id().unwrap()), written);
+}
+
+#[test]
+fn an_entry_of_a_file_that_did_not_date_its_entries_is_read_as_undated() {
+    let dir = TempDir::new().unwrap();
+    drop(held_open(&dir));
+    let file = session_file(&dir);
+    let undated: Vec<String> = std::fs::read_to_string(&file)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
+            if line["type"] == "message" {
+                line.as_object_mut().unwrap().remove("timestamp").unwrap();
+            }
+            format!("{line}\n")
+        })
+        .collect();
+    std::fs::write(&file, undated.concat()).unwrap();
+
+    let history = store(&dir).histories(&cwd()).unwrap().next().unwrap();
+
+    assert_eq!(history.entries.len(), 1);
+    assert_eq!(history.entries[0].written, None);
+    let reopened = store(&dir).open(&history.id).unwrap();
+    assert_eq!(reopened.messages(), [Message::user("hi")]);
 }
 
 #[test]

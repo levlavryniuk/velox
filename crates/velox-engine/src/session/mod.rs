@@ -16,12 +16,13 @@ use std::io::{Read, Seek, Write};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
+use jiff::Timestamp;
 use velox_protocol::{Message, PluginEntry};
 
-use crate::config::{ModelRef, Selection};
+use crate::config::Selection;
 use crate::private;
-use format::{Entry, Header, Loaded, Located, Tail};
-pub use store::{SessionHistory, SessionInfo, SessionStore};
+use format::{Entry, Header, Line, Loaded, Located, Tail};
+pub use store::{HistoryEntry, Recorded, SessionHistory, SessionInfo, SessionStore};
 
 /// Why a session could not be opened or written.
 #[derive(Debug, thiserror::Error)]
@@ -264,28 +265,19 @@ impl Session {
     /// Replays the entries read from a file.
     fn restore(&mut self, entries: Vec<Located>) {
         let mut messages = Vec::new();
-        for Located { start, entry } in entries {
-            match entry {
-                Entry::Message { message } => {
+        for Located { start, entry, .. } in entries {
+            match Recorded::from(entry) {
+                Recorded::Message(message) => {
                     if matches!(message, Message::User { .. }) {
                         self.note_user_message(start);
                     }
                     messages.push(message);
                 }
-                Entry::ModelChange {
-                    provider,
-                    model,
-                    level,
-                } => {
-                    self.model = Some(Selection {
-                        model: ModelRef { provider, model },
-                        level,
-                    });
-                }
-                Entry::Plugin { plugin, kind, data } => self.plugin_entries.push(StoredEntry {
+                Recorded::Selection(selection) => self.model = Some(selection),
+                Recorded::Plugin { plugin, entry } => self.plugin_entries.push(StoredEntry {
                     start,
                     plugin,
-                    entry: PluginEntry { kind, data },
+                    entry,
                 }),
             }
         }
@@ -491,7 +483,10 @@ impl Session {
     /// where the entry starts. An ephemeral session writes nothing.
     fn write(&mut self, entry: &Entry) -> Result<usize, SessionError> {
         self.ensure_writable()?;
-        let line = format::encode(entry)?;
+        let line = format::encode(&Line {
+            entry,
+            timestamp: Some(Timestamp::now()),
+        })?;
         self.ensure_file()?;
         if let (Some(location), Some(file)) = (&self.location, &mut self.file)
             && let Err(error) = write_bytes(

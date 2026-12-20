@@ -51,6 +51,7 @@ export default defineConfig({
 				'docs/theme',
 				'docs/providers',
 				'docs/skills',
+				'docs/stats',
 				{ label: 'Plugins', items: ['docs/sdk', 'docs/protocol'] },
 				{ label: 'Plugin examples', items: [{ autogenerate: { directory: 'docs/examples' } }] },
 			],

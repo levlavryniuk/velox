@@ -75,12 +75,10 @@ Exit codes of these commands: 0 success, 1 something failed (`doctor` found a pr
 
 ```sh
 vx stats                  # a summary of the sessions of this working directory
-vx stats --json           # one JSON line per run, oldest first, for jq, DuckDB and the like
+vx stats --json           # everything, as JSON lines for jq, DuckDB, pandas and the like
 ```
 
-`vx stats` reads the saved sessions of the working directory and prints what a session, a run and a turn usually cost and take in tokens (the median, the mean, the 90th percentile and the maximum), then the models, the tools with their failed calls, the skills, how runs ended and the spend per week. Nothing is recorded for it: the numbers are what the providers reported, as the session files hold them. Input tokens count the cached ones, and `CACHED` is their share. A tool's `SPENT ON MODELS` is what the models it called cost, as a subagent's do. A skill counts as attached when you named it in a message, and as loaded when the model read its `SKILL.md`.
-
-What it cannot see: a session file does not date its messages, so a week is the one a session started in. It does not mark where a run ends either, so a new message after an answer starts a run in these numbers, a steer included. What `/amend` discarded is gone from the file, with what it cost. And a fork holds a copy of the session it started from, so that part counts twice.
+`vx stats` reads the saved sessions of the working directory and prints what a session, a run and a turn usually cost and take in tokens and time, then the models, the thinking levels, where the money went, the tools with their failed calls, the skills, how runs ended and each week. `--json` prints a row for every session, run, turn, tool call and plugin entry instead. [Statistics](stats.md) (`vx docs stats`) describes both, and what the numbers cannot see.
 
 ## Interactive commands
 

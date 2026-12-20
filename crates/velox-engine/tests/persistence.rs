@@ -45,7 +45,9 @@ async fn a_run_writes_the_model_then_each_message_as_it_completes() {
         ],
         "{described:?}"
     );
-    let lines = harness.session_lines();
+    let mut lines = harness.session_lines();
+    let written = lines[1].as_object_mut().unwrap().remove("timestamp");
+    assert!(written.is_some_and(|written| written.is_string()));
     assert_eq!(
         lines[1],
         json!({"type": "model_change", "provider": "fake", "model": "fake-1", "level": "off"})

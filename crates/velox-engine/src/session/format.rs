@@ -3,6 +3,9 @@
 //! Reading is tolerant in exactly one way: a last line that is not valid JSON is a write that was
 //! cut short, so it is dropped. Anything else that does not parse is corruption.
 //!
+//! Every entry says when it was written, in `timestamp` beside its own fields. An entry written
+//! by a velox that did not date them has none, and is read as undated.
+//!
 //! A file of an older version is upgraded as it is read, and goes on in the current version: what
 //! is appended to it is written in the current shape, and its header keeps the version it was
 //! created with, which is how a later read knows to upgrade its older entries again.
@@ -81,6 +84,15 @@ impl Entry {
     }
 }
 
+/// An entry as a line of the file: its own fields, and when it was written.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Line<E> {
+    #[serde(flatten)]
+    pub(super) entry: E,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) timestamp: Option<Timestamp>,
+}
+
 /// One line of a file, ready to be written.
 pub(super) fn encode(record: &impl Serialize) -> Result<Vec<u8>, serde_json::Error> {
     let mut line = serde_json::to_vec(record)?;
@@ -99,10 +111,12 @@ pub(super) enum Tail {
     Torn { line: usize },
 }
 
-/// An entry and where its line starts in the file.
+/// An entry, where its line starts in the file and when it was written.
 pub(super) struct Located {
     /// Bytes before the line.
     pub(super) start: usize,
+    /// `None` in a file from before entries were dated.
+    pub(super) written: Option<Timestamp>,
     pub(super) entry: Entry,
 }
 
@@ -223,10 +237,12 @@ pub(super) fn parse(path: &Path, bytes: &[u8]) -> Result<Loaded, SessionError> {
                 if from_v1 {
                     upgrade_from_v1(&mut value);
                 }
+                let Line { entry, timestamp } = serde_json::from_value(value)
+                    .map_err(|error| corrupt(path, line.number, &error))?;
                 loaded.entries.push(Located {
                     start: line.start,
-                    entry: serde_json::from_value(value)
-                        .map_err(|error| corrupt(path, line.number, &error))?,
+                    written: timestamp,
+                    entry,
                 });
             }
         }

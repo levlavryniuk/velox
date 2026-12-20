@@ -9,10 +9,11 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use jiff::Timestamp;
-use velox_protocol::Message;
+use velox_protocol::{Message, PluginEntry};
 
-use super::format::{self, Header};
+use super::format::{self, Entry, Header, Line};
 use super::{Session, SessionError};
+use crate::config::{ModelRef, Selection};
 
 /// How many characters of the first user message a [`SessionInfo`] previews.
 const PREVIEW_CHARS: usize = 200;
@@ -47,8 +48,53 @@ pub struct SessionHistory {
     pub id: String,
     /// When the session was created.
     pub started: Timestamp,
-    /// Its messages, oldest first.
-    pub messages: Vec<Message>,
+    /// Everything recorded in it, oldest first.
+    pub entries: Vec<HistoryEntry>,
+}
+
+/// One entry of a session's history.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistoryEntry {
+    /// When it was written; `None` for an entry written by a velox that did not date them.
+    pub written: Option<Timestamp>,
+    /// What it holds.
+    pub recorded: Recorded,
+}
+
+/// What a session records as it goes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Recorded {
+    /// A message of the conversation.
+    Message(Message),
+    /// The selection that the requests after it were made with.
+    Selection(Selection),
+    /// Something a plugin stored with `append_entry`.
+    Plugin {
+        /// The id of the plugin.
+        plugin: String,
+        /// What it stored.
+        entry: PluginEntry,
+    },
+}
+
+impl From<Entry> for Recorded {
+    fn from(entry: Entry) -> Self {
+        match entry {
+            Entry::Message { message } => Self::Message(message),
+            Entry::ModelChange {
+                provider,
+                model,
+                level,
+            } => Self::Selection(Selection {
+                model: ModelRef { provider, model },
+                level,
+            }),
+            Entry::Plugin { plugin, kind, data } => Self::Plugin {
+                plugin,
+                entry: PluginEntry { kind, data },
+            },
+        }
+    }
 }
 
 /// A session file of one working directory, known by the first line alone.
@@ -101,10 +147,14 @@ impl SessionStore {
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(files.into_iter().filter_map(|file| {
             let loaded = load(&file.path)?;
+            let entries = loaded.entries.into_iter().map(|located| HistoryEntry {
+                written: located.written,
+                recorded: located.entry.into(),
+            });
             Some(SessionHistory {
-                id: loaded.header.id.clone(),
+                id: loaded.header.id,
                 started: loaded.header.timestamp,
-                messages: messages(&loaded).cloned().collect(),
+                entries: entries.collect(),
             })
         }))
     }
@@ -221,7 +271,10 @@ fn fork(source: &Path) -> Result<Session, SessionError> {
     let header = Header::new(id.clone(), started, original.header.cwd.clone());
     let mut copy = format::encode(&header)?;
     for located in &original.entries {
-        copy.extend(format::encode(&located.entry)?);
+        copy.extend(format::encode(&Line {
+            entry: &located.entry,
+            timestamp: located.written,
+        })?);
     }
     let mut forked = Session::forked(&path, copy, source)?;
     forked.warnings.push(format!(

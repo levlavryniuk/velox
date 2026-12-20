@@ -90,9 +90,10 @@ pub(crate) enum Command {
     Doctor,
 
     /// Summarise the sessions of this working directory: what a session, a run and a turn
-    /// usually cost and take in tokens, and which models, tools and skills were used.
+    /// usually cost and take in tokens and time, and which models, tools and skills were used.
     Stats {
-        /// Print one JSON line per run instead of the summary, to explore with other tools.
+        /// Print everything instead of the summary, to explore with other tools: one JSON line
+        /// per session, run, turn, tool call and plugin entry. `vx docs stats` has the fields.
         #[arg(long)]
         json: bool,
     },
