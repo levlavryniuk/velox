@@ -64,7 +64,7 @@ thinking = "high"   # optional
 model = "ollama/llama3.2"
 ```
 
-`model` is `provider_id/model_id`, once per favourite. `thinking` is the level you last asked of that model, which choosing it brings back (clamped to what the model supports, without forgetting what you asked); a favourite with none uses the top-level `thinking`, else `off`. A model that is not a favourite has no remembered level: choosing it keeps the level you have staged. Both keys are checked as strictly as the rest of the file, but a favourite that no provider offers right now is not an error: cycling skips it and the picker lists it as unavailable, so it is there again when its provider is.
+`model` is `provider_id/model_id`, once per favourite: of two entries for one model the first counts, and velox warns. `thinking` is the level you last asked of that model, which choosing it brings back (clamped to what the model supports, without forgetting what you asked); a favourite with none uses the top-level `thinking`, else `off`. A model that is not a favourite has no remembered level: choosing it keeps the level you have staged. Both keys are checked as strictly as the rest of the file, but a favourite that no provider offers right now is not an error: cycling skips it and the picker lists it as unavailable, so it is there again when its provider is.
 
 Only velox's own saves touch the file, and each is made to the file as it is then: comments, formatting and your other settings stay, and what another velox or your editor changed meanwhile is kept. A file that does not load is never written over; the save fails and says why. Changes you make by hand are read by `/reload`.
 

@@ -241,20 +241,34 @@ async fn a_file_that_does_not_parse_is_left_as_it_is() {
 }
 
 #[tokio::test]
-async fn a_file_with_an_unknown_field_or_a_duplicate_favourite_is_left_as_it_is() {
-    for broken in [
-        "\n[[favourite]]\nmodel = \"a/b\"\nlevel = \"low\"\n",
-        "\n[[favourite]]\nmodel = \"a/b\"\n\n[[favourite]]\nmodel = \"a/b\"\n",
-    ] {
-        let harness = Harness::new().await;
-        edit_by_hand(&harness, |source| format!("{source}{broken}"));
-        let before = config(&harness);
+async fn a_file_with_an_unknown_field_is_left_as_it_is() {
+    let harness = Harness::new().await;
+    edit_by_hand(&harness, |source| {
+        format!("{source}\n[[favourite]]\nmodel = \"a/b\"\nlevel = \"low\"\n")
+    });
+    let before = config(&harness);
 
-        let result = harness.core().unmark_favourite(&model("a/b")).await;
+    let result = harness.core().unmark_favourite(&model("a/b")).await;
 
-        assert!(result.is_err());
-        assert_eq!(config(&harness), before);
-    }
+    assert!(result.is_err());
+    assert_eq!(config(&harness), before);
+}
+
+#[tokio::test]
+async fn unmarking_a_model_listed_twice_takes_both_entries_off() {
+    let harness = Harness::new().await;
+    edit_by_hand(&harness, |source| {
+        let favourite = "\n[[favourite]]\nmodel = \"a/b\"\n";
+        format!("{source}{favourite}{favourite}")
+    });
+
+    harness
+        .core()
+        .unmark_favourite(&model("a/b"))
+        .await
+        .unwrap();
+
+    assert_eq!(marked(&harness), Vec::<String>::new());
 }
 
 #[tokio::test]

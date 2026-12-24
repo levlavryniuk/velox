@@ -45,6 +45,18 @@ async fn starts_with_the_configured_model() {
 }
 
 #[tokio::test]
+async fn a_warning_about_the_config_is_one_of_the_core() {
+    let favourite = "[[favourite]]\nmodel = \"fake/fake-1\"\n";
+    let source = format!("{MODEL}{favourite}{favourite}[[plugin]]\nid = \"fake\"\n");
+    let core = start(&source, fake_registry()).await.unwrap();
+    assert!(
+        core.warnings()[0].contains("listed twice"),
+        "{:?}",
+        core.warnings()
+    );
+}
+
+#[tokio::test]
 async fn the_configured_thinking_level_is_where_the_model_starts() {
     let source = "model = \"fake/fake-2\"\nthinking = \"high\"\n[[plugin]]\nid = \"fake\"\n";
     let core = start(source, fake_registry()).await.unwrap();

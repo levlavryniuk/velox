@@ -5,6 +5,11 @@ What changed in each release of velox and its plugin SDK (`velox-protocol`, `vel
 worked, and every such break has a **Breaking** line that says what to do. A patch release never
 breaks one. This promise starts at 0.3.0, and earlier releases are not listed.
 
+## 0.4.1
+
+- A favourite model listed twice in the config is a warning instead of an error that stops velox;
+  the first entry counts.
+
 ## 0.4.0
 
 - `vx stats` summarises the sessions of the working directory: what a session, a run and a turn

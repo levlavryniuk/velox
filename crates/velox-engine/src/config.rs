@@ -35,6 +35,8 @@ pub struct Config {
     pub favourites: Vec<Favourite>,
     /// The plugin entries, in file order. File order is config order.
     pub plugins: Vec<PluginEntry>,
+    /// What is wrong with the file without stopping it from loading.
+    pub warnings: Vec<String>,
 }
 
 /// How long a hook gets to answer when neither `[hooks] timeout` nor the plugin's `hook_timeout`
@@ -53,6 +55,7 @@ impl Default for Config {
             hook_timeout: DEFAULT_HOOK_TIMEOUT,
             favourites: Vec::new(),
             plugins: Vec::new(),
+            warnings: Vec::new(),
         }
     }
 }
@@ -483,12 +486,16 @@ impl Config {
                 })
             })
             .collect::<Result<_, ConfigError>>()?;
-        if let Some(twice) = first_duplicate(&raw.favourite) {
-            return Err(ConfigError::Invalid {
-                path: path.to_owned(),
-                message: format!("favourite `{twice}` is listed twice"),
-            });
-        }
+        let (favourites, repeated) = first_of_each(raw.favourite);
+        let warnings = repeated
+            .into_iter()
+            .map(|model| {
+                format!(
+                    "{}: favourite `{model}` is listed twice; the first entry counts",
+                    path.display()
+                )
+            })
+            .collect();
         Ok(Self {
             model: raw.model,
             thinking: raw.thinking,
@@ -499,8 +506,9 @@ impl Config {
                 .hooks
                 .timeout
                 .map_or(DEFAULT_HOOK_TIMEOUT, |timeout| timeout.0),
-            favourites: raw.favourite,
+            favourites,
             plugins,
+            warnings,
         })
     }
 
@@ -541,18 +549,18 @@ impl Config {
     }
 }
 
-/// The first model that more than one of `favourites` is for.
-fn first_duplicate(favourites: &[Favourite]) -> Option<&ModelRef> {
-    favourites
-        .iter()
-        .enumerate()
-        .find(|(index, favourite)| {
-            favourites
-                .iter()
-                .take(*index)
-                .any(|earlier| earlier.model == favourite.model)
-        })
-        .map(|(_, favourite)| &favourite.model)
+/// The first entry for each model of `favourites`, and the model of every entry after it.
+fn first_of_each(favourites: Vec<Favourite>) -> (Vec<Favourite>, Vec<ModelRef>) {
+    let mut kept: Vec<Favourite> = Vec::new();
+    let mut repeated = Vec::new();
+    for favourite in favourites {
+        if kept.iter().any(|earlier| earlier.model == favourite.model) {
+            repeated.push(favourite.model);
+        } else {
+            kept.push(favourite);
+        }
+    }
+    (kept, repeated)
 }
 
 /// The directories the host environment points at, which locate velox's data.

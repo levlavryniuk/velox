@@ -218,7 +218,8 @@ impl Loaded {
         }
         let (instructions, instruction_warnings) =
             Instructions::discover(environment, &contributions.tools);
-        let mut warnings = contributions.warnings;
+        let mut warnings = config.warnings;
+        warnings.extend(contributions.warnings);
         warnings.extend(instruction_warnings);
         warnings.extend(shadowed_skills(&instructions, &contributions.commands));
         let loaded = Self {

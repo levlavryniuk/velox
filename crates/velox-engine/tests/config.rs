@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use velox_engine::{Config, ConfigError, HostDirs, PluginSource, resolve_config_path};
+use velox_protocol::ThinkingLevel;
 
 fn load(source: &str) -> Result<Config, ConfigError> {
     let dir = tempfile::tempdir().unwrap();
@@ -349,12 +350,19 @@ fn a_favourite_is_strict_about_its_model_level_and_keys() {
 }
 
 #[test]
-fn a_model_is_a_favourite_once() {
-    let error =
-        load("[[favourite]]\nmodel = \"a/b\"\n\n[[favourite]]\nmodel = \"a/b\"\n").unwrap_err();
+fn a_model_listed_twice_is_a_favourite_once_and_warned_about() {
+    let config = load(
+        "[[favourite]]\nmodel = \"a/b\"\nthinking = \"low\"\n\n[[favourite]]\nmodel = \"a/b\"\n",
+    )
+    .unwrap();
 
-    assert_eq!(
-        message(&error),
-        "config.toml: favourite `a/b` is listed twice"
+    assert_eq!(config.favourites.len(), 1);
+    assert_eq!(config.favourites[0].thinking, Some(ThinkingLevel::Low));
+    let [warning] = config.warnings.as_slice() else {
+        panic!("one warning, not {:?}", config.warnings);
+    };
+    assert!(
+        warning.ends_with("config.toml: favourite `a/b` is listed twice; the first entry counts"),
+        "{warning}"
     );
 }
