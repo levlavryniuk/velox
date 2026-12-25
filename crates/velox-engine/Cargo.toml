@@ -11,7 +11,7 @@ futures-util = { version = "0.3.34", default-features = false, features = ["allo
 humantime = "2.4.0"
 ignore = "0.4.33"
 jiff = { version = "0.2.38", default-features = false, features = ["serde", "std", "tz-system"] }
-jsonschema = { version = "0.59.0", default-features = false }
+jsonschema = { version = "0.61.2", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 serde_norway = "0.9.42"
