@@ -7,6 +7,9 @@
 //! reveals (a setext heading) shows up as plain text first. What a later line may still change
 //! (a line that may be a table's header, a table that may take more rows) is held back and
 //! shown as it stands until it settles.
+//!
+//! A code block ends with a button that copies it as it was written, which a selection cannot:
+//! the rows it takes are indented and wrapped.
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
@@ -46,6 +49,8 @@ struct Prose {
 struct Code {
     fence: Fence,
     highlighter: Highlighter,
+    /// The lines read so far, as they were written.
+    text: String,
 }
 
 impl MarkdownStream {
@@ -103,6 +108,8 @@ impl MarkdownStream {
                     self.open(Block::Between, out);
                 } else {
                     let spans = code.highlighter.line(line);
+                    code.text.push_str(code.fence.unindented(line));
+                    code.text.push('\n');
                     self.emit(vec![code_line(spans)], out);
                 }
             }
@@ -115,6 +122,7 @@ impl MarkdownStream {
             let code = Code {
                 fence,
                 highlighter: Highlighter::new(language),
+                text: String::new(),
             };
             self.open(Block::Code(code), out);
         } else if line.trim().is_empty() {
@@ -134,12 +142,14 @@ impl MarkdownStream {
         }
     }
 
-    /// Closes the open block, emitting what it held back, and starts `block`.
+    /// Closes the open block, emitting what it held back or ends with, and starts `block`.
     fn open(&mut self, block: Block, out: &mut Vec<Line>) {
-        if let Block::Prose(prose) = &mut self.block {
-            let rest = prose.finish();
-            self.emit(rest, out);
-        }
+        let rest = match &mut self.block {
+            Block::Prose(prose) => prose.finish(),
+            Block::Code(code) => copy_button(&code.text).into_iter().collect(),
+            Block::Between => Vec::new(),
+        };
+        self.emit(rest, out);
         self.block = block;
         self.block_started = false;
     }
@@ -171,7 +181,8 @@ impl Prose {
     ///
     /// A line holding a `|` holds back the last line, because it may be a table header, which
     /// only the delimiter row after it reveals. A table that ends the block is held back too,
-    /// because the next line may be another of its rows.
+    /// because the next line may be another of its rows, and so is the button of a code block,
+    /// which the next line of code comes before.
     fn push(&mut self, line: &str) -> Vec<Line> {
         if std::mem::take(&mut self.blank_pending) {
             self.source.push('\n');
@@ -179,10 +190,10 @@ impl Prose {
         self.source.push_str(line);
         self.source.push('\n');
         let lines = render(&self.source);
-        let ends_in_table = lines
-            .last()
-            .is_some_and(|last| matches!(last.figure, Some(Figure::Table(_))));
-        let unsettled = usize::from(line.contains('|') || ends_in_table);
+        let may_grow = lines.last().is_some_and(|last| {
+            matches!(last.figure, Some(Figure::Table(_))) || last.copy_button.is_some()
+        });
+        let unsettled = usize::from(line.contains('|') || may_grow);
         let settled = lines.len().saturating_sub(unsettled);
         self.settle(lines, settled)
     }
@@ -208,6 +219,8 @@ impl Prose {
 struct Fence {
     marker: char,
     len: usize,
+    /// How many spaces the opening line is set in by, which are not the code's on any line.
+    indent: usize,
 }
 
 impl Fence {
@@ -225,16 +238,28 @@ impl Fence {
         })
     }
 
+    /// A line of the block as it was written: without the spaces the fence is set in by.
+    fn unindented<'a>(&self, line: &'a str) -> &'a str {
+        let spaces = line.len() - line.trim_start_matches(' ').len();
+        line.get(spaces.min(self.indent)..).unwrap_or(line)
+    }
+
     /// A line of up to three spaces, a run of three or more backticks or tildes, and the rest.
     fn parse(line: &str) -> Option<(Self, &str)> {
         let trimmed = line.trim_start_matches(' ');
-        if line.len() - trimmed.len() > 3 {
+        let indent = line.len() - trimmed.len();
+        if indent > 3 {
             return None;
         }
         let marker = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'))?;
         let rest = trimmed.trim_start_matches(marker);
         let len = trimmed.len() - rest.len();
-        (len >= 3).then_some((Self { marker, len }, rest.trim()))
+        let fence = Self {
+            marker,
+            len,
+            indent,
+        };
+        (len >= 3).then_some((fence, rest.trim()))
     }
 }
 
@@ -247,6 +272,23 @@ fn code_line(spans: Vec<Span>) -> Line {
     let mut all = code_indent();
     all.extend(spans);
     Line::new(all).with_hang(code_indent())
+}
+
+/// What the button under a code block says.
+const COPY: &str = "[copy]";
+
+/// The button under a code block, which copies `code` as it was written, without the line break
+/// that ends it; `None` for a block with nothing in it.
+fn copy_button(code: &str) -> Option<Line> {
+    let code = code.strip_suffix('\n').unwrap_or(code);
+    if code.is_empty() {
+        return None;
+    }
+    let mut button = code_indent();
+    button.push(Span::new(COPY, Style::of(Role::Muted)));
+    let mut button = Line::new(button);
+    button.copy_button = Some(code.to_owned());
+    Some(button)
 }
 
 /// The lines of a markdown document with no streaming: all of `text`, rendered at once.
@@ -565,6 +607,9 @@ impl Renderer {
             let spans = highlighter.line(line);
             self.emit(code_line(spans));
         }
+        if let Some(button) = copy_button(&code.text) {
+            self.emit(button);
+        }
         self.gap = true;
     }
 
@@ -811,8 +856,41 @@ mod tests {
 
         assert_eq!(
             render_all(text).iter().map(Line::text).collect::<Vec<_>>(),
-            ["one", "", "two", "", "  code", "", "three"]
+            ["one", "", "two", "", "  code", "  [copy]", "", "three"]
         );
+    }
+
+    #[test]
+    fn a_code_block_ends_with_a_button_that_copies_it_as_it_was_written() {
+        let copies = |text: &str| -> Vec<String> {
+            render_all(text)
+                .into_iter()
+                .filter_map(|line| line.copy_button)
+                .collect()
+        };
+
+        assert_eq!(
+            copies("Here:\n```\nDear Ann,\n\n\tsee  you soon.\n```\nafter"),
+            ["Dear Ann,\n\n\tsee  you soon."]
+        );
+        assert_eq!(copies("```sh\nstill open"), ["still open"]);
+        assert_eq!(copies("- item\n\n  ```\n  in a list\n  ```"), ["in a list"]);
+        assert_eq!(copies("```\n```\nno code, no button"), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn the_button_of_code_in_a_quote_waits_for_the_last_line_of_it() {
+        let lines = render_all("> ```\n> a\n> b\n> ```\n> after");
+
+        assert_eq!(
+            texts(&lines, 80),
+            ["│   a", "│   b", "│   [copy]", "│ ", "│ after"]
+        );
+        let copies: Vec<_> = lines
+            .iter()
+            .filter_map(|l| l.copy_button.as_deref())
+            .collect();
+        assert_eq!(copies, ["a\nb"]);
     }
 
     #[test]

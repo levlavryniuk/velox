@@ -283,6 +283,9 @@ pub(crate) struct Line {
     /// copies as nothing. A Thumbnail's first row copies as what stands in for its image, and
     /// its other rows as nothing.
     pub(crate) copied: Option<String>,
+    /// What a click on the row copies, when the row is a copy button: a code block's, which
+    /// holds the code as it was written. A selection copies nothing of such a row.
+    pub(crate) copy_button: Option<String>,
 }
 
 impl Line {
@@ -293,6 +296,7 @@ impl Line {
             fill: false,
             figure: None,
             copied: None,
+            copy_button: None,
         }
     }
 

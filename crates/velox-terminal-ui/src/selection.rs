@@ -95,12 +95,16 @@ impl Selection {
         })
     }
 
-    /// What is selected, as text, a row to a line; a row that says what it copies as gives that.
+    /// What is selected, as text, a row to a line; a row that says what it copies as gives that,
+    /// and a copy button gives nothing.
     pub(crate) fn text(&self, document: &Document<'_>) -> String {
         let span = self.span();
         (span.start.row..=span.end.row)
             .filter_map(|row| {
                 let line = document.row(row).cloned().unwrap_or_default();
+                if line.copy_button.is_some() {
+                    return None;
+                }
                 match line.copied {
                     Some(copied) => (!copied.is_empty()).then_some(copied),
                     None => Some(text_in(&line, &columns_of(&span, row, &line))),

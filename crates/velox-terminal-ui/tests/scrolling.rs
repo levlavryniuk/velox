@@ -42,6 +42,10 @@ fn mouse(kind: MouseEventKind, column: u16, row: u16) -> Step {
     }))
 }
 
+/// The row of the screen that the copy button is on, under a two-line code block that the
+/// answer to the first message opens with a line of prose.
+const BUTTON_ROW: u16 = 7;
+
 /// A press and a release of the left button on one cell.
 fn click(column: u16, row: u16) -> [Step; 2] {
     [
@@ -172,6 +176,44 @@ async fn leaving_puts_the_whole_conversation_in_the_shell_and_nothing_else() {
     assert!(terminal.cursor_visible());
     let last = shell.lines().last().unwrap_or_default();
     assert_eq!(last, "  line 40", "the shell's prompt comes after it");
+}
+
+#[tokio::test]
+async fn a_click_on_the_button_of_a_code_block_copies_the_code_as_it_was_written() {
+    let mut harness = Harness::new().await;
+    let mut steps = command("go");
+    steps.extend([Wait(200), Shot("answered")]);
+    steps.extend(click(5, BUTTON_ROW));
+    steps.push(Shot("pressed"));
+    steps.extend(quit());
+
+    let (terminal, pictures) = play(&mut harness, options(), steps, async |provider| {
+        let request = provider.next_request().await.unwrap();
+        request.text("Corrected:\n\n```\nHello Ann,\n  see you soon.\n```");
+        request.finish();
+    })
+    .await;
+
+    let answered = pictures.of("answered");
+    assert_eq!(
+        answered.lines().nth(usize::from(BUTTON_ROW)),
+        Some("    [copy]"),
+        "{answered}"
+    );
+    let copied = format!(
+        "\x1b]52;c;{}\x07",
+        STANDARD.encode("Hello Ann,\n  see you soon.")
+    );
+    assert!(
+        terminal.written().contains(&copied),
+        "{:?}",
+        terminal.written()
+    );
+    let shell = terminal.transcript();
+    assert!(
+        shell.contains("see you soon.") && !shell.contains("[copy]"),
+        "a button is nothing in the shell: {shell}"
+    );
 }
 
 #[tokio::test]

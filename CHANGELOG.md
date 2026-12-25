@@ -7,6 +7,10 @@ breaks one. This promise starts at 0.3.0, and earlier releases are not listed.
 
 ## 0.4.1
 
+- A code block in an answer ends with a **[copy]** button: a click copies the block exactly as
+  the agent wrote it, without the indentation and wrapping a selection picks up. The agent is
+  told to put text you are meant to copy in a code block.
+
 - A favourite model listed twice in the config is a warning instead of an error that stops velox;
   the first entry counts.
 

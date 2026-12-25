@@ -132,11 +132,13 @@ impl<W: Write> Canvas<W> {
     }
 
     /// Writes `lines` below where the cursor is, wrapped to the width of the screen, one after
-    /// the other: what is left in the shell when the TUI is gone.
+    /// the other: what is left in the shell when the TUI is gone. A copy button is left out,
+    /// since no click reaches it there.
     pub(crate) fn print(&mut self, lines: &[Line]) -> io::Result<()> {
         let width = usize::from(self.size.width);
         let mut text = String::new();
-        for row in lines.iter().flat_map(|line| wrap(line, width)) {
+        let shown = lines.iter().filter(|line| line.copy_button.is_none());
+        for row in shown.flat_map(|line| wrap(line, width)) {
             text.push_str(&row.to_ansi(&self.theme));
             text.push_str("\r\n");
         }

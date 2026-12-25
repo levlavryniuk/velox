@@ -266,7 +266,8 @@ impl<W: Write> Tui<W> {
         }
     }
 
-    /// The mouse scrolls the conversation and selects in it; what it selects is to be copied.
+    /// The mouse scrolls the conversation, selects in it and presses its copy buttons; what it
+    /// selects, or a button holds, is to be copied.
     fn mouse(&mut self, mouse: MouseEvent) -> Option<Action> {
         let layout = Self::layout(&mut self.app, &mut self.canvas);
         self.view

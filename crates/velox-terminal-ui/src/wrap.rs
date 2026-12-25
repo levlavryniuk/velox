@@ -118,7 +118,7 @@ fn wrap_text(line: &Line, width: usize) -> Vec<Line> {
     for run in runs(&atoms) {
         wrapper.place(run);
     }
-    wrapper.finish(line.fill)
+    wrapper.finish(line)
 }
 
 /// Splits a line into graphemes, so a wide emoji or a combining mark is never cut.
@@ -198,21 +198,23 @@ impl Wrapper<'_> {
         self.done.push(row);
     }
 
-    /// The rows, each padded with the surface to the full width when `fill` is set.
-    fn finish(mut self, fill: bool) -> Vec<Line> {
+    /// The rows of `line`, each padded with the surface to the full width when it fills, and
+    /// each the copy button `line` is.
+    fn finish(mut self, line: &Line) -> Vec<Line> {
         self.done.push(self.row);
         let width = self.width;
         self.done
             .into_iter()
             .map(|mut row| {
-                if fill {
+                if line.fill {
                     let padding = " ".repeat(width.saturating_sub(row.width));
                     row.spans
                         .push(Span::new(&padding, Style::PLAIN.on_surface()));
                 }
-                let mut line = Line::new(row.spans);
-                line.fill = fill;
-                line
+                let mut wrapped = Line::new(row.spans);
+                wrapped.fill = line.fill;
+                wrapped.copy_button.clone_from(&line.copy_button);
+                wrapped
             })
             .collect()
     }

@@ -89,6 +89,9 @@ impl PromptPipeline {
         format!(
             "You are velox, a coding agent. You work with the user in their terminal, helping \
              with software engineering tasks through the tools you are given.\n\n\
+             Text you write for the user to copy and use elsewhere, such as a message you wrote \
+             or corrected for them, goes alone in a fenced code block, which they can copy \
+             exactly as written.\n\n\
              Current working directory: {}\n\
              Current date: {}",
             self.environment.cwd.display(),

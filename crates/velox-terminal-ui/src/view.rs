@@ -1,5 +1,5 @@
 //! What the user sees of the conversation and does to it: the viewport, the scrollbar, the
-//! button back to the latest, and the mouse.
+//! button back to the latest, the copy buttons and the mouse.
 //!
 //! A frame is the conversation in a viewport above a dock that stays where it is: the editor
 //! or a question, with what belongs to it. The dock takes the rows it needs from the bottom of
@@ -130,7 +130,8 @@ impl View {
         self.scroll.follow();
     }
 
-    /// Takes in what the mouse did. Returns the text to copy when a selection was just made.
+    /// Takes in what the mouse did. Returns the text to copy when a selection was just made or
+    /// a copy button pressed.
     pub(crate) fn mouse(
         &mut self,
         event: MouseEvent,
@@ -142,7 +143,7 @@ impl View {
         match event.kind {
             MouseEventKind::ScrollUp => self.scroll.up(WHEEL_ROWS, total, viewport),
             MouseEventKind::ScrollDown => self.scroll.down(WHEEL_ROWS, total, viewport),
-            MouseEventKind::Down(MouseButton::Left) => self.press(column, row, layout, now),
+            MouseEventKind::Down(MouseButton::Left) => return self.press(column, row, layout, now),
             MouseEventKind::Drag(MouseButton::Left) => self.drag(column, row, layout),
             MouseEventKind::Up(MouseButton::Left) => return self.release(layout),
             MouseEventKind::Down(_)
@@ -155,10 +156,18 @@ impl View {
         None
     }
 
-    fn press(&mut self, column: usize, row: usize, layout: &Layout<'_>, now: Instant) {
+    /// Takes the scrollbar, a button or the start of a selection, whichever the press is on.
+    /// Returns what a copy button it is on copies.
+    fn press(
+        &mut self,
+        column: usize,
+        row: usize,
+        layout: &Layout<'_>,
+        now: Instant,
+    ) -> Option<String> {
         let (total, viewport) = (layout.document.len(), layout.viewport());
         if row >= viewport {
-            return;
+            return None;
         }
         let top = self.scroll.top(total, viewport);
         if column + 1 == layout.width()
@@ -171,22 +180,33 @@ impl View {
             };
             self.gesture = Some(Gesture::Dragging { grab });
             self.drag_thumb(row, grab, layout);
-            return;
+            return None;
         }
         let on_button = self
             .button(layout)
             .is_some_and(|columns| row + 1 == viewport && columns.contains(&column));
         if on_button {
             self.scroll.follow();
-            return;
+            return None;
         }
         let at = Point {
             row: top + row,
             col: column,
         };
+        let copy_button = layout
+            .document
+            .row(at.row)
+            .filter(|line| column < line.width())
+            .and_then(|line| line.copy_button.clone());
+        if copy_button.is_some() {
+            // Its row is shown selected, as a third click has it: that says the press was taken.
+            self.selection = Some(Selection::begin(at, 3, &layout.document));
+            return copy_button;
+        }
         let clicks = self.clicks.press(at, now);
         self.selection = Some(Selection::begin(at, clicks, &layout.document));
         self.gesture = Some(Gesture::Selecting);
+        None
     }
 
     fn drag(&mut self, column: usize, row: usize, layout: &Layout<'_>) {
@@ -450,6 +470,30 @@ mod tests {
         press(&mut view, &scene, 4, 0, Instant::now());
 
         assert_eq!(release(&mut view, &scene, 4, 0), None);
+    }
+
+    #[test]
+    fn a_press_on_a_copy_button_copies_what_it_holds_and_a_selection_leaves_it_out() {
+        let mut button = Line::plain("[copy]");
+        button.copy_button = Some("the code".to_owned());
+        let mut scene = Scene::of(1);
+        scene.transcript.push([button]);
+        scene
+            .transcript
+            .fit(usize::from(SIZE.width) - 1, &mut Graphics::default());
+        let mut view = View::default();
+        let down = |column| mouse(MouseEventKind::Down(MouseButton::Left), column, 1);
+
+        let on_it = view.mouse(down(2), &scene.layout(), Instant::now());
+        let beside_it = view.mouse(down(9), &scene.layout(), Instant::now());
+        release(&mut view, &scene, 9, 1);
+        press(&mut view, &scene, 0, 0, Instant::now());
+        let drag = mouse(MouseEventKind::Drag(MouseButton::Left), 5, 1);
+        view.mouse(drag, &scene.layout(), Instant::now());
+
+        assert_eq!(on_it.as_deref(), Some("the code"));
+        assert_eq!(beside_it, None);
+        assert_eq!(release(&mut view, &scene, 5, 1).as_deref(), Some("row 1"));
     }
 
     #[test]

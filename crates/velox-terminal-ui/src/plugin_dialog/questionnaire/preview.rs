@@ -41,10 +41,12 @@ pub(super) fn boxed(markdown: &str, width: usize, lines: usize) -> Vec<Line> {
     rows
 }
 
-/// The lines of `markdown` at `width` columns, without the blank ones it starts or ends with.
+/// The lines of `markdown` at `width` columns, without the blank ones it starts or ends with,
+/// and without the copy buttons of its code blocks: no click reaches a preview.
 fn rendered(markdown: &str, width: usize) -> Vec<Line> {
     let mut lines: Vec<Line> = markdown::render_all(markdown)
         .iter()
+        .filter(|line| line.copy_button.is_none())
         .flat_map(|line| wrap(line, width))
         .collect();
     while lines.last().is_some_and(Line::is_blank) {

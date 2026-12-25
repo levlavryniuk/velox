@@ -5,5 +5,6 @@ expression: "rendered(\"before\\n```rust\\nlet s = \\\"hi\\\"; // note\\n```\\na
 before
 
   ‹code_keyword: let› s = ‹code_string: "hi"›; ‹code_comment: // note›  ⟵ hang "  "
+  ‹muted: [copy]›
 
 after

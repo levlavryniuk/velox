@@ -156,6 +156,8 @@ Velox draws on the terminal's alternate screen and scrolls the conversation itse
 
 Because the terminal no longer owns the scrollback, velox selects text itself: drag, double-click for a word, triple-click for a row. A selection is copied when you let go, through the terminal's clipboard support (OSC 52; tmux needs `set-clipboard on`). Most terminals let you hold Shift while dragging to use their own selection instead. When velox exits, the whole conversation is printed into your shell's scrollback.
 
+A selection copies rows as they are drawn, indented and wrapped. To copy text exactly, click **[copy]** under a code block: it copies the block as the agent wrote it, through the same clipboard support. The agent is told to put text you are meant to copy, such as a message it wrote for you, in a code block.
+
 ## Images in tool output
 
 In Ghostty and kitty, an image in a tool result (a picture the agent `read`s, including one `web_read` downloaded) is drawn small inside its tool card: at most 12 rows tall and no wider than the card, in the image's own shape and never larger than its pixels. It is made of Kitty Unicode placeholders, so it scrolls and redraws like text. Velox works out support from the environment (`TERM_PROGRAM=ghostty`, `TERM=xterm-kitty` or `KITTY_WINDOW_ID`); there is no setting. Under tmux it asks tmux for the outer terminal and needs `allow-passthrough on` (or `all`); set `focus-events on` too, so that images that arrived while the window was hidden come back when you return to it. Every other terminal, the Ctrl+O pager, copied text and the conversation printed on exit show `[image png W×H]` instead.
