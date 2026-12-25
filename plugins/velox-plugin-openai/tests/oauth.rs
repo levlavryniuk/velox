@@ -5,6 +5,7 @@
 #![cfg(test)]
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -160,7 +161,7 @@ fn redirect(page: &HashMap<String, String>, extra: &str) -> String {
 /// Plays the browser for a login: once it shows the sign-in page, visits the redirect address
 /// with each query that `visits` gives for the page's state, and checks the status of the answer.
 /// The prompt for a pasted address stays open, unanswered, meanwhile. Never finishes.
-async fn browser(mut ui: Ui, visits: impl Fn(&str) -> Vec<(String, u16)>) {
+async fn browser(mut ui: Ui, visits: impl Fn(&str) -> Vec<(String, u16)>) -> Infallible {
     let mut open_prompts = Vec::new();
     loop {
         match ui.next().await {
@@ -203,7 +204,7 @@ velox_test_fakes::over_both_transports! {
         ]);
         tokio::select! {
             result = login => result.unwrap(),
-            () = browser => unreachable!("the browser never finishes"),
+            never = browser => match never {},
         }
 
         let stored = harness.stored_credential_of("openai").unwrap();
@@ -300,7 +301,7 @@ velox_test_fakes::over_both_transports! {
 
         let result = tokio::select! {
             result = login => result,
-            () = browser => unreachable!("the browser never finishes"),
+            never = browser => match never {},
         };
 
         assert_eq!(failed_with(result), ProviderErrorKind::Auth);
