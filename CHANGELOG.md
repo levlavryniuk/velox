@@ -13,9 +13,6 @@ breaks one. This promise starts at 0.3.0, and earlier releases are not listed.
 - `bash` no longer loses what a command printed when the command exits at once.
 - A favourite model listed twice in the config is a warning instead of an error that stops velox;
   the first entry counts.
-
-## 0.4.0
-
 - `vx stats` summarises the sessions of the working directory: what a session, a run and a turn
   usually cost and take in tokens and time, and the models, thinking levels, tools and skills
   they used. `--json` prints a row for every session, run, turn, tool call and plugin entry, to
@@ -24,6 +21,9 @@ breaks one. This promise starts at 0.3.0, and earlier releases are not listed.
   before have no times in `vx stats`, and an older velox still reads the new files.
 - `Ctrl+R` (`recover_draft`) puts back the draft the last `Ctrl+C` cleared, ahead of what was typed
   since.
+
+## 0.4.0
+
 - **Breaking:** `SseParser::push` and `SseParser::finish` in `velox-sdk` return a `Result`, and
   refuse a line or an event over 16 MiB with `SseTooLong`, which converts to a `ProviderError`.
   A plugin that calls them adds `?`, or handles the error and abandons the stream.
