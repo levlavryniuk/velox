@@ -5,6 +5,7 @@ use std::os::fd::OwnedFd;
 use std::process::{ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use nix::errno::Errno;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use schemars::JsonSchema;
@@ -175,17 +176,22 @@ impl Running {
 
     /// Takes what the command wrote that has not been read yet.
     ///
+    /// Reads the pipe itself, which never blocks, rather than through tokio: tokio reads only
+    /// once it has been told the pipe is readable, and a command can exit before it is told.
     /// Bounded by [`DRAIN_LIMIT`]: a background process that keeps writing must not keep the
     /// call from returning.
     fn drain_into(&mut self, tail: &mut Tail) {
-        let mut chunk = Vec::with_capacity(8 * 1024);
+        let mut chunk = [0; 8 * 1024];
         let mut drained = 0;
         while drained < DRAIN_LIMIT {
-            match self.output.try_read_buf(&mut chunk) {
-                Ok(read) if read > 0 => drained += read,
+            match nix::unistd::read(&self.output, &mut chunk) {
+                Ok(read) if read > 0 => {
+                    drained += read;
+                    tail.push(chunk.get(..read).unwrap_or_default());
+                }
+                Err(Errno::EINTR) => {}
                 Ok(_) | Err(_) => break,
             }
-            flush(&mut chunk, tail);
         }
     }
 
@@ -252,4 +258,23 @@ fn printed(shown: &Shown) -> Option<String> {
         None => String::new(),
     };
     Some(format!("{notice}{}", shown.text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn what_a_command_printed_is_kept_when_it_exits_before_the_pipe_is_first_read() {
+        let mut running = Running::spawn("echo quick").unwrap();
+        // The runtime is kept from running meanwhile, so it is never told the pipe is readable.
+        while running.child.try_wait().unwrap().is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut tail = Tail::default();
+
+        running.drain_into(&mut tail);
+
+        assert_eq!(tail.show().text, "quick");
+    }
 }
