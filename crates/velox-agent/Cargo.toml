@@ -12,6 +12,7 @@ name = "vx"
 path = "src/main.rs"
 
 [dependencies]
+anstream = "1.0.0"
 clap = { version = "4", features = ["derive", "string"] }
 clap_complete = "4"
 jiff = { version = "0.2.38", default-features = false, features = ["std"] }

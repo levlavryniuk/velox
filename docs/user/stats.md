@@ -9,8 +9,10 @@ vx stats --json           # everything, as JSON lines for jq, DuckDB, pandas and
 
 ## The summary
 
+A bar compares the rows of a table by their first number: turns, calls, runs, sessions, or dollars under "Spent on". A dash is a value nobody reported, and a column nobody reported anything for is left out, as `cost` is when no model has cost rates. The colours are your terminal's own; they are left out when the output is piped or `NO_COLOR` is set.
+
 - **The spread** of each measure per session, per run and per turn: the median, the mean, the 90th percentile and the maximum. The median and the percentile are values that occurred. Costs leave out what no provider priced, and times leave out what is not dated.
-- **Models**: turns, input and output tokens, and cost. `INPUT` counts every token the model read, and `CACHED` is the share of them read from the cache.
+- **Models**: turns, input and output tokens, and cost. `input` counts every token the model read, and `cached` is the share of them read from the cache.
 - **Thinking levels**: turns, output and reasoning tokens, and cost at each level.
 - **Spent on**: where the money went, by kind of token, and on the models that tools called, as a subagent's do.
 - **Tools**: calls, the ones that failed, the median length of a result in characters, and what the models a tool called cost.

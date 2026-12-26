@@ -6,8 +6,8 @@ use std::path::Path;
 
 use velox_protocol::{StopReason, Usage};
 
+use super::chart::{QUIET, TITLE, chart, paint};
 use super::{Call, Run, Session, Turn, cost_of, sum, total};
-use crate::table::table;
 
 /// Everything `vx stats` prints about `sessions`, which is at least one.
 pub(super) fn of(cwd: &Path, sessions: &[Session]) -> String {
@@ -16,7 +16,9 @@ pub(super) fn of(cwd: &Path, sessions: &[Session]) -> String {
     let calls: Vec<&Call> = runs.iter().flat_map(|run| run.calls()).collect();
     let sections = [
         headline(cwd, sessions, &runs, &turns),
-        spreads(sessions, &runs, &turns),
+        session_spreads(sessions),
+        run_spreads(&runs),
+        turn_spreads(&turns),
         models(&turns),
         thinking_levels(&turns),
         spending(&turns, &calls),
@@ -32,103 +34,72 @@ pub(super) fn of(cwd: &Path, sessions: &[Session]) -> String {
     shown.join("\n\n")
 }
 
+/// The working directory, and under it how much there is of everything.
 fn headline(cwd: &Path, sessions: &[Session], runs: &[&Run], turns: &[&Turn]) -> String {
+    let counted = |items: usize, noun: &str| {
+        let plural = if items == 1 { "" } else { "s" };
+        format!("{items} {noun}{plural}")
+    };
+    let cost = sum(sessions.iter().map(Session::cost));
     let first = sessions.iter().map(|session| session.started).min();
+    let facts = [
+        Some(counted(sessions.len(), "session")),
+        Some(counted(runs.len(), "run")),
+        Some(counted(turns.len(), "turn")),
+        cost.map(dollars),
+        first.map(|first| first.strftime("since %Y-%m-%d").to_string()),
+    ];
+    let facts: Vec<String> = facts.into_iter().flatten().collect();
     format!(
-        "{}: {} sessions, {} runs, {} turns and {} since {}",
-        cwd.display(),
-        sessions.len(),
-        runs.len(),
-        turns.len(),
-        dollars(sum(sessions.iter().map(Session::cost)).unwrap_or_default()),
-        first.map_or_default(|first| first.strftime("%Y-%m-%d").to_string()),
+        "{}\n{}",
+        paint(TITLE, &cwd.display().to_string()),
+        facts.join(&paint(QUIET, " · ")),
     )
 }
 
-/// How each measure is spread over the sessions, the runs and the turns. A measure that nothing
-/// was measured for, such as a time in sessions from before entries were dated, has no row.
-fn spreads(sessions: &[Session], runs: &[&Run], turns: &[&Turn]) -> String {
-    let rows = Spreads::default()
-        .heading("PER SESSION")
+fn session_spreads(sessions: &[Session]) -> String {
+    let turns = |session: &Session| float(session.turns().count() as u64);
+    let contexts = sessions.iter().filter_map(Session::largest_context);
+    let active = sessions.iter().filter_map(Session::active_seconds);
+    Spreads::default()
         .measure("cost", sessions.iter().filter_map(Session::cost), dollars)
         .measure("runs", sessions.iter().map(|it| length(&it.runs)), count)
-        .measure(
-            "turns",
-            sessions.iter().map(|it| float(it.turns().count() as u64)),
-            count,
-        )
-        .measure(
-            "largest context",
-            sessions
-                .iter()
-                .filter_map(Session::largest_context)
-                .map(float),
-            count,
-        )
-        .measure(
-            "active time",
-            sessions.iter().filter_map(Session::active_seconds),
-            time,
-        )
-        .heading("PER RUN")
+        .measure("turns", sessions.iter().map(turns), count)
+        .measure("largest context", contexts.map(float), count)
+        .measure("active time", active, time)
+        .titled("Per session")
+}
+
+fn run_spreads(runs: &[&Run]) -> String {
+    let each = |of: fn(&Run) -> u64| runs.iter().map(move |run| float(of(run)));
+    Spreads::default()
         .measure("cost", runs.iter().filter_map(|run| run.cost()), dollars)
         .measure("turns", runs.iter().map(|run| length(&run.turns)), count)
-        .measure(
-            "tool calls",
-            runs.iter().map(|run| float(run.calls().count() as u64)),
-            count,
-        )
-        .measure(
-            "input tokens",
-            runs.iter().map(|run| float(run.usage().total_input())),
-            count,
-        )
-        .measure(
-            "output tokens",
-            runs.iter().map(|run| float(run.usage().output)),
-            count,
-        )
-        .measure(
-            "prompt characters",
-            runs.iter().map(|run| float(run.prompt_chars)),
-            count,
-        )
+        .measure("tool calls", each(|run| run.calls().count() as u64), count)
+        .measure("input tokens", each(|run| run.usage().total_input()), count)
+        .measure("output tokens", each(|run| run.usage().output), count)
+        .measure("prompt characters", each(|run| run.prompt_chars), count)
         .measure("time", runs.iter().filter_map(|run| run.seconds()), time)
-        .heading("PER TURN");
+        .titled("Per run")
+}
+
+fn turn_spreads(turns: &[&Turn]) -> String {
     let usages = || turns.iter().filter_map(|turn| turn.usage.as_ref());
-    let rows = rows
+    let input = usages().map(|usage| float(usage.total_input()));
+    let output = usages().map(|usage| float(usage.output));
+    let reasoning = usages().filter_map(|usage| usage.reasoning).map(float);
+    let requests = turns.iter().filter_map(|turn| turn.request_seconds);
+    let tools = turns.iter().filter_map(|turn| turn.tools_seconds);
+    let rates = turns.iter().filter_map(|turn| output_rate(turn));
+    Spreads::default()
         .measure("cost", usages().filter_map(cost_of), dollars)
-        .measure(
-            "input tokens",
-            usages().map(|usage| float(usage.total_input())),
-            count,
-        )
-        .measure(
-            "output tokens",
-            usages().map(|usage| float(usage.output)),
-            count,
-        )
-        .measure(
-            "reasoning tokens",
-            usages().filter_map(|usage| usage.reasoning).map(float),
-            count,
-        )
-        .measure(
-            "request time",
-            turns.iter().filter_map(|turn| turn.request_seconds),
-            time,
-        )
-        .measure(
-            "tools time",
-            turns.iter().filter_map(|turn| turn.tools_seconds),
-            time,
-        )
-        .measure(
-            "output tokens/s",
-            turns.iter().filter_map(|turn| output_rate(turn)),
-            count,
-        );
-    table(["", "MEDIAN", "MEAN", "P90", "MAX"], &rows.0)
+        .measure("input tokens", input, count)
+        .measure("output tokens", output, count)
+        .measure("reasoning tokens", reasoning, count)
+        .measure("request time", requests, time)
+        .measure("tools time", tools, time)
+        .measure("output tokens/s", rates, count)
+        .titled("Per turn")
 }
 
 /// How many tokens a second the model wrote, over the whole request.
@@ -137,14 +108,14 @@ fn output_rate(turn: &Turn) -> Option<f64> {
     Some(float(turn.usage?.output) / seconds)
 }
 
-/// The rows of the table of spreads.
+/// The rows of a table of how measures are spread. A measure that nothing was measured for, such
+/// as a time in sessions from before entries were dated, has no row.
 #[derive(Default)]
 struct Spreads(Vec<[String; 5]>);
 
 impl Spreads {
-    fn heading(mut self, label: &str) -> Self {
-        self.0.push([label, "", "", "", ""].map(str::to_owned));
-        self
+    fn titled(self, title: &str) -> String {
+        chart([title, "median", "mean", "p90", "max"], &self.0, &[])
     }
 
     /// Adds the median, mean, 90th percentile and maximum of `values`, each written with
@@ -158,7 +129,7 @@ impl Spreads {
         let values = sorted(values);
         if !values.is_empty() {
             self.0.push([
-                format!("  {label}"),
+                label.to_owned(),
                 percentile(&values, 50).map_or_default(show),
                 show(values.iter().sum::<f64>() / length(&values)),
                 percentile(&values, 90).map_or_default(show),
@@ -204,30 +175,32 @@ fn models(turns: &[&Turn]) -> String {
         );
         b_cost.total_cmp(&a_cost).then(b_turns.cmp(a_turns))
     });
-    let rows: Vec<_> = models
+    let (bars, rows): (Vec<_>, Vec<_>) = models
         .into_iter()
         .map(|(model, turns, usage)| {
-            [
+            let row = [
                 model.to_owned(),
                 turns.to_string(),
                 count(float(usage.total_input())),
                 share(float(usage.cache_read), float(usage.total_input())),
                 count(float(usage.output)),
                 cost_of(&usage).map_or_default(dollars),
-            ]
+            ];
+            (float(turns as u64), row)
         })
-        .collect();
-    section(
-        ["MODEL", "TURNS", "INPUT", "CACHED", "OUTPUT", "COST"],
+        .unzip();
+    chart(
+        ["Models", "turns", "input", "cached", "output", "cost"],
         &rows,
+        &bars,
     )
 }
 
 fn thinking_levels(turns: &[&Turn]) -> String {
-    let rows: Vec<_> = grouped(turns, |turn| turn.thinking)
+    let (bars, rows): (Vec<_>, Vec<_>) = grouped(turns, |turn| turn.thinking)
         .into_iter()
         .map(|(level, turns, usage)| {
-            [
+            let row = [
                 level.map_or("unknown", |level| level.name()).to_owned(),
                 turns.to_string(),
                 count(float(usage.output)),
@@ -235,10 +208,15 @@ fn thinking_levels(turns: &[&Turn]) -> String {
                     .reasoning
                     .map_or_default(|tokens| count(float(tokens))),
                 cost_of(&usage).map_or_default(dollars),
-            ]
+            ];
+            (float(turns as u64), row)
         })
-        .collect();
-    section(["THINKING", "TURNS", "OUTPUT", "REASONING", "COST"], &rows)
+        .unzip();
+    chart(
+        ["Thinking", "turns", "output", "reasoning", "cost"],
+        &rows,
+        &bars,
+    )
 }
 
 /// What the money went on, by kind of token; nothing when nothing was priced.
@@ -261,15 +239,16 @@ fn spending(turns: &[&Turn], calls: &[&Call]) -> String {
             cost_of(&tools).unwrap_or_default(),
         ),
     ];
+    let bars = kinds.map(|(_, _, cost)| cost);
     let rows = kinds.map(|(kind, tokens, cost)| {
         [
             kind.to_owned(),
-            count(float(tokens)),
             dollars(cost),
             share(cost, whole),
+            count(float(tokens)),
         ]
     });
-    table(["SPENT ON", "TOKENS", "COST", "SHARE"], &rows)
+    chart(["Spent on", "cost", "share", "tokens"], &rows, &bars)
 }
 
 fn tools(calls: &[&Call]) -> String {
@@ -279,31 +258,27 @@ fn tools(calls: &[&Call]) -> String {
     }
     let mut tools: Vec<_> = by_tool.into_iter().collect();
     tools.sort_by_key(|(_, calls)| Reverse(calls.len()));
-    let rows: Vec<_> = tools
+    let (bars, rows): (Vec<_>, Vec<_>) = tools
         .into_iter()
         .map(|(name, calls)| {
             let outcomes = || calls.iter().filter_map(|call| call.outcome.as_ref());
             let failed = outcomes().filter(|outcome| outcome.failed).count();
             let sizes = sorted(outcomes().map(|outcome| float(outcome.chars)));
             let spent = cost_of(&total(calls.iter().filter_map(|call| call.usage())));
-            [
+            let row = [
                 name.to_owned(),
                 calls.len().to_string(),
                 format!("{failed} ({})", share(float(failed as u64), length(&calls))),
                 percentile(&sizes, 50).map_or_default(count),
                 spent.map_or_default(dollars),
-            ]
+            ];
+            (length(&calls), row)
         })
-        .collect();
-    section(
-        [
-            "TOOL",
-            "CALLS",
-            "FAILED",
-            "MEDIAN RESULT CHARS",
-            "SPENT ON MODELS",
-        ],
+        .unzip();
+    chart(
+        ["Tools", "calls", "failed", "median chars", "model cost"],
         &rows,
+        &bars,
     )
 }
 
@@ -325,7 +300,7 @@ fn skills(runs: &[&Run]) -> String {
             [skill.to_owned(), attached.to_string(), loaded.to_string()]
         })
         .collect();
-    section(["SKILL", "YOU ATTACHED", "MODEL LOADED"], &rows)
+    chart(["Skills", "you attached", "model loaded"], &rows, &[])
 }
 
 fn endings(runs: &[&Run]) -> String {
@@ -336,11 +311,11 @@ fn endings(runs: &[&Run]) -> String {
     }
     let mut endings: Vec<_> = by_ending.into_iter().collect();
     endings.sort_by_key(|(_, runs)| Reverse(*runs));
-    let rows: Vec<_> = endings
+    let (bars, rows): (Vec<_>, Vec<_>) = endings
         .into_iter()
-        .map(|(ending, runs)| [ending.to_owned(), runs.to_string()])
-        .collect();
-    section(["RUN ENDED", "RUNS"], &rows)
+        .map(|(ending, runs)| (float(runs), [ending.to_owned(), runs.to_string()]))
+        .unzip();
+    chart(["Runs ended", "runs"], &rows, &bars)
 }
 
 /// How a run ended, going by why its last answer stopped.
@@ -363,31 +338,27 @@ fn weeks(sessions: &[Session]) -> String {
         let week = session.started.strftime("%G-W%V").to_string();
         by_week.entry(week).or_default().push(session);
     }
-    let rows: Vec<_> = by_week
+    let (bars, rows): (Vec<_>, Vec<_>) = by_week
         .into_iter()
         .map(|(week, sessions)| {
             let runs: usize = sessions.iter().map(|session| session.runs.len()).sum();
             let cost = sum(sessions.iter().map(|session| session.cost()));
             let active = sum(sessions.iter().map(|session| session.active_seconds()));
-            [
+            let row = [
                 week,
                 sessions.len().to_string(),
                 runs.to_string(),
                 active.map_or_default(time),
                 cost.map_or_default(dollars),
-            ]
+            ];
+            (length(&sessions), row)
         })
-        .collect();
-    section(["WEEK", "SESSIONS", "RUNS", "ACTIVE", "COST"], &rows)
-}
-
-/// A table, or nothing when it has no rows.
-fn section<const N: usize>(header: [&str; N], rows: &[[String; N]]) -> String {
-    if rows.is_empty() {
-        String::new()
-    } else {
-        table(header, rows)
-    }
+        .unzip();
+    chart(
+        ["Weeks", "sessions", "runs", "active", "cost"],
+        &rows,
+        &bars,
+    )
 }
 
 #[expect(

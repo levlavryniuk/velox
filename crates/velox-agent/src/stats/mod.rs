@@ -3,9 +3,11 @@
 //! This module reads each session into a [`Session`]; [`summary`] prints them as tables, and
 //! [`export`] writes everything they hold as JSON lines.
 
+mod chart;
 mod export;
 mod summary;
 
+use std::io::Write as _;
 use std::path::Path;
 
 use jiff::Timestamp;
@@ -44,7 +46,9 @@ pub(crate) fn stats(cli: &Cli, json: bool) -> Result<(), Exit> {
     } else if sessions.is_empty() {
         print::warn("no sessions in this working directory yet");
     } else {
-        print::out(&summary::of(&cwd, &sessions));
+        // Nowhere left to report a failure to write to stdout. The colours go only to a terminal
+        // that wants them.
+        writeln!(anstream::stdout(), "{}", summary::of(&cwd, &sessions)).ok();
     }
     Ok(())
 }
