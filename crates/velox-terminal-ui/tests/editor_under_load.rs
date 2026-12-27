@@ -6,14 +6,16 @@
 
 #[path = "common/keys.rs"]
 mod keys;
+#[path = "common/multiplexer.rs"]
+mod multiplexer;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -21,12 +23,13 @@ use serde_json::json;
 use tempfile::TempDir;
 use tokio::sync::mpsc;
 use velox_terminal_ui::{
-    EditorEnv, GraphicsSupport, Keymap, Multiplexer, Options, PaneState, SystemClipboard, Theme,
+    EditorEnv, GraphicsSupport, Keymap, Options, PaneReport, PaneState, SystemClipboard, Theme,
     run_with,
 };
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, UI_ID, tool_results, ui_plugin};
 
 use keys::{Keys, SIZE, calm};
+use multiplexer::{Heard, Listening};
 
 /// How long the Front-end is given to take in what it was told and to draw it.
 const SETTLE: Duration = Duration::from_millis(300);
@@ -283,24 +286,13 @@ async fn the_run_goes_on_while_the_editor_has_the_terminal_and_is_shown_when_it_
     );
 }
 
-/// A multiplexer that keeps what it is told velox is doing.
-#[derive(Default)]
-struct Listening(Mutex<Vec<PaneState>>);
-
-impl Multiplexer for Listening {
-    fn report(&self, state: PaneState, _session: Option<&Path>) {
-        self.0.lock().unwrap().push(state);
-    }
-
-    fn release(&self) {}
-}
-
 #[tokio::test]
 async fn the_multiplexer_is_told_of_a_run_that_ends_while_the_editor_has_the_terminal() {
     let shop = Workshop::new();
     let mut harness = Harness::new().await;
     let multiplexer = Arc::new(Listening::default());
-    let told_meanwhile = RefCell::new(Vec::new());
+    let stored_at = harness.core().session_path().await;
+    let heard_meanwhile = RefCell::new(Vec::new());
     let options = Options {
         multiplexer: Some(multiplexer.clone()),
         ..shop.editing(None)
@@ -324,16 +316,18 @@ async fn the_multiplexer_is_told_of_a_run_that_ends_while_the_editor_has_the_ter
             request.text("while you edit");
             request.finish();
             tokio::time::sleep(SETTLE).await;
-            told_meanwhile.replace(multiplexer.0.lock().unwrap().clone());
+            heard_meanwhile.replace(multiplexer.heard());
             scene.release().await;
         },
     ))
     .await;
 
-    assert_eq!(
-        told_meanwhile.take(),
-        [PaneState::Idle, PaneState::Working, PaneState::Idle]
-    );
+    let states = [PaneState::Idle, PaneState::Working, PaneState::Idle];
+    let reports = states.map(|state| PaneReport {
+        state,
+        session: stored_at.clone(),
+    });
+    assert_eq!(heard_meanwhile.take(), reports.map(Heard::Report));
 }
 
 #[tokio::test]

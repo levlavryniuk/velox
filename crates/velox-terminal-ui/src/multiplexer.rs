@@ -35,12 +35,20 @@ impl From<ProgramStatus> for PaneState {
     }
 }
 
+/// What a multiplexer is told of the pane velox runs in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneReport {
+    /// What velox is doing.
+    pub state: PaneState,
+    /// Where the open Session is stored; `None` for one that is not stored.
+    pub session: Option<PathBuf>,
+}
+
 /// The multiplexer velox runs in a pane of, as far as the TUI tells it things. It is never to
 /// slow the TUI down, and what it fails at is not the user's concern.
 pub trait Multiplexer: Send + Sync {
-    /// velox is in `state`, with the Session stored at `session` open; `None` for a Session that
-    /// is not stored. Returns at once.
-    fn report(&self, state: PaneState, session: Option<&Path>);
+    /// What velox is doing or which Session it has open changed, to `report`. Returns at once.
+    fn report(&self, report: &PaneReport);
 
     /// velox is quitting, and the pane is the shell's again. May wait, but only briefly.
     fn release(&self);
@@ -63,17 +71,14 @@ const MAX_RESUME_BYTES: usize = 8 * 1024;
 
 /// What the thread that talks to herdr is told.
 enum Tell {
-    Report {
-        state: PaneState,
-        session: Option<PathBuf>,
-    },
+    Report(PaneReport),
     Release,
 }
 
 /// herdr, told through its own binary: one process at a time, on a thread of its own.
 pub struct Herdr {
-    /// The thread that talks to herdr.
-    thread: Sender<Tell>,
+    /// What the thread that talks to herdr is told.
+    tells: Sender<Tell>,
     /// Hangs up when that thread is done.
     done: Mutex<Receiver<()>>,
 }
@@ -95,31 +100,30 @@ impl Herdr {
             seq: Seq::default(),
             named: false,
         };
-        let (thread, tells) = channel();
+        let (tells, told) = channel();
         let (finished, done) = channel();
         thread::Builder::new()
             .name("herdr".to_owned())
             .spawn(move || {
-                pane.serve(&tells);
+                pane.serve(&told);
                 // Hangs up on whoever waits for the release to be told.
                 drop(finished);
             })
             .ok()?;
         Some(Self {
-            thread,
+            tells,
             done: Mutex::new(done),
         })
     }
 }
 
 impl Multiplexer for Herdr {
-    fn report(&self, state: PaneState, session: Option<&Path>) {
-        let session = session.map(Path::to_owned);
-        self.thread.send(Tell::Report { state, session }).ok();
+    fn report(&self, report: &PaneReport) {
+        self.tells.send(Tell::Report(report.clone())).ok();
     }
 
     fn release(&self) {
-        self.thread.send(Tell::Release).ok();
+        self.tells.send(Tell::Release).ok();
         if let Ok(done) = self.done.lock() {
             // It hangs up rather than answers, and is not waited for when it takes too long.
             done.recv_timeout(QUIT_WAIT).ok();
@@ -147,9 +151,9 @@ impl Pane {
                 tell = newer;
             }
             match tell {
-                Tell::Report { state, session } => {
+                Tell::Report(report) => {
                     let seq = self.seq.next(now_millis());
-                    self.run(&self.report_agent(state, session.as_deref(), seq));
+                    self.run(&self.report_agent(&report, seq));
                     // herdr's preview shows a name only when it is given one, and takes it only
                     // from whoever has the pane.
                     if !std::mem::replace(&mut self.named, true) {
@@ -173,10 +177,10 @@ impl Pane {
         [verb, &self.id, "--source", NAME].map(str::to_owned).into()
     }
 
-    /// Reports `state`, and the command that resumes the Session stored at `session` when herdr
-    /// would take it: it rejects the whole report with a command it does not like.
-    fn report_agent(&self, state: PaneState, session: Option<&Path>, seq: u64) -> Vec<String> {
-        let state = match state {
+    /// Reports the state of `report`, and the command that resumes its Session when herdr would
+    /// take it: it rejects the whole report with a command it does not like.
+    fn report_agent(&self, report: &PaneReport, seq: u64) -> Vec<String> {
+        let state = match report.state {
             PaneState::Idle => "idle",
             PaneState::Working => "working",
             PaneState::Blocked => "blocked",
@@ -184,8 +188,9 @@ impl Pane {
         let mut command = self.command("report-agent");
         command.extend(["--agent", NAME, "--state", state, "--seq"].map(str::to_owned));
         command.push(seq.to_string());
-        let resume = session.and_then(|session| resume_command(self.config.as_deref(), session));
-        if let Some(resume) = resume {
+        let config = self.config.as_deref();
+        let session = report.session.as_deref();
+        if let Some(resume) = session.and_then(|session| resume_command(config, session)) {
             command.push("--".to_owned());
             command.extend(resume);
         }
@@ -337,8 +342,11 @@ mod tests {
     /// What follows `herdr pane` when `pane` reports that velox works on the Session at
     /// `session`, in one line.
     fn report(pane: &Pane, session: Option<&str>) -> String {
-        pane.report_agent(PaneState::Working, session.map(Path::new), 7)
-            .join(" ")
+        let report = PaneReport {
+            state: PaneState::Working,
+            session: session.map(PathBuf::from),
+        };
+        pane.report_agent(&report, 7).join(" ")
     }
 
     /// A report of the state alone.
@@ -403,7 +411,11 @@ mod tests {
     #[test]
     fn the_states_are_the_ones_herdr_knows() {
         let states = [PaneState::Idle, PaneState::Working, PaneState::Blocked]
-            .map(|state| pane(None).report_agent(state, None, 1).join(" "));
+            .map(|state| PaneReport {
+                state,
+                session: None,
+            })
+            .map(|report| pane(None).report_agent(&report, 1).join(" "));
 
         assert!(states[0].contains("--state idle"), "{states:?}");
         assert!(states[1].contains("--state working"), "{states:?}");

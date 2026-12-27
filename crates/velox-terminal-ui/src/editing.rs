@@ -97,6 +97,8 @@ impl<W: Write> Tui<W> {
                 // stopped.
                 () = std::future::poll_fn(|cx| terminal.poll_stop(cx)) => {
                     terminal.stop().await.ok();
+                    self.shell_had_the_terminal();
+                    self.report_to_multiplexer(core).await;
                 }
                 happened = background.next() => {
                     deferred.extend(self.happened(core, terminal, happened));

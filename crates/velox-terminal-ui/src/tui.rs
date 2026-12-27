@@ -33,7 +33,7 @@ use crate::geometry::Size;
 use crate::graphics::{Graphics, GraphicsSupport};
 use crate::image;
 use crate::keymap::Keymap;
-use crate::multiplexer::{Multiplexer, PaneState};
+use crate::multiplexer::{Multiplexer, PaneReport};
 use crate::paths::Roots;
 use crate::program_status::{self, ProgramStatus};
 use crate::style::{Figure, Line};
@@ -196,9 +196,8 @@ pub(crate) struct Tui<W> {
     reported: Option<ProgramStatus>,
     /// The multiplexer velox runs in a pane of, when there is one to tell.
     multiplexer: Option<Arc<dyn Multiplexer>>,
-    /// What the multiplexer was last told: what velox is doing, and where the open Session is
-    /// stored.
-    told: Option<(PaneState, Option<PathBuf>)>,
+    /// What the multiplexer was last told; `None` when it is to be told again whatever that was.
+    told: Option<PaneReport>,
     /// Whether the user is looking at the terminal, which one that does not report its focus is
     /// taken to be.
     focused: bool,
@@ -456,6 +455,8 @@ impl<W: Write> Tui<W> {
         if let Err(error) = terminal.page(&text.join("\n")).await {
             self.app.warn(&format!("could not open the pager: {error}"));
         }
+        // The pager can be stopped, which leaves the shell at its prompt.
+        self.shell_had_the_terminal();
         self.retake_background(terminal).await?;
         self.canvas.forget();
         self.present()
@@ -488,11 +489,20 @@ impl<W: Write> Tui<W> {
         let Some(multiplexer) = &self.multiplexer else {
             return;
         };
-        let now = (self.app.program_status().into(), core.session_path().await);
-        if self.told.as_ref() != Some(&now) {
-            multiplexer.report(now.0, now.1.as_deref());
-            self.told = Some(now);
+        let report = PaneReport {
+            state: self.app.program_status().into(),
+            session: core.session_path().await,
+        };
+        if self.told.as_ref() != Some(&report) {
+            multiplexer.report(&report);
+            self.told = Some(report);
         }
+    }
+
+    /// The shell had the terminal, or may have: a multiplexer that saw its prompt takes velox to
+    /// be gone, so the next report is made even when nothing changed.
+    pub(crate) fn shell_had_the_terminal(&mut self) {
+        self.told = None;
     }
 
     /// Starts the plugin command `name`, or says one is already running.
@@ -640,8 +650,7 @@ impl<W: Write> Tui<W> {
         self.retake_background(terminal).await?;
         self.canvas.resize(size);
         self.canvas.graphics().set_cell(terminal.cell_pixels());
-        // A multiplexer that saw the shell's prompt meanwhile takes velox to be gone.
-        self.told = None;
+        self.shell_had_the_terminal();
         self.present()
     }
 

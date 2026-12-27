@@ -24,6 +24,11 @@ use velox_terminal_ui::{
 };
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, Paint, collect};
 
+#[path = "common/multiplexer.rs"]
+mod multiplexer;
+
+use multiplexer::Listening;
+
 const SIZE: Size = Size {
     width: 40,
     height: 40,
@@ -843,6 +848,26 @@ async fn a_request_to_stop_gives_the_terminal_and_its_background_back_before_sto
         "and the family follows what it found: {written:?}"
     );
     assert_eq!(last_background_sequence(&written), set(WHITE));
+}
+
+#[tokio::test]
+async fn a_process_that_was_stopped_tells_the_multiplexer_again_what_it_knew_already() {
+    let multiplexer = Arc::new(Listening::default());
+    let options = Options {
+        multiplexer: Some(multiplexer.clone()),
+        ..options(theme(""))
+    };
+    let mut keys = answer(ORIGINAL, 0);
+    keys.extend(first_message());
+
+    session_with(options, WAIT, keys, vec![(400, Told::Stop)]).await;
+
+    // The shell had its prompt back meanwhile, which to a multiplexer is velox gone.
+    let heard = multiplexer.heard();
+    assert!(
+        heard.windows(2).any(|pair| pair[0] == pair[1]),
+        "nothing had changed, and it was told all the same: {heard:?}"
+    );
 }
 
 #[tokio::test]

@@ -16,10 +16,15 @@ use futures_util::stream::Stream;
 use serde_json::json;
 use tokio::sync::mpsc;
 use velox_terminal_ui::{
-    EditorEnv, GraphicsSupport, Herdr, Keymap, Multiplexer, Options, PaneState, Size,
+    EditorEnv, GraphicsSupport, Herdr, Keymap, Multiplexer, Options, PaneReport, PaneState, Size,
     SystemClipboard, Terminal, Theme, run_with,
 };
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, Paint, PendingRequest};
+
+#[path = "common/multiplexer.rs"]
+mod multiplexer;
+
+use multiplexer::{Heard, Listening};
 
 /// The size of the test terminal.
 const SIZE: Size = Size {
@@ -786,35 +791,6 @@ async fn the_bell_rings_when_a_run_ends_while_the_user_is_looking_elsewhere() {
     assert_eq!(written.matches(REPORT_WITH_BELL).count(), 1, "{written:?}");
 }
 
-/// What a multiplexer was told.
-#[derive(Debug, Clone, PartialEq)]
-enum Told {
-    /// What velox is doing, and where the open Session is stored.
-    Report(PaneState, Option<PathBuf>),
-    Released,
-}
-
-/// A multiplexer that keeps what it is told.
-#[derive(Default)]
-struct Listening(Mutex<Vec<Told>>);
-
-impl Listening {
-    fn told(&self) -> Vec<Told> {
-        self.0.lock().unwrap().clone()
-    }
-}
-
-impl Multiplexer for Listening {
-    fn report(&self, state: PaneState, session: Option<&Path>) {
-        let session = session.map(Path::to_owned);
-        self.0.lock().unwrap().push(Told::Report(state, session));
-    }
-
-    fn release(&self) {
-        self.0.lock().unwrap().push(Told::Released);
-    }
-}
-
 /// The options of a session in a pane of `multiplexer`.
 fn in_a_pane_of(multiplexer: Arc<dyn Multiplexer>) -> Options {
     Options {
@@ -823,13 +799,19 @@ fn in_a_pane_of(multiplexer: Arc<dyn Multiplexer>) -> Options {
     }
 }
 
-/// What a multiplexer is told while the Session stored at `session` stays open, then of the
-/// quit.
-fn told_of(states: &[PaneState], session: Option<&Path>) -> Vec<Told> {
-    let reports = states
-        .iter()
-        .map(|state| Told::Report(*state, session.map(Path::to_owned)));
-    reports.chain([Told::Released]).collect()
+/// That velox is in `state` with the Session stored at `session` open, as a multiplexer hears
+/// it.
+fn report(state: PaneState, session: Option<&Path>) -> Heard {
+    Heard::Report(PaneReport {
+        state,
+        session: session.map(Path::to_owned),
+    })
+}
+
+/// What a multiplexer hears while the Session stored at `session` stays open, then of the quit.
+fn heard_of(states: &[PaneState], session: Option<&Path>) -> Vec<Heard> {
+    let reports = states.iter().map(|state| report(*state, session));
+    reports.chain([Heard::Released]).collect()
 }
 
 #[tokio::test]
@@ -842,8 +824,8 @@ async fn the_multiplexer_is_told_of_a_run_a_question_in_it_and_its_end_and_then_
     let session = harness.core().session_path().await;
     assert!(session.is_some(), "the session is a stored one");
     assert_eq!(
-        multiplexer.told(),
-        told_of(&[Idle, Working, Blocked, Working, Idle], session.as_deref())
+        multiplexer.heard(),
+        heard_of(&[Idle, Working, Blocked, Working, Idle], session.as_deref())
     );
     assert_eq!(
         reported(&terminal),
@@ -878,8 +860,8 @@ async fn a_run_that_fails_leaves_velox_idle_to_the_multiplexer() {
 
     let session = harness.core().session_path().await;
     assert_eq!(
-        multiplexer.told(),
-        told_of(&[Idle, Working, Idle], session.as_deref())
+        multiplexer.heard(),
+        heard_of(&[Idle, Working, Idle], session.as_deref())
     );
 }
 
@@ -900,11 +882,11 @@ async fn the_multiplexer_is_told_of_a_new_session_though_velox_does_nothing_new(
     let second = harness.core().session_path().await;
     assert_ne!(first, second);
     assert_eq!(
-        multiplexer.told(),
+        multiplexer.heard(),
         [
-            Told::Report(PaneState::Idle, first),
-            Told::Report(PaneState::Idle, second),
-            Told::Released,
+            report(PaneState::Idle, first.as_deref()),
+            report(PaneState::Idle, second.as_deref()),
+            Heard::Released,
         ]
     );
 }
