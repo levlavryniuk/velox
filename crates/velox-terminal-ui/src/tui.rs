@@ -33,6 +33,7 @@ use crate::geometry::Size;
 use crate::graphics::{Graphics, GraphicsSupport};
 use crate::image;
 use crate::keymap::Keymap;
+use crate::multiplexer::{Multiplexer, PaneState};
 use crate::paths::Roots;
 use crate::program_status::{self, ProgramStatus};
 use crate::style::{Figure, Line};
@@ -74,6 +75,9 @@ pub struct Options {
     pub clipboard: Arc<dyn Clipboard>,
     /// Whether the terminal draws tool-output images as Thumbnails, and how it is reached.
     pub graphics: GraphicsSupport,
+    /// The multiplexer velox runs in a pane of, which is told what velox is doing and which
+    /// Session it has open; `None` when there is none to tell.
+    pub multiplexer: Option<Arc<dyn Multiplexer>>,
 }
 
 /// What the process is told from outside the terminal, besides the request to stop.
@@ -190,6 +194,11 @@ pub(crate) struct Tui<W> {
     pub(crate) backdrop: Option<Backdrop>,
     /// What the terminal was last told velox is doing.
     reported: Option<ProgramStatus>,
+    /// The multiplexer velox runs in a pane of, when there is one to tell.
+    multiplexer: Option<Arc<dyn Multiplexer>>,
+    /// What the multiplexer was last told: what velox is doing, and where the open Session is
+    /// stored.
+    told: Option<(PaneState, Option<PathBuf>)>,
     /// Whether the user is looking at the terminal, which one that does not report its focus is
     /// taken to be.
     focused: bool,
@@ -232,6 +241,8 @@ impl<W: Write> Tui<W> {
             staged: None,
             backdrop,
             reported: None,
+            multiplexer: options.multiplexer.clone(),
+            told: None,
             focused: true,
         }
     }
@@ -472,6 +483,18 @@ impl<W: Write> Tui<W> {
         self.canvas.write_raw(report.as_bytes())
     }
 
+    /// Tells the multiplexer what velox is doing and which Session is open, when either changed.
+    pub(crate) async fn report_to_multiplexer(&mut self, core: &Core) {
+        let Some(multiplexer) = &self.multiplexer else {
+            return;
+        };
+        let now = (self.app.program_status().into(), core.session_path().await);
+        if self.told.as_ref() != Some(&now) {
+            multiplexer.report(now.0, now.1.as_deref());
+            self.told = Some(now);
+        }
+    }
+
     /// Starts the plugin command `name`, or says one is already running.
     pub(crate) fn start_command(
         &mut self,
@@ -590,6 +613,17 @@ impl<W: Write> Tui<W> {
         Ok(Flow::Go)
     }
 
+    /// Saves the draft to `store`, and says whether it could: a failure is shown as a warning,
+    /// and tried again later.
+    async fn save_draft(&mut self, store: &mut DraftStore, core: &Core) -> bool {
+        let Err(error) = store.flush(core).await else {
+            return true;
+        };
+        self.app.warn(&format!("could not save draft: {error}"));
+        store.retry_later();
+        false
+    }
+
     /// The process was asked to stop: gives the terminal and its background to the shell, stops,
     /// and takes them back when it is continued.
     async fn suspend<T: Terminal>(&mut self, terminal: &mut Console<T>) -> io::Result<()> {
@@ -606,6 +640,8 @@ impl<W: Write> Tui<W> {
         self.retake_background(terminal).await?;
         self.canvas.resize(size);
         self.canvas.graphics().set_cell(terminal.cell_pixels());
+        // A multiplexer that saw the shell's prompt meanwhile takes velox to be gone.
+        self.told = None;
         self.present()
     }
 
@@ -649,6 +685,27 @@ pub async fn run(core: &Core, options: Options) -> io::Result<()> {
 /// Returns the error when `terminal` fails or `out` cannot be written.
 pub async fn run_with<T, W>(
     core: &Core,
+    options: Options,
+    size: Size,
+    terminal: T,
+    out: W,
+) -> io::Result<()>
+where
+    T: Terminal,
+    W: Write,
+{
+    let multiplexer = options.multiplexer.clone();
+    let result = run_until_quit(core, options, size, terminal, out).await;
+    // However it ended, and once the shell has its screen back, which is not to wait for this.
+    if let Some(multiplexer) = multiplexer {
+        multiplexer.release();
+    }
+    result
+}
+
+/// The TUI from its first frame until the user quits and the shell has the terminal back.
+async fn run_until_quit<T, W>(
+    core: &Core,
     mut options: Options,
     size: Size,
     terminal: T,
@@ -671,6 +728,7 @@ where
     let mut spinner = interval(SPINNER_INTERVAL);
     spinner.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
+        tui.report_to_multiplexer(core).await;
         tokio::select! {
             heard = terminal.hear() => {
                 let Some(heard) = heard else { break };
@@ -689,11 +747,8 @@ where
                 let action = tui.input(next, &terminal);
                 if let Some(store) = &mut drafts {
                     store.observe(tui.app.draft());
-                    if matches!(action, Some(Action::EditDraft(_)))
-                        && let Err(error) = store.flush(core).await
-                    {
-                        tui.app.warn(&format!("could not save draft: {error}"));
-                        store.retry_later();
+                    if matches!(action, Some(Action::EditDraft(_))) {
+                        tui.save_draft(store, core).await;
                     }
                     if matches!(action, Some(Action::NewSession | Action::Resume(_)))
                         && let Err(error) = store.flush(core).await
@@ -726,10 +781,8 @@ where
             }
             () = async { tokio::time::sleep_until(drafts.as_ref().and_then(DraftStore::deadline).unwrap_or_else(tokio::time::Instant::now)).await }, if drafts.as_ref().and_then(DraftStore::deadline).is_some() => {
                 if let Some(store) = &mut drafts
-                    && let Err(error) = store.flush(core).await
+                    && !tui.save_draft(store, core).await
                 {
-                    tui.app.warn(&format!("could not save draft: {error}"));
-                    store.retry_later();
                     tui.present()?;
                 }
             }
@@ -740,20 +793,14 @@ where
         }
         if let Some(store) = &mut drafts {
             store.observe(tui.app.draft());
-            if !store.draft().is_empty()
-                && tui.app.draft().is_empty()
-                && let Err(error) = store.flush(core).await
-            {
-                tui.app.warn(&format!("could not save draft: {error}"));
-                store.retry_later();
+            if !store.draft().is_empty() && tui.app.draft().is_empty() {
+                tui.save_draft(store, core).await;
             }
         }
     }
     if let Some(store) = &mut drafts {
         store.observe(tui.app.draft());
-        if let Err(error) = store.flush(core).await {
-            tui.app.warn(&format!("could not save draft: {error}"));
-        }
+        tui.save_draft(store, core).await;
     }
     tui.finish(&mut terminal)
 }

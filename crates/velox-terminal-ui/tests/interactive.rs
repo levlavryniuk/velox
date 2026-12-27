@@ -16,7 +16,8 @@ use futures_util::stream::Stream;
 use serde_json::json;
 use tokio::sync::mpsc;
 use velox_terminal_ui::{
-    EditorEnv, GraphicsSupport, Keymap, Options, Size, SystemClipboard, Terminal, Theme, run_with,
+    EditorEnv, GraphicsSupport, Herdr, Keymap, Multiplexer, Options, PaneState, Size,
+    SystemClipboard, Terminal, Theme, run_with,
 };
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, Paint, PendingRequest};
 
@@ -129,6 +130,7 @@ fn options() -> Options {
         editor: EditorEnv::default(),
         clipboard: Arc::new(SystemClipboard),
         graphics: GraphicsSupport::None,
+        multiplexer: None,
     }
 }
 
@@ -672,8 +674,9 @@ fn reported(terminal: &Emulator) -> Vec<String> {
         .collect()
 }
 
-#[tokio::test]
-async fn the_terminal_is_told_of_a_run_a_question_in_it_and_its_end_and_nothing_after_the_quit() {
+/// Plays, on a TUI of `options`, a Run in which a plugin asks the user a question, which they
+/// answer before they quit. The harness it ran on and the terminal it left.
+async fn a_run_with_a_question_in_it(options: Options) -> (Harness, Emulator) {
     let mut harness = Harness::with_plugins(vec![(
         velox_test_fakes::UI_ID,
         velox_test_fakes::ui_plugin(),
@@ -690,13 +693,19 @@ async fn the_terminal_is_told_of_a_run_a_question_in_it_and_its_end_and_nothing_
         call_tools(provider, &[("q", "select", question)]).await;
         say(provider, "ok").await;
     };
-    let outcome = drive(&mut harness, &terminal, TALL, keys, script).await;
+    let outcome = drive_from(&mut harness, &terminal, TALL, options, keys, script).await;
     outcome.result.unwrap();
+    (harness, terminal)
+}
 
-    assert_eq!(
-        reported(&terminal),
-        ["idle", "working", "blocked", "working", "done", "clear"]
-    );
+/// What the terminal is told over a Run with a question in it.
+const A_RUN_WITH_A_QUESTION: [&str; 6] = ["idle", "working", "blocked", "working", "done", "clear"];
+
+#[tokio::test]
+async fn the_terminal_is_told_of_a_run_a_question_in_it_and_its_end_and_nothing_after_the_quit() {
+    let (_harness, terminal) = a_run_with_a_question_in_it(options()).await;
+
+    assert_eq!(reported(&terminal), A_RUN_WITH_A_QUESTION);
     let written = terminal.written();
     assert!(
         written.contains("\x1b]7501;state=done:app=velox\x1b\\"),
@@ -775,4 +784,220 @@ async fn the_bell_rings_when_a_run_ends_while_the_user_is_looking_elsewhere() {
         "{written:?}"
     );
     assert_eq!(written.matches(REPORT_WITH_BELL).count(), 1, "{written:?}");
+}
+
+/// What a multiplexer was told.
+#[derive(Debug, Clone, PartialEq)]
+enum Told {
+    /// What velox is doing, and where the open Session is stored.
+    Report(PaneState, Option<PathBuf>),
+    Released,
+}
+
+/// A multiplexer that keeps what it is told.
+#[derive(Default)]
+struct Listening(Mutex<Vec<Told>>);
+
+impl Listening {
+    fn told(&self) -> Vec<Told> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl Multiplexer for Listening {
+    fn report(&self, state: PaneState, session: Option<&Path>) {
+        let session = session.map(Path::to_owned);
+        self.0.lock().unwrap().push(Told::Report(state, session));
+    }
+
+    fn release(&self) {
+        self.0.lock().unwrap().push(Told::Released);
+    }
+}
+
+/// The options of a session in a pane of `multiplexer`.
+fn in_a_pane_of(multiplexer: Arc<dyn Multiplexer>) -> Options {
+    Options {
+        multiplexer: Some(multiplexer),
+        ..options()
+    }
+}
+
+/// What a multiplexer is told while the Session stored at `session` stays open, then of the
+/// quit.
+fn told_of(states: &[PaneState], session: Option<&Path>) -> Vec<Told> {
+    let reports = states
+        .iter()
+        .map(|state| Told::Report(*state, session.map(Path::to_owned)));
+    reports.chain([Told::Released]).collect()
+}
+
+#[tokio::test]
+async fn the_multiplexer_is_told_of_a_run_a_question_in_it_and_its_end_and_then_of_the_quit() {
+    use PaneState::{Blocked, Idle, Working};
+    let multiplexer = Arc::new(Listening::default());
+
+    let (harness, terminal) = a_run_with_a_question_in_it(in_a_pane_of(multiplexer.clone())).await;
+
+    let session = harness.core().session_path().await;
+    assert!(session.is_some(), "the session is a stored one");
+    assert_eq!(
+        multiplexer.told(),
+        told_of(&[Idle, Working, Blocked, Working, Idle], session.as_deref())
+    );
+    assert_eq!(
+        reported(&terminal),
+        A_RUN_WITH_A_QUESTION,
+        "the terminal is told what it is told without a multiplexer"
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_fails_leaves_velox_idle_to_the_multiplexer() {
+    use PaneState::{Idle, Working};
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(SIZE.height, SIZE.width);
+    let multiplexer = Arc::new(Listening::default());
+    let mut keys = submit("go");
+    keys.push((Event::FocusGained, 300));
+    keys.extend(quit());
+
+    let failing = async |provider: &mut FakeProviderHandle| {
+        provider
+            .next_request()
+            .await
+            .unwrap()
+            .fail(velox_protocol::ProviderError::new(
+                velox_protocol::ProviderErrorKind::Other,
+                "the roof is on fire",
+            ));
+    };
+    let options = in_a_pane_of(multiplexer.clone());
+    let outcome = drive_from(&mut harness, &terminal, SIZE, options, keys, failing).await;
+    outcome.result.unwrap();
+
+    let session = harness.core().session_path().await;
+    assert_eq!(
+        multiplexer.told(),
+        told_of(&[Idle, Working, Idle], session.as_deref())
+    );
+}
+
+#[tokio::test]
+async fn the_multiplexer_is_told_of_a_new_session_though_velox_does_nothing_new() {
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(SIZE.height, SIZE.width);
+    let multiplexer = Arc::new(Listening::default());
+    let first = harness.core().session_path().await;
+    let mut keys = submit("/new");
+    keys.push((Event::FocusGained, 200));
+    keys.extend(quit());
+
+    let options = in_a_pane_of(multiplexer.clone());
+    let outcome = drive_from(&mut harness, &terminal, SIZE, options, keys, async |_| {}).await;
+    outcome.result.unwrap();
+
+    let second = harness.core().session_path().await;
+    assert_ne!(first, second);
+    assert_eq!(
+        multiplexer.told(),
+        [
+            Told::Report(PaneState::Idle, first),
+            Told::Report(PaneState::Idle, second),
+            Told::Released,
+        ]
+    );
+}
+
+/// A program in `dir` that stands in for herdr's binary, as the multiplexer of a pane. It adds a
+/// line to the file `told` there for each time it is run: what it was run with, after `quiet`
+/// when what it prints goes nowhere. It ends as `ending` says.
+fn herdr_stand_in(dir: &Path, ending: &str) -> Arc<dyn Multiplexer> {
+    use std::os::unix::fs::PermissionsExt;
+    let (bin, told) = (dir.join("herdr"), dir.join("told"));
+    let script = format!(
+        "#!/bin/sh\n\
+         [ /dev/fd/1 -ef /dev/null ] && [ /dev/fd/2 -ef /dev/null ] && quiet=quiet\n\
+         echo \"$quiet $*\" >> '{}'\n\
+         {ending}\n",
+        told.display()
+    );
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = |name: &str| match name {
+        "HERDR_ENV" => Some("1".to_owned()),
+        "HERDR_PANE_ID" => Some("w1:p2".to_owned()),
+        "HERDR_BIN_PATH" => Some(bin.display().to_string()),
+        _ => None,
+    };
+    Arc::new(Herdr::from_env(env, None).unwrap())
+}
+
+/// What the stand-in for herdr in `dir` was run with, a line for each time, with the number of
+/// a report, which is the clock's, written as `N`. The numbers are returned apart.
+fn told_to_the_stand_in(dir: &Path) -> (Vec<String>, Vec<u64>) {
+    let told = std::fs::read_to_string(dir.join("told")).unwrap_or_default();
+    let mut numbers = Vec::new();
+    let lines = told.lines().map(|line| {
+        let mut words: Vec<&str> = line.split(' ').collect();
+        if let Some(flag) = words.iter().position(|word| *word == "--seq") {
+            numbers.push(words[flag + 1].parse().unwrap());
+            words[flag + 1] = "N";
+        }
+        words.join(" ")
+    });
+    (lines.collect(), numbers)
+}
+
+#[tokio::test]
+async fn a_herdr_that_fails_is_told_of_the_session_and_the_quit_and_shows_nothing() {
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(SIZE.height, SIZE.width);
+    let dir = tempfile::tempdir().unwrap();
+    let options = in_a_pane_of(herdr_stand_in(dir.path(), "exit 1"));
+    let keys = vec![(Event::FocusGained, 500), (ctrl_c(), 50), (ctrl_c(), 0)];
+
+    let outcome = drive_from(&mut harness, &terminal, SIZE, options, keys, async |_| {}).await;
+    outcome.result.unwrap();
+
+    let session = harness.core().session_path().await.unwrap();
+    let (told, numbers) = told_to_the_stand_in(dir.path());
+    let velox = "w1:p2 --source velox";
+    assert_eq!(
+        told,
+        [
+            format!(
+                "quiet pane report-agent {velox} --agent velox --state idle --seq N \
+                 -- vx --session-file {}",
+                session.display()
+            ),
+            format!("quiet pane report-metadata {velox} --display-agent velox"),
+            format!("quiet pane release-agent {velox} --agent velox --seq N"),
+            format!("quiet pane report-metadata {velox} --clear-display-agent"),
+        ]
+    );
+    assert!(numbers[0] < numbers[1], "{numbers:?}");
+}
+
+#[tokio::test]
+async fn a_herdr_that_hangs_holds_up_neither_the_run_nor_the_quit() {
+    let mut harness = Harness::new().await;
+    let terminal = Emulator::new(SIZE.height, SIZE.width);
+    let dir = tempfile::tempdir().unwrap();
+    let options = in_a_pane_of(herdr_stand_in(dir.path(), "exec sleep 5"));
+    let mut keys = submit("hello");
+    keys.push((Event::FocusGained, 300));
+    keys.extend(quit());
+    let started = std::time::Instant::now();
+
+    let answering = async |provider: &mut FakeProviderHandle| say(provider, "Hi there").await;
+    let outcome = drive_from(&mut harness, &terminal, SIZE, options, keys, answering).await;
+    outcome.result.unwrap();
+
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(4), "it took {took:?}");
+    let transcript = terminal.transcript();
+    assert!(transcript.contains("Hi there"), "{transcript}");
+    let (told, _) = told_to_the_stand_in(dir.path());
+    assert!(!told.is_empty(), "herdr was run, and hung");
 }

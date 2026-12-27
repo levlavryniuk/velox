@@ -11,9 +11,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -21,7 +21,8 @@ use serde_json::json;
 use tempfile::TempDir;
 use tokio::sync::mpsc;
 use velox_terminal_ui::{
-    EditorEnv, GraphicsSupport, Keymap, Options, SystemClipboard, Theme, run_with,
+    EditorEnv, GraphicsSupport, Keymap, Multiplexer, Options, PaneState, SystemClipboard, Theme,
+    run_with,
 };
 use velox_test_fakes::{Emulator, FakeProviderHandle, Harness, UI_ID, tool_results, ui_plugin};
 
@@ -70,6 +71,7 @@ fn options() -> Options {
         editor: EditorEnv::default(),
         clipboard: Arc::new(SystemClipboard),
         graphics: GraphicsSupport::None,
+        multiplexer: None,
     }
 }
 
@@ -278,6 +280,59 @@ async fn the_run_goes_on_while_the_editor_has_the_terminal_and_is_shown_when_it_
     assert_eq!(
         told.terminal.transcript().matches("while you edit").count(),
         1
+    );
+}
+
+/// A multiplexer that keeps what it is told velox is doing.
+#[derive(Default)]
+struct Listening(Mutex<Vec<PaneState>>);
+
+impl Multiplexer for Listening {
+    fn report(&self, state: PaneState, _session: Option<&Path>) {
+        self.0.lock().unwrap().push(state);
+    }
+
+    fn release(&self) {}
+}
+
+#[tokio::test]
+async fn the_multiplexer_is_told_of_a_run_that_ends_while_the_editor_has_the_terminal() {
+    let shop = Workshop::new();
+    let mut harness = Harness::new().await;
+    let multiplexer = Arc::new(Listening::default());
+    let told_meanwhile = RefCell::new(Vec::new());
+    let options = Options {
+        multiplexer: Some(multiplexer.clone()),
+        ..shop.editing(None)
+    };
+    let typed = vec![
+        Do::Paste("go"),
+        press(KeyCode::Enter),
+        Do::Pause(100),
+        Do::Paste("draft"),
+        ctrl_e(),
+    ];
+
+    Box::pin(session(
+        &mut harness,
+        &shop,
+        options,
+        typed,
+        async |provider, scene| {
+            let request = provider.next_request().await.unwrap();
+            scene.editor_has_the_terminal().await;
+            request.text("while you edit");
+            request.finish();
+            tokio::time::sleep(SETTLE).await;
+            told_meanwhile.replace(multiplexer.0.lock().unwrap().clone());
+            scene.release().await;
+        },
+    ))
+    .await;
+
+    assert_eq!(
+        told_meanwhile.take(),
+        [PaneState::Idle, PaneState::Working, PaneState::Idle]
     );
 }
 

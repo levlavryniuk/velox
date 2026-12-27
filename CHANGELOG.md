@@ -10,6 +10,9 @@ breaks one. This promise starts at 0.3.0, and earlier releases are not listed.
 - `vx stats` is easier to read: numbers line up on the right, bars compare models, tools and weeks
   at a glance, and titles, bars and zeros are coloured in a terminal. A column that has no values,
   such as the cost of models without rates, is left out. `--json` is unchanged.
+- In a [herdr](https://herdr.dev) pane the TUI reports to herdr: velox is listed by name with its
+  state, and herdr reopens the session after a server restart. There is nothing to install or
+  set, and velox inside tmux does not report.
 
 ## 0.4.1
 

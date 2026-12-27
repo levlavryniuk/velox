@@ -95,6 +95,7 @@ pub(crate) fn options() -> Options {
         editor: EditorEnv::default(),
         clipboard: clipboard([]),
         graphics: GraphicsSupport::None,
+        multiplexer: None,
     }
 }
 

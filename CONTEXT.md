@@ -14,6 +14,9 @@ _Avoid_: kernel, engine, host app
 What drives the core on the user's behalf and presents its events: the TUI or print mode. Front-ends are part of velox, not plugins.
 _Avoid_: client, UI, shell
 
+**Program status**:
+What velox is doing, as the TUI tells the terminal or multiplexer it runs in: idle, working, blocked, done or error.
+
 **Plugin**:
 A unit of functionality the core loads, built against the velox plugin SDK; can contribute tools, commands, lifecycle hooks, UI, and providers.
 _Avoid_: extension, package, addon

@@ -78,7 +78,8 @@ impl<W: Write> Tui<W> {
 
     /// Takes in what the run, the plugins and the commands do until `editing` is over, and
     /// returns what it came to, with what that asks for meanwhile. Nothing is drawn, and what is
-    /// asked of the user or the terminal waits: the terminal is not ours.
+    /// asked of the user or the terminal waits: the terminal is not ours. The multiplexer is told
+    /// all the same, which is not through the terminal.
     async fn keep_up<T>(
         &mut self,
         core: &Core,
@@ -99,6 +100,7 @@ impl<W: Write> Tui<W> {
                 }
                 happened = background.next() => {
                     deferred.extend(self.happened(core, terminal, happened));
+                    self.report_to_multiplexer(core).await;
                 }
             }
         }

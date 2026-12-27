@@ -1,9 +1,10 @@
 //! Interactive mode: the TUI over a Core.
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use velox_terminal_ui::{EditorEnv, Keymap, Options, SystemClipboard, Theme};
+use velox_terminal_ui::{EditorEnv, Herdr, Keymap, Multiplexer, Options, SystemClipboard, Theme};
 
 use crate::ask;
 use crate::cli::{Cli, SessionChoice};
@@ -41,6 +42,7 @@ pub(crate) async fn run(cli: Cli, keybinds: Keybinds, theme: UserTheme) -> ExitC
         );
     }
     let displays = started.core.tool_displays(&started.history).await;
+    let multiplexer = multiplexer(started.config_path.clone());
     let options = Options {
         cwd: started.environment.cwd.clone(),
         home: started.environment.home.clone(),
@@ -55,6 +57,7 @@ pub(crate) async fn run(cli: Cli, keybinds: Keybinds, theme: UserTheme) -> ExitC
         editor: EditorEnv::from_process(),
         clipboard: Arc::new(SystemClipboard),
         graphics: graphics::support(),
+        multiplexer,
     };
     match velox_terminal_ui::run(&started.core, options).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -63,6 +66,13 @@ pub(crate) async fn run(cli: Cli, keybinds: Keybinds, theme: UserTheme) -> ExitC
             print::EXIT_FAILURE,
         ),
     }
+}
+
+/// The multiplexer this process runs in a pane of, when it is one velox reports to: herdr, which
+/// resumes a Session with the config file at `config`.
+fn multiplexer(config: PathBuf) -> Option<Arc<dyn Multiplexer>> {
+    let herdr = Herdr::from_env(|name| std::env::var(name).ok(), Some(config))?;
+    Some(Arc::new(herdr))
 }
 
 /// The session to start with: what the flags say, or what the user picks when they asked to

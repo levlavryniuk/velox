@@ -57,6 +57,8 @@ In print mode stdout is the final answer only, and failure leaves it empty. With
 
 The TUI tells the terminal what it is doing with the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501): `working` during a run, `blocked` while a plugin's dialog waits for you, `done` or `error` when the run ends, and `idle` at the start or after you abort. A terminal that shows it, such as Rex, can mark the tab; one that does not know it ignores it. When a run ends or a dialog opens while the terminal is not focused, velox also rings the bell, which is what marks the window in tmux. tmux drops the reports, and needs `focus-events on` for the bell.
 
+In a [herdr](https://herdr.dev) pane the TUI also reports to herdr itself; there is nothing to install or set. herdr lists it as `velox` with its state: `idle`, `working` or `blocked`, where a run that ended or failed is `idle`. After a herdr server restart, herdr reopens the session that was open in the pane, which is the one `/new` or `/resume` last switched to, with the config file velox was started with. Other flags, such as `--model`, are not carried over: the session keeps the model it last used. A session that is not saved (`--no-session`) is not reopened. To stop herdr reopening sessions, set `resume_agents_on_restore = false` under `[session]` in herdr's config. velox inside tmux inside herdr does not report, since every tmux window would claim the same herdr pane, and neither does print mode, so a subagent leaves the pane's status alone.
+
 ## Providers from the command line
 
 ```sh

@@ -222,6 +222,7 @@ fn options(theme: Theme) -> Options {
         editor: EditorEnv::default(),
         clipboard: Arc::new(SystemClipboard),
         graphics: GraphicsSupport::None,
+        multiplexer: None,
     }
 }
 
