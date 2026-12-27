@@ -19,7 +19,7 @@ ADR 0004 left images as a one-line placeholder, because graphics placed at a cur
 
 ## Consequences
 
-- WezTerm, iTerm2 and sixel terminals show no Thumbnails. WezTerm can join the allowlist once its placeholder support ships.
+- WezTerm, iTerm2 and sixel terminals other than foot ([ADR 0008](0008-foot-thumbnails-are-sixel-strips.md)) show no Thumbnails. WezTerm can join the allowlist once its placeholder support ships.
 - tmux users need `allow-passthrough on`. `focus-events on` is recommended, so returning to a window re-sends images that arrived while it was hidden.
 - Two velox panes in one terminal can still, rarely, show each other's image.
 

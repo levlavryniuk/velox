@@ -5,7 +5,8 @@
 //! synchronized output, so the terminal never shows half of it. Nothing here depends on where
 //! anything was drawn before except those rows, so a new size or a terminal that another
 //! program drew on is [`resize`](Canvas::resize)d and drawn again from blank. The images a frame
-//! shows go out before its rows, and are sent again whenever it is drawn from blank.
+//! shows go out before its rows, and are sent again whenever it is drawn from blank; a sixel
+//! strip is part of its row instead.
 
 use std::fmt::Write as _;
 use std::io::{self, Write};
@@ -101,13 +102,19 @@ impl<W: Write> Canvas<W> {
         let (width, height) = (usize::from(self.size.width), usize::from(self.size.height));
         let mut shown: Vec<Line> = frame.rows.iter().take(height).cloned().collect();
         let images = self.graphics.draw(&mut shown);
-        let rows: Vec<String> = (0..height)
+        let mut rows: Vec<String> = (0..height)
             .map(|row| {
                 shown
                     .get(row)
                     .map_or_else(String::new, |line| fit_row(line, width, &self.theme))
             })
             .collect();
+        // Part of its row, so that it is written again when the row is, and only then.
+        for (index, over) in &images.over {
+            if let Some(row) = rows.get_mut(*index) {
+                row.push_str(over);
+            }
+        }
         let mut update = String::from("\x1b[?2026h\x1b[?25l");
         if std::mem::take(&mut self.stale) {
             update.push_str("\x1b[2J");
@@ -115,7 +122,7 @@ impl<W: Write> Canvas<W> {
         }
         // After the screen is cleared, which may take images with it, and before the rows that
         // draw them.
-        update.push_str(&images);
+        update.push_str(&images.before);
         for (index, row) in rows.iter().enumerate() {
             if self.drawn.get(index) != Some(row) {
                 write!(update, "\x1b[{};1H\x1b[2K{row}", index + 1).ok();

@@ -1,5 +1,5 @@
-//! Whether the terminal draws Thumbnails, worked out from the environment (ADR 0007): an
-//! allowlist, with no question to the terminal and no setting.
+//! Whether the terminal draws Thumbnails: an allowlist, with no setting, worked out from the
+//! environment (ADR 0007) and, for foot, from the name the terminal gives (ADR 0008).
 
 use std::process::Command;
 
@@ -18,6 +18,8 @@ struct Environment {
     in_tmux: bool,
     /// What tmux says, when it was asked and answered.
     tmux: Option<Tmux>,
+    /// What the terminal calls itself, when it was asked and answered.
+    version: Option<String>,
 }
 
 /// What tmux says of the terminal it runs in, and of passing escape sequences on to it.
@@ -33,13 +35,20 @@ struct Tmux {
 pub(crate) fn support() -> GraphicsSupport {
     let var = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
     let in_tmux = var("TMUX").is_some();
-    detect(&Environment {
+    let mut environment = Environment {
         program: var("TERM_PROGRAM"),
         term: var("TERM"),
         kitty_window: var("KITTY_WINDOW_ID").is_some(),
         in_tmux,
         tmux: if in_tmux { ask_tmux() } else { None },
-    })
+        version: None,
+    };
+    // Foot sets nothing that names it, and its `TERM` is often set to another, so a terminal the
+    // environment does not place is asked. Not under tmux, which would answer for itself.
+    if !in_tmux && detect(&environment) == GraphicsSupport::None {
+        environment.version = velox_terminal_ui::terminal_version();
+    }
+    detect(&environment)
 }
 
 fn detect(environment: &Environment) -> GraphicsSupport {
@@ -56,8 +65,15 @@ fn detect(environment: &Environment) -> GraphicsSupport {
     }
     let ghostty = environment.program.as_deref() == Some("ghostty");
     let kitty = environment.term.as_deref() == Some("xterm-kitty") || environment.kitty_window;
+    let foot = matches!(environment.term.as_deref(), Some("foot" | "foot-extra"))
+        || environment
+            .version
+            .as_deref()
+            .is_some_and(|version| version.starts_with("foot("));
     if ghostty || kitty {
         GraphicsSupport::Direct
+    } else if foot {
+        GraphicsSupport::Sixel
     } else {
         GraphicsSupport::None
     }
@@ -126,6 +142,28 @@ mod tests {
                 direct("", "xterm-256color", true),
                 GraphicsSupport::Direct,
             ),
+            (
+                "foot by TERM",
+                direct("", "foot", false),
+                GraphicsSupport::Sixel,
+            ),
+            (
+                "foot by the name it gives",
+                Environment {
+                    version: Some("foot(1.28.0)".to_owned()),
+                    ..direct("", "xterm-256color", false)
+                },
+                GraphicsSupport::Sixel,
+            ),
+            (
+                "another terminal that gives its name",
+                Environment {
+                    version: Some("XTerm(390)".to_owned()),
+                    ..direct("", "xterm-256color", false)
+                },
+                GraphicsSupport::None,
+            ),
+            ("foot in tmux", tmux("foot", "on"), GraphicsSupport::None),
             (
                 "Ghostty in tmux",
                 tmux("xterm-ghostty", "on"),

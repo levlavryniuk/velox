@@ -32,5 +32,7 @@ and the multiplexer if any.
 - [ ] Under tmux, let an image arrive while its window is hidden, then switch to it.
 - [ ] Two velox panes, each with a Thumbnail: neither overwrites the other.
 - [ ] Ctrl+O pager, a copy, and the conversation printed on exit all show `[image png W×H]`.
+- [ ] foot, with `TERM` both `foot` and `xterm-256color`: the Thumbnail draws, scrolls partly
+      off the top and the bottom row, leaves nothing behind, and survives a resize and a font zoom.
 - [ ] `/new` and exit: the Thumbnails are freed (kitty: `kitten icat --clear` has nothing left to
       clear; Ghostty: memory does not keep growing across `/new`).

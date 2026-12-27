@@ -10,7 +10,7 @@ You need:
 
 - Linux or macOS.
 - A current stable Rust, installed with [rustup](https://rustup.rs).
-- Any modern terminal. Images in tool output need Ghostty or kitty; under tmux, see the
+- Any modern terminal. Images in tool output need Ghostty, kitty or foot; under tmux, see the
   [terminal limits](docs/user/keybinds.md#terminal-limits).
 - A provider: an Anthropic or OpenAI API key, a ChatGPT subscription, or an OpenAI-compatible
   endpoint.

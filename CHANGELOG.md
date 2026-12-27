@@ -7,6 +7,8 @@ breaks one. This promise starts at 0.3.0, and earlier releases are not listed.
 
 ## Unreleased
 
+- Images in tool output now show in [foot](https://codeberg.org/dnkl/foot), drawn with sixel.
+  Under tmux they still need Ghostty or kitty.
 - `vx stats` is easier to read: numbers line up on the right, bars compare models, tools and weeks
   at a glance, and titles, bars and zeros are coloured in a terminal. A column that has no values,
   such as the cost of models without rates, is left out. `--json` is unchanged.

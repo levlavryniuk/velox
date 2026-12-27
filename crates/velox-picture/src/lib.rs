@@ -74,6 +74,16 @@ impl Picture {
         Self::encoded(&DynamicImage::ImageRgba8(pixels), MAX_SIDE, MAX_SIDE)
     }
 
+    /// The pixels, row by row and four bytes each.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ImageError`] when the PNG does not decode.
+    pub fn rgba(&self) -> Result<Vec<u8>, ImageError> {
+        let decoded = image::load_from_memory_with_format(&self.png, ImageFormat::Png)?;
+        Ok(decoded.into_rgba8().into_raw())
+    }
+
     /// The image scaled down to fit a `width` × `height` box, keeping its shape and the size of
     /// the image it was made from. One that fits already is returned as it is: an image is never
     /// scaled up.

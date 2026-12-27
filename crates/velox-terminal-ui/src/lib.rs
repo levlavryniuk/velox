@@ -67,6 +67,6 @@ pub use multiplexer::{Herdr, Multiplexer, PaneReport, PaneState};
 pub use pick::{pick_session, pick_session_with};
 pub use plugin_dialog::DIALOG_KINDS;
 pub use prompter::Prompter;
-pub use terminal::StdTerminal;
+pub use terminal::{StdTerminal, terminal_version};
 pub use theme::{BundledTheme, PinError, Theme, ThemeError, Tone};
 pub use tui::{Options, Signal, Terminal, run, run_with};

@@ -1,13 +1,16 @@
-//! Tool-output images as Thumbnails, drawn by Kitty Unicode placeholders (ADR 0007).
+//! Tool-output images as Thumbnails, drawn by Kitty Unicode placeholders (ADR 0007) or, in
+//! foot, by sixel (ADR 0008).
 //!
 //! Wrapping asks for an image's rows: Thumbnail rows that name the image, or the line that stands
-//! in for it on a terminal that cannot draw one. Drawing a frame makes those rows placeholder
-//! cells, in the colour of the id the image holds, and returns what the terminal has to be sent
-//! first: each image on screen that it has not been sent since the record of what was sent was
-//! last cleared. The rest of the TUI knows nothing of ids or escapes.
+//! in for it on a terminal that cannot draw one. Drawing a frame returns what those rows need:
+//! for placeholders, the rows become cells in the colour of the id the image holds, and each
+//! image on screen that the terminal has not been sent since the record of what was sent was
+//! last cleared goes out first; for sixel, the rows stay blank and each gets its strip of the
+//! image, written over it. The rest of the TUI knows nothing of ids or escapes.
 
 mod diacritics;
 mod kitty;
+mod sixel;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, DefaultHasher, Hash, Hasher, RandomState};
@@ -32,6 +35,17 @@ pub enum GraphicsSupport {
     Direct,
     /// It draws them behind tmux, which passes velox's images on to it.
     Tmux,
+    /// It draws sixel, and reports the exact pixel size of a cell, as foot does.
+    Sixel,
+}
+
+/// What a frame needs written for its images.
+#[derive(Debug, Default)]
+pub(crate) struct Drawing {
+    /// Goes out before the rows.
+    pub(crate) before: String,
+    /// Goes out after the row at the index it is with, whenever that row is written.
+    pub(crate) over: Vec<(usize, String)>,
 }
 
 /// How many rows a Thumbnail takes at most.
@@ -73,6 +87,8 @@ struct Thumbnail {
     rows: usize,
     /// The Base64 of the image scaled to the box, once it has been made.
     png: Option<String>,
+    /// The sixel strip of each row, once they have been made.
+    strips: Option<Vec<String>>,
 }
 
 /// An image that holds an id, and when it was last drawn.
@@ -112,6 +128,7 @@ impl Graphics {
             self.cell = cell;
             for thumbnail in self.thumbnails.values_mut() {
                 thumbnail.png = None;
+                thumbnail.strips = None;
             }
         }
     }
@@ -123,7 +140,10 @@ impl Graphics {
         let data = hash_of(&image.data);
         let shape = match (self.support, image::dimensions(image)) {
             (GraphicsSupport::None, _) | (_, None) => None,
-            (GraphicsSupport::Direct | GraphicsSupport::Tmux, Some(pixels)) => self
+            (
+                GraphicsSupport::Direct | GraphicsSupport::Tmux | GraphicsSupport::Sixel,
+                Some(pixels),
+            ) => self
                 .decodes(data, image)
                 .then(|| fit(pixels, width.saturating_sub(lead), self.cell))
                 .flatten(),
@@ -137,6 +157,7 @@ impl Graphics {
             columns,
             rows,
             png: None,
+            strips: None,
         });
         let blank = " ".repeat(columns);
         (0..rows)
@@ -165,9 +186,69 @@ impl Graphics {
             .or_insert_with(|| Picture::from_file(&image.data).is_ok())
     }
 
-    /// Makes the Thumbnail cells of `rows`, which are on screen, into placeholder cells, and
-    /// returns what the terminal has to be sent before them.
-    pub(crate) fn draw(&mut self, rows: &mut [Line]) -> String {
+    /// What `rows`, which are on screen, need written for their Thumbnails.
+    pub(crate) fn draw(&mut self, rows: &mut [Line]) -> Drawing {
+        if self.support == GraphicsSupport::Sixel {
+            Drawing {
+                over: self.strips_over(rows),
+                ..Drawing::default()
+            }
+        } else {
+            Drawing {
+                before: self.place(rows),
+                ..Drawing::default()
+            }
+        }
+    }
+
+    /// The sixel strip of each Thumbnail row of `rows`, at the column its Thumbnail starts in.
+    fn strips_over(&mut self, rows: &[Line]) -> Vec<(usize, String)> {
+        let mut over = Vec::new();
+        for (index, line) in rows.iter().enumerate() {
+            let mut column = 1;
+            for span in &line.spans {
+                if let Ink::Thumbnail { image, row } = span.style.ink {
+                    if let Some(strip) = self.strip(image, row) {
+                        over.push((index, format!("\x1b[{column}G{strip}")));
+                    }
+                    break;
+                }
+                column += span.width();
+            }
+        }
+        over
+    }
+
+    /// The sixel strip of row `row` of the Thumbnail `image`.
+    fn strip(&mut self, image: u64, row: usize) -> Option<&str> {
+        let cell = self.cell;
+        let Thumbnail {
+            image,
+            columns,
+            rows,
+            strips,
+            ..
+        } = self.thumbnails.get_mut(&image)?;
+        // shortcut: a row's strip is sent again whenever the row is rewritten, as every row of
+        // an image is on each step of a scroll; scroll the terminal's region instead if that is
+        // slow over a remote connection.
+        strips
+            .get_or_insert_with(|| {
+                scaled(image, *columns, *rows, cell)
+                    .and_then(|picture| {
+                        let width = usize::try_from(picture.width).ok()?;
+                        let rgba = picture.rgba().ok()?;
+                        Some(sixel::strips(&rgba, width, cell.1.into()))
+                    })
+                    .unwrap_or_default()
+            })
+            .get(row)
+            .map(String::as_str)
+    }
+
+    /// Makes the Thumbnail cells of `rows` into placeholder cells, and returns what the terminal
+    /// has to be sent before them.
+    fn place(&mut self, rows: &mut [Line]) -> String {
         let mut sending = String::new();
         for row in rows {
             let mut column = 0;
@@ -256,9 +337,12 @@ impl Graphics {
             columns,
             rows,
             png,
+            ..
         } = thumbnail;
-        let png =
-            png.get_or_insert_with(|| scaled(image, *columns, *rows, cell).unwrap_or_default());
+        let png = png.get_or_insert_with(|| {
+            scaled(image, *columns, *rows, cell)
+                .map_or_default(|picture| STANDARD.encode(picture.png))
+        });
         if png.is_empty() {
             return String::new();
         }
@@ -270,15 +354,14 @@ impl Graphics {
     }
 }
 
-/// The Base64 of `image` scaled to a box of `columns` × `rows` cells of `cell` pixels; `None`
-/// when the image does not decode.
-fn scaled(image: &Image, columns: usize, rows: usize, cell: (u16, u16)) -> Option<String> {
+/// `image` scaled to a box of `columns` × `rows` cells of `cell` pixels; `None` when the image
+/// does not decode.
+fn scaled(image: &Image, columns: usize, rows: usize, cell: (u16, u16)) -> Option<Picture> {
     let pixels = |cells: usize, side: u16| u32::try_from(cells).ok()?.checked_mul(side.into());
     let picture = Picture::from_file(&image.data).ok()?;
-    let fitted = picture
+    picture
         .fitted(pixels(columns, cell.0)?, pixels(rows, cell.1)?)
-        .ok()?;
-    Some(STANDARD.encode(fitted.png))
+        .ok()
 }
 
 /// The box, in columns and rows, that an image of `pixels` is drawn in, with `room` columns to
@@ -379,7 +462,7 @@ mod tests {
 
     fn drawn(graphics: &mut Graphics, image: &Image) -> (String, Vec<Line>) {
         let mut rows = graphics.rows(image, &Line::default(), 40);
-        let sent = graphics.draw(&mut rows);
+        let sent = graphics.draw(&mut rows).before;
         (sent, rows)
     }
 
@@ -456,6 +539,26 @@ mod tests {
         assert_eq!(rows[0].spans[0].style.ink, Ink::Fixed(Colour::Indexed(2)));
         let (again, _) = drawn(&mut graphics, &images[1]);
         assert_ne!(again, "", "the image that gave its id up is sent again");
+    }
+
+    #[test]
+    fn sixel_rows_stay_blank_and_each_gets_its_strip_where_the_thumbnail_starts() {
+        let mut graphics = graphics(GraphicsSupport::Sixel);
+        let mut lead = Line::new(vec![Span::new("| ", Style::PLAIN)]);
+        lead.hang.clone_from(&lead.spans);
+        let mut rows = graphics.rows(&png(20, 40), &lead, 40);
+        let blank = rows.clone();
+
+        let drawing = graphics.draw(&mut rows);
+
+        assert_eq!(rows, blank);
+        assert_eq!(drawing.before, "");
+        let starts: Vec<(usize, bool)> = drawing
+            .over
+            .iter()
+            .map(|(row, strip)| (*row, strip.starts_with("\x1b[3G\x1bP0;1q\"1;1;20;20#")))
+            .collect();
+        assert_eq!(starts, [(0, true), (1, true)]);
     }
 
     #[test]

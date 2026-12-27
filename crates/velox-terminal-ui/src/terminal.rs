@@ -1,13 +1,15 @@
 //! The real terminal: raw mode, the alternate screen, the keyboard and the mouse, the pager and
 //! the browser.
 
-use std::io::{self, Write};
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::os::fd::AsFd;
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{
     DisableBracketedPaste, EnableBracketedPaste, Event as Input, EventStream,
@@ -16,6 +18,7 @@ use crossterm::event::{
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use crossterm::{cursor, execute};
 use futures_util::{FutureExt, Stream, StreamExt};
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::signal::unix::{Signal as UnixSignal, SignalKind, signal};
@@ -36,6 +39,13 @@ const BROWSER_OPENER: &str = if cfg!(target_os = "macos") {
 /// How long to wait for the terminal to say its background: long enough for a terminal that
 /// answers, and not so long that one that does not holds up the start.
 const BACKGROUND_WAIT: Duration = Duration::from_millis(150);
+
+/// Asks the terminal its name and version (XTVERSION), then for its primary device attributes,
+/// which every terminal answers: that answer ends the wait in one that ignores the first.
+const VERSION_QUERY: &[u8] = b"\x1b[>0q\x1b[c";
+
+/// How long to wait for [`VERSION_QUERY`]'s answers, in full only when a terminal gives none.
+const VERSION_WAIT: Duration = Duration::from_millis(500);
 
 /// What `less` should do when `$LESS` says nothing: pass ANSI styling through.
 const LESS_OPTIONS: &str = "R";
@@ -66,6 +76,56 @@ static FULLSCREEN: AtomicBool = AtomicBool::new(false);
 /// when the terminal is left, which is how a crash gives the background back: the TUI is not
 /// there to do it.
 static BACKGROUND_RESTORE: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
+/// What the terminal on stdin and stdout calls itself, such as `foot(1.28.0)`; `None` when it
+/// does not say. To be asked before anything else reads stdin.
+#[must_use]
+pub fn terminal_version() -> Option<String> {
+    // A file of its own, as `Stdin` buffers: what it had read ahead would not be polled for.
+    let input = File::from(io::stdin().as_fd().try_clone_to_owned().ok()?);
+    enable_raw_mode().ok()?;
+    let version = ask_version(input, io::stdout(), VERSION_WAIT);
+    disable_raw_mode().ok();
+    version.ok().flatten()
+}
+
+fn ask_version(
+    mut input: impl Read + AsFd,
+    mut output: impl Write,
+    wait: Duration,
+) -> io::Result<Option<String>> {
+    output.write_all(VERSION_QUERY)?;
+    output.flush()?;
+    let deadline = Instant::now() + wait;
+    let mut answer = Vec::new();
+    let mut chunk = [0; 256];
+    while !has_device_attributes(&answer) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let timeout = PollTimeout::try_from(left).unwrap_or(PollTimeout::MAX);
+        let mut polled = [PollFd::new(input.as_fd(), PollFlags::POLLIN)];
+        if poll(&mut polled, timeout)? == 0 {
+            break;
+        }
+        let read = input.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        answer.extend_from_slice(chunk.get(..read).unwrap_or_default());
+    }
+    let answer = String::from_utf8_lossy(&answer);
+    Ok(answer
+        .split_once("\x1bP>|")
+        .and_then(|(_, rest)| rest.split_once("\x1b\\"))
+        .map(|(version, _)| version.to_owned()))
+}
+
+/// Whether `answer` holds the whole of `ESC [ ? … c`.
+fn has_device_attributes(answer: &[u8]) -> bool {
+    answer
+        .windows(3)
+        .position(|start| start == b"\x1b[?")
+        .is_some_and(|at| answer.iter().skip(at).any(|&byte| byte == b'c'))
+}
 
 /// The terminal in the mode the TUI needs, until dropped.
 pub(crate) struct RawMode;
@@ -444,6 +504,23 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         signals.forget_interrupts();
         assert_eq!(told(&mut signals).await, Poll::Pending);
+    }
+
+    /// What `ask_version` makes of a terminal that answers `reply`.
+    fn version_of(reply: &str) -> Option<String> {
+        let (input, mut terminal) = std::os::unix::net::UnixStream::pair().unwrap();
+        terminal.write_all(reply.as_bytes()).unwrap();
+        ask_version(input, Vec::new(), Duration::from_millis(50)).unwrap()
+    }
+
+    #[test]
+    fn a_terminal_says_its_name_or_only_its_attributes_or_nothing() {
+        assert_eq!(
+            version_of("\x1bP>|foot(1.28.0)\x1b\\\x1b[?62;4;22c"),
+            Some("foot(1.28.0)".to_owned())
+        );
+        assert_eq!(version_of("\x1b[?62;22c"), None);
+        assert_eq!(version_of(""), None);
     }
 
     #[tokio::test]
