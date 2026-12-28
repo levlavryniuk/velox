@@ -163,6 +163,23 @@ velox_test_fakes::over_both_transports! {
         assert!(config.contains("commands = [\"cargo test\"]"), "{config}");
     }
 
+    async fn always_allowing_a_chain_saves_every_command_in_it(transport) {
+        let calls = vec![
+            bash("cargo fmt && cargo test 2>&1 | tail -5"),
+            bash("cargo test | tail"),
+        ];
+
+        let ran = run(transport, "", calls, vec![chooses("Always allow")]).await;
+
+        assert_eq!(ran.ran(), [true, true]);
+        assert_eq!(ran.questions().len(), 1);
+        let config = std::fs::read_to_string(ran.harness.config_path()).unwrap();
+        assert!(
+            config.contains("commands = [\"cargo fmt\", \"cargo test\", \"tail\"]"),
+            "{config}"
+        );
+    }
+
     async fn only_a_file_outside_the_project_asks(transport) {
         // The harness's Core works in /work/project. /nowhere does not exist, so no symlink
         // (such as macOS's /etc) changes the path the user is shown.

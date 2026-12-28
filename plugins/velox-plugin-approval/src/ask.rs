@@ -54,7 +54,7 @@ impl Ask {
     /// once.
     pub(crate) fn grant(&self) -> Option<Grant> {
         match self {
-            Self::Command(command) => command::prefix(command).map(Grant::Command),
+            Self::Command(command) => command::prefixes(command).map(Grant::Commands),
             Self::Path { path, writes, .. } => {
                 path.parent()
                     .filter(|dir| !is_too_broad(dir))
@@ -101,8 +101,8 @@ fn visible(c: char) -> String {
 /// What the user allows beyond one call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Grant {
-    /// Simple commands that start with these words.
-    Command(String),
+    /// Commands that start with the words of one of these.
+    Commands(Vec<String>),
     /// Files in this directory and below it: reading them, and writing them too when `writes`.
     Directory { dir: PathBuf, writes: bool },
 }
@@ -110,7 +110,7 @@ pub(crate) enum Grant {
 impl fmt::Display for Grant {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Command(prefix) => write!(f, "`{prefix}` commands"),
+            Self::Commands(prefixes) => write!(f, "`{}` commands", prefixes.join("`, `")),
             Self::Directory { dir, writes } => {
                 let access = if *writes {
                     "reading and writing"
@@ -191,9 +191,9 @@ mod tests {
         let grant = |ask: Option<Ask>| ask.and_then(|ask| ask.grant());
         assert_eq!(
             grant(ask("bash", json!({"command": "cargo test -p x"}))),
-            Some(Grant::Command("cargo test".to_owned()))
+            Some(Grant::Commands(vec!["cargo test".to_owned()]))
         );
-        assert_eq!(grant(ask("bash", json!({"command": "a && b"}))), None);
+        assert_eq!(grant(ask("bash", json!({"command": "a > b"}))), None);
         assert_eq!(
             grant(ask("read", json!({"path": "/nowhere/ssh/sshd_config"}))),
             Some(Grant::Directory {

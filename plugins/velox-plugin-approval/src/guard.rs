@@ -66,7 +66,10 @@ impl Guard {
     }
 
     fn permits(&self, ask: &Ask, generation: u64) -> bool {
-        self.saved().permits(ask) || self.session(generation).allowed.permits(ask)
+        // Together, since one command line can need both.
+        let mut allowed = self.saved();
+        allowed.merge(&self.session(generation).allowed);
+        allowed.permits(ask)
     }
 
     /// Saves `grant` to the config. When that fails the user is told, and it holds for the
@@ -235,7 +238,7 @@ mod tests {
     }
 
     fn cargo_test() -> Grant {
-        Grant::Command("cargo test".to_owned())
+        Grant::Commands(vec!["cargo test".to_owned()])
     }
 
     #[test]
@@ -275,6 +278,18 @@ mod tests {
             "a new session starts with nothing allowed"
         );
         assert!(!guard.permits(&ask, 1), "nor does an old one come back");
+    }
+
+    #[test]
+    fn a_command_line_can_need_both_the_config_and_the_session() {
+        let guard = Guard::new(super::Saved::default());
+        guard.saved.write().unwrap().add(cargo_test());
+        guard
+            .session(1)
+            .allowed
+            .add(Grant::Commands(vec!["tail".to_owned()]));
+
+        assert!(guard.permits(&Ask::Command("cargo test | tail".to_owned()), 1));
     }
 
     #[test]

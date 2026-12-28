@@ -12,8 +12,9 @@ use crate::command;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Allowed {
-    /// Starts of `bash` commands, such as `cargo test`: a command runs without asking when it
-    /// begins with the same words and runs nothing else (no `;`, `&&`, `|`, `$(…)` or `>`).
+    /// Starts of `bash` commands, such as `cargo test`: a command runs without asking when each
+    /// command it chains or pipes begins with the words of one of these, and it has no `$`,
+    /// backtick, subshell or redirection to a file.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     commands: Vec<String>,
     /// Absolute paths of directories outside the project whose files `read` and `web_read` read
@@ -31,10 +32,7 @@ impl Allowed {
     pub(crate) fn permits(&self, ask: &Ask) -> bool {
         let holds = |dirs: &[PathBuf], path: &Path| dirs.iter().any(|dir| path.starts_with(dir));
         match ask {
-            Ask::Command(command) => self
-                .commands
-                .iter()
-                .any(|prefix| command::begins_with(command, prefix)),
+            Ask::Command(command) => command::covers(command, &self.commands),
             Ask::Path { path, writes, .. } => {
                 holds(&self.write_directories, path)
                     || (!writes && holds(&self.read_directories, path))
@@ -42,10 +40,23 @@ impl Allowed {
         }
     }
 
+    /// Allows what `other` allows too.
+    pub(crate) fn merge(&mut self, other: &Self) {
+        self.commands.extend_from_slice(&other.commands);
+        self.read_directories
+            .extend_from_slice(&other.read_directories);
+        self.write_directories
+            .extend_from_slice(&other.write_directories);
+    }
+
     /// Allows what `grant` covers too.
     pub(crate) fn add(&mut self, grant: Grant) {
         match grant {
-            Grant::Command(prefix) => push_new(&mut self.commands, prefix),
+            Grant::Commands(prefixes) => {
+                for prefix in prefixes {
+                    push_new(&mut self.commands, prefix);
+                }
+            }
             Grant::Directory { dir, writes: true } => push_new(&mut self.write_directories, dir),
             Grant::Directory { dir, writes: false } => push_new(&mut self.read_directories, dir),
         }
@@ -86,8 +97,8 @@ mod tests {
         let config = file("/etc/ssh/sshd_config", false);
         assert!(!allowed.permits(&command) && !allowed.permits(&config));
 
-        allowed.add(Grant::Command("cargo test".to_owned()));
-        allowed.add(Grant::Command("cargo test".to_owned()));
+        allowed.add(Grant::Commands(vec!["cargo test".to_owned()]));
+        allowed.add(Grant::Commands(vec!["cargo test".to_owned()]));
         allowed.add(directory("/etc/ssh", false));
 
         assert!(allowed.permits(&command) && allowed.permits(&config));
