@@ -12,6 +12,9 @@ breaks one. This promise starts at 0.3.0, and earlier releases are not listed.
 - The `approval` Extra offers "Allow for this session" and "Always allow" for commands joined
   with `;`, `&&`, `||`, `|` or line breaks, remembering each one. An allowed `cargo test` and
   `tail` now also cover `cargo test 2>&1 | tail`.
+
+## 0.4.2
+
 - `vx stats` is easier to read: numbers line up on the right, bars compare models, tools and weeks
   at a glance, and titles, bars and zeros are coloured in a terminal. A column that has no values,
   such as the cost of models without rates, is left out. `--json` is unchanged.
