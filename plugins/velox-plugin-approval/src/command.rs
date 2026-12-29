@@ -19,9 +19,17 @@ const LAUNCHERS: [&str; 21] = [
 ];
 
 /// Builtins and shell words that run code, or change what a later command in the same line runs
-/// (`set -k`, `printf -v PATH .`, `[[ PATH=0 -eq 0 ]]`): never remembered, and never covered in
+/// (`set -k`, `printf -v PATH .`, `test -v 'a[PATH=0]'`): never remembered, and never covered in
 /// a line of several commands, whatever the config says.
-const SHELL_CHANGERS: [&str; 37] = [
+const SHELL_CHANGERS: [&str; 45] = [
+    "[",
+    "test",
+    "bind",
+    "compgen",
+    "complete",
+    "fc",
+    "history",
+    "jobs",
     "!",
     "{",
     "[[",
@@ -238,6 +246,10 @@ mod tests {
             "printf -v PATH . && cargo test",
             "read -r PATH; cargo test",
             "[[ PATH=0 -eq 0 ]] && cargo test",
+            "[ -v 'a[PATH=0]' ] && cargo test",
+            "test -v 'a[HOME=0]'; git status",
+            "jobs -x rm -rf build",
+            "compgen -C 'rm -rf build' x",
             "if true; then rm -rf ~; fi",
             "sudo apt install x",
         ] {
@@ -262,6 +274,11 @@ mod tests {
                 false,
             ),
             ("set -k; cargo test PATH=.", &["set", "cargo test"], false),
+            (
+                "[ -v 'a[PATH=0]' ] && cargo test",
+                &["[", "cargo test"],
+                false,
+            ),
             ("export A=1", &["export"], true),
             ("cargo test > /etc/passwd", &["cargo test"], false),
             ("ls", &[""], false),
