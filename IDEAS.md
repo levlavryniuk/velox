@@ -22,6 +22,18 @@ A `repo_map` tool the model calls for a quick outline of the codebase: the defin
 
 Run the `bash` tool's commands inside an OS sandbox (Seatbelt on macOS, bubblewrap on Linux), so the agent can work unattended without approval prompts. Codex CLI's draw: users switch because it finishes tasks where other agents stall asking permission. Only the model's shell commands are confined; plugins stay trusted code, as `README.md` says. Open questions: the default scope (writes limited to the project directory, network off or on), how a command asks for more than that, and what to do where bubblewrap is missing. Sources: [Codex sandboxing](https://developers.openai.com/codex/concepts/sandboxing), [research/agent-signature-features.md](research/agent-signature-features.md).
 
+## 8. Handoff
+
+A `/handoff` Command for the moment a Session has grown too long: the model writes a brief of the Session for another model (the goal, the decisions made, the files touched, what is left), and velox opens a new Session with that brief in the Draft, to edit and send. It replaces asking for the brief by hand and pasting it. The brief can be an ordinary Run in the old Session, so it needs no new protocol call and none of the shelved compaction design; a Session stays linear. A key comes for free: `run_command` already binds any Command. Open questions: whether the brief is written by the Working selection or a model the user names, and whether the new Session opens at once or waits for a confirm.
+
+## 9. Shell commands from the Draft
+
+A Draft that starts with `!` runs as a shell command for the user, and its output lands in the Context, so `!just test` followed by "fix this" needs no pasting. Pi has it. Open questions: whether the output goes to the model at once or waits for the next message, and how it is capped.
+
+## 10. Generated Session titles
+
+A Session gets a short title written by a model, in place of the first line of its first user message that `/resume` and `vx -r` show today. That line is the same for every Session that starts with the same skill, so those Sessions cannot be told apart. The user picks the model that writes titles, such as a small cheap one. Open questions: when the title is written (after the first Run, or again as the Session moves on), where it is stored, and what shows before it exists or when no title model is set.
+
 ## Bugs
 
 Image is not being rendered despite being run in Ghostty
